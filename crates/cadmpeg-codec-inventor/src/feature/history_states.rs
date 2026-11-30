@@ -19,8 +19,6 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::history_body::HistoryBody;
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
@@ -31,6 +29,7 @@ use crate::native::ActiveCarrierRecord;
 
 /// Local work cap of one state-index read, in live records inspected. The
 /// work is the state count times the live record count.
+// resource-cap: MAX_STATE_SCAN_WORK = 4
 pub(crate) const MAX_STATE_SCAN_WORK: usize = 1 << 24;
 
 /// Source tag of a Split feature that partitions one body.
@@ -100,6 +99,14 @@ pub(crate) enum Unread {
     Unclosed,
     /// The scan passed its work cap.
     Bounded,
+}
+
+/// A chain that was not read, and the byte offset of its first `delta_state`
+/// marker in the carrier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnreadChain {
+    pub(crate) reason: Unread,
+    pub(crate) start: usize,
 }
 
 /// Result of reading the history of a carrier.
@@ -258,9 +265,22 @@ pub(crate) enum Framing {
     /// The stream holds no `delta_state` record.
     Absent,
     /// The chain does not frame.
-    Unread(Unread),
+    Unread(UnreadChain),
     /// Every state frames.
     Framed(FramedChain),
+}
+
+impl Read<'_> {
+    pub(crate) fn active_state(&self) -> Option<StateRef> {
+        let Self::Closed(closed) = self else {
+            return None;
+        };
+        let states = &closed.index.states;
+        Some(StateRef {
+            ordinal: u32::try_from(states.len().checked_sub(1)?).ok()?,
+            state_id: states.last()?.state_id,
+        })
+    }
 }
 
 /// Frame the `delta_state` chain of `bytes` as a stream of the given reference width.
@@ -272,7 +292,10 @@ pub(crate) fn frame_chain(
     let (framing, preframed) = frame_history_chain_with_preframed(ctx, bytes, width)?;
     Ok(match framing {
         ChainFraming::Absent => Framing::Absent,
-        ChainFraming::Unframed => Framing::Unread(Unread::Unclosed),
+        ChainFraming::Unframed { start } => Framing::Unread(UnreadChain {
+            reason: Unread::Unclosed,
+            start,
+        }),
         ChainFraming::Framed(chain) => Framing::Framed(FramedChain {
             chain,
             preframed: RefCell::new(preframed),
@@ -458,8 +481,8 @@ cadmpeg_core::named_optional_field!(deserialize_history_body, String, "history_b
 pub(crate) struct Inputs<'a> {
     /// `PmDc` feature records.
     pub(crate) features: &'a [PmDcFeature],
-    /// Neutral features, which carry the native reference and source tag.
-    pub(crate) model_features: &'a [Feature],
+    /// History nodes, and the operation records keyed by their record id.
+    pub(crate) nodes: super::node::Nodes<'a>,
     /// Kernel-entity links.
     pub(crate) kernel_links: &'a [PmDcKernelEntityLink],
     /// Joins of wrappers to kernel-entity links.
@@ -482,30 +505,23 @@ fn body_checked(kind: &str) -> bool {
     kind == SPLIT_TAG || creates_body(kind)
 }
 
-/// Kind of a neutral feature: its source tag, with the native family of a
-/// feature that has no neutral construction.
-pub(crate) fn kind_of(feature: &Feature) -> String {
-    let tag = feature.source_tag.clone().unwrap_or_default();
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if tag == "native" => {
-            format!("native:{}", kind.as_str())
-        }
-        _ => tag,
+/// Kind of a feature node: the tag of its operation, with the native family
+/// of a feature whose operands are not read.
+fn node_kind(node: &super::node::Node, operations: &super::operation::Operations) -> String {
+    match (
+        node.operation(operations),
+        node.native(operations).unwrap_or_default(),
+    ) {
+        (Some(operation), _) => operation.tag(node).to_owned(),
+        (None, family) => format!("native:{family}"),
     }
 }
 
-fn target_wrapper(feature: &Feature) -> Option<&str> {
-    let FeatureDefinition::Operation(FeatureOperation::SplitBody { targets, .. }) =
-        feature.evaluation.definition()
-    else {
-        return None;
-    };
-    match targets {
-        BodySelection::Native(native) => Some(native.as_str()),
-        BodySelection::Resolved { native, .. } => Some(native.as_str()),
-        BodySelection::Local { native, .. } => Some(native.as_str()),
-        _ => None,
-    }
+fn target_wrapper<'a>(
+    node: &super::node::Node,
+    operations: &'a super::operation::Operations,
+) -> Option<&'a str> {
+    node.operation(operations)?.split_target_native()
 }
 
 /// Join the features that the neutral model projects from `PmDc` feature
@@ -540,16 +556,17 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         })
         .collect::<HashMap<_, _>>();
     let mut records = Vec::new();
-    for model in inputs.model_features {
-        let Some(native) = model.native_ref.as_deref() else {
-            continue;
-        };
+    for node in inputs.nodes.nodes {
+        let native = node.record.as_str();
         let Some(feature) = features.get(native) else {
             continue;
         };
-        let kind = kind_of(model);
+        let kind = node_kind(node, inputs.nodes.operations);
         let (check, wrapper) = match kind.as_str() {
-            SPLIT_TAG => (Check::Split, target_wrapper(model).map(str::to_owned)),
+            SPLIT_TAG => (
+                Check::Split,
+                target_wrapper(node, inputs.nodes.operations).map(str::to_owned),
+            ),
             _ if creates_body(&kind) => (
                 Check::Base,
                 super::base::wrappers(feature, class_of(&kind), |ordinal| {
@@ -703,7 +720,7 @@ pub(crate) enum Read<'a> {
     /// does not parse, or the stream holds no `delta_state` record.
     Absent,
     /// The chain was not read.
-    Unread(Unread),
+    Unread(UnreadChain),
     /// The chain closed.
     Closed(Box<Closed<'a>>),
 }
@@ -730,38 +747,24 @@ pub(crate) fn read<'a>(
 ) -> Result<Read<'a>, CodecError> {
     let Framing::Framed(chain) = framed else {
         return Ok(match framed {
-            Framing::Unread(reason) => Read::Unread(*reason),
+            Framing::Unread(unread) => Read::Unread(*unread),
             _ => Read::Absent,
         });
     };
     let Ok(header) = carrier.header.as_ref() else {
         return Ok(Read::Absent);
     };
+    let start = chain.start;
     let chain = match prepare(ctx, chain, carrier.bytes.window(), header.width)? {
-        Prepared::Unread(reason) => return Ok(Read::Unread(reason)),
+        Prepared::Unread(reason) => return Ok(Read::Unread(UnreadChain { reason, start })),
         Prepared::Ready(chain) => chain,
     };
     Ok(
         match index_chain(&chain, carrier.schema, MAX_STATE_SCAN_WORK) {
             Reading::Read(index) => Read::Closed(Box::new(Closed::new(*chain, index))),
-            Reading::Unread(reason) => Read::Unread(reason),
+            Reading::Unread(reason) => Read::Unread(UnreadChain { reason, start }),
         },
     )
-}
-
-/// Whether `records` hold the history-state record of the loft feature
-/// `feature` with a bound state after it. A loft has no body check, so its
-/// binding is `Bound` exactly when a naming tag lists its source index; that
-/// is the strongest binding a loft has. The record also has to be the record
-/// of a loft: a record of another kind under the same feature is not a loft
-/// state.
-pub(crate) fn loft_state_bound(records: &[FeatureHistoryState], feature: &str) -> bool {
-    records.iter().any(|state| {
-        state.feature == feature
-            && state.kind == LOFT_TAG
-            && state.state_after.is_some()
-            && state.binding == Binding::Bound
-    })
 }
 
 /// Records of the active carrier and the losses that the read reports.
@@ -769,7 +772,7 @@ pub(crate) struct Projection {
     /// Joined features; empty when the chain was not read.
     pub(crate) records: Vec<FeatureHistoryState>,
     /// Unread reading, if any.
-    pub(crate) unread: Option<Unread>,
+    pub(crate) unread: Option<UnreadChain>,
     /// Features that retain a state from a naming tag with a stored schema
     /// other than the carrier schema, bound or not.
     pub(crate) schema_assumed: usize,
@@ -778,7 +781,7 @@ pub(crate) struct Projection {
 }
 
 impl Projection {
-    fn without_records(unread: Option<Unread>) -> Self {
+    fn without_records(unread: Option<UnreadChain>) -> Self {
         Self {
             records: Vec::new(),
             unread,
@@ -808,7 +811,7 @@ pub(crate) fn project(
 ) -> Result<Projection, CodecError> {
     let closed = match history {
         Read::Absent => return Ok(Projection::without_records(None)),
-        Read::Unread(reason) => return Ok(Projection::without_records(Some(*reason))),
+        Read::Unread(unread) => return Ok(Projection::without_records(Some(*unread))),
         Read::Closed(closed) => closed,
     };
     let mut records = join(&closed.index, inputs);
@@ -817,8 +820,7 @@ pub(crate) fn project(
         "join Inventor features to history states",
     )?;
     let schema_assumed = schema_assumed(&records, &closed.index);
-    let bodies =
-        super::history_bodies::build(ctx, carrier, closed, &records, inputs.model_features)?;
+    let bodies = super::history_bodies::build(ctx, carrier, closed, &records, inputs.nodes.nodes)?;
     for (&record, body) in &bodies.links {
         records[record].history_body = Some(body.as_str().to_owned());
     }
@@ -830,20 +832,24 @@ pub(crate) fn project(
     })
 }
 
-/// Losses that a projection reports: an unread chain, and Split and Base
-/// features without a bound state.
+/// The loss of an unread chain whose carrier is not given up.
+pub(crate) fn unread_note(unread: Unread) -> LossNote {
+    use crate::loss::InventorLossCode;
+    match unread {
+        Unread::Unclosed => InventorLossCode::KernelHistoryUnclosed.note(
+            "The kernel carrier's delta_state chain does not frame or close; features have no history states.",
+        ),
+        Unread::Bounded => InventorLossCode::KernelHistoryBounded.note(
+            "The kernel carrier's delta_state chain passed the local scan cap; features have no history states.",
+        ),
+    }
+}
+
+/// Losses that a projection reports for Split and Base features without a
+/// bound state.
 pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
     use crate::loss::InventorLossCode;
     let mut notes = Vec::new();
-    match projection.unread {
-        Some(Unread::Unclosed) => notes.push(InventorLossCode::KernelHistoryUnclosed.note(
-            "The kernel carrier's delta_state chain does not frame or close; features have no history states.",
-        )),
-        Some(Unread::Bounded) => notes.push(InventorLossCode::KernelHistoryBounded.note(
-            "The kernel carrier's delta_state chain passed the local scan cap; features have no history states.",
-        )),
-        None => {}
-    }
     if projection.schema_assumed > 0 {
         notes.push(InventorLossCode::KernelHistoryTagSchemaAssumed.note(format!(
             "{} feature(s) retain a history state from a naming tag whose stored schema differs from the carrier schema, including features that the body check leaves unbound; the state assumes that the tag still names the feature.",
@@ -872,8 +878,8 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
         )));
     }
     notes.extend(body_losses(&projection.bodies.outcome));
-    for (nest, why) in &projection.bodies.unbuilt {
-        notes.push(body_given_up(nest, *why));
+    for (nest, why, feature) in &projection.bodies.unbuilt {
+        notes.push(body_given_up(nest, *why, feature));
     }
     notes
 }
@@ -882,6 +888,7 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
 fn body_given_up(
     nest: &cadmpeg_ir::ids::HistoryBodyId,
     why: super::history_bodies::Unbuilt,
+    feature: &str,
 ) -> LossNote {
     use super::history_bodies::{Open, Unbuilt};
     use crate::loss::InventorLossCode;
@@ -889,6 +896,10 @@ fn body_given_up(
         Unbuilt::Undecoded => (
             InventorLossCode::FeatureHistoryBodyUndecoded,
             "the history state of the body did not materialize or decode",
+        ),
+        Unbuilt::Ambiguous => (
+            InventorLossCode::FeatureHistoryBodyUndecoded,
+            "more than one body of the state has the feature's body key",
         ),
         Unbuilt::Unsolved => (
             InventorLossCode::FeatureHistoryBodyUndecoded,
@@ -910,13 +921,31 @@ fn body_given_up(
             InventorLossCode::FeatureHistoryBodyUnlinked,
             "the feature of the body is not projected",
         ),
+        Unbuilt::ResourceBounded(limit) => {
+            let code = InventorLossCode::FeatureHistoryBodyBounded;
+            return cadmpeg_ir::unknown::part::GivenUpRecord::new(
+                nest,
+                cadmpeg_ir::unknown::part::Cause::Undecoded,
+                format_args!(
+                    "{}: {feature} history body: {} during {}",
+                    code.kind(),
+                    CodecError::ResourceLimit(limit),
+                    limit.operation
+                ),
+            )
+            .loss();
+        }
         Unbuilt::Bounded => (
             InventorLossCode::FeatureHistoryBodyBounded,
-            "the body passed the local cap of history bodies",
+            "the body reached a history body resource limit",
         ),
     };
-    cadmpeg_ir::unknown::part::GivenUpRecord::new(nest, format_args!("{}: {detail}", code.kind()))
-        .loss()
+    cadmpeg_ir::unknown::part::GivenUpRecord::new(
+        nest,
+        cadmpeg_ir::unknown::part::Cause::Undecoded,
+        format_args!("{}: {detail}", code.kind()),
+    )
+    .loss()
 }
 
 /// Losses of the nests: bodies that were asked for and not produced.
@@ -944,7 +973,7 @@ fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     }
     if outcome.bounded > 0 {
         notes.push(InventorLossCode::FeatureHistoryBodyBounded.note(format!(
-            "{} body(ies) of Split and Base features passed the local cap of history bodies; those bodies have no history body.",
+            "{} body(ies) of Split and Base features reached a history body resource limit; those bodies have no history body.",
             outcome.bounded
         )));
     }

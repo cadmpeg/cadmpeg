@@ -205,7 +205,7 @@ impl Projection<'_> {
         Ok(Sketch {
             id: id.clone(),
             owner: owner.clone(),
-            name: Some(sketch.name.clone()),
+            name: None,
             plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
                 inputs: vec![Self::input(Relation::Coincident, reference, None)],
                 resolved: Some(frame_value(&sketch.frame)?),
@@ -498,7 +498,9 @@ impl Projection<'_> {
                     extent: Some(self.limit(*end)),
                     standard: None,
                     thread: None,
-                    targets: None,
+                    targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                        cadmpeg_ir::design::selection::Anchor::Input,
+                    )),
                     series: Vec::new(),
                     native_options: BTreeMap::new(),
                     source_settings: BTreeMap::new(),
@@ -765,6 +767,7 @@ impl Projection<'_> {
                     tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                         parameter.value.to_string(),
                     )],
+                    unplaced: Vec::new(),
                 },
             },
         };
@@ -788,6 +791,7 @@ impl Projection<'_> {
             id: self.parameters[at].clone(),
             scope: self.scope.clone(),
             owner,
+            position: None,
             name: NonBlankString::new(parameter.name.clone()),
             kind,
             unit,
@@ -932,6 +936,7 @@ pub(crate) fn project(
             sketch_constraints.extend(constraints);
         }
         features.push(Feature {
+            unstated: None,
             id: projection.features[at].clone(),
             name: Some(feature.name.clone()),
             suppressed: None,
@@ -1006,6 +1011,7 @@ pub(crate) fn project(
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));

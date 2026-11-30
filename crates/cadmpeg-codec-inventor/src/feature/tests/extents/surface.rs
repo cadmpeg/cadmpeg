@@ -421,11 +421,12 @@ fn from_to_over_sketch(
     members: &[Member],
     incomplete: bool,
 ) -> Option<Feature> {
+    use crate::sketch::read::{ReadCurve, ReadEntity};
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::{Angle, Length};
-    use cadmpeg_ir::sketches::{
-        EllipseRadii, SketchEntity, SketchEntityId, SketchGeometryDefinition as Curve, SketchId,
-    };
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
     let members = members.to_vec();
     build_extent_extrusion(
         ExtentCase {
@@ -450,14 +451,16 @@ fn from_to_over_sketch(
                 index.incomplete_sketches.insert(("generated", 50));
             }
             for (ordinal, member) in members.into_iter().enumerate() {
-                let point = |p: [f64; 2]| Point2::new(p[0], p[1]);
-                let length = |r: f64| Length::new(r).expect("length");
+                let point = |p: [f64; 2]| {
+                    FinitePoint2::new(Point2::new(p[0], p[1])).expect("finite point")
+                };
+                let length = |r: f64| PositiveLength::new(r).expect("length");
                 let geometry = match member.shape {
                     Shape::Line(a, b) => Curve::Line {
                         start: point(a),
                         end: point(b),
                     },
-                    Shape::Point(p) => Curve::Point { position: point(p) },
+                    Shape::Point(p) => Curve::Point(point(p)),
                     Shape::Circle(c, r) => Curve::Circle {
                         center: point(c),
                         radius: length(r),
@@ -465,32 +468,31 @@ fn from_to_over_sketch(
                     Shape::Arc(c, r) => Curve::Arc {
                         center: point(c),
                         radius: length(r),
-                        start_angle: Angle::new(0.0).expect("angle"),
-                        end_angle: Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
+                        start: Angle::new(0.0).expect("angle"),
+                        end: Angle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
                     },
                     Shape::Ellipse(c, major, minor) => Curve::Ellipse {
                         center: point(c),
-                        major_angle: Angle::new(0.0).expect("angle"),
-                        radii: EllipseRadii {
-                            major_radius: length(major),
-                            minor_radius: length(minor),
-                        },
-                        bounds: None,
+                        major: UnitVector2::new([1.0, 0.0]).expect("unit direction"),
+                        radii: [length(major), length(minor)],
+                        range: None,
                     },
                 };
                 let id = SketchEntityId::mint(format!("test:design:entity#{ordinal}"))
                     .expect("entity id");
-                let entity = SketchEntity::new(
-                    id.clone(),
-                    if member.other_sketch {
+                let entity = ReadEntity {
+                    id: id.clone(),
+                    sketch: if member.other_sketch {
                         other.clone()
                     } else {
                         sketch.clone()
                     },
-                    geometry.try_into().expect("test geometry"),
-                )
-                .with_construction(member.construction);
-                let entity: &'static SketchEntity = Box::leak(Box::new(entity));
+                    curve: ReadCurve::geometric(geometry),
+                    construction: member.construction,
+                    native_ref: None,
+                    endpoint_refs: Vec::new(),
+                };
+                let entity: &'static ReadEntity = Box::leak(Box::new(entity));
                 index
                     .neutral_entities
                     .insert(Box::leak(id.as_str().to_owned().into_boxed_str()), entity);
@@ -765,7 +767,9 @@ fn from_to_profile_corners_follow_a_rotated_offset_sketch_frame() {
 #[test]
 fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
     use crate::sketch::PmDcSketchEntityKind;
-    use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition as Curve};
+    use crate::sketch::read::{ReadCurve, ReadEntity};
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve as Curve;
+    use cadmpeg_ir::sketches::SketchEntityId;
     let polygon = || PmDcSketchEntityKind::Polygon {
         reference: reference(0),
         value: 0,
@@ -791,16 +795,17 @@ fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
     ];
     let sketch =
         cadmpeg_ir::sketches::SketchId::mint("test:design:sketch#1".to_owned()).expect("sketch id");
-    let projected = SketchEntity::new(
-        SketchEntityId::mint("test:design:entity#1".to_owned()).expect("entity id"),
+    let projected = ReadEntity {
+        id: SketchEntityId::mint("test:design:entity#1".to_owned()).expect("entity id"),
         sketch,
-        Curve::Point {
-            position: cadmpeg_ir::math::Point2::new(0.0, 0.0),
-        }
-        .try_into()
-        .expect("point geometry"),
-    )
-    .with_native_ref(Some(raw[0].id()));
+        curve: ReadCurve::geometric(Curve::Point(
+            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+                .expect("finite point"),
+        )),
+        construction: false,
+        native_ref: Some(raw[0].id()),
+        endpoint_refs: Vec::new(),
+    };
     let incomplete = crate::feature::extrusion::incomplete_sketches(&raw, &[projected]);
     assert_eq!(
         incomplete,
@@ -946,29 +951,6 @@ fn the_solid_decoder_refuses_the_surface_operation() {
         |_, _, _, _| {},
     );
     assert!(solid.is_none());
-}
-
-#[test]
-fn extrusion_families_admit_only_their_own_body_kind() {
-    use crate::feature::FeatureFamily;
-    let surface = surface_extrusion(5, 5, &[], Vec::new()).expect("through-all surface");
-    let solid = extent_extrusion(5, false, &[], Vec::new()).expect("through-all solid");
-    let (surface, solid) = (
-        surface.evaluation.definition(),
-        solid.evaluation.definition(),
-    );
-    assert!(FeatureFamily::SurfaceExtrusion.admits_definition(surface));
-    assert!(!FeatureFamily::Extrusion.admits_definition(surface));
-    assert!(FeatureFamily::Extrusion.admits_definition(solid));
-    assert!(!FeatureFamily::SurfaceExtrusion.admits_definition(solid));
-    assert!(matches!(
-        FeatureFamily::from_definition(surface),
-        Some(FeatureFamily::SurfaceExtrusion)
-    ));
-    assert!(matches!(
-        FeatureFamily::from_definition(solid),
-        Some(FeatureFamily::Extrusion)
-    ));
 }
 
 #[test]

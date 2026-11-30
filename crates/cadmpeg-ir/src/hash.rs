@@ -14,6 +14,7 @@ use crate::document::{
 };
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::units::{CanonicalUnitsWire, Tolerances};
+use crate::up_axis::UpAxis;
 
 pub mod digest;
 pub mod finite_json;
@@ -282,6 +283,7 @@ pub fn document_local_sha256_without_carried(
         source: source.cloned(),
         units: CanonicalUnitsWire::default(),
         tolerances: &ir.tolerances,
+        up_axis: ir.up_axis,
         geometry: ir.geometry.sorted(),
         model: ir.model.sorted(),
         design: ir.design.sorted(),
@@ -372,7 +374,8 @@ fn reduced_unknowns(
 ///
 /// Mirrors [`CadIr`]'s serialized shape field for field, borrowing what it can,
 /// except `scope`: decoders take this digest before the decode wrapper
-/// records the scope.
+/// records the scope. `process` is included, empty or not, because it is part
+/// of the document the canonical JSON hashes.
 #[derive(Serialize)]
 struct NormalizedDocument<'a, 'input> {
     ir_version: &'a str,
@@ -381,6 +384,8 @@ struct NormalizedDocument<'a, 'input> {
     source: Option<SourceMeta>,
     units: CanonicalUnitsWire,
     tolerances: &'a Tolerances,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    up_axis: Option<UpAxis>,
     geometry: SortedTopology<'a>,
     model: SortedModel<'a>,
     design: SortedDesign<'a>,
@@ -857,7 +862,6 @@ impl Serialize for LowerHex<'_> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
 
     use super::finite_json::CanonicalJsonError;
     use super::{canonical_json_sha256, document_local_sha256, sha256_hex, DigestError};
@@ -902,6 +906,66 @@ mod tests {
         let mut unrecorded = edited.clone();
         unrecorded.model.omitted = crate::document::OmittedArenas::default();
         assert_eq!(digest(&unrecorded), stamp);
+        ctx.finish_session().unwrap();
+    }
+
+    /// A change in a process arena, a parameter program, or a publication
+    /// changes both the machine-local digest and the document digest.
+    #[test]
+    fn process_programs_and_publications_change_both_digests() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_core::text::NonBlankString;
+
+        use crate::design::configuration::Publication;
+        use crate::design::program::{ParameterProgram, ProgramBody};
+        use crate::design::selection::{PickTarget, Picked};
+        use crate::validate::design::fixture as design;
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let local = |ir: &CadIr| {
+            document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
+        };
+        let content = |ir: &CadIr| super::content_digest(&ctx, ir).unwrap().to_string();
+        let base = crate::validate::process::fixture::document();
+        let base_local = local(&base);
+        let base_content = content(&base);
+
+        let mut process = base.clone();
+        process.process.setups.clear();
+        assert_ne!(local(&process), base_local);
+        assert_ne!(content(&process), base_content);
+
+        let mut programs = base.clone();
+        programs.design.programs.push(ParameterProgram {
+            id: design::id("program", "relations"),
+            scope: design::id("definition", "part"),
+            owner: None,
+            stage: None,
+            name: None,
+            body: ProgramBody::Neutral(Vec::new()),
+            native_ref: None,
+        });
+        assert_ne!(local(&programs), base_local);
+        assert_ne!(content(&programs), base_content);
+
+        let mut publications = base.clone();
+        publications.design.publications.push(Publication {
+            id: design::id("publication", "entry"),
+            scope: design::id("definition", "part"),
+            name: NonBlankString::new("entry").unwrap(),
+            target: Some(Picked {
+                target: PickTarget::Native { within: None },
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            }),
+        });
+        assert_ne!(local(&publications), base_local);
+        assert_ne!(content(&publications), base_content);
         ctx.finish_session().unwrap();
     }
 
@@ -1231,7 +1295,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "010be63272d49ca6d7cd8efd051e25a9c70dc96891e497140fe0a8e83002ce2e"
+            "2aa1fabd2539372db7994cc1d5f16179c6019c3dbf27f6417f271f1937719925"
         );
         assert_eq!(
             document_local_sha256(
@@ -1242,7 +1306,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "06d03ae1af4c5675976ddf2ae73c2b789071c225a5e52405d4347c4026d3b219"
+            "cd5af94cc6deed731fcc012e554c5baae809f8ea7c821d56b853acdcbe7d121e"
         );
     }
 
@@ -1321,7 +1385,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "85c289406639a42ce038ec504207462a80f5fb5a645a4ef5c78d126e1282f0ff"
+            "ae9bfe7422301a96c2b048d16c7d4428b191f3e16dddf5b4db4d6b41383e5ee1"
         );
         assert_eq!(
             document_local_sha256(
@@ -1559,7 +1623,6 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.procedural_curves.push(ProceduralCurve::new(
                 construction,
@@ -1604,7 +1667,6 @@ mod tests {
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
             }
             let arena = DecodeArena::new();

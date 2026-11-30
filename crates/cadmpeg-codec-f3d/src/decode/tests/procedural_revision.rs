@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -24,32 +23,32 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeom
 use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::native_test::TestEncode;
-use crate::test_support::procedural_test::{
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::native_fixture::TestEncode;
+use crate::test_support::procedural_fixture::{
     generated_form_two_par_int_cur, push_optional_value_quartet, push_revision_cl_scale,
 };
-use crate::test_support::smbh_blends_test::{
+use crate::test_support::smbh_blends_fixture::{
     append_generated_variable_blend_side, synthetic_rational_cyl_spl_sur_smbh,
     synthetic_ref_cyl_spl_sur_smbh, synthetic_revision_ref_directrix_cyl_spl_sur_smbh,
     synthetic_variable_blend_smbh_with_selector, synthetic_vertex_blend_smbh,
 };
-use crate::test_support::smbh_blocks_test::{
+use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_surface_block,
 };
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::smbh_revision_test::{
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::smbh_revision_fixture::{
     assert_parameterized_tail, push_parameterized_revision_surface_tail,
     push_revision_surface_tail, synthetic_revision_surface_smbh,
 };
-use crate::test_support::smbh_surfaces_test::{
+use crate::test_support::smbh_surfaces_fixture::{
     synthetic_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_smbh,
     synthetic_versioned_cyl_spl_sur_with_trailing_token_smbh,
 };
-use crate::test_support::tokens_test::{
+use crate::test_support::tokens_fixture::{
     push_tagged_i64, t_dbl, t_ident, t_long, t_pos, t_u16_string, t_vec,
 };
-use crate::test_support::zip_test::{assert_revision_surface_round_trip, f3d_with_smbh};
+use crate::test_support::zip_fixture::{assert_revision_surface_round_trip, f3d_with_smbh};
 use crate::F3dCodec;
 
 #[test]
@@ -85,9 +84,12 @@ fn generated_revision_exact_surface_carries_two_unextended_intervals() {
     let ProceduralSurfaceDefinition::Exact(definition_payload) = procedural.definition() else {
         panic!("expected exact definition");
     };
-    let spline = definition_payload.spline().to_raw();
+    let asm = definition_payload
+        .asm()
+        .expect("stated ASM record")
+        .to_raw();
 
-    let ExactSpline::Revision { intervals, .. } = &spline else {
+    let ExactSpline::Revision { intervals, .. } = &asm else {
         panic!("expected revision exact-spline layout")
     };
     assert_eq!(
@@ -102,11 +104,11 @@ fn generated_revision_exact_surface_carries_two_unextended_intervals() {
 
 #[test]
 fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
-    use cadmpeg_ir::geometry::procedural_surfaces::{
-        ProceduralSurfaceDefinition, SplineSurfaceParameters,
-    };
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
 
-    // First wrap interval non-empty [0,1]; second reversed [1,0] = empty.
+    // The record stores V, then U: V wraps over [0, 1], and the reversed pair
+    // [1, 0] is the empty interval of the open U direction.
     let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
         t_long(surface, 1);
         t_dbl(surface, 0.0);
@@ -148,13 +150,17 @@ fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
     let ProceduralSurfaceDefinition::Loft(definition_payload) = procedural.definition() else {
         panic!("expected loft definition");
     };
-    let parameters = definition_payload.parameters().to_raw();
-
+    let LoftLayout::Revision { closures, .. } = definition_payload.layout().to_raw() else {
+        panic!("expected revision loft layout");
+    };
     assert_eq!(
-        &parameters,
-        &SplineSurfaceParameters::RevisionRanges {
-            intervals: [[Some(0.0), Some(1.0)], [Some(1.0), Some(0.0)]],
-        }
+        closures,
+        [
+            LoftClosure::Open {},
+            LoftClosure::Closed {
+                interval: Some([Some(0.0), Some(1.0)])
+            },
+        ]
     );
     assert_revision_surface_round_trip(smbh, "loft");
 }
@@ -686,10 +692,6 @@ fn generated_revision_compound_loft_rejects_present_parameters_without_a_curve()
 
 #[test]
 fn decode_carries_the_document_modeling_length_unit_into_source_metadata() {
-    // The `Custom` system's `modelingLengthName` is the document's display
-    // length unit. It reaches `SourceMeta`, not `CadIr::units`: no stored
-    // quantity depends on it, and model-space coordinates stay centimetres
-    // under every value.
     let design = crate::design::decode::units::tests::stream([
         "centimeter",
         "millimeter",
@@ -721,6 +723,16 @@ fn decode_carries_the_document_modeling_length_unit_into_source_metadata() {
             .map(String::as_str),
         Some("inch")
     );
+    let root = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.units.is_some())
+        .expect("root units");
+    let units = root.units.as_ref().unwrap();
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert_eq!(units.angle, None);
 }
 
 #[test]

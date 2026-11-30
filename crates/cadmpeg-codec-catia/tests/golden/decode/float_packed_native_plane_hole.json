@@ -791,11 +791,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -844,11 +839,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -897,11 +887,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -950,11 +935,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -1003,11 +983,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -1056,11 +1031,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -1197,7 +1167,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1208,7 +1177,6 @@
           "id": "catia:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1216,10 +1184,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "catia": {
@@ -1257,6 +1223,7 @@
         "e5_nurbs_limit_programs": [],
         "entity_records": [],
         "external_references": [],
+        "feature_containers": [],
         "finjpl_segments": [],
         "inline_fields": [],
         "legacy_entity_runs": [],
@@ -1309,7 +1276,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {},
@@ -1625,7 +1592,6 @@
       "supported_surface_roster_record_count": 0,
       "transferred_appearance_asset_count": 0,
       "transferred_appearance_binding_count": 0,
-      "transferred_configuration_count": 0,
       "transferred_consolidated_line_profile_count": 0,
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
@@ -1642,7 +1608,6 @@
       "transferred_relation_program_input_parameter_count": 0,
       "transferred_sketch_constraint_count": 0,
       "transferred_sketch_count": 0,
-      "transferred_sketch_entity_count": 0,
       "typed_object_stream_class_21_pcurve_suffix_scalar_count": 6,
       "typed_object_stream_edge_terminal_control_01_count": 0,
       "typed_object_stream_edge_terminal_control_02_count": 0,
@@ -1749,7 +1714,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

@@ -244,7 +244,6 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
 
     let corners = [[u[0], 0.0], [u[1], 0.0], [u[1], radius], [u[0], radius]];

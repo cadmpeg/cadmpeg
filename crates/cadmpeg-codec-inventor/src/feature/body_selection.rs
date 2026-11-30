@@ -6,15 +6,13 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{Model, Topology};
-use cadmpeg_ir::features::patterns::PatternSeed;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{
-    CombineOperands, FeatureDefinition, FeatureOperation, TrimBodyOperands,
-};
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
 
+use super::node::{Node, Nodes};
+use super::operation::Operations;
+use super::result::FeatureResult;
 use super::{base, FeatureInventory, PmDcFeatureProperty, PmDcKernelEntityLink};
 use crate::design::DesignInventory;
 use crate::kernel::ActiveCarrierState;
@@ -82,7 +80,7 @@ pub(crate) fn scoped<'a, 'b>(
             continue;
         };
         let Some(counts) =
-            base::reference_counts(ctx, &meta.tables.sections[7], &meta.tables.sections[9])?
+            base::reference_counts(ctx, &meta.tables.references[1], &meta.tables.references[2])?
         else {
             continue;
         };
@@ -242,122 +240,6 @@ pub(crate) fn body_map(
     bodies
 }
 
-fn selection(selection: &mut BodySelection, bodies: &HashMap<String, BodyId>, group: Option<&str>) {
-    let (wrappers, native) = match selection {
-        BodySelection::Native(native) => (vec![native.clone()], native.clone()),
-        BodySelection::NativeSet(members) => {
-            let Some(group) = group else { return };
-            (
-                members.iter().map(|id| id.as_str().to_owned()).collect(),
-                group.to_owned(),
-            )
-        }
-        BodySelection::Local { bodies, native } => (
-            bodies.iter().map(|id| id.as_str().to_owned()).collect(),
-            native.as_str().to_owned(),
-        ),
-        _ => return,
-    };
-    let Some(resolved) = wrappers
-        .iter()
-        .map(|id| bodies.get(id).cloned())
-        .collect::<Option<Vec<_>>>()
-    else {
-        return;
-    };
-    let Ok(resolved) = resolved.try_into() else {
-        return;
-    };
-    *selection = BodySelection::Resolved {
-        bodies: resolved,
-        native,
-    };
-}
-
-pub(crate) fn definition(
-    definition: &mut FeatureDefinition,
-    bodies: &HashMap<String, BodyId>,
-    tools_group: Option<&str>,
-) {
-    match definition {
-        FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) => {
-            let (mut target, mut tools) = operands.clone().into_parts();
-            selection(&mut target, bodies, None);
-            selection(&mut tools, bodies, tools_group);
-            if let Ok(resolved) = CombineOperands::new(target, tools) {
-                *operands = resolved;
-            }
-        }
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies { operands, .. }) => {
-            let mut targets = operands.targets().clone();
-            let mut tools = operands.tools().clone();
-            selection(&mut targets, bodies, None);
-            selection(&mut tools, bodies, tools_group);
-            if let Ok(resolved) = TrimBodyOperands::new(targets, tools) {
-                *operands = resolved;
-            }
-        }
-        FeatureDefinition::Operation(FeatureOperation::MirrorShape { source, .. }) => {
-            selection(source, bodies, None);
-        }
-        FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) => {
-            for seed in seeds {
-                if let PatternSeed::Bodies(source) = seed {
-                    selection(source, bodies, None);
-                }
-            }
-        }
-        FeatureDefinition::Operation(
-            FeatureOperation::MoveBody {
-                bodies: selected, ..
-            }
-            | FeatureOperation::SplitBody {
-                targets: selected, ..
-            }
-            | FeatureOperation::TrimBodiesAtPlane {
-                targets: selected, ..
-            },
-        ) => {
-            selection(selected, bodies, None);
-        }
-        _ => {}
-    }
-}
-
-pub(crate) fn matches(
-    mut expected: FeatureDefinition,
-    actual: &FeatureDefinition,
-    bodies: &HashMap<String, BodyId>,
-    tools_group: Option<&str>,
-) -> bool {
-    definition(&mut expected, bodies, tools_group);
-    &expected == actual
-}
-
-pub(crate) fn combine_matches(
-    mut expected: FeatureDefinition,
-    actual: &FeatureDefinition,
-    bodies: &HashMap<String, BodyId>,
-    tools_group: Option<&str>,
-    earlier: &HashSet<String>,
-) -> bool {
-    definition(&mut expected, bodies, tools_group);
-    combine_local(&mut expected, earlier, tools_group);
-    &expected == actual
-}
-
-pub(crate) fn split_matches(
-    mut expected: FeatureDefinition,
-    actual: &FeatureDefinition,
-    bodies: &HashMap<String, BodyId>,
-    earlier: &HashSet<String>,
-    qualified_target: bool,
-) -> bool {
-    definition(&mut expected, bodies, None);
-    split_local(&mut expected, earlier, qualified_target);
-    &expected == actual
-}
-
 pub(crate) struct ProducerRecords<'a> {
     sources: HashMap<String, Option<&'a super::PmDcFeature>>,
     labels: HashMap<(&'a str, Option<u32>), Option<&'a super::PmDcFeatureLabel>>,
@@ -396,18 +278,20 @@ impl<'a> ProducerRecords<'a> {
     }
 }
 
+/// The wrappers that the active nodes before `node` produce.
 pub(crate) fn produced_before(
-    features: &[cadmpeg_ir::features::Feature],
-    results: &[cadmpeg_ir::features::evaluation::FeatureResultTopology],
-    feature: &cadmpeg_ir::features::Feature,
+    nodes: Nodes<'_>,
+    results: &[FeatureResult],
+    node: &Node,
     records: &ProducerRecords<'_>,
 ) -> HashSet<String> {
-    if feature.suppressed.is_none() {
+    if !node.placed {
         return HashSet::new();
     }
-    let producers = features
+    let producers = nodes
+        .nodes
         .iter()
-        .filter(|other| other.ordinal < feature.ordinal && other.suppressed == Some(false))
+        .filter(|other| other.ordinal < node.ordinal && other.active())
         .collect::<Vec<_>>();
     let ids = producers
         .iter()
@@ -416,20 +300,16 @@ pub(crate) fn produced_before(
     let mut wrappers = results
         .iter()
         .filter(|result| ids.contains(&result.output_of))
-        .flat_map(cadmpeg_ir::features::evaluation::FeatureResultTopology::bodies)
+        .flat_map(|result| &result.bodies)
         .map(|wrapper| wrapper.as_str().to_owned())
         .collect::<HashSet<_>>();
     for producer in producers {
-        if !matches!(
-            producer.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
+        if producer.native(nodes.operations).is_none() {
             continue;
         }
-        let Some(source) = producer
-            .native_ref
-            .as_deref()
-            .and_then(|id| records.sources.get(id))
+        let Some(source) = records
+            .sources
+            .get(&producer.record)
             .and_then(Option::as_ref)
         else {
             continue;
@@ -459,41 +339,6 @@ pub(crate) fn produced_before(
         }
     }
     wrappers
-}
-
-fn combine_local(
-    definition: &mut FeatureDefinition,
-    earlier: &HashSet<String>,
-    tools_group: Option<&str>,
-) {
-    let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) = definition
-    else {
-        return;
-    };
-    let local = |selection: &mut BodySelection, group: Option<&str>| {
-        let (wrappers, native) = match selection {
-            BodySelection::Native(wrapper) => (vec![wrapper.clone()], wrapper.clone()),
-            BodySelection::NativeSet(members) => {
-                let Some(group) = group else { return };
-                (
-                    members.iter().map(|id| id.as_str().to_owned()).collect(),
-                    group.to_owned(),
-                )
-            }
-            _ => return,
-        };
-        if wrappers.iter().all(|wrapper| earlier.contains(wrapper)) {
-            if let Ok(local) = BodySelection::local(wrappers, native) {
-                *selection = local;
-            }
-        }
-    };
-    let (mut target, mut tools) = operands.clone().into_parts();
-    local(&mut target, None);
-    local(&mut tools, tools_group);
-    if let Ok(retained) = CombineOperands::new(target, tools) {
-        *operands = retained;
-    }
 }
 
 pub(crate) fn qualified_split_target(
@@ -537,44 +382,6 @@ pub(crate) fn qualified_split_target(
         })
 }
 
-fn split_local(
-    definition: &mut FeatureDefinition,
-    earlier: &HashSet<String>,
-    qualified_target: bool,
-) {
-    let targets = match definition {
-        FeatureDefinition::Operation(FeatureOperation::TrimBodiesAtPlane { targets, .. }) => {
-            targets
-        }
-        FeatureDefinition::Operation(FeatureOperation::SplitBody { targets, .. })
-            if qualified_target =>
-        {
-            targets
-        }
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies { operands, .. }) => {
-            let mut targets = operands.targets().clone();
-            local_split_selection(&mut targets, earlier);
-            if let Ok(retained) = TrimBodyOperands::new(targets, operands.tools().clone()) {
-                *operands = retained;
-            }
-            return;
-        }
-        _ => return,
-    };
-    local_split_selection(targets, earlier);
-}
-
-fn local_split_selection(targets: &mut BodySelection, earlier: &HashSet<String>) {
-    let BodySelection::Native(wrapper) = targets else {
-        return;
-    };
-    if earlier.contains(wrapper.as_str()) {
-        if let Ok(local) = BodySelection::local(vec![wrapper.clone()], wrapper.clone()) {
-            *targets = local;
-        }
-    }
-}
-
 pub(crate) fn tools_group(
     source: &super::PmDcFeature,
     properties: &[PmDcFeatureProperty],
@@ -590,7 +397,7 @@ pub(crate) fn tools_group(
 
 pub(crate) fn outputs(
     feature: &cadmpeg_ir::features::FeatureId,
-    results: &[cadmpeg_ir::features::evaluation::FeatureResultTopology],
+    results: &[FeatureResult],
     bodies: &HashMap<String, BodyId>,
 ) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
     let mut matches = results.iter().filter(|result| &result.output_of == feature);
@@ -600,89 +407,65 @@ pub(crate) fn outputs(
     }
     Some(
         result
-            .bodies()
+            .bodies
             .iter()
             .filter_map(|wrapper| bodies.get(wrapper.as_str()).cloned())
             .collect(),
     )
 }
 
-pub(crate) fn outputs_match(
-    feature: &cadmpeg_ir::features::Feature,
-    results: &[cadmpeg_ir::features::evaluation::FeatureResultTopology],
-    bodies: &HashMap<String, BodyId>,
-) -> bool {
-    match outputs(&feature.id, results, bodies) {
-        Some(expected) => feature.evaluation.outputs().as_slice() == &*expected,
-        None => {
-            feature.evaluation.outputs().is_empty()
-                && !results.iter().any(|result| result.output_of == feature.id)
-        }
-    }
-}
-
+/// Resolves the body operands of the operations, and names the bodies of
+/// `geometry`.
 pub(crate) fn project(
-    ir: &mut cadmpeg_ir::CadIr,
+    geometry: &mut Topology,
+    nodes: &[Node],
+    results: &[FeatureResult],
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
+    operations: &mut Operations,
 ) {
     let records = ProducerRecords::new(
         &inventory.features,
         &inventory.labels,
         &inventory.properties,
     );
-    let features = ir.model.features.clone();
-    for feature in &mut ir.model.features {
-        let group = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Combine { .. })
-        )
-        .then(|| {
-            feature
-                .native_ref
-                .as_deref()
-                .and_then(|native| records.sources.get(native))
-                .and_then(Option::as_ref)
-                .and_then(|source| tools_group(source, &inventory.properties))
-        })
-        .flatten();
-        let earlier = if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(
-                FeatureOperation::Combine { .. }
-                    | FeatureOperation::TrimBodies { .. }
-                    | FeatureOperation::TrimBodiesAtPlane { .. }
-                    | FeatureOperation::SplitBody { .. }
-            )
-        ) {
-            produced_before(
-                &features,
-                &ir.model.feature_result_topologies,
-                feature,
-                &records,
-            )
-        } else {
-            HashSet::new()
+    for node in nodes {
+        let source = records.sources.get(&node.record).copied().flatten();
+        let earlier = match operations.get(&node.record) {
+            Some(operation) if operation.needs_produced_before() => {
+                let read = Nodes {
+                    nodes,
+                    operations: &*operations,
+                };
+                produced_before(read, results, node, &records)
+            }
+            Some(_) => HashSet::new(),
+            None => continue,
         };
-        let qualified_target = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::SplitBody { .. })
-        ) && feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| records.sources.get(native))
-            .and_then(Option::as_ref)
-            .is_some_and(|source| qualified_split_target(source, &inventory.properties));
-        feature.evaluation.edit(|value, _| {
-            definition(value, bodies, group.as_deref());
-            combine_local(value, &earlier, group.as_deref());
-            split_local(value, &earlier, qualified_target);
-        });
-        if let Some(outputs) = outputs(&feature.id, &ir.model.feature_result_topologies, bodies) {
-            feature.evaluation.set_outputs(outputs);
-        }
+        let Some(operation) = operations.get_mut(&node.record) else {
+            continue;
+        };
+        let group = operation
+            .is_combine()
+            .then(|| source.and_then(|source| tools_group(source, &inventory.properties)))
+            .flatten();
+        let qualified_target = operation.is_split_body()
+            && source.is_some_and(|source| qualified_split_target(source, &inventory.properties));
+        operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
     }
-    name_bodies(&mut ir.geometry, bodies, inventory);
+    name_bodies(geometry, bodies, inventory);
+}
+
+/// Names the bodies of each decoded history state as [`name_bodies`] names the
+/// current bodies.
+pub(crate) fn name_states(
+    states: &mut std::collections::BTreeMap<u32, super::history_bodies::StateRecords>,
+    bodies: &HashMap<String, BodyId>,
+    inventory: &FeatureInventory,
+) {
+    for state in states.values_mut() {
+        name_bodies(&mut state.geometry, bodies, inventory);
+    }
 }
 
 /// Names each current body from the feature label that the body's wrapper
@@ -690,7 +473,7 @@ pub(crate) fn project(
 /// surface-body wrapper joins it, exactly one label in the wrapper's
 /// segment names the wrapper as its owner, and the stored name is faithful and
 /// non-blank.
-fn name_bodies(
+pub(crate) fn name_bodies(
     geometry: &mut Topology,
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
@@ -743,61 +526,22 @@ fn name_bodies(
 }
 
 pub(crate) fn native_losses(
-    model: &Model,
+    results: &[FeatureResult],
+    operations: &super::operation::Operations,
     bodies: &HashMap<String, BodyId>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let result_count = model
-        .feature_result_topologies
+    let result_count = results
         .iter()
-        .flat_map(cadmpeg_ir::features::evaluation::FeatureResultTopology::bodies)
+        .flat_map(|result| &result.bodies)
         .filter(|wrapper| !bodies.contains_key(wrapper.as_str()))
         .count();
-    let selection_count = model
-        .features
-        .iter()
-        .map(|feature| {
-            let native = |selection: &BodySelection| {
-                usize::from(!matches!(selection, BodySelection::Resolved { .. }))
-            };
-            match feature.evaluation.definition() {
-                FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) => {
-                    let (target, tools) = operands.clone().into_parts();
-                    native(&target) + native(&tools)
-                }
-                FeatureDefinition::Operation(FeatureOperation::TrimBodies { operands, .. }) => {
-                    native(operands.targets()) + native(operands.tools())
-                }
-                FeatureDefinition::Operation(
-                    FeatureOperation::MoveBody { bodies, .. }
-                    | FeatureOperation::SplitBody {
-                        targets: bodies, ..
-                    }
-                    | FeatureOperation::TrimBodiesAtPlane {
-                        targets: bodies, ..
-                    },
-                ) => native(bodies),
-                FeatureDefinition::Operation(FeatureOperation::MirrorShape { source, .. }) => {
-                    native(source)
-                }
-                FeatureDefinition::Operation(FeatureOperation::SewBodies { bodies, .. }) => {
-                    native(bodies)
-                }
-                FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) => seeds
-                    .iter()
-                    .map(|seed| match seed {
-                        PatternSeed::Bodies(source) => native(source),
-                        _ => 0,
-                    })
-                    .sum(),
-                _ => 0,
-            }
-        })
-        .sum::<usize>();
+    let selection_count = operations
+        .values()
+        .flat_map(super::operation::Operation::body_operands)
+        .filter(|operand| !matches!(operand.decision, super::maps::BodyDecision::Named { .. }))
+        .count();
     let owners = cadmpeg_core::decode::unique_index(
-        model
-            .feature_result_topologies
-            .iter()
-            .map(|result| (&result.output_of, result)),
+        results.iter().map(|result| (&result.output_of, result)),
     );
     let ambiguous_results = owners.values().filter(|owner| owner.is_none()).count();
     let count = result_count + selection_count + ambiguous_results;

@@ -50,12 +50,15 @@ const CERTIFIED_SWEEP_BOUNDS_SLACK: f64 = 1.0e-9;
 
 /// Local work cap for arrangement edge retention walks, shared by every walk
 /// of one decode. An exhausted cap skips the arrangement.
+// resource-cap: MAX_ARRANGEMENT_WALK_WORK = 4
 pub(crate) const MAX_ARRANGEMENT_WALK_WORK: usize = 50_000_000;
 
+// resource-cap: MAX_CROSSING_RUN_MATCH_WORK = 4
 const MAX_CROSSING_RUN_MATCH_WORK: usize = 50_000_000;
 
 /// Local cap on the certified tubes of one NURBS span. A span that needs
 /// more skips the certification that uses it.
+// resource-cap: MAX_SUBDIVISIONS = 4
 const MAX_SUBDIVISIONS: f64 = 100_000.0;
 
 /// Local work caps of the sketch-profile geometry that binds extrude profile
@@ -449,6 +452,43 @@ impl ProfileGeometryWork {
         self.cap_carrier_assumed.set(flags[8]);
         self.crossing_runs_assumed.set(flags[9]);
         self.piece_partition_assumed.set(flags[10]);
+    }
+
+    /// The number of assumptions that the closed selections made.
+    pub(crate) fn assumptions(&self) -> usize {
+        [
+            &self.crossing_runs_assumed_selections,
+            &self.crossing_loop_assumed_selections,
+            &self.coincident_direction_assumed_selections,
+            &self.loop_flags_assumed_selections,
+            &self.cut_regions_assumed_selections,
+            &self.cut_regions_beyond_profile_selections,
+            &self.island_absence_assumed_selections,
+            &self.piece_partition_assumed_selections,
+            &self.polyline_side_assumed_selections,
+            &self.cap_outline_assumed_selections,
+            &self.cap_carrier_assumed_selections,
+            &self.spatial_transition_assumed_selections,
+            &self.hole_boundary_inferred_selections,
+            &self.region_hole_inferred_selections,
+            &self.composed_profile_groups,
+            &self.body_circle_rings_assumed_selections,
+        ]
+        .into_iter()
+        .map(Cell::get)
+        .sum()
+    }
+
+    /// The result of `run`, and whether it made an assumption.
+    pub(crate) fn assuming<T>(&self, run: impl FnOnce() -> T) -> (T, bool) {
+        let outer = self.assumed_flags();
+        let counted = self.assumptions();
+        self.set_assumed_flags(Default::default());
+        let result = run();
+        let flags = self.assumed_flags();
+        let assumed = flags.contains(&true) || self.assumptions() != counted;
+        self.set_assumed_flags(std::array::from_fn(|flag| outer[flag] || flags[flag]));
+        (result, assumed)
     }
 
     /// Close one profile selection. Count it against each cap that skipped a
@@ -2166,6 +2206,7 @@ pub(super) fn atomic_sketch_regions(
 
 /// Most atomic regions whose boundaries lie in one stored loop that the
 /// subset search weighs.
+// resource-cap: MAX_CROSSING_LOOP_CANDIDATES = 4
 const MAX_CROSSING_LOOP_CANDIDATES: usize = 16;
 
 /// The regions a self-crossing stored loop bounds.

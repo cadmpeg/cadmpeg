@@ -6,7 +6,6 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{named_parameter, record_values, step_instance_id, RecordExt, ValueExt};
-use crate::reader::give_up_instance;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -35,6 +34,7 @@ use cadmpeg_ir::scalar::{
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
 use crate::loss::StepLossCode;
@@ -128,7 +128,6 @@ fn push_name_attribute(ir: &mut CadIr, carrier: NamedCarrier, name: String) {
         target: target.into(),
         name: "name".to_owned(),
         values: vec![Some(AttributeValue::String(name))],
-        native_ref: None,
     });
 }
 
@@ -140,6 +139,9 @@ pub(super) struct GeometryData {
     pub(super) transformation_operators: BTreeMap<u64, Transform>,
     pub(super) units: UnitScales,
     pub(super) uncertainties: ContextUncertainties,
+    /// The tessellated curve sets whose curves stay in the coordinates of the
+    /// set, because its containers give it no one placement.
+    pub(super) unplaced_curve_sets: BTreeSet<u64>,
 }
 
 /// The linear uncertainties the representation contexts state, in
@@ -700,12 +702,12 @@ pub(super) fn decode(
                         .filter(|name| !name.is_empty());
                     apll_point_names.insert(id, source_name);
                 } else {
-                    losses.extend(give_up_instance(
-                        exchange,
+                    exchange.lost().give_up_for(
                         id,
-                        StepLossCode::DecodeWarning
+                        Cause::Unreadable,
+                        &StepLossCode::DecodeWarning
                             .note(format!("{point_type} #{id} has invalid coordinates")),
-                    ));
+                    );
                 }
             }
             Some("CARTESIAN_POINT") => {
@@ -719,12 +721,12 @@ pub(super) fn decode(
                     points2.insert(id, position);
                     typed.insert(id);
                 } else {
-                    losses.extend(give_up_instance(
-                        exchange,
+                    exchange.lost().give_up_for(
                         id,
-                        StepLossCode::DecodeWarning
+                        coordinates_cause(named_parameter(record, "CARTESIAN_POINT", 1)),
+                        &StepLossCode::DecodeWarning
                             .note(format!("CARTESIAN_POINT #{id} has invalid coordinates")),
-                    ));
+                    );
                 }
             }
             Some("DIRECTION") => {
@@ -738,18 +740,17 @@ pub(super) fn decode(
                     directions2.insert(id, direction);
                     typed.insert(id);
                 } else {
-                    losses.extend(give_up_instance(
-                        exchange,
+                    exchange.lost().give_up_for(
                         id,
-                        StepLossCode::DecodeWarning
+                        Cause::Unreadable,
+                        &StepLossCode::DecodeWarning
                             .note(format!("DIRECTION #{id} is invalid or zero")),
-                    ));
+                    );
                 }
             }
             _ => {}
         }
     }
-    decode_tessellated_curve_sets(exchange, &unit_scales, ir, &mut typed, &mut losses);
     let mut point_carriers = BTreeSet::new();
     for record in exchange.records().values() {
         if record
@@ -876,13 +877,13 @@ pub(super) fn decode(
                 id,
                 named_parameter(record, "VECTOR", 1).and_then(Value::reference),
             ) {
-                losses.extend(give_up_instance(
-                    exchange,
+                exchange.lost().give_up_for(
                     id,
-                    StepLossCode::DecodeWarning.note(format!(
+                    Cause::Unreadable,
+                    &StepLossCode::DecodeWarning.note(format!(
                         "VECTOR #{id} has an invalid direction or magnitude"
                     )),
-                ));
+                );
             }
         }
     }
@@ -916,6 +917,16 @@ pub(super) fn decode(
                     };
                     (origin, axis, reference)
                 });
+            let lost_direction = [2, 3]
+                .into_iter()
+                .filter_map(|index| {
+                    named_parameter(record, placement_type, index).and_then(Value::reference)
+                })
+                .find(|&direction| super::instance_is_lost(exchange, direction));
+            if let Some(direction) = lost_direction {
+                exchange.lost().drop_with(id, direction);
+                continue;
+            }
             if inferred_reference {
                 losses.push(StepLossCode::PlacementReferenceInferred.note(format!(
                         "AXIS2_PLACEMENT_3D #{id} has a reference direction parallel to its axis; inferred an orthogonal reference"
@@ -929,28 +940,37 @@ pub(super) fn decode(
                 id,
                 named_parameter(record, placement_type, 1).and_then(Value::reference),
             ) {
-                losses.extend(give_up_instance(
-                    exchange,
+                exchange.lost().give_up_for(
                     id,
-                    StepLossCode::DecodeWarning
+                    Cause::Unreadable,
+                    &StepLossCode::DecodeWarning
                         .note(format!("AXIS2_PLACEMENT_3D #{id} has an invalid location")),
-                ));
+                );
             }
         }
     }
+    let unplaced_curve_sets = decode_tessellated_curve_sets(
+        exchange,
+        &unit_scales,
+        &placements,
+        ir,
+        &mut typed,
+        &mut losses,
+        ctx,
+    )?;
     let mut transformation_operators = BTreeMap::new();
     for (id, record) in exchange.entities("CARTESIAN_TRANSFORMATION_OPERATOR_3D") {
         if let Some(transform) = cartesian_transformation_operator(record, &points, &directions) {
             transformation_operators.insert(id, transform);
             typed.insert(id);
         } else if !super::drop_with_lost(exchange, id, direct_references(record)) {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
                     "CARTESIAN_TRANSFORMATION_OPERATOR_3D #{id} has invalid axes, origin, or scale"
                 )),
-            ));
+            );
         }
     }
     let mut transformation_operators2 = BTreeMap::new();
@@ -977,12 +997,12 @@ pub(super) fn decode(
             transformation_operators2.insert(id, transform);
             typed.insert(id);
         } else if !super::drop_with_lost(exchange, id, direct_references(record)) {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning
                     .note(format!("{name} #{id} has invalid axes, origin, or scale")),
-            ));
+            );
         }
     }
     for (id, record) in exchange.entities("AXIS2_PLACEMENT_2D") {
@@ -1010,16 +1030,18 @@ pub(super) fn decode(
                 named_parameter(record, "AXIS2_PLACEMENT_2D", index).and_then(Value::reference)
             }),
         ) {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning
                     .note(format!("AXIS2_PLACEMENT_2D #{id} has an invalid location")),
-            ));
+            );
         }
     }
     let mut pcurve_geometries = BTreeMap::<u64, (PcurveGeometry, BTreeSet<u64>)>::new();
-    let mut pcurve_geometry_records = BTreeSet::new();
+    // Neither a parameter curve nor a curve a drawing view draws has a
+    // three-dimensional carrier.
+    let mut plane_curve_records = super::drawing::curves::plane_curves(exchange);
     for (_, record) in exchange.entities("PCURVE") {
         if record.partial("PCURVE").is_none() {
             continue;
@@ -1058,20 +1080,20 @@ pub(super) fn decode(
         if decoded_count == 1 {
             if let Some((curve, (geometry, records))) = decoded {
                 for &record in &records {
-                    pcurve_geometry_records.insert(record);
+                    plane_curve_records.insert(record);
                 }
                 pcurve_geometries.insert(curve, (geometry, records));
             }
         }
     }
     let mut curve_parameter_offsets = BTreeMap::<u64, f64>::new();
-    let mut invalid_curves = BTreeSet::new();
-    let mut invalid_surfaces = BTreeSet::new();
+    let mut invalid_curves = BTreeMap::new();
+    let mut invalid_surfaces = BTreeMap::new();
     for (id, record) in exchange.entities_any(LeafCurveEntity::NAMES) {
         let Some(curve_kind) = LeafCurveEntity::of(record) else {
             continue;
         };
-        if pcurve_geometry_records.contains(&id) {
+        if plane_curve_records.contains(&id) {
             continue;
         }
         if curve_kind == LeafCurveEntity::BSplineWithKnots && record.simple_name().is_none() {
@@ -1090,6 +1112,7 @@ pub(super) fn decode(
         } else {
             None
         };
+        let mut rejected = None;
         let geometry = match curve_kind {
             LeafCurveEntity::Line => named_parameter(record, "LINE", 1)
                 .and_then(Value::reference)
@@ -1189,15 +1212,17 @@ pub(super) fn decode(
                         )))
                     },
                 ),
-            LeafCurveEntity::Polyline => polyline(id, record, &points, &mut losses)
+            LeafCurveEntity::Polyline => polyline(record, &points, &mut rejected)
                 .map(SolvedCurveGeometry::Nurbs)
                 .map(CurveGeometry::Solved),
             LeafCurveEntity::BSplineWithKnots
             | LeafCurveEntity::UniformCurve
             | LeafCurveEntity::QuasiUniformCurve
-            | LeafCurveEntity::BezierCurve => nurbs_curve(id, record, &points, &mut losses)
-                .map(SolvedCurveGeometry::Nurbs)
-                .map(CurveGeometry::Solved),
+            | LeafCurveEntity::BezierCurve => {
+                { nurbs_curve(id, record, &points, &mut losses, &mut rejected) }
+                    .map(SolvedCurveGeometry::Nurbs)
+                    .map(CurveGeometry::Solved)
+            }
         };
         if let Some(geometry) = geometry {
             if let Some(offset) = parameter_offset {
@@ -1208,38 +1233,49 @@ pub(super) fn decode(
                 id: CurveId::from(ids::data(kind!("curve"), id)),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             typed.insert(id);
         } else {
-            losses.push(
-                StepLossCode::DecodeWarning
-                    .note(format!("{} #{id} has invalid geometry", curve_kind.name())),
+            invalid_curves.insert(
+                id,
+                (
+                    Cause::Unreadable,
+                    StepLossCode::DecodeWarning.note(format!(
+                        "{} #{id} has invalid geometry{}",
+                        curve_kind.name(),
+                        rejection(rejected)
+                    )),
+                ),
             );
-            invalid_curves.insert(id);
         }
     }
     for (id, record) in exchange.entities("B_SPLINE_CURVE_WITH_KNOTS") {
         if record.partial("B_SPLINE_CURVE_WITH_KNOTS").is_none()
             || record.simple_name() == Some("B_SPLINE_CURVE_WITH_KNOTS")
-            || pcurve_geometry_records.contains(&id)
+            || plane_curve_records.contains(&id)
         {
             continue;
         }
-        if let Some(nurbs) = nurbs_curve(id, record, &points, &mut losses) {
+        let mut rejected = None;
+        if let Some(nurbs) = nurbs_curve(id, record, &points, &mut losses, &mut rejected) {
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: CurveId::from(ids::data(kind!("curve"), id)),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
                 source_object: None,
-                native_ref: None,
             });
             typed.insert(id);
         } else {
-            losses.push(StepLossCode::DecodeWarning.note(format!(
-                "B_SPLINE_CURVE_WITH_KNOTS #{id} has invalid geometry"
-            )));
-            invalid_curves.insert(id);
+            invalid_curves.insert(
+                id,
+                (
+                    Cause::Unreadable,
+                    StepLossCode::DecodeWarning.note(format!(
+                        "B_SPLINE_CURVE_WITH_KNOTS #{id} has invalid geometry{}",
+                        rejection(rejected)
+                    )),
+                ),
+            );
         }
     }
 
@@ -1257,7 +1293,7 @@ pub(super) fn decode(
             "OUTER_BOUNDARY_CURVE",
             "OFFSET_CURVE_3D",
         ])
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         deferred_ids.push(id);
     }
@@ -1323,7 +1359,6 @@ pub(super) fn decode(
                 id: curve.clone(),
                 geometry: CurveGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             });
             let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
             carrier_index.curves.insert(id, curve_index);
@@ -1446,7 +1481,6 @@ pub(super) fn decode(
                 id: curve.clone(),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
 
             let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
@@ -1500,7 +1534,6 @@ pub(super) fn decode(
                     self_intersect,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             carrier_index.curves.insert(id, curve_index);
             typed.insert(id);
@@ -1575,7 +1608,6 @@ pub(super) fn decode(
             id: curve.clone(),
             geometry: CurveGeometry::Solved(copied_geometry),
             source_object: None,
-            native_ref: None,
         });
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
         carrier_index.curves.insert(id, curve_index);
@@ -1587,7 +1619,7 @@ pub(super) fn decode(
     }
     for (id, _) in exchange
         .entities("CURVE_REPLICA")
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if let std::collections::hash_map::Entry::Vacant(e) = carrier_index.curves.entry(id) {
             if !past_nesting.contains(&id) {
@@ -1607,14 +1639,13 @@ pub(super) fn decode(
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             e.insert(curve_index);
         }
     }
     for (id, _) in exchange
         .entities("TRIMMED_CURVE")
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if !carrier_index.curves.contains_key(&id) {
             losses.push(StepLossCode::DecodeWarning.note(format!(
@@ -1647,7 +1678,7 @@ pub(super) fn decode(
             "OUTER_BOUNDARY_CURVE",
             "OFFSET_CURVE_3D",
         ])
-        .filter(|(id, _)| !pcurve_geometry_records.contains(id))
+        .filter(|(id, _)| !plane_curve_records.contains(id))
     {
         if let std::collections::hash_map::Entry::Vacant(e) = carrier_index.curves.entry(id) {
             let curve = CurveId::from(ids::data(kind!("curve"), id));
@@ -1663,7 +1694,6 @@ pub(super) fn decode(
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "retained unresolved deferred curve #{id} as an unknown carrier"
@@ -1736,19 +1766,28 @@ pub(super) fn decode(
             _ => continue,
         };
         let Some(definition) = definition else {
-            losses.push(StepLossCode::DecodeWarning.note(format!(
-                "{surface_type} #{id} has an unresolved directrix, vector, or axis"
-            )));
-            invalid_surfaces.insert(id);
+            invalid_surfaces.insert(
+                id,
+                (
+                    Cause::Undecoded,
+                    StepLossCode::DecodeWarning.note(format!(
+                        "{surface_type} #{id} has an unresolved directrix, vector, or axis"
+                    )),
+                ),
+            );
             continue;
         };
         let definition = match definition {
             Ok(definition) => definition,
             Err(error) => {
-                losses.push(
-                    StepLossCode::DecodeWarning.note(format!("procedural surface #{id}: {error}")),
+                invalid_surfaces.insert(
+                    id,
+                    (
+                        Cause::Unreadable,
+                        StepLossCode::DecodeWarning
+                            .note(format!("procedural surface #{id}: {error}")),
+                    ),
                 );
-                invalid_surfaces.insert(id);
                 continue;
             }
         };
@@ -1757,7 +1796,6 @@ pub(super) fn decode(
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let _attached = procedural_admission.add_surface(
             &mut ir.geometry,
@@ -1784,6 +1822,7 @@ pub(super) fn decode(
         let placement = named_parameter(record, surface_type, 1)
             .and_then(Value::reference)
             .and_then(|placement| placements.get(&placement).copied());
+        let mut rejected = None;
         let geometry = match surface_kind {
             LeafSurfaceEntity::Plane => placement.and_then(|(origin, normal, u_axis)| {
                 let frame = OrthonormalFrame3::from_units(normal, u_axis)?;
@@ -1865,24 +1904,30 @@ pub(super) fn decode(
             LeafSurfaceEntity::BSplineWithKnots
             | LeafSurfaceEntity::UniformSurface
             | LeafSurfaceEntity::QuasiUniformSurface
-            | LeafSurfaceEntity::BezierSurface => nurbs_surface(id, record, &points, &mut losses)
-                .map(SolvedSurfaceGeometry::Nurbs)
-                .map(SurfaceGeometry::Solved),
+            | LeafSurfaceEntity::BezierSurface => {
+                { nurbs_surface(id, record, &points, &mut losses, &mut rejected) }
+                    .map(SolvedSurfaceGeometry::Nurbs)
+                    .map(SurfaceGeometry::Solved)
+            }
         };
         if let Some(geometry) = geometry {
             ir.geometry.surfaces.push(Surface {
                 id: SurfaceId::from(ids::data(kind!("surface"), id)),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             typed.insert(id);
         } else {
-            losses.push(
-                StepLossCode::DecodeWarning
-                    .note(format!("{surface_type} #{id} has invalid geometry")),
+            invalid_surfaces.insert(
+                id,
+                (
+                    Cause::Unreadable,
+                    StepLossCode::DecodeWarning.note(format!(
+                        "{surface_type} #{id} has invalid geometry{}",
+                        rejection(rejected)
+                    )),
+                ),
             );
-            invalid_surfaces.insert(id);
         }
     }
     for (id, record) in exchange.entities("B_SPLINE_SURFACE_WITH_KNOTS") {
@@ -1891,19 +1936,25 @@ pub(super) fn decode(
         {
             continue;
         }
-        if let Some(nurbs) = nurbs_surface(id, record, &points, &mut losses) {
+        let mut rejected = None;
+        if let Some(nurbs) = nurbs_surface(id, record, &points, &mut losses, &mut rejected) {
             ir.geometry.surfaces.push(Surface {
                 id: SurfaceId::from(ids::data(kind!("surface"), id)),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
                 source_object: None,
-                native_ref: None,
             });
             typed.insert(id);
         } else {
-            losses.push(StepLossCode::DecodeWarning.note(format!(
-                "B_SPLINE_SURFACE_WITH_KNOTS #{id} has invalid geometry"
-            )));
-            invalid_surfaces.insert(id);
+            invalid_surfaces.insert(
+                id,
+                (
+                    Cause::Unreadable,
+                    StepLossCode::DecodeWarning.note(format!(
+                        "B_SPLINE_SURFACE_WITH_KNOTS #{id} has invalid geometry{}",
+                        rejection(rejected)
+                    )),
+                ),
+            );
         }
     }
 
@@ -2065,7 +2116,6 @@ pub(super) fn decode(
                 id: surface.clone(),
                 geometry: SurfaceGeometry::Solved(solved_geometry.clone()),
                 source_object: None,
-                native_ref: None,
             });
             let _attached =
                 procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
@@ -2137,7 +2187,6 @@ pub(super) fn decode(
                 id: surface.clone(),
                 geometry: SurfaceGeometry::Solved(copied_geometry),
                 source_object: None,
-                native_ref: None,
             });
             let _attached = procedural_admission.add_surface(
                 &mut ir.geometry,
@@ -2196,7 +2245,6 @@ pub(super) fn decode(
                 id: surface.clone(),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             });
             let _attached =
                 procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
@@ -2246,7 +2294,6 @@ pub(super) fn decode(
                 id: surface.clone(),
                 geometry: SurfaceGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             });
             let _attached = procedural_admission.add_surface(
                 &mut ir.geometry,
@@ -2289,7 +2336,6 @@ pub(super) fn decode(
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             e.insert(surface_index);
         }
@@ -2336,7 +2382,6 @@ pub(super) fn decode(
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "retained undecoded topology curve #{curve_step} as an unknown carrier"
@@ -2362,7 +2407,6 @@ pub(super) fn decode(
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "retained unresolved deferred surface #{id} as an unknown carrier"
@@ -2395,7 +2439,6 @@ pub(super) fn decode(
                         .transpose()?,
                 }),
                 source_object: None,
-                native_ref: None,
             });
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "retained undecoded face surface #{surface_step} from face #{face_id} as an unknown carrier"
@@ -2404,16 +2447,39 @@ pub(super) fn decode(
         }
     }
     // An invalid carrier that no edge or face retains as an unknown carrier
-    // leaves no record.
-    for id in invalid_curves {
-        if !carrier_index.curves.contains_key(&id) {
-            exchange.lost().give_up(id, "invalid curve geometry");
+    // leaves no record. It drops with a lost instance that it references, or
+    // its give-up carries why. A carrier on two-dimensional geometry outside
+    // a decoded pcurve lies in a two-dimensional context, which the reader
+    // holds no reading for.
+    let planar = |reference: &u64| {
+        points2.contains_key(reference)
+            || directions2.contains_key(reference)
+            || vectors2.contains_key(reference)
+            || placements2.contains_key(reference)
+    };
+    let mut settle = |id: u64, cause: Cause, why: LossNote, retained: bool| {
+        if retained {
+            losses.push(why);
+            return Ok(());
         }
+        let Some(record) = exchange.records().get(&id) else {
+            return Ok(());
+        };
+        if !super::drop_with_lost_reference(exchange, id, record, ctx)? {
+            let cause = if direct_references(record).iter().any(planar) {
+                Cause::Undecoded
+            } else {
+                cause
+            };
+            exchange.lost().give_up_for(id, cause, &why);
+        }
+        Ok::<_, CodecError>(())
+    };
+    for (id, (cause, why)) in invalid_curves {
+        settle(id, cause, why, carrier_index.curves.contains_key(&id))?;
     }
-    for id in invalid_surfaces {
-        if !carrier_index.surfaces.contains_key(&id) {
-            exchange.lost().give_up(id, "invalid surface geometry");
-        }
+    for (id, (cause, why)) in invalid_surfaces {
+        settle(id, cause, why, carrier_index.surfaces.contains_key(&id))?;
     }
     let mut surface_parameter_scales = BTreeMap::new();
     let lookup = SurfaceScaleLookup::new(ir);
@@ -2458,41 +2524,40 @@ pub(super) fn decode(
             .filter(|surface| carrier_index.surfaces.contains_key(surface))
             .and(decoded)
         else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning
+                Cause::Undecoded,
+                &StepLossCode::DecodeWarning
                     .note(format!("PCURVE #{id} has no decoded surface or 2D curve")),
-            ));
+            );
             continue;
         };
         let Some(scales) = surface_step.and_then(|surface| surface_parameter_scales.get(&surface))
         else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Undecoded,
+                &StepLossCode::DecodeWarning.note(format!(
                     "PCURVE #{id} has no established owning surface parameterization"
                 )),
-            ));
+            );
             continue;
         };
         let geometry = geometry.clone();
         let Ok(geometry) = geometry.scaled_coordinates_owned(ctx, *scales)? else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Undecoded,
+                &StepLossCode::DecodeWarning.note(format!(
                     "PCURVE #{id} has a 2D carrier that cannot be scaled into the owning surface parameter units"
                 )),
-            ));
+            );
             continue;
         };
         ir.geometry.pcurves.push(Pcurve {
             id: PcurveId::from(ids::data(kind!("pcurve"), id)),
             geometry,
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-            native_ref: None,
         });
         typed.insert(id);
         if let Some(representation) =
@@ -2614,6 +2679,7 @@ pub(super) fn decode(
                 transformation_operators,
                 units: unit_scales,
                 uncertainties,
+                unplaced_curve_sets,
             },
             claims: typed,
             losses,
@@ -2626,57 +2692,78 @@ pub(super) fn decode(
 fn decode_tessellated_curve_sets(
     exchange: &Exchange,
     unit_scales: &UnitScales,
+    placements: &BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
     ir: &mut CadIr,
     typed: &mut HashSet<u64>,
     losses: &mut Vec<LossNote>,
-) {
+    ctx: &DecodeContext<'_>,
+) -> Result<BTreeSet<u64>, CodecError> {
+    let mut containers = TessellatedContainers::of(exchange, placements);
+    let mut unplaced = BTreeSet::new();
     for (&id, record) in exchange.records() {
         if record.partial("TESSELLATED_CURVE_SET").is_none() {
             continue;
         }
+        let placement = match containers.placements(id, ctx)?[..] {
+            [Some(placement)] => placement,
+            [None] => {
+                unplaced.insert(id);
+                losses.push(StepLossCode::TessellationPlacementUnresolved.note(format!(
+                    "tessellated curve set #{id} is repositioned by no valid AXIS2_PLACEMENT_3D; its curves stay in the coordinates of the set, and no presentation holds them"
+                )));
+                Transform::identity()
+            }
+            _ => {
+                unplaced.insert(id);
+                losses.push(StepLossCode::TessellationPlacementAmbiguous.note(format!(
+                    "tessellated curve set #{id} has distinct repositioning placements; its curves stay in the coordinates of the set, and no presentation holds them"
+                )));
+                Transform::identity()
+            }
+        };
         let Some(coordinates_id) =
             tessellated_curve_parameter(record, 0).and_then(ValueExt::reference)
         else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
                     "TESSELLATED_CURVE_SET #{id} has no COORDINATES_LIST reference"
                 )),
-            ));
+            );
             continue;
         };
         let Some(coordinates_record) = exchange.records().get(&coordinates_id) else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
                     "TESSELLATED_CURVE_SET #{id} references missing COORDINATES_LIST #{coordinates_id}"
                 )),
-            ));
+            );
             continue;
         };
         let scale = unit_scales.length([coordinates_id]).get();
         let Some(vertices) = coordinate_rows(coordinates_record, scale) else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
                     "TESSELLATED_CURVE_SET #{id} has invalid COORDINATES_LIST #{coordinates_id}"
                 )),
-            ));
+            );
             continue;
         };
         let Some(strips) =
             tessellated_line_strips(tessellated_curve_parameter(record, 1), vertices.len())
         else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!(
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!(
                     "TESSELLATED_CURVE_SET #{id} has invalid line strips"
                 )),
-            ));
+            );
             continue;
         };
         let source_name = representation_item_name(record)
@@ -2701,14 +2788,15 @@ fn decode_tessellated_curve_sets(
             };
             let mut points = Vec::new();
             for index in indices {
-                points.push(vertices[index]);
+                let point = vertices[index];
+                points.push(placement.apply_point(point.get()).unwrap_or(point));
             }
             let Ok(points) = points.try_into() else {
                 continue;
             };
             let Some(polyline) = PolylineCurve::from_checked_samples(
                 PolylineSamples::Unparameterized { points },
-                0.0,
+                None,
             )
             .ok() else {
                 continue;
@@ -2719,7 +2807,6 @@ fn decode_tessellated_curve_sets(
                 id: curve_id.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
                 source_object: Some(super::step_source_association(id)),
-                native_ref: None,
             });
             if let Some(name) = &source_name {
                 push_name_attribute(ir, NamedCarrier::Curve(curve_id), name.clone());
@@ -2729,6 +2816,95 @@ fn decode_tessellated_curve_sets(
             typed.insert(source_id);
         }
     }
+    Ok(unplaced)
+}
+
+/// What holds each tessellated item, the sets and the occurrences that draw it
+/// directly, and the placements that a `REPOSITIONED_TESSELLATED_ITEM` gives to
+/// what it contains.
+struct TessellatedContainers<'a> {
+    exchange: &'a Exchange,
+    placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
+    of: BTreeMap<u64, Vec<u64>>,
+    found: BTreeMap<u64, Vec<Option<Transform>>>,
+}
+
+impl<'a> TessellatedContainers<'a> {
+    fn of(
+        exchange: &'a Exchange,
+        placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
+    ) -> Self {
+        let mut of = BTreeMap::<u64, Vec<u64>>::new();
+        for (id, record) in exchange.entities("TESSELLATED_GEOMETRIC_SET") {
+            let children = record
+                .partial("TESSELLATED_GEOMETRIC_SET")
+                .and_then(|partial| partial.parameters.last())
+                .and_then(ValueExt::list);
+            for child in children.unwrap_or_default() {
+                if let Some(child) = child.reference() {
+                    of.entry(child).or_default().push(id);
+                }
+            }
+        }
+        for (id, record) in exchange.entities("TESSELLATED_ANNOTATION_OCCURRENCE") {
+            if let Some(item) = super::pmi::occurrence_item(record) {
+                of.entry(item).or_default().push(id);
+            }
+        }
+        Self {
+            exchange,
+            placements,
+            of,
+            found: BTreeMap::new(),
+        }
+    }
+
+    /// At most two distinct placements of `id`, `None` for one that does not
+    /// resolve.
+    fn placements(
+        &mut self,
+        id: u64,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<Option<Transform>>, CodecError> {
+        if let Some(found) = self.found.get(&id) {
+            return Ok(found.clone());
+        }
+        let _depth = ctx.enter_nested("step_tessellated_container_walk")?;
+        let local = match self.exchange.records().get(&id) {
+            Some(record) if record.partial("REPOSITIONED_TESSELLATED_ITEM").is_some() => {
+                tessellation_placement(record)
+                    .and_then(|placement| self.placements.get(&placement))
+                    .and_then(|placement| placement_transform(*placement))
+            }
+            _ => Some(Transform::identity()),
+        };
+        // A container that contains itself places nothing.
+        self.found.insert(id, Vec::new());
+        let mut placements = Vec::new();
+        for container in self.of.get(&id).cloned().unwrap_or_default() {
+            for outer in self.placements(container, ctx)? {
+                let placement = outer
+                    .zip(local)
+                    .and_then(|(outer, local)| outer.compose(local).ok());
+                if placements.len() < 2 && !placements.contains(&placement) {
+                    placements.push(placement);
+                }
+            }
+        }
+        if placements.is_empty() {
+            placements.push(local);
+        }
+        self.found.insert(id, placements.clone());
+        Ok(placements)
+    }
+}
+
+fn tessellation_placement(record: &RawRecord) -> Option<u64> {
+    record
+        .partial("REPOSITIONED_TESSELLATED_ITEM")?
+        .parameters
+        .last()?
+        .reference()
 }
 
 fn tessellated_curve_parameter(record: &RawRecord, index: usize) -> Option<&Value> {
@@ -2916,7 +3092,9 @@ pub(super) fn associate_free_presentation_carriers(
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     for (style_id, target) in exchange.records().iter().filter_map(|(style_id, record)| {
-        super::presentation::styled_item_target(record).map(|target| (*style_id, target))
+        let target = super::presentation::styled_item_target(record)
+            .or_else(|| super::pmi::drawn_item(record));
+        target.map(|target| (*style_id, target))
     }) {
         associate_presentation_carrier(exchange, ir, index, owned, (target, style_id), losses);
     }
@@ -3150,6 +3328,23 @@ impl LeafSurfaceEntity {
             Self::BezierSurface => "BEZIER_SURFACE",
         }
     }
+}
+
+/// The entity name of `record` where it is a direction, vector, placement,
+/// curve, or surface that the geometry stage reads.
+pub(super) fn non_point_geometry(record: &RawRecord) -> Option<&'static str> {
+    entity_type(
+        record,
+        &[
+            "DIRECTION",
+            "VECTOR",
+            "AXIS1_PLACEMENT",
+            "AXIS2_PLACEMENT_2D",
+            "AXIS2_PLACEMENT_3D",
+        ],
+    )
+    .or_else(|| LeafCurveEntity::of(record).map(LeafCurveEntity::name))
+    .or_else(|| LeafSurfaceEntity::of(record).map(LeafSurfaceEntity::name))
 }
 
 fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
@@ -3793,7 +3988,8 @@ pub(super) fn representation_context(record: &RawRecord) -> Option<u64> {
         .find_map(Value::reference)
 }
 
-fn context_unit_scales(
+/// Millimetres per length unit and radians per plane-angle unit of a context.
+pub(super) fn context_unit_scales(
     id: u64,
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
@@ -4940,6 +5136,20 @@ fn apll_point_coordinates(
     FinitePoint3::new(point)
 }
 
+/// The cause of giving up a point whose coordinates `value` the reader does
+/// not decode: a list of one to three numbers conforms to the point's form.
+fn coordinates_cause(value: Option<&Value>) -> Cause {
+    match value.and_then(Value::list) {
+        Some(values)
+            if (1..=3).contains(&values.len())
+                && values.iter().all(|value| value.number().is_some()) =>
+        {
+            Cause::Undecoded
+        }
+        _ => Cause::Unreadable,
+    }
+}
+
 fn named_coordinates2(record: &RawRecord, name: &str, index: usize) -> Option<Point2> {
     let values = named_parameter(record, name, index)?.list()?;
     if values.len() != 2 {
@@ -4976,15 +5186,15 @@ enum DefaultNurbsKnotKind {
     Bezier,
 }
 
-struct NurbsCurveDefinition {
-    degree: u32,
-    control_points: Vec<u64>,
-    knots: KnotVector,
-    weights: Option<Vec<f64>>,
-    periodic: bool,
+pub(super) struct NurbsCurveDefinition {
+    pub(super) degree: u32,
+    pub(super) control_points: Vec<u64>,
+    pub(super) knots: KnotVector,
+    pub(super) weights: Option<Vec<f64>>,
+    pub(super) periodic: bool,
 }
 
-fn nurbs_curve_definition(
+pub(super) fn nurbs_curve_definition(
     id: u64,
     record: &RawRecord,
     losses: &mut Vec<LossNote>,
@@ -5131,6 +5341,7 @@ fn nurbs_curve(
     record: &RawRecord,
     points: &BTreeMap<u64, FinitePoint3>,
     losses: &mut Vec<LossNote>,
+    rejected: &mut Option<String>,
 ) -> Option<NurbsCurve> {
     let definition = nurbs_curve_definition(id, record, losses, "B_SPLINE_CURVE")?;
     let mut control_points = Vec::new();
@@ -5148,9 +5359,7 @@ fn nurbs_curve(
     match curve {
         Ok(curve) => Some(curve),
         Err(error) => {
-            losses.push(StepLossCode::DecodeWarning.note(format!(
-                "B_SPLINE_CURVE #{id} is not a curve carrier: {error}"
-            )));
+            *rejected = Some(error.to_string());
             None
         }
     }
@@ -5948,10 +6157,9 @@ fn polyline_pcurve(
 }
 
 fn polyline(
-    id: u64,
     record: &RawRecord,
     points: &BTreeMap<u64, FinitePoint3>,
-    losses: &mut Vec<LossNote>,
+    rejected: &mut Option<String>,
 ) -> Option<NurbsCurve> {
     let values = record.parameter(1).and_then(Value::list)?;
     let mut control_points = Vec::new();
@@ -5976,10 +6184,7 @@ fn polyline(
     {
         Ok(curve) => Some(curve),
         Err(error) => {
-            losses.push(
-                StepLossCode::DecodeWarning
-                    .note(format!("POLYLINE #{id} is not a curve carrier: {error}")),
-            );
+            *rejected = Some(error.to_string());
             None
         }
     }
@@ -5990,6 +6195,7 @@ fn nurbs_surface(
     record: &RawRecord,
     points: &BTreeMap<u64, FinitePoint3>,
     losses: &mut Vec<LossNote>,
+    rejected: &mut Option<String>,
 ) -> Option<NurbsSurface> {
     let (base, offset) = if record.partials.len() > 1 {
         (record.partial("B_SPLINE_SURFACE")?, 0)
@@ -6138,9 +6344,7 @@ fn nurbs_surface(
     match surface {
         Ok(surface) => Some(surface),
         Err(error) => {
-            losses.push(StepLossCode::DecodeWarning.note(format!(
-                "B_SPLINE_SURFACE #{id} is not a surface carrier: {error}"
-            )));
+            *rejected = Some(error.to_string());
             None
         }
     }
@@ -6381,6 +6585,14 @@ fn base_axis_2d(
         }
         (None, None) => (HypotDirection2::X_AXIS, HypotDirection2::Y_AXIS),
     }
+}
+
+/// The text that follows an invalid-geometry message: the reason the carrier
+/// constructor gave, where it gave one.
+fn rejection(reason: Option<String>) -> String {
+    reason
+        .map(|reason| format!(": {reason}"))
+        .unwrap_or_default()
 }
 
 /// The instances that the parameters of `record` reference directly.

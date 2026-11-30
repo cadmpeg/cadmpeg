@@ -153,6 +153,7 @@ impl Window {
 /// The largest biased significand exponent a finite `f64` states. The field is
 /// eleven bits wide and a finite value never reaches the all-ones field, and
 /// biasing by [`MIN_SIGNIFICAND_EXPONENT`] subtracts one more.
+// resource-cap: MAX_BIASED_SIGNIFICAND_EXPONENT = N
 const MAX_BIASED_SIGNIFICAND_EXPONENT: i32 = 0x7fe - 1;
 
 /// The widest significand a finite `f64` states, the hidden bit included.
@@ -161,6 +162,7 @@ const MAX_BIASED_SIGNIFICAND_EXPONENT: i32 = 0x7fe - 1;
 /// `fraction`, which is below `1 << 52`, and its normal branch answers
 /// `(1 << 52) | fraction`. The highest set bit is therefore at most 52 and the
 /// width at most 53.
+// resource-cap: MAX_SIGNIFICAND_BITS = N
 const MAX_SIGNIFICAND_BITS: i32 = 53;
 
 /// The least power of two a [`ScaledExponent`] holds. `ExactSignedSum::finish`
@@ -172,6 +174,7 @@ const MIN_SCALED_EXPONENT: i32 = EXACT_PRODUCT_EXPONENT + 1;
 /// `ExactSignedSum::finish` states `EXACT_PRODUCT_EXPONENT + highest_bit + 2`
 /// in its rounding-carry arm, with `highest_bit` at most one below the
 /// accumulator's bit width.
+// resource-cap: MAX_SCALED_EXPONENT = N
 const MAX_SCALED_EXPONENT: i32 = EXACT_PRODUCT_EXPONENT + EXACT_SUM_WORDS_I32 * 64 + 1;
 
 /// The power of two that scales a [`ScaledValue`]'s mantissa back to the value.
@@ -883,8 +886,10 @@ fn extended_ratio_products<const N: usize>(
     Some(products)
 }
 
-/// [`scaled_ratio_products`] in plain binary64 while the quotient and every
-/// product are normal; `None` leaves the case to the scaled form.
+/// [`scaled_ratio_products`] in plain binary64 while the quotient is above the
+/// least normal magnitude, which a quotient rounded to subnormal precision can
+/// reach, and every product is normal; `None` leaves the case to the scaled
+/// form.
 fn normal_ratio_products<const N: usize>(
     value: FiniteReal,
     denominator: FiniteReal,
@@ -894,7 +899,7 @@ fn normal_ratio_products<const N: usize>(
         return Some([FiniteReal::ZERO; N]);
     }
     let ratio = value.get() / denominator.get();
-    if !ratio.is_normal() {
+    if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
         return None;
     }
     let mut products = [FiniteReal::ZERO; N];

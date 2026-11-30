@@ -364,6 +364,7 @@ fn id_diff_report_has_no_geometry_member() {
             "diff",
             "different",
             "generator",
+            "inputs",
             "ir_version",
             "refusal",
             "source_fidelity",

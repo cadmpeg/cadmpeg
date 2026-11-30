@@ -244,7 +244,6 @@ fn normal_and_split_edges_keep_the_coedge_interval_until_spline_emission() {
                 id: pcurve.clone(),
                 geometry: spline(),
                 metadata: PcurveMetadata::default(),
-                native_ref: None,
             });
         for coedge in ir
             .geometry
@@ -487,7 +486,6 @@ fn spline_pcurve_uses_the_active_edge_interval_at_a_tolerant_vertex() {
                 id: pcurve.clone(),
                 geometry,
                 metadata: PcurveMetadata::default(),
-                native_ref: None,
             });
         let index = ir
             .geometry
@@ -579,7 +577,6 @@ fn reflected_conic_emission_uses_a_rational_spline() {
             id: pcurve_id.clone(),
             geometry: reflected,
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
     for coedge in ir.geometry.coedges.iter_mut().filter(|c| c.edge == edge_id) {
         coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {

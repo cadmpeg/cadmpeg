@@ -71,6 +71,7 @@ mod decode;
 mod dialect;
 mod double_xar;
 mod feature;
+mod general_tolerance;
 mod identity;
 mod interpolation_grid;
 mod lane_refusal;
@@ -104,7 +105,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct CreoCodec;
 
 impl CodecBackend for CreoCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,

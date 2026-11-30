@@ -6,8 +6,9 @@ use super::{
     input, line, native, one_mm, output, partial, proven, scope, slots, three_mm, transition, x, y,
     z, SCOPE_ID,
 };
+use crate::history::fillet_blends::tests::bind_fillet_groups;
 use crate::history::fillet_blends::{
-    bind_fillet_groups, consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
+    consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
 };
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,

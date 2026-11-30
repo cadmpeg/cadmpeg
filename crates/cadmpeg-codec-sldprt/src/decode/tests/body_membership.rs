@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed BODY/SHELL/REGION/FACE ownership and face-use decode tests.
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
@@ -105,7 +104,7 @@ fn numeric_entity_chains_do_not_claim_faces() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("No body record was available")));
+        .any(|loss| loss.message.contains("No body record names a region")));
 }
 
 #[test]

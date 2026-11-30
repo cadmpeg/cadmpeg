@@ -56,7 +56,8 @@ impl DesignDerivedBaseSource {
 rewrite_native_record!(DesignDerivedBaseSource, []; {parameter_body, result_body, owner_record, source_body, result_repeat_offset, snapshot});
 rewrite_native_record!(DesignDerivedBaseSnapshot, []; {history_body, body_slot});
 
-fn owner_record(scope: &super::scope::DesignParameterScope) -> Option<u32> {
+/// The record of the timeline object that owns the derived base `scope`.
+pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     scope
         .derived_base_owner
         .map(|owner| owner.record_index.value)
@@ -143,7 +144,7 @@ pub(crate) fn derived_base_groups<'a>(
     let mut ownerless = Vec::new();
     for scope in scopes.into_iter().filter(|scope| is_derived_base(scope)) {
         let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        let Some(owner) = owner_record(scope) else {
+        let Some(owner) = derived_base_owner(scope) else {
             ownerless.push((stream, scope));
             continue;
         };
@@ -175,7 +176,7 @@ pub(crate) fn derived_base_group<'a>(
     scope: &super::scope::DesignParameterScope,
     scopes: &'a [super::scope::DesignParameterScope],
 ) -> Option<Vec<&'a super::scope::DesignParameterScope>> {
-    let owner = owner_record(scope)?;
+    let owner = derived_base_owner(scope)?;
     let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
     derived_base_groups(scopes).remove(&(stream, owner))
 }
@@ -261,7 +262,7 @@ fn projected_derived_base_group<'a>(
     let group = derived_base_group(scope, scopes)?;
     let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
     let (first, rest) = group.split_first()?;
-    let owner = owner_record(scope)?;
+    let owner = derived_base_owner(scope)?;
     (first.record_index == scope.record_index
         && timeline_items.contains(&(stream, u64::from(owner)))
         && ordinals.contains_key(&(stream, scope.record_index))
@@ -325,17 +326,6 @@ pub(crate) fn group_feature<'a>(
         feature_derived_base_scopes(feature, scopes)
             .is_some_and(|group| group.iter().any(|member| member.id == scope.id))
     })
-}
-
-/// The history state that a derived base group produces and the state it
-/// follows: the state of its last scope and the previous state of its first.
-pub(crate) fn group_history_states(
-    group: &[&super::scope::DesignParameterScope],
-) -> Option<(i64, i64)> {
-    Some((
-        group.last()?.history_state_id()?,
-        group.first()?.previous_history_state_id()?,
-    ))
 }
 
 /// The outputs of a derived base group feature in the record-index order of

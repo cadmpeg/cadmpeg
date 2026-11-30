@@ -2,16 +2,16 @@
 //! `Extrude` scope projection.
 
 use super::{
-    design_length, selected_work_planes, unique_feature_match, work_plane_support_frame,
+    design_length, selected_work_planes, unique_feature_match,
     EPS_FEATURE_PROJECT_PROJECT_EXTRUDE_E12, EPS_FEATURE_PROJECT_PROJECT_EXTRUDE_E9,
 };
+use crate::design::datum::Frame;
 use crate::design::face_resolve::design_angle;
 use crate::design::face_resolve::extrude_omits_zero_side_one_offset;
 use crate::design::face_resolve::extrude_profile_group_roots;
 use crate::design::face_resolve::resolved_body_recipe_shape;
 use crate::design::face_resolve::resolved_extrude_profile_face_group;
-use crate::design::face_resolve::resolved_face_group;
-use crate::design::face_resolve::resolved_historical_face_group;
+use crate::design::face_resolve::selected_limit;
 use crate::ids::native_stream;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::extrude::DesignExtrudePrologue;
@@ -60,7 +60,7 @@ pub(super) fn bind_extrude_work_plane_targets(
         let [plane] = planes.as_slice() else {
             return None;
         };
-        let frame = work_plane_support_frame(plane.work_plane_transform()?.into())?;
+        let frame = Frame::from(plane.work_plane_transform()?).support_plane()?;
         Some((
             frame,
             cadmpeg_core::text::NonBlankString::new(native.to_owned())?,
@@ -100,6 +100,147 @@ pub(super) fn bind_extrude_work_plane_targets(
     }
 }
 
+/// The profile that the records of an `Extrude` scope select.
+pub(crate) fn extrude_profile(
+    ctx: &DecodeContext<'_>,
+    scope: &DesignParameterScope,
+    construction_groups: &[DesignConstructionOperandGroup],
+    face_operands: &[DesignFaceOperand],
+    placements: &[DesignSketchPlacement],
+) -> Result<Option<cadmpeg_ir::features::profiles::ProfileRef>, CodecError> {
+    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+
+    let scope_groups = construction_groups
+        .iter()
+        .filter(|group| {
+            native_stream(&group.id) == native_stream(&scope.id)
+                && group.scope_record_index == scope.record_index
+        })
+        .collect::<Vec<_>>();
+    let profile_groups = or_none!(extrude_profile_group_roots(
+        ctx,
+        scope,
+        construction_groups
+    )?);
+    let prologue = or_none!(scope.extrude_prologue());
+    let native_profiles = scope.extrude_native_profiles();
+    let shared_profile = native_profiles
+        .filter(|profiles| {
+            crate::design::decode::operands::sketch_profiles::composable_sketch_profiles(profiles)
+        })
+        .and_then(<[_]>::first);
+    Ok(Some(
+        if native_profiles.is_some() && shared_profile.is_none() {
+            ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()))
+        } else if let Some(profile) = shared_profile {
+            match placements.iter().find(|placement| {
+                native_stream(&placement.id) == native_stream(&scope.id)
+                    && placement.entity_id == profile.entity_id
+            }) {
+                Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
+                    crate::ids::neutral_sketch_id(placement),
+                )),
+                None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
+            }
+        } else if !prologue.solid_operation()
+            && scope.extrude_profile().is_none()
+            && profile_groups.is_empty()
+        {
+            let group = or_none!(unique_feature_match(scope_groups.iter().copied().filter(
+                |group| {
+                    group.role() == DesignOperandRole::ROLE_0X43
+                        && !group.members().is_empty()
+                        && usize::try_from(group.scope_reference_ordinal)
+                            .ok()
+                            .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
+                            == Some(&group.record_index)
+                }
+            )));
+            ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone()))
+        } else {
+            match scope.extrude_profile() {
+                Some(profile) => {
+                    match placements.iter().find(|placement| {
+                        native_stream(&placement.id) == native_stream(&scope.id)
+                            && placement.entity_id == profile.entity_id
+                    }) {
+                        Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
+                            crate::ids::neutral_sketch_id(placement),
+                        )),
+                        None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
+                    }
+                }
+                None => {
+                    let [first, rest @ ..] = profile_groups.as_slice() else {
+                        return Ok(None);
+                    };
+                    if rest.is_empty() {
+                        match resolved_extrude_profile_face_group(
+                            ctx,
+                            scope,
+                            first,
+                            construction_groups,
+                            face_operands,
+                        )? {
+                            Some(profile) => profile,
+                            None => ProfileRef::Planar(PlanarProfileRef::Native(first.id.clone())),
+                        }
+                    } else {
+                        let mut state = None;
+                        let mut faces = Vec::new();
+                        let mut native = Vec::new();
+                        let mut complete = true;
+                        for group in &profile_groups {
+                            let Some(selection) = resolved_extrude_profile_face_group(
+                                ctx,
+                                scope,
+                                group,
+                                construction_groups,
+                                face_operands,
+                            )?
+                            else {
+                                complete = false;
+                                break;
+                            };
+                            let ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
+                                state: selected_state,
+                                faces: selected_faces,
+                                native: selected_native,
+                            }) = selection
+                            else {
+                                complete = false;
+                                break;
+                            };
+                            if state.as_ref().is_some_and(|state| state != &selected_state) {
+                                complete = false;
+                                break;
+                            }
+                            state = Some(selected_state);
+                            for face in selected_faces {
+                                if !faces.contains(&face) {
+                                    faces.push(face);
+                                }
+                            }
+                            for id in selected_native {
+                                native.push(id);
+                            }
+                        }
+                        ProfileRef::Planar(match (complete, state) {
+                            (true, Some(state)) if !faces.is_empty() => {
+                                match PlanarProfileRef::historical_faces(state, faces, native) {
+                                    Ok(profile) => profile,
+                                    Err(_) => PlanarProfileRef::Native(scope.id.clone()),
+                                }
+                            }
+                            _ => PlanarProfileRef::Native(scope.id.clone()),
+                        })
+                    }
+                }
+            }
+        },
+    ))
+}
+
 pub(super) fn project_extrude(
     ctx: &DecodeContext<'_>,
     scope: &DesignParameterScope,
@@ -113,7 +254,6 @@ pub(super) fn project_extrude(
         ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
     };
     use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength};
@@ -153,6 +293,12 @@ pub(super) fn project_extrude(
     {
         return Ok(None);
     }
+    let has_wall_thickness = parameters.iter().any(|(_, parameter)| {
+        matches!(
+            parameter.source_kind_str(),
+            "Side1WallThickness" | "Side2WallThickness"
+        )
+    });
     let mut scope_groups = Vec::new();
     for group in construction_groups.iter().filter(|group| {
         native_stream(&group.id) == native_stream(&scope.id)
@@ -160,126 +306,14 @@ pub(super) fn project_extrude(
     }) {
         scope_groups.push(group);
     }
-    let profile_groups = or_none!(extrude_profile_group_roots(
+    let prologue = or_none!(scope.extrude_prologue());
+    let profile_ref = or_none!(extrude_profile(
         ctx,
         scope,
-        construction_groups
+        construction_groups,
+        face_operands,
+        placements
     )?);
-    let prologue = or_none!(scope.extrude_prologue());
-    let native_profiles = scope.extrude_native_profiles();
-    let shared_profile = native_profiles
-        .filter(|profiles| {
-            crate::design::decode::operands::sketch_profiles::composable_sketch_profiles(profiles)
-        })
-        .and_then(<[_]>::first);
-    let profile_ref = if native_profiles.is_some() && shared_profile.is_none() {
-        ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()))
-    } else if let Some(profile) = shared_profile {
-        match placements.iter().find(|placement| {
-            native_stream(&placement.id) == native_stream(&scope.id)
-                && placement.entity_id == profile.entity_id
-        }) {
-            Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
-                crate::ids::neutral_sketch_id(placement),
-            )),
-            None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
-        }
-    } else if !prologue.solid_operation()
-        && scope.extrude_profile().is_none()
-        && profile_groups.is_empty()
-    {
-        let group = or_none!(unique_feature_match(scope_groups.iter().copied().filter(
-            |group| {
-                group.role() == DesignOperandRole::ROLE_0X43
-                    && !group.members().is_empty()
-                    && usize::try_from(group.scope_reference_ordinal)
-                        .ok()
-                        .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
-                        == Some(&group.record_index)
-            }
-        )));
-        ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone()))
-    } else {
-        match scope.extrude_profile() {
-            Some(profile) => {
-                match placements.iter().find(|placement| {
-                    native_stream(&placement.id) == native_stream(&scope.id)
-                        && placement.entity_id == profile.entity_id
-                }) {
-                    Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
-                        crate::ids::neutral_sketch_id(placement),
-                    )),
-                    None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
-                }
-            }
-            None => {
-                let [first, rest @ ..] = profile_groups.as_slice() else {
-                    return Ok(None);
-                };
-                if rest.is_empty() {
-                    match resolved_extrude_profile_face_group(
-                        ctx,
-                        scope,
-                        first,
-                        construction_groups,
-                        face_operands,
-                    )? {
-                        Some(profile) => profile,
-                        None => ProfileRef::Planar(PlanarProfileRef::Native(first.id.clone())),
-                    }
-                } else {
-                    let mut state = None;
-                    let mut faces = Vec::new();
-                    let mut native = Vec::new();
-                    let mut complete = true;
-                    for group in &profile_groups {
-                        let Some(selection) = resolved_extrude_profile_face_group(
-                            ctx,
-                            scope,
-                            group,
-                            construction_groups,
-                            face_operands,
-                        )?
-                        else {
-                            complete = false;
-                            break;
-                        };
-                        let ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
-                            state: selected_state,
-                            faces: selected_faces,
-                            native: selected_native,
-                        }) = selection
-                        else {
-                            complete = false;
-                            break;
-                        };
-                        if state.as_ref().is_some_and(|state| state != &selected_state) {
-                            complete = false;
-                            break;
-                        }
-                        state = Some(selected_state);
-                        for face in selected_faces {
-                            if !faces.contains(&face) {
-                                faces.push(face);
-                            }
-                        }
-                        for id in selected_native {
-                            native.push(id);
-                        }
-                    }
-                    ProfileRef::Planar(match (complete, state) {
-                        (true, Some(state)) if !faces.is_empty() => {
-                            match PlanarProfileRef::historical_faces(state, faces, native) {
-                                Ok(profile) => profile,
-                                Err(_) => PlanarProfileRef::Native(scope.id.clone()),
-                            }
-                        }
-                        _ => PlanarProfileRef::Native(scope.id.clone()),
-                    })
-                }
-            }
-        }
-    };
     let mut face_groups = Vec::new();
     for group in scope_groups
         .iter()
@@ -496,20 +530,7 @@ pub(super) fn project_extrude(
         return Ok(None);
     }
     let selected_face =
-        |group: &DesignConstructionOperandGroup| -> Result<FaceSelection, CodecError> {
-            if let Some(selection) = resolved_historical_face_group(
-                scope,
-                scope.previous_history_state_id(),
-                group,
-                face_operands,
-            ) {
-                return Ok(selection);
-            }
-            match resolved_face_group(group, face_operands)? {
-                Some(selection) => Ok(selection),
-                None => Ok(FaceSelection::Native(group.id.clone())),
-            }
-        };
+        |group: &DesignConstructionOperandGroup| selected_limit(scope, group, face_operands);
     let selected_target = |group: &DesignConstructionOperandGroup,
                            offset: Length|
      -> Result<Option<LinearTermination>, CodecError> {
@@ -580,6 +601,7 @@ pub(super) fn project_extrude(
             Some(Some(_)),
         )
     );
+    let mut same_side_start = None;
     let (shape, reverse_direction) = match (or_none!(prologue.extent()), along, against) {
         (DesignExtrudeExtent::OneSidedDistance, Some((Some(along), along_direction)), None)
             if (matches!(along_direction, AlongDirection::PrologueReversal)
@@ -608,7 +630,23 @@ pub(super) fn project_extrude(
             let blind = |length: NonZeroLength| LinearTermination::Blind {
                 length: NonZeroLength::from(length.abs()),
             };
+            // Each signed distance places one end of the solid on the profile normal:
+            // side one at `along`, side two at `-against`, and the solid lies between
+            // the two ends. Distances of opposite sign put both ends on one side of the
+            // profile plane: a one-sided extrude from an offset plane at the nearer end.
             match (along, against) {
+                (Some(along), Some(against)) if (along.get() < 0.0) != (against.get() < 0.0) => {
+                    let (near, far) = if along.get().abs() < against.get().abs() {
+                        (along.get(), -against.get())
+                    } else {
+                        (-against.get(), along.get())
+                    };
+                    same_side_start = Some(or_none!(Length::new(near)));
+                    (
+                        ExtentShape::OneSided(blind(or_none!(NonZeroLength::new(far - near)))),
+                        far < 0.0,
+                    )
+                }
                 (Some(along), Some(against)) => (
                     ExtentShape::TwoSided {
                         first: blind(along),
@@ -861,6 +899,17 @@ pub(super) fn project_extrude(
         }
         _ => return Ok(None),
     };
+    let same_side_offset = same_side_start.is_some();
+    // Only a solid extrude from its profile plane without a draft is read with both ends
+    // on one side: a draft makes the solid reach the profile plane, and wall thickness
+    // and a profile offset are not established (DR-1080).
+    let start = match (same_side_start, start) {
+        (None, start) => start,
+        (Some(offset), ExtrudeStart::ProfilePlane {}) if !has_wall_thickness => {
+            ExtrudeStart::OffsetProfilePlane { offset }
+        }
+        (Some(_), _) => return Ok(None),
+    };
     let direction = if reverse_direction {
         ExtrudeDirection::ReversedProfileNormal {}
     } else {
@@ -899,6 +948,12 @@ pub(super) fn project_extrude(
         .transpose()
         .ok();
     let second_draft = or_none!(second_draft);
+    if matches!(start, ExtrudeStart::OffsetProfilePlane { .. })
+        && same_side_offset
+        && (draft.is_some() || second_draft.is_some())
+    {
+        return Ok(None);
+    }
     let (draft, second_draft) = if first_side_zero {
         (second_draft, None)
     } else {

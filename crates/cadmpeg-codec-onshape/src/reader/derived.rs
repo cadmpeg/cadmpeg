@@ -9,6 +9,8 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::history::History;
+use super::refusal::{Cause, Control, Reading, Refusal};
 use super::{definition, features, id, rows, text, topology, Mapping, Report, Session};
 use crate::error::Error;
 
@@ -63,7 +65,7 @@ pub(super) fn is_derived(feature: &Value) -> bool {
 /// The pinned document, version and element of the `partStudio` reference parameter.
 /// It is a structured REST reference, never an evaluated `FeatureScript` query or a
 /// guessed URL.
-fn reference(feature: &Value) -> Mapping<(&str, &str, &str)> {
+pub(super) fn reference(feature: &Value) -> Mapping<(&str, &str, &str)> {
     let mut found = None;
     for parameter in rows(feature, "parameters")? {
         if parameter.get("parameterId").and_then(Value::as_str) != Some("partStudio") {
@@ -201,6 +203,21 @@ fn part_query<'a>(parameter: &'a Value, selected: &mut BTreeSet<&'a str>) -> Map
     Ok(())
 }
 
+/// Whether the build function `parameter` names no function.
+pub(super) fn empty_build_function(parameter: &Value) -> bool {
+    let empty = |name| {
+        parameter
+            .get(name)
+            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+    };
+    empty("imports")
+        && empty("configuration")
+        && parameter
+            .get("namespace")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+}
+
 /// Validate every parameter of an `importDerived` feature against its feature
 /// specification and return the part identities its `partQuery` selects. A parameter
 /// that is absent has its default. A parameter at a non-default value places or
@@ -225,18 +242,7 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
             "mateConnectorId" => at_default_quantity(parameter, key, 0.0)?,
             "location" | "parts" => empty_query(parameter, key)?,
             "buildFunction" => {
-                let empty = |name| {
-                    parameter
-                        .get(name)
-                        .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
-                };
-                if !empty("imports")
-                    || !empty("configuration")
-                    || parameter
-                        .get("namespace")
-                        .and_then(Value::as_str)
-                        .is_some_and(|namespace| !namespace.is_empty())
-                {
+                if !empty_build_function(parameter) {
                     return Err("derived parameter buildFunction is not at its default".into());
                 }
             }
@@ -251,6 +257,14 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
     Ok(selected)
 }
 
+/// The bodies a derived feature inserts and the studio they come from.
+pub(super) struct Captured {
+    /// The identities of the bodies in the stored states.
+    pub(super) bodies: Vec<String>,
+    /// The referenced studio.
+    pub(super) payload: String,
+}
+
 /// Read the referenced studio of a derived feature and capture it as one payload.
 pub(super) fn map(
     session: &mut Session<'_, '_>,
@@ -260,7 +274,7 @@ pub(super) fn map(
     folder: &str,
     depth: usize,
     report: &mut Report,
-) -> Result<String, Failure> {
+) -> Result<Captured, Failure> {
     if feature
         .get("namespace")
         .and_then(Value::as_str)
@@ -393,6 +407,7 @@ pub(super) fn map(
         }
         _ => None,
     };
+    let mut captured = Vec::new();
     let mut bodies = Vec::new();
     let mut names = BTreeSet::new();
     for body in &source.ir.geometry.bodies {
@@ -412,7 +427,9 @@ pub(super) fn map(
         if !names.insert(name) {
             return Err("referenced body names are not unique".into());
         }
-        bodies.push(json!({"id": id("body", native), "name": name}));
+        let body = id("body", native);
+        bodies.push(json!({"id": body, "name": name}));
+        captured.push(body);
     }
     let named;
     let ir = match (sole_name, source.ir.geometry.bodies.as_slice()) {
@@ -440,17 +457,41 @@ pub(super) fn map(
         cadmpeg_core::decode::u64_from_index(payload.len()),
         "retain Onshape design reference",
     )?;
-    Ok(payload)
+    Ok(Captured {
+        bodies: captured,
+        payload,
+    })
 }
 
-/// A Boolean whose operands are bodies made by earlier features of a studio with a
-/// derived insert. The operands name the stored result topology of their producers.
-pub(super) fn boolean(
-    feature: &Value,
+pub(super) struct BooleanBody<'a> {
+    pub native: &'a str,
+    pub producer: String,
+}
+
+pub(super) struct BooleanInputs<'a> {
+    pub operation: &'static str,
+    pub keep: bool,
+    pub target: Vec<BooleanBody<'a>>,
+    pub tools: Vec<BooleanBody<'a>>,
+}
+
+/// The operands of the Boolean `feature`.
+pub(super) fn boolean_inputs<'a>(
+    feature: &'a Value,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
-    model: &cadmpeg_ir::document::Model,
-) -> Mapping<Value> {
+    usage: Option<&super::parameter_usage::ParameterUsage<'_>>,
+) -> Reading<BooleanInputs<'a>> {
+    read_boolean(feature, ordinal, inputs, usage)
+        .map_err(|reason| Refusal::new(Cause::BooleanBodies, reason))
+}
+
+fn read_boolean<'a>(
+    feature: &'a Value,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+    usage: Option<&super::parameter_usage::ParameterUsage<'_>>,
+) -> Mapping<BooleanInputs<'a>> {
     if feature
         .get("namespace")
         .and_then(Value::as_str)
@@ -494,9 +535,20 @@ pub(super) fn boolean(
         return Err("Boolean parameter offset is not supported yet".into());
     }
     let keep = features::enabled(feature, "keepTools")?;
+    if let Some(usage) = usage {
+        usage.account(&["operationType", "keepTools"]);
+        usage.account(&[
+            "offset",
+            "offsetAll",
+            "entitiesToOffset",
+            "offsetDistance",
+            "oppositeDirection",
+            "reFillet",
+        ]);
+    }
     let parts = inputs.solid_parts(ordinal)?;
-    let selected = |key| -> Mapping<Vec<(String, String)>> {
-        let mut picked = Vec::new();
+    let selected = |key| -> Mapping<Vec<BooleanBody<'a>>> {
+        let mut picked: Vec<BooleanBody<'a>> = Vec::new();
         for query in features::queries(feature, key)? {
             let ids = rows(query, "deterministicIds")?;
             if query.get("queryString").is_some()
@@ -509,60 +561,93 @@ pub(super) fn boolean(
             }
             for value in ids {
                 let native = value.as_str().ok_or("a Boolean body identity is missing")?;
-                if !parts.contains_key(native)
-                    || picked.iter().any(|(local, _)| local == &id("body", native))
-                {
+                if !parts.contains_key(native) || picked.iter().any(|body| body.native == native) {
                     return Err(
                         "a Boolean body is missing or repeats in its input rollback state".into(),
                     );
                 }
                 let producer = inputs.producer(ordinal, native, topology::OperandKind::Body)?;
                 inputs.unique_feature(&producer, ordinal)?;
-                picked.push((id("body", native), id("feature", &producer)));
+                picked.push(BooleanBody {
+                    native,
+                    producer: id("feature", &producer),
+                });
             }
         }
         Ok(picked)
     };
-    // `targets` is visible only for SUBTRACTION. For UNION and INTERSECTION only `tools`
-    // is operative and a stored `targets` is stale. The combine form names one target
-    // body, so peer tools cannot be stated and the feature stays native.
-    if operation != "SUBTRACTION" {
-        let tools = selected("tools")?;
-        return Err(format!(
-            "a {operation} Boolean combines its {} tool bodies as peers; the combine form names one target body, so the operands cannot be stated",
-            tools.len()
+    let tools = selected("tools")?;
+    let target = if operation == "SUBTRACTION" {
+        let target = selected("targets")?;
+        if target.len() != 1
+            || target
+                .iter()
+                .any(|body| tools.iter().any(|tool| tool.native == body.native))
+        {
+            return Err("this Boolean needs one target and disjoint tool bodies".into());
+        }
+        target
+    } else {
+        Vec::new()
+    };
+    if tools.is_empty() {
+        return Err("the Boolean names no tools".into());
+    }
+    if let Some(usage) = usage {
+        usage.account(&["tools", "targets"]);
+    }
+    Ok(BooleanInputs {
+        operation,
+        keep,
+        target,
+        tools,
+    })
+}
+
+/// A Boolean whose operands are bodies made by earlier features of a studio with a
+/// derived insert. The operands name the stored result topology of their producers.
+pub(super) fn boolean(
+    feature: &Value,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+    history: &History,
+) -> Reading<Value> {
+    let BooleanInputs {
+        operation,
+        keep,
+        target,
+        tools,
+    } = boolean_inputs(feature, ordinal, inputs, None)?;
+    if target.is_empty() {
+        return Err(Refusal::control(
+            Control::PeerCombine,
+            format!(
+                "a {operation} Boolean combines its {} tool bodies as peers; the combine form names one target body, so the operands cannot be stated",
+                tools.len()
+            ),
         ));
     }
-    let target = selected("targets")?;
-    let tools = selected("tools")?;
-    if target.len() != 1
-        || tools.is_empty()
-        || target
-            .iter()
-            .any(|(local, _)| tools.iter().any(|(tool, _)| tool == local))
-    {
-        return Err("this Boolean needs one target and disjoint tool bodies".into());
-    }
-    let generated = |selected: Vec<(String, String)>| -> Mapping<Value> {
+    let generated = |selected: Vec<BooleanBody<'_>>| -> Mapping<Value> {
         let mut references = Vec::new();
-        for (local, producer) in selected {
-            let owners: Vec<_> = model
-                .feature_result_topologies
+        for body in selected {
+            let local = id("body", body.native);
+            let owners: Vec<_> = history
+                .results
                 .iter()
-                .filter(|state| state.bodies().iter().any(|body| body.as_str() == local))
+                .filter(|result| result.bodies.contains(&local))
                 .collect();
             let [owner] = owners.as_slice() else {
                 return Err(
                     "a Boolean body cannot be tied uniquely to an earlier feature result".into(),
                 );
             };
-            if owner.output_of.as_str() != producer {
+            if owner.feature != body.producer {
                 return Err(
                     "the Boolean body producer disagrees with its stored rollback transition"
                         .into(),
                 );
             }
-            references.push(json!({"feature":owner.output_of,"local_id":local}));
+            references.push(json!({"feature":owner.feature,"local_id":local}));
         }
         Ok(
             json!({"kind":"generated","value":{"bodies":references,"native":serde_json::to_string(feature).map_err(|e|e.to_string())?}}),

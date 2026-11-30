@@ -536,9 +536,69 @@ pub(crate) fn inventory(
     Ok(inventory)
 }
 
+/// One parameter read from its `PmDc` record, its unit, and its expression.
+///
+/// The design parameter and the arena parameter are both filled from this
+/// read. It holds no arena parameter.
+#[derive(Clone)]
+pub(crate) struct ReadParameter {
+    pub(crate) id: ParameterId,
+    pub(crate) owner: Option<cadmpeg_ir::features::FeatureId>,
+    /// Source order. Graph closure uses it as the heap key.
+    pub(crate) source_ordinal: u32,
+    /// Evaluation order assigned by graph closure. The arena parameter copies it.
+    pub(crate) closure_ordinal: u32,
+    pub(crate) name: String,
+    pub(crate) expression: String,
+    pub(crate) dependencies: Vec<ParameterId>,
+    pub(crate) dimension: PmDcUnitDimension,
+    /// The cached number: a length in millimetres, an angle in radians, or
+    /// the dimensionless value. `None` is an absent cache.
+    pub(crate) number: Option<FiniteReal>,
+    /// The unit symbol the parameter's unit record declares. `None` when the
+    /// read carries no unit record. An empty symbol is the record's own.
+    pub(crate) symbol: Option<String>,
+    pub(crate) native_ref: String,
+}
+
+impl ReadParameter {
+    /// The cached value in the dimension of the unit.
+    pub(crate) fn value(&self) -> Option<ParameterValue> {
+        let number = self.number?;
+        match self.dimension {
+            PmDcUnitDimension::Length => Length::new(number.get()).map(ParameterValue::Length),
+            PmDcUnitDimension::Angle => {
+                Some(ParameterValue::Angle(Angle::from_assigned_real(number)))
+            }
+            PmDcUnitDimension::Dimensionless => Some(ParameterValue::Real(number)),
+        }
+    }
+}
+
+/// The arena parameter copied from `read`. Deleting this fill removes the
+/// arena parameter and leaves the design parameter unchanged.
+pub(crate) fn arena_parameter(read: &ReadParameter) -> DesignParameter {
+    let mut dependencies = cadmpeg_ir::features::selections::DistinctMembers::default();
+    dependencies.extend(read.dependencies.iter().cloned());
+    DesignParameter {
+        product_definition: None,
+        id: read.id.clone(),
+        owner: read.owner.clone(),
+        ordinal: read.closure_ordinal,
+        name: read.name.clone(),
+        expression: read.expression.clone(),
+        display: None,
+        value: read.value(),
+        dependencies,
+        properties: std::collections::BTreeMap::new(),
+        pmi: None,
+        native_ref: Some(read.native_ref.clone()),
+    }
+}
+
 /// Parameters projected from one design inventory and the records left out.
 pub(crate) struct ParameterProjection {
-    pub(crate) parameters: Vec<DesignParameter>,
+    pub(crate) reads: Vec<ReadParameter>,
     /// Records whose unit, value or expression graph is not closed.
     pub(crate) unresolved: usize,
     /// Records whose expression renders past [`MAX_EXPRESSION_TEXT_BYTES`].
@@ -624,7 +684,7 @@ pub(crate) fn project_parameters(
         )
     }));
     let mut renderer = ExpressionRenderer::new(ctx, &expressions, &units, &parameters);
-    let mut projected = Vec::new();
+    let mut projected: Vec<ReadParameter> = Vec::new();
     let mut unresolved = 0usize;
     let mut bounded = 0usize;
     let mut unresolved_scopes = 0usize;
@@ -689,6 +749,18 @@ pub(crate) fn project_parameters(
             unresolved += 1;
             continue;
         };
+        let number = match &value {
+            ParameterValue::Length(value) => FiniteReal::new(value.get()),
+            ParameterValue::Angle(value) => FiniteReal::new(value.get()),
+            ParameterValue::Real(value) => Some(*value),
+            ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::String(_) => {
+                None
+            }
+        };
+        let Some(number) = number else {
+            unresolved += 1;
+            continue;
+        };
         ctx.admit_entities(
             cadmpeg_core::decode::u64_from_index(projected.len()) + 1,
             admitted_entities,
@@ -708,27 +780,24 @@ pub(crate) fn project_parameters(
         } else {
             renderer.emit(token, parameter.formula.index(), expression_length)?
         };
-        let mut dependency_members = cadmpeg_ir::features::selections::DistinctMembers::default();
-        dependency_members.extend(dependencies);
-        projected.push(DesignParameter {
-            product_definition: None,
+        projected.push(ReadParameter {
             id,
             owner,
-            ordinal: parameter.header.source_index,
+            source_ordinal: parameter.header.source_index,
+            closure_ordinal: 0,
             name: parameter.name.clone(),
             expression,
-            display: None,
-            value: Some(value),
-            dependencies: dependency_members,
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: Some(parameter.id()),
+            dependencies,
+            dimension: unit.dimension,
+            number: Some(number),
+            symbol: Some(unit.symbol.to_owned()),
+            native_ref: parameter.id(),
         });
     }
     let (projected, graph_rejections) = close_parameter_graph(ctx, projected)?;
     *admitted_entities = cadmpeg_core::decode::u64_from_index(projected.len());
     Ok(ParameterProjection {
-        parameters: projected,
+        reads: projected,
         unresolved: unresolved + graph_rejections,
         bounded,
         unresolved_scopes,
@@ -794,8 +863,8 @@ fn has_unscaled_base_unit_layout(source: View<'_>) -> bool {
 
 fn close_parameter_graph(
     ctx: &DecodeContext<'_>,
-    parameters: Vec<DesignParameter>,
-) -> Result<(Vec<DesignParameter>, usize), CodecError> {
+    parameters: Vec<ReadParameter>,
+) -> Result<(Vec<ReadParameter>, usize), CodecError> {
     let count = parameters.len();
     let indices = parameters
         .iter()
@@ -821,7 +890,7 @@ fn close_parameter_graph(
             }
         }
         if remaining[index] == 0 {
-            ready.push(Reverse((parameter.ordinal, index)));
+            ready.push(Reverse((parameter.source_ordinal, index)));
         }
     }
     let mut position = ctx.alloc_filled(count, None::<u32>, "admit Inventor parameter closure")?;
@@ -839,7 +908,7 @@ fn close_parameter_graph(
         for &dependent in &dependents[source] {
             remaining[dependent] -= 1;
             if remaining[dependent] == 0 {
-                ready.push(Reverse((parameters[dependent].ordinal, dependent)));
+                ready.push(Reverse((parameters[dependent].source_ordinal, dependent)));
             }
         }
     }
@@ -849,7 +918,7 @@ fn close_parameter_graph(
             .into_iter()
             .zip(position)
             .filter_map(|(mut parameter, position)| {
-                parameter.ordinal = position?;
+                parameter.closure_ordinal = position?;
                 Some(parameter)
             })
             .collect(),
@@ -913,6 +982,7 @@ fn resolve_unit<'a>(
 
 /// Bytes one rendered parameter expression may span. Each use of a shared
 /// operand is rendered in full, so text can double with every graph level.
+// resource-cap: MAX_EXPRESSION_TEXT_BYTES = 4
 pub(crate) const MAX_EXPRESSION_TEXT_BYTES: usize = 1 << 16;
 
 /// What an expression renders to, decided before any text is built.
@@ -1654,15 +1724,27 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
 
 #[cfg(test)]
 mod tests {
+    /// The arena copies of the parameters that `projection` reads.
+    fn copies(
+        projection: &super::ParameterProjection,
+    ) -> Vec<cadmpeg_ir::features::parameters::DesignParameter> {
+        projection
+            .reads
+            .iter()
+            .map(super::arena_parameter)
+            .collect()
+    }
+
     use super::{
         base_unit, bounded_expression_loss, close_parameter_graph, inventory,
         parse_binary_expression, parse_function_expression, parse_parameter,
         parse_unary_expression, parse_unit_definition, parse_value_expression, project_parameters,
         DesignInventory, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
         PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation,
-        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, DIMENSIONLESS_TYPE, EXPRESSION_ADD_TYPE,
-        EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE, EXPRESSION_VALUE_TYPE, GRAD_TYPE,
-        MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE, UNIT_TYPE,
+        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, DIMENSIONLESS_TYPE,
+        EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
+        EXPRESSION_VALUE_TYPE, GRAD_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE,
+        UNIT_TYPE,
     };
     use crate::container::InventorContainer;
     use crate::loss::InventorLossCode;
@@ -2203,7 +2285,7 @@ mod tests {
             ),
             (0, 0, 0)
         );
-        let parameters = projection.parameters;
+        let parameters = copies(&projection);
         assert_eq!(parameters[0].expression, "24 in");
         assert_eq!(parameters[1].expression, "width");
         assert_eq!(
@@ -2376,7 +2458,8 @@ mod tests {
             ),
             (0, 0, 1)
         );
-        let [parameter] = projection.parameters.as_slice() else {
+        let parameters = copies(&projection);
+        let [parameter] = parameters.as_slice() else {
             panic!("one parameter");
         };
         assert_eq!(parameter.expression, "");
@@ -2434,7 +2517,8 @@ mod tests {
             (0, 0, 0)
         );
         assert_eq!(projection.layout_assumed.get(&other), Some(&1));
-        let [parameter] = projection.parameters.as_slice() else {
+        let parameters = copies(&projection);
+        let [parameter] = parameters.as_slice() else {
             panic!("one parameter");
         };
         assert_eq!(parameter.expression, "");
@@ -2456,7 +2540,7 @@ mod tests {
     #[test]
     fn literal_unit_naming_an_unclassified_record_stays_unresolved() {
         let projection = project_inventory(&opaque_literal_inventory(None, 1));
-        assert!(projection.parameters.is_empty());
+        assert!(copies(&projection).is_empty());
         assert_eq!((projection.unresolved, projection.value_only), (1, 0));
     }
 
@@ -2466,7 +2550,7 @@ mod tests {
             Some(super::UNDEFINED_BASE_UNIT_TYPE),
             2,
         ));
-        assert!(projection.parameters.is_empty());
+        assert!(copies(&projection).is_empty());
         assert_eq!((projection.unresolved, projection.value_only), (1, 0));
     }
 
@@ -2474,7 +2558,7 @@ mod tests {
     fn literal_with_recognised_unit_still_renders_its_text() {
         let projection = project_inventory(&single_parameter_inventory());
         assert_eq!(projection.value_only, 0);
-        assert_eq!(projection.parameters[0].expression, "1");
+        assert_eq!(copies(&projection)[0].expression, "1");
     }
 
     /// The one-based reference of the fixture document parameter table.
@@ -2505,7 +2589,7 @@ mod tests {
             &document_scopes(&[("ratio", 3)]),
             &mut admitted_entities,
         )
-        .map(|projection| projection.parameters)
+        .map(|projection| copies(&projection))
     }
 
     #[test]
@@ -2529,7 +2613,7 @@ mod tests {
         let projection =
             project(&DecodePolicy::service(), &inventory).expect("parameter projection");
 
-        assert!(projection.parameters.is_empty());
+        assert!(copies(&projection).is_empty());
         assert_eq!((projection.unresolved, projection.bounded), (2, 0));
     }
 
@@ -2548,22 +2632,18 @@ mod tests {
 
     #[test]
     fn rejects_parameter_cycles_and_their_dependents() {
-        let make = |name: &str, dependencies: Vec<ParameterId>| DesignParameter {
-            product_definition: None,
+        let make = |name: &str, dependencies: Vec<ParameterId>| ReadParameter {
             id: ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar"),
             owner: None,
-            ordinal: 0,
+            source_ordinal: 0,
+            closure_ordinal: 0,
             name: name.into(),
             expression: name.into(),
-            display: None,
-            value: Some(ParameterValue::Real(
-                cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite scalar fixture"),
-            )),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(dependencies)
-                .expect("valid test fixture"),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
+            dependencies,
+            dimension: PmDcUnitDimension::Dimensionless,
+            number: Some(real(1.0)),
+            symbol: None,
+            native_ref: String::new(),
         };
         let parameters = vec![
             make(
@@ -2599,22 +2679,18 @@ mod tests {
         let id = |name: &str| {
             ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
         };
-        let make = |name: &str, dependency: Option<&str>| DesignParameter {
-            product_definition: None,
+        let make = |name: &str, dependency: Option<&str>| ReadParameter {
             id: id(name),
             owner: None,
-            ordinal: 0,
+            source_ordinal: 0,
+            closure_ordinal: 0,
             name: name.into(),
             expression: name.into(),
-            display: None,
-            value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                dependency.into_iter().map(id).collect::<Vec<_>>(),
-            )
-            .expect("valid dependency fixture"),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
+            dependencies: dependency.into_iter().map(id).collect(),
+            dimension: PmDcUnitDimension::Dimensionless,
+            number: None,
+            symbol: None,
+            native_ref: String::new(),
         };
         let parameters = vec![make("c", Some("b")), make("b", Some("a")), make("a", None)];
         let arena = DecodeArena::new();
@@ -2639,22 +2715,18 @@ mod tests {
         let owner = cadmpeg_ir::features::FeatureId::mint("synthetic:test:feature#flat")
             .expect("identity grammar");
         let make =
-            |name: &str, ordinal: u32, dependency: Option<&str>, owned: bool| DesignParameter {
-                product_definition: None,
+            |name: &str, ordinal: u32, dependency: Option<&str>, owned: bool| ReadParameter {
                 id: id(name),
                 owner: owned.then(|| owner.clone()),
-                ordinal,
+                source_ordinal: ordinal,
+                closure_ordinal: 0,
                 name: name.into(),
                 expression: name.into(),
-                display: None,
-                value: None,
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                    dependency.into_iter().map(id).collect::<Vec<_>>(),
-                )
-                .expect("valid dependency fixture"),
-                properties: std::collections::BTreeMap::new(),
-                pmi: None,
-                native_ref: None,
+                dependencies: dependency.into_iter().map(id).collect(),
+                dimension: PmDcUnitDimension::Dimensionless,
+                number: None,
+                symbol: None,
+                native_ref: String::new(),
             };
         let parameters = vec![
             make("c", 0, Some("b"), false),
@@ -2671,7 +2743,7 @@ mod tests {
         assert_eq!(
             closed
                 .iter()
-                .map(|parameter| (parameter.name.as_str(), parameter.ordinal))
+                .map(|parameter| (parameter.name.as_str(), parameter.closure_ordinal))
                 .collect::<Vec<_>>(),
             [("c", 2), ("b", 1), ("a", 0), ("d", 3), ("flat", 0)]
         );
@@ -3083,10 +3155,10 @@ mod tests {
             project(&DecodePolicy::service(), &inventory).expect("one parameter is projected");
 
         assert_eq!((projection.unresolved, projection.bounded), (0, 1));
-        assert_eq!(projection.parameters.len(), 1);
-        assert_eq!(projection.parameters[0].name, "p0");
+        assert_eq!(copies(&projection).len(), 1);
+        assert_eq!(copies(&projection)[0].name, "p0");
         let widest = (0..13).fold("1".to_owned(), |text, _| format!("({text}) + ({text})"));
-        assert_eq!(projection.parameters[0].expression, widest);
+        assert_eq!(copies(&projection)[0].expression, widest);
         assert!(widest.len() <= MAX_EXPRESSION_TEXT_BYTES);
         assert!(2 * widest.len() + "() + ()".len() > MAX_EXPRESSION_TEXT_BYTES);
         assert!(bounded_expression_loss(0).is_none());
@@ -3141,10 +3213,10 @@ mod tests {
             (projection.unresolved, projection.bounded),
             (OPEN_SHARERS, 0)
         );
-        assert_eq!(projection.parameters.len(), CLOSED_SHARERS);
+        assert_eq!(copies(&projection).len(), CLOSED_SHARERS);
         let expected = (0..12).fold("1".to_owned(), |text, _| format!("({text}) + ({text})"));
         assert_eq!(expected.len(), (8 << 12) - 7);
-        assert!(projection.parameters.iter().all(|parameter| {
+        assert!(copies(&projection).iter().all(|parameter| {
             parameter.expression == expected && parameter.dependencies.as_slice().is_empty()
         }));
     }

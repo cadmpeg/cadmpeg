@@ -10,11 +10,11 @@ use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, Relief, ReliefShape, SheetMetalRule,
 };
-use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::CadIr;
 
+use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::feature::sheet_metal::{style::Style, unfold};
 use crate::feature::FeatureInventory;
 use crate::loss::InventorLossCode;
@@ -27,6 +27,7 @@ pub(super) fn project(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
+    read: &[ReadParameter],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let raw = unique_index(parameters.iter().map(|parameter| {
@@ -39,9 +40,11 @@ pub(super) fn project(
         )
     }));
     let properties = property_index(inventory);
-    let values = unique_index(ir.model.parameters.iter().filter_map(|parameter| {
-        Some((parameter.native_ref.as_deref()?, parameter.value.as_ref()?))
-    }));
+    let values = unique_index(
+        read.iter()
+            .filter(|parameter| parameter.number.is_some())
+            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
+    );
     let length = |style: &Style, reference: PmDcReference| {
         let parameter = raw
             .get(&(
@@ -49,10 +52,7 @@ pub(super) fn project(
                 reference.record_ordinal()?,
             ))?
             .as_ref()?;
-        match values.get(parameter.id().as_str())?.as_ref()? {
-            ParameterValue::Length(value) => Some(*value),
-            _ => None,
-        }
+        stored_length(values.get(parameter.id().as_str())?.as_ref()?)
     };
     let style_factor = |style: &Style| {
         let parameter = match style_factor_source(parameters, style) {
@@ -61,7 +61,11 @@ pub(super) fn project(
             FactorSource::One(parameter) => parameter,
         };
         match values.get(parameter.id().as_str()).and_then(Option::as_ref) {
-            Some(ParameterValue::Real(value)) => StyleFactor::Value(*value),
+            Some(ReadParameter {
+                dimension: PmDcUnitDimension::Dimensionless,
+                number: Some(value),
+                ..
+            }) => StyleFactor::Value(*value),
             _ => StyleFactor::Unresolved,
         }
     };
@@ -222,6 +226,14 @@ struct DocumentRule<'a> {
     expression: &'a str,
 }
 
+/// The cached length of a length parameter.
+fn stored_length(parameter: &ReadParameter) -> Option<Length> {
+    match parameter.dimension {
+        PmDcUnitDimension::Length => Length::new(parameter.number?.get()),
+        _ => None,
+    }
+}
+
 /// The `KFactor` parameter in the parameter segment of a style.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum StyleFactor {
@@ -324,6 +336,7 @@ pub(super) fn feature_reliefs(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
+    read: &[ReadParameter],
 ) -> Vec<LossNote> {
     use crate::feature::sheet_metal::{operands, SheetMetalProperty};
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -352,10 +365,8 @@ pub(super) fn feature_reliefs(
         )
     }));
     let values = unique_index(
-        ir.model
-            .parameters
-            .iter()
-            .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, parameter))),
+        read.iter()
+            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
     );
     for feature in &mut ir.design.features {
         let FeatureOperation::SheetMetal(operation) = &mut feature.definition.operation else {
@@ -430,10 +441,7 @@ pub(super) fn feature_reliefs(
             let parameter = values
                 .get(parameter.id().as_str())
                 .and_then(Option::as_ref)?;
-            let Some(ParameterValue::Length(value)) = parameter.value else {
-                return None;
-            };
-            Some((parameter.id.clone(), value))
+            Some((parameter.id.clone(), stored_length(parameter)?))
         };
         let positive = |reference| {
             let (id, value) = length(reference)?;

@@ -377,6 +377,8 @@ pub(crate) struct FormProjection<'scan> {
     scan: &'scan ContainerScan<'scan>,
     groups: ReferenceGroups,
     published: HashMap<String, HashSet<Vec<u8>>>,
+    /// The cages of each form whose every cage is read, by scope.
+    pub(crate) cages: HashMap<String, Vec<SubdId>>,
 }
 
 impl<'scan> FormProjection<'scan> {
@@ -385,6 +387,7 @@ impl<'scan> FormProjection<'scan> {
             scan,
             groups: ReferenceGroups::default(),
             published: HashMap::new(),
+            cages: HashMap::new(),
         }
     }
 
@@ -487,6 +490,9 @@ impl<'scan> FormProjection<'scan> {
                 let construction =
                     FormConstruction::try_new(facts.inputs, facts.observations, membership)
                         .map_err(CodecError::malformed)?;
+                if let Some(cages) = every_cage(&construction) {
+                    self.cages.insert(scope.id.clone(), cages);
+                }
                 retained = retain_knowledge(ctx, &retained, &construction, &self.groups, witness)?;
                 if membership_evidence_conflicts(retained.inputs()) {
                     note(
@@ -546,6 +552,16 @@ impl<'scan> FormProjection<'scan> {
         }
         Ok(())
     }
+}
+
+/// The cages of a form in the order of its body records, where every one is
+/// read.
+fn every_cage(construction: &FormConstruction) -> Option<Vec<SubdId>> {
+    let FormMembership::Complete { members, .. } = construction.membership() else {
+        return None;
+    };
+    let cages = construction.committed_cages().cloned().collect::<Vec<_>>();
+    (cages.len() == members.len()).then_some(cages)
 }
 
 fn retain_knowledge(
@@ -3030,22 +3046,12 @@ fn body_membership(
     if slots.is_empty() {
         return Ok(ordinary.unwrap_or_else(|| FormConstruction::default().membership().clone()));
     }
-    if slots.len() > 1 {
-        note(
-            losses,
-            F3dLossCode::FeatureFormCageOrderAssumed,
-            &scope.id,
-            "body-record index establishes cage order",
-        );
-    }
     let cardinality = if closed {
         Some(u32::try_from(slots.len()).map_err(CodecError::malformed)?)
     } else {
         None
     };
-    let order = if slots.len() > 1 {
-        FormOrder::Assumed
-    } else if closed {
+    let order = if slots.len() > 1 || closed {
         FormOrder::Source
     } else {
         FormOrder::Unknown

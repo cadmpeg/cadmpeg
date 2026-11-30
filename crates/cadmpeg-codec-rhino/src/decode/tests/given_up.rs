@@ -7,6 +7,7 @@ use crate::test_support::test_dump::{
 };
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::unknown::part::Cause;
 
 const HOLDER: &str = "rhino:object:record#000000";
 
@@ -15,7 +16,6 @@ const HOLDER: &str = "rhino:object:record#000000";
 fn decode_against(
     scan: &crate::container::Scan<'_>,
     occupy: impl FnOnce(&mut DecodeContext<'_>, cadmpeg_ir::ids::IdentityKey),
-    warning: &str,
 ) -> cadmpeg_ir::codec::DecodeResult {
     with_expand(scan, |expand| {
         let mut context = DecodeContext::new(scan, expand).expect("transaction");
@@ -25,11 +25,6 @@ fn decode_against(
         context
             .decode_geometry()
             .expect("the refused object is skipped");
-        assert!(context
-            .report
-            .phase_warnings
-            .messages()
-            .any(|message| message.contains(warning)));
         seal_for_test(context.commit().expect("test decode commit"), false)
     })
 }
@@ -43,34 +38,36 @@ fn a_brep_draft_the_document_refuses_is_given_up() {
         &crate::test_support::test_archive::brep_payload(false),
     );
     let scan = scan_with_objects(&[object]);
-    let result = decode_against(
-        &scan,
-        |context, key| {
-            context.ir_mut().geometry.bodies.push(Body {
-                id: cadmpeg_ir::ids::BodyId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-                    key,
-                ),
-                kind: BodyKind::Sheet,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                native_ref: None,
-                unstated: None,
-            });
-        },
-        "Brep draft rejected before commit",
-    );
+    let result = decode_against(&scan, |context, key| {
+        context.ir_mut().geometry.bodies.push(Body {
+            id: cadmpeg_ir::ids::BodyId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
+                key,
+            ),
+            kind: BodyKind::Sheet,
+            transform: None,
+            name: None,
+            color: None,
+            visible: None,
+            unstated: None,
+        });
+    });
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    crate::container::tests::assert_part_given_up(
+    let given_up = crate::container::tests::assert_part_given_up(
         result.ir(),
         result.source_fidelity(),
         &result.report().losses,
-        "object-record",
-        scan.objects[0].range().start,
+        ("object-record", scan.objects[0].range().start),
         Some(HOLDER),
         HOLDER,
+        Cause::Undecoded,
+    );
+    assert!(
+        given_up
+            .message
+            .contains("Brep draft rejected before commit"),
+        "{}",
+        given_up.message
     );
 }
 
@@ -78,30 +75,32 @@ fn a_brep_draft_the_document_refuses_is_given_up() {
 fn a_rejected_unknown_surface_fallback_is_given_up() {
     let object = object_record_with_payload(ArchiveVersion::V5, 8, REV_SURFACE_CLASS, &[0]);
     let scan = scan_with_objects(&[object]);
-    let result = decode_against(
-        &scan,
-        |context, key| {
-            context.ir_mut().geometry.surfaces.push(Surface {
-                id: cadmpeg_ir::ids::SurfaceId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                    key,
-                ),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-                native_ref: None,
-            });
-        },
-        "unknown surface validation rejected candidate",
-    );
+    let result = decode_against(&scan, |context, key| {
+        context.ir_mut().geometry.surfaces.push(Surface {
+            id: cadmpeg_ir::ids::SurfaceId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                key,
+            ),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            source_object: None,
+        });
+    });
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    crate::container::tests::assert_part_given_up(
+    let given_up = crate::container::tests::assert_part_given_up(
         result.ir(),
         result.source_fidelity(),
         &result.report().losses,
-        "object-record",
-        scan.objects[0].range().start,
+        ("object-record", scan.objects[0].range().start),
         Some(HOLDER),
         HOLDER,
+        Cause::Undecoded,
+    );
+    assert!(
+        given_up
+            .message
+            .contains("unknown surface validation rejected candidate"),
+        "{}",
+        given_up.message
     );
 }
 
@@ -152,4 +151,31 @@ fn a_given_up_record_past_the_codec_retention_cap_keeps_its_bytes_in_its_part() 
         fidelity.retained_record(stub).expect("part").data(),
         Some(&scan.data[range])
     );
+}
+
+#[test]
+fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
+    let scan = scan_with_objects(&[object_record_with_payload(
+        ArchiveVersion::V5,
+        0x2000_0000,
+        crate::cage::CLASS.to_wire(),
+        &crate::test_support::cage_payload(),
+    )]);
+    with_expand(&scan, |expand| {
+        let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+        context.decode_geometry().expect("the cage decodes");
+        // The document has no root product before `commit` installs it.
+        let charged = context.report.typed_losses.len();
+        context.state_design().expect("the failure is a loss");
+        let design = &context.session.document().design;
+        assert!(design.features.is_empty());
+        assert!(design.containers.is_empty());
+        assert!(design.scopes.is_empty());
+        let [loss] = &context.report.typed_losses[charged..] else {
+            panic!("one loss: {:?}", context.report.typed_losses);
+        };
+        assert_eq!(loss.code, Cause::Undecoded.note(String::new()).code);
+        assert!(loss.message.contains("design is not stated"));
+        assert!(loss.message.contains("1 native object feature(s)"));
+    });
 }

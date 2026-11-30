@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record-decoder tests for the `e5` family over synthetic byte fixtures.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
@@ -628,6 +628,7 @@ fn decode_e5_stream_transfers_reference_closed_torus_topology() {
         result.ir().geometry.procedural_curves[0].definition(),
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
             family: cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric { .. },
+            ..
         }
     ));
     assert!(result

@@ -4,8 +4,8 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchPlacement,
-    SketchProfiles,
+    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
+    SketchGeometryDefinition, SketchPlacement, SketchProfiles,
 };
 
 use super::*;
@@ -100,8 +100,20 @@ fn faces(
 ) -> Option<Vec<SketchProfileRegion>> {
     let (sketch, mut entities) = square_and_circles(circles);
     entities.extend(extra);
-    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
-    index.material_faces(&sketch, sketch.profiles.as_slice(), selected, nested, &[])
+    let index = ProfileIndex::new(
+        &[],
+        &[],
+        &[],
+        &[],
+        crate::test_support::sketches::entities(&entities),
+    );
+    index.material_faces(
+        crate::test_support::sketches::sketch(&sketch),
+        sketch.profiles.as_slice(),
+        selected,
+        nested,
+        &[],
+    )
 }
 
 fn region(outer: u32, holes: &[u32]) -> SketchProfileRegion {
@@ -231,10 +243,16 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
     loops.push(vec![use_of(&ellipse)]);
     entities.push(ellipse);
     sketch.profiles = SketchProfiles::try_from(loops).expect("profiles");
-    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    let index = ProfileIndex::new(
+        &[],
+        &[],
+        &[],
+        &[],
+        crate::test_support::sketches::entities(&entities),
+    );
     assert_eq!(
         index.material_faces(
-            &sketch,
+            crate::test_support::sketches::sketch(&sketch),
             sketch.profiles.as_slice(),
             &[0],
             &[(0, Vec::new())],
@@ -251,10 +269,16 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
     loops.extend(many.iter().map(|circle| vec![use_of(circle)]));
     entities.extend(many);
     sketch.profiles = SketchProfiles::try_from(loops).expect("profiles");
-    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    let index = ProfileIndex::new(
+        &[],
+        &[],
+        &[],
+        &[],
+        crate::test_support::sketches::entities(&entities),
+    );
     assert_eq!(
         index.material_faces(
-            &sketch,
+            crate::test_support::sketches::sketch(&sketch),
             sketch.profiles.as_slice(),
             &[0],
             &[(0, Vec::new())],
@@ -464,10 +488,16 @@ fn helper_records_are_classified_by_their_raw_kind() {
         let (sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
         entities.push(native(&helper));
         let raw_entities = [helper];
-        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
+        let index = ProfileIndex::new(
+            &[],
+            &[],
+            &[],
+            &raw_entities,
+            crate::test_support::sketches::entities(&entities),
+        );
         assert_eq!(
             index.material_faces(
-                &sketch,
+                crate::test_support::sketches::sketch(&sketch),
                 sketch.profiles.as_slice(),
                 &[0],
                 &[(0, Vec::new())],
@@ -475,10 +505,16 @@ fn helper_records_are_classified_by_their_raw_kind() {
             ),
             Some(vec![region(0, &[1]), region(1, &[])])
         );
-        let unknown = ProfileIndex::new(&[], &[], &[], &[], &entities);
+        let unknown = ProfileIndex::new(
+            &[],
+            &[],
+            &[],
+            &[],
+            crate::test_support::sketches::entities(&entities),
+        );
         assert_eq!(
             unknown.material_faces(
-                &sketch,
+                crate::test_support::sketches::sketch(&sketch),
                 sketch.profiles.as_slice(),
                 &[0],
                 &[(0, Vec::new())],
@@ -537,7 +573,13 @@ fn a_block_requires_every_placed_definition_curve() {
         }
         let mut raw_entities = vec![instance.clone()];
         raw_entities.extend(definitions[..definition_count].iter().cloned());
-        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
+        let index = ProfileIndex::new(
+            &[],
+            &[],
+            &[],
+            &raw_entities,
+            crate::test_support::sketches::entities(&entities),
+        );
         let missing = index
             .incomplete_sketches
             .get(&("segment", 0))
@@ -545,7 +587,7 @@ fn a_block_requires_every_placed_definition_curve() {
         assert_eq!(
             index
                 .material_faces(
-                    &sketch,
+                    crate::test_support::sketches::sketch(&sketch),
                     sketch.profiles.as_slice(),
                     &[0],
                     &[(0, Vec::new())],
@@ -604,7 +646,13 @@ fn block_completion_requires_every_geometry_producer_in_the_definition() {
         ));
         let mut raw_entities = vec![instance.clone(), curve.clone()];
         raw_entities.extend(additional);
-        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
+        let index = ProfileIndex::new(
+            &[],
+            &[],
+            &[],
+            &raw_entities,
+            crate::test_support::sketches::entities(&entities),
+        );
         let missing = index
             .incomplete_sketches
             .get(&("segment", 0))
@@ -612,7 +660,7 @@ fn block_completion_requires_every_geometry_producer_in_the_definition() {
         assert_eq!(
             index
                 .material_faces(
-                    &sketch,
+                    crate::test_support::sketches::sketch(&sketch),
                     sketch.profiles.as_slice(),
                     &[0],
                     &[(0, Vec::new())],
@@ -640,7 +688,13 @@ fn block_definition_nullness_qualifies_the_construction_curve_join() {
         let (sketch, mut entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
         entities.push(native(&instance));
         let raw_entities = [instance, construction];
-        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
+        let index = ProfileIndex::new(
+            &[],
+            &[],
+            &[],
+            &raw_entities,
+            crate::test_support::sketches::entities(&entities),
+        );
         let missing = index
             .incomplete_sketches
             .get(&("segment", 0))
@@ -648,7 +702,7 @@ fn block_definition_nullness_qualifies_the_construction_curve_join() {
         assert_eq!(
             index
                 .material_faces(
-                    &sketch,
+                    crate::test_support::sketches::sketch(&sketch),
                     sketch.profiles.as_slice(),
                     &[0],
                     &[(0, Vec::new())],
@@ -663,7 +717,13 @@ fn block_definition_nullness_qualifies_the_construction_curve_join() {
 #[test]
 fn missing_curves_share_the_unused_curve_intersection_gate() {
     let (sketch, entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
-    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    let index = ProfileIndex::new(
+        &[],
+        &[],
+        &[],
+        &[],
+        crate::test_support::sketches::entities(&entities),
+    );
     for (curve, blocks) in [
         (Some(segment((50.0, 10.0), (60.0, 10.0))), false),
         (Some(segment((-10.0, 20.0), (50.0, 20.0))), true),
@@ -673,7 +733,7 @@ fn missing_curves_share_the_unused_curve_intersection_gate() {
         assert_eq!(
             index
                 .material_faces(
-                    &sketch,
+                    crate::test_support::sketches::sketch(&sketch),
                     sketch.profiles.as_slice(),
                     &[0],
                     &[(0, Vec::new())],
@@ -750,7 +810,13 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
             ),
         ];
         let (sketch, entities) = square_and_circles(&[((10.0, 10.0), 2.0)]);
-        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
+        let index = ProfileIndex::new(
+            &[],
+            &[],
+            &[],
+            &raw_entities,
+            crate::test_support::sketches::entities(&entities),
+        );
         let missing = index
             .incomplete_sketches
             .get(&("segment", 0))
@@ -759,7 +825,7 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
         assert_eq!(
             index
                 .material_faces(
-                    &sketch,
+                    crate::test_support::sketches::sketch(&sketch),
                     sketch.profiles.as_slice(),
                     &[0],
                     &[(0, Vec::new())],
@@ -771,11 +837,17 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
         let mut construction = json::to_value(&raw_entities[2]).expect("line");
         construction["entity_flags"] = cadmpeg_core::json!(0x80000);
         raw_entities[2] = json::from_value(construction).expect("construction line");
-        let index = ProfileIndex::new(&[], &[], &[], &raw_entities, &entities);
+        let index = ProfileIndex::new(
+            &[],
+            &[],
+            &[],
+            &raw_entities,
+            crate::test_support::sketches::entities(&entities),
+        );
         assert!(!index.incomplete_sketches.contains_key(&("segment", 0)));
         assert!(index
             .material_faces(
-                &sketch,
+                crate::test_support::sketches::sketch(&sketch),
                 sketch.profiles.as_slice(),
                 &[0],
                 &[(0, Vec::new())],

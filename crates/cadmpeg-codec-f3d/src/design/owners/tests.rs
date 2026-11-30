@@ -45,7 +45,7 @@ fn model(native: &F3dNative) -> Model {
         model.product_definitions.push(
             json::from_value(cadmpeg_core::json!({
                 "id": crate::ids::neutral_component_id(&space.context_uuid), "kind": "part",
-                "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "representations": [], "bodies": []
+                "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "bodies": []
             }))
             .unwrap(),
         );
@@ -127,7 +127,7 @@ fn product_history_owner_reports_missing_and_multiple_definitions() {
         .push(space(30, "33333333-3333-3333-3333-333333333333"));
     model.product_definitions.push(json::from_value(cadmpeg_core::json!({
         "id": crate::ids::neutral_component_id(&native.design_component_naming_spaces[2].context_uuid), "kind": "part",
-                "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "representations": [], "bodies": []
+                "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "bodies": []
     })).unwrap());
     losses.clear();
     attach(&native, &mut model, &mut losses).unwrap();
@@ -500,7 +500,7 @@ fn attach(
     model: &mut Model,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    attach_with_implicit_roots(native, model, losses, &BTreeSet::new())
+    attach_with_implicit_roots(native, model, losses, &BTreeSet::new()).map(drop)
 }
 
 fn attach_with_implicit_roots(
@@ -508,7 +508,7 @@ fn attach_with_implicit_roots(
     model: &mut Model,
     losses: &mut Vec<LossNote>,
     implicit_roots: &BTreeSet<ProductDefinitionId>,
-) -> Result<(), CodecError> {
+) -> Result<HashMap<String, Vec<BodyId>>, CodecError> {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model = std::mem::take(model);
     let attached = super::attach_with_implicit_roots(native, &mut ir, losses, implicit_roots);

@@ -90,11 +90,34 @@ fn an_evaluation_after_an_ordered_container_is_refused() {
 }
 
 #[test]
+fn an_evaluation_at_an_unstated_rollback_is_allowed() {
+    let mut ir = document();
+    ir.design.evaluations[1].of = Evaluated::State(Position::After(Member::Container(id(
+        "container",
+        "timeline",
+    ))));
+    let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    *rollback = None;
+    assert!(!design_findings(&ir).iter().any(|finding| finding
+        .message
+        .contains("which is the state at that ordered container's rollback position")));
+    let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    *rollback = Some(Rollback::End);
+    assert_finding(
+        &ir,
+        "which is the state at that ordered container's rollback position",
+    );
+}
+
+#[test]
 fn a_stateless_feature_has_no_evaluation() {
     let mut ir = document();
-    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
-        family: OperationFamily::Sketch,
-    };
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(OperationFamily::Sketch);
     assert_finding(&ir, "is stateless in the evaluation's configuration");
     let mut ir = document();
     ir.design.configurations[0].overrides.features.insert(
@@ -168,6 +191,7 @@ fn suppressed_by_text(text: &str) -> CadIr {
     undecided.definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Text("unread".into())],
+        unplaced: Vec::new(),
     });
     ir.design.parameters.push(undecided);
     let other = ParameterRef {
@@ -460,9 +484,11 @@ fn a_root_at_an_unstated_rollback_spells_its_current_state_after_the_container()
     );
     let mut ir = unstated_rollback();
     ir.design.evaluations[1].of = Evaluated::State(timeline_end());
+    assert_no_design_finding(&ir);
+    ir.design.evaluations[1].configuration = ir.design.scopes[0].active_configuration.clone();
     assert_finding(
         &ir,
-        "which is the state at that ordered container's rollback position",
+        "evaluation of the active configuration repeats the current state",
     );
 }
 
@@ -535,6 +561,8 @@ fn a_stored_feature_names_bodies_of_the_state_after_it() {
         bodies: Some(vec![id("body", "missing")]),
         tessellations: vec![id("tessellation", "missing")],
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     assert_finding(&ir, "which is no body of the current state after it");
     assert_finding(&ir, "which is no tessellation of the model");
@@ -543,6 +571,8 @@ fn a_stored_feature_names_bodies_of_the_state_after_it() {
         bodies: Some(vec![id("body", "missing")]),
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     assert_finding(&ir, "which is no body of the state after it");
 }
@@ -571,6 +601,8 @@ fn a_stored_feature_names_definition_meshes_of_its_scope() {
             bodies: Some(Vec::new()),
             tessellations: vec![id("tessellation", "mesh")],
             origin: StoredOrigin::Base {},
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
         };
         ir
     };

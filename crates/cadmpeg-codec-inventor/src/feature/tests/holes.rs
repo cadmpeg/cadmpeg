@@ -2,12 +2,13 @@
 //! Hole forms, center selections, and extent projection.
 
 use crate::feature::hole;
+use crate::feature::tests::copies::project_hole;
 use crate::feature::tests::{
     inventory, neutral_parameter, raw_parameter, reference, reference_list, references, segment,
     test_feature, test_header, test_label, test_projection_index, test_property, with_record,
 };
 use crate::feature::{
-    project_hole, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
+    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PmDcWorkPlane,
     PmDcWorkPlanePayload, HOLE_CLASS_ID, WORK_PLANE_TYPE,
 };

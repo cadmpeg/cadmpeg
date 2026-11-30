@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
@@ -526,13 +526,6 @@ fn schema_configuration_productions_retain_exact_same_graph_incidence() {
         ),
         0
     );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_CONFIGURATION_COUNT.as_str()
-        ),
-        0
-    );
     assert!(decoded.ir().model.configurations.is_empty());
 }
 
@@ -939,7 +932,8 @@ fn native_store_paths_cover_every_declared_arena() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::CATIA_FAMILIES.len(), 54);
+    assert_eq!(crate::native::CATIA_FAMILIES.len(), 55);
+    assert!(catalogue_names.contains("feature_containers"));
     assert!(catalogue_names.contains("consolidated_a_class25_maps"));
     assert!(catalogue_names.contains("consolidated_a5_charts"));
     assert!(catalogue_names.contains("consolidated_rolling_ball_continuations"));

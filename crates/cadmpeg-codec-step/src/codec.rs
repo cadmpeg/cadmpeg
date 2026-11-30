@@ -38,6 +38,7 @@ impl EncoderBackend for StepCodec {
     /// reported as omitted, not read.
     const REQUEST: DecodeDepth = DecodeDepth::Geometry;
     const REUSES_SOURCE: bool = false;
+    const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(StepSchema::TARGETS, Some(StepSchema::DEFAULT_INDEX));
 
@@ -54,7 +55,7 @@ impl EncoderBackend for StepCodec {
 }
 
 impl CodecBackend for StepCodec {
-    const FORMAT: FormatId = FormatId::new(crate::dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,
@@ -495,7 +496,7 @@ fn decode_zip(
     let archive::OpenedRoot {
         archive,
         view: root_view,
-        data_start: root_data_offset,
+        ..
     } = archive::open_root(ctx, root)?;
     let (exchange, diagnostics) = parse::parse(root_view.window(), ctx)?;
     let resource_notes = archive::root_reference_notes(&archive, &exchange)?;
@@ -505,10 +506,7 @@ fn decode_zip(
         exchange,
         &diagnostics,
         ctx,
-        reader::Packaging::Zip {
-            entry_count,
-            root_data_offset,
-        },
+        reader::Packaging::Zip,
         Sha256Digest::digest(root.window()),
     )?;
     decoded.body.notes.push(format!(

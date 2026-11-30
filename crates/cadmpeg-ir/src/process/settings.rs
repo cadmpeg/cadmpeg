@@ -107,14 +107,21 @@ pub struct Lead {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LineTurn {
     /// The tangent line, in line with what follows it.
-    Tangent {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Tangent,
     /// A line that meets what follows it at a right angle.
-    Perpendicular {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Perpendicular,
     /// A line at an undirected angle to a reference line.
     Angle {
         /// The angle to the reference line: 0° along it and 90° square to
-        /// it.
-        angle: ProcessDimension<Angle>,
+        /// it. Absent only on the operation marked `unstated`.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_angle"
+        )]
+        angle: Option<ProcessDimension<Angle>>,
         /// The reference line. `None` does not state it.
         #[serde(
             default,

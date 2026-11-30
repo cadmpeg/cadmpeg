@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled procedural carrier tests.
 
-#![allow(clippy::unwrap_used)]
-
 use std::f64::consts::TAU;
 use std::io::Cursor;
 
@@ -74,7 +72,6 @@ fn ruled(top_v: f64) -> CadIr {
             id: vertices[i].clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     let seam_length = bottom.distance(top);
@@ -95,7 +92,6 @@ fn ruled(top_v: f64) -> CadIr {
                 .then(|| IncreasingParameterInterval::new([0.0, TAU]))
                 .flatten(),
             source_object: None,
-            native_ref: None,
         });
     }
     let edges: [EdgeId; 3] = std::array::from_fn(|i| EdgeId::mint(id("edge", i)).unwrap());
@@ -115,7 +111,6 @@ fn ruled(top_v: f64) -> CadIr {
                 vertices[end].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     let loop_id = ir.geometry.loops[0].id.clone();
@@ -151,7 +146,6 @@ fn ruled(top_v: f64) -> CadIr {
                 .unwrap(),
             ),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-            native_ref: None,
         });
         let radial_next = match i {
             1 => 3,
@@ -170,7 +164,6 @@ fn ruled(top_v: f64) -> CadIr {
                 parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
             }],
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.geometry.loops[0].boundary =
@@ -311,7 +304,7 @@ fn the_sampling_evaluation_nests_apart_from_the_session_recursion_limit() {
             ..ResourceLimits::desktop()
         },
     };
-    let context = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut approximator = Approximator::new(&ir, &context);
     assert!(approximator.surface(surface_id.as_str()).is_some());
     assert_eq!(approximator.resource_limit(), None);

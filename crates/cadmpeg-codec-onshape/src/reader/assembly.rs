@@ -9,15 +9,15 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    AssemblyJoint, ExternalDocument, JointConnector, JointOperand, Occurrence, ProductDefinition,
-    ProductDefinitionKind, Storage,
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod index;
-mod mates;
+pub(in crate::reader) mod mates;
 
 const ASSEMBLY_DEPTH: usize = 64;
 
@@ -60,6 +60,16 @@ pub(super) fn read<'a>(
             declared.entry(eid).or_insert(position);
         }
     }
+    let root_id = match manifest.get("root_element") {
+        None | Some(Value::Null) => elements
+            .iter()
+            .find(|element| element.get("type").and_then(Value::as_str) == Some("ASSEMBLY"))
+            .and_then(|element| element.get("id"))
+            .and_then(Value::as_str),
+        Some(Value::String(eid)) => Some(eid.as_str()),
+        Some(Value::Object(root)) => root.get("id").and_then(Value::as_str),
+        Some(_) => None,
+    };
     let mut session = Session {
         ctx,
         bundle,
@@ -70,28 +80,23 @@ pub(super) fn read<'a>(
     for (position, element) in elements.iter().enumerate() {
         if let Some(eid) = element.get("id").and_then(Value::as_str) {
             if let Some(&first) = declared.get(eid).filter(|&&first| first != position) {
-                if elements.get(first) == Some(element) {
-                    report.push_coded(
-                        eid,
-                        OnshapeLossCode::AssemblyRecordRepeated,
-                        "element id repeats with the same content; retained the first declaration",
-                    );
-                } else {
-                    report.give_up_as(
-                        &format!("manifest.json#/elements/{position}"),
-                        eid,
-                        OnshapeLossCode::AssemblyRecordRepeated,
-                        "element id repeats with different content; retained the first declaration",
-                    );
-                }
+                report.push_coded(
+                    eid,
+                    OnshapeLossCode::AssemblyRecordRepeated,
+                    if elements.get(first) == Some(element) {
+                        "element id repeats with the same content; retained the first declaration"
+                    } else {
+                        "element id repeats with different content; retained the first declaration"
+                    },
+                );
                 continue;
             }
         }
+        let stated = element.get("id").and_then(Value::as_str);
+        // The give-up of the root names an invalid root id.
         if element.get("type").and_then(Value::as_str) == Some("ASSEMBLY")
-            && !element
-                .get("id")
-                .and_then(Value::as_str)
-                .is_some_and(element_id)
+            && !stated.is_some_and(element_id)
+            && (stated.is_none() || stated != root_id)
         {
             report.push_coded(
                 "assembly element",
@@ -108,7 +113,10 @@ pub(super) fn read<'a>(
                 report.give_up_as(
                     &format!("manifest.json#/elements/{position}"),
                     "element",
-                    OnshapeLossCode::AssemblyReferenceUnresolved,
+                    (
+                        Cause::Unreadable,
+                        OnshapeLossCode::AssemblyReferenceUnresolved,
+                    ),
                     reason,
                 );
                 continue;
@@ -118,7 +126,10 @@ pub(super) fn read<'a>(
             report.give_up_as(
                 &format!("manifest.json#/elements/{position}"),
                 eid,
-                OnshapeLossCode::AssemblyRecordUnsupported,
+                (
+                    Cause::Unreadable,
+                    OnshapeLossCode::AssemblyRecordUnsupported,
+                ),
                 "element id has an invalid folder character",
             );
             continue;
@@ -138,7 +149,10 @@ pub(super) fn read<'a>(
                     report.give_up_as(
                         &format!("partstudios/{eid}"),
                         eid,
-                        OnshapeLossCode::AssemblyReferenceUnresolved,
+                        (
+                            crate::archive::cause_of(&error),
+                            OnshapeLossCode::AssemblyReferenceUnresolved,
+                        ),
                         error.to_string(),
                     );
                     continue;
@@ -208,17 +222,6 @@ pub(super) fn read<'a>(
         ctx.depth(),
         !model.ir.geometry.bodies.is_empty(),
     );
-    let root_id = match manifest.get("root_element") {
-        None | Some(Value::Null) => rows(manifest, "elements")
-            .map_err(Error::Decode)?
-            .iter()
-            .find(|element| element.get("type").and_then(Value::as_str) == Some("ASSEMBLY"))
-            .and_then(|element| element.get("id"))
-            .and_then(Value::as_str),
-        Some(Value::String(eid)) => Some(eid.as_str()),
-        Some(Value::Object(root)) => root.get("id").and_then(Value::as_str),
-        Some(_) => None,
-    };
     if root_id.is_none()
         && manifest
             .get("root_element")
@@ -227,13 +230,25 @@ pub(super) fn read<'a>(
         report.give_up_as(
             "manifest.json#/root_element",
             "root_element",
-            OnshapeLossCode::AssemblyRecordUnsupported,
+            (
+                Cause::Unreadable,
+                OnshapeLossCode::AssemblyRecordUnsupported,
+            ),
             "root_element requires a string or an object with a string id",
         );
     }
     let Some(root_id) = root_id else {
         return Ok(model);
     };
+    if declared.get(root_id).is_some_and(|position| {
+        elements
+            .get(*position)
+            .and_then(|element| element.get("type"))
+            .and_then(Value::as_str)
+            == Some("PARTSTUDIO")
+    }) {
+        return Ok(model);
+    }
     if !element_id(root_id) {
         let root_record = match manifest.get("root_element") {
             None | Some(Value::Null) => declared.get(root_id).map_or_else(
@@ -245,18 +260,12 @@ pub(super) fn read<'a>(
         report.give_up_as(
             &root_record,
             root_id,
-            OnshapeLossCode::AssemblyRecordUnsupported,
+            (
+                Cause::Unreadable,
+                OnshapeLossCode::AssemblyRecordUnsupported,
+            ),
             "assembly root id has an invalid folder character",
         );
-        return Ok(model);
-    }
-    if declared.get(root_id).is_some_and(|position| {
-        elements
-            .get(*position)
-            .and_then(|element| element.get("type"))
-            .and_then(Value::as_str)
-            == Some("PARTSTUDIO")
-    }) {
         return Ok(model);
     }
     let definition_path = format!("assemblies/{root_id}/definition.json");
@@ -264,11 +273,13 @@ pub(super) fn read<'a>(
     let definition = match bundle.json(definition_path) {
         Ok(value) => value,
         Err(error) => {
-            report.push_coded(
-                root_id,
-                OnshapeLossCode::AssemblyRecordUnsupported,
-                error.to_string(),
-            );
+            if !bundle.omitted(definition_path) {
+                report.push_coded(
+                    root_id,
+                    OnshapeLossCode::AssemblyRecordUnsupported,
+                    error.to_string(),
+                );
+            }
             return Ok(model);
         }
     };
@@ -287,11 +298,6 @@ pub(super) fn read<'a>(
         ctx.charge_entities(1, "Onshape product identity index")?;
         products.insert(product.id.clone(), position);
     }
-    let mut joint_ids = BTreeSet::new();
-    for joint in &model.ir.model.assembly_joints {
-        ctx.charge_entities(1, "Onshape joint identity index")?;
-        joint_ids.insert(joint.id.clone());
-    }
     let mut structure = Structure {
         ctx,
         report,
@@ -306,13 +312,16 @@ pub(super) fn read<'a>(
         placements: BTreeMap::new(),
         given_up: BTreeMap::new(),
         products,
-        joint_ids,
+        joint_ids: BTreeSet::new(),
+        mates: Vec::new(),
+        grounded: BTreeSet::new(),
         count: 0,
         mate_work: 0,
         mate_notes: 0,
         omitted_mate_notes: 0,
         mate_exhausted: false,
     };
+    let mut structure_root = None;
     if let Some(root) = definition
         .get("rootAssembly")
         .filter(|root| root.is_object())
@@ -324,6 +333,7 @@ pub(super) fn read<'a>(
             false,
             &format!("{definition_path}#/rootAssembly"),
         )?;
+        structure_root = Some(product.clone());
         if let Some(position) = structure.products.get(&product) {
             if let Some(product) = structure
                 .model
@@ -342,7 +352,10 @@ pub(super) fn read<'a>(
         structure.report.give_up_as(
             definition_path,
             root_id,
-            OnshapeLossCode::AssemblyRecordUnsupported,
+            (
+                Cause::Unreadable,
+                OnshapeLossCode::AssemblyRecordUnsupported,
+            ),
             "rootAssembly is missing or malformed",
         );
     }
@@ -357,7 +370,25 @@ pub(super) fn read<'a>(
         );
     }
 
+    let root = structure_root;
+    let mates = structure.resolved_mates();
+    let grounded = structure.grounded.clone();
     release_bound_bodies(&mut model.ir.model.product_definitions, studio_definitions);
+    if ctx.depth() < cadmpeg_core::decode::DecodeDepth::Design {
+        if !mates.is_empty() || !grounded.is_empty() {
+            model
+                .body
+                .source_holds(cadmpeg_core::decode::ArenaClass::Design);
+        }
+    } else if let Some(root) = root {
+        cadmpeg_ir::design::projection::project_layer(
+            ctx,
+            "Onshape assembly",
+            &mut model.ir,
+            &mut report.notes,
+            |ir, _| crate::reader::design::assembly::project(ctx, ir, &root, &mates, &grounded),
+        )?;
+    }
     Ok(model)
 }
 
@@ -517,11 +548,73 @@ struct Structure<'a, 'ctx> {
     given_up: BTreeMap<Vec<String>, String>,
     products: BTreeMap<ProductDefinitionId, usize>,
     joint_ids: BTreeSet<cadmpeg_ir::products::JointId>,
+    mates: Vec<mates::Mate>,
+    grounded: BTreeSet<OccurrenceId>,
     count: usize,
     mate_work: usize,
     mate_notes: usize,
     omitted_mate_notes: usize,
     mate_exhausted: bool,
+}
+impl Structure<'_, '_> {
+    /// Each mate whose native paths every placement resolves, with those
+    /// paths as occurrence ids of the definition that lists the mate.
+    fn resolved_mates(&mut self) -> Vec<crate::reader::design::assembly::StatedMate> {
+        let mates = std::mem::take(&mut self.mates);
+        let mut stated = Vec::with_capacity(mates.len());
+        for mate in mates {
+            match self.mate_paths(&mate) {
+                Some((connectors, component)) => {
+                    stated.push(crate::reader::design::assembly::StatedMate {
+                        mate,
+                        connectors,
+                        component,
+                    });
+                }
+                None => self.report.push_coded(
+                    mate.id.as_str(),
+                    OnshapeLossCode::MateUnsupported,
+                    "mate occurrence path is unresolved",
+                ),
+            }
+        }
+        stated
+    }
+
+    /// The occurrence paths of the connectors of `mate`, and the definition
+    /// that lists it where that is not the root.
+    fn mate_paths(
+        &self,
+        mate: &mates::Mate,
+    ) -> Option<([Vec<OccurrenceId>; 2], Option<ProductDefinitionId>)> {
+        let component = if mate.listed.is_empty() {
+            None
+        } else {
+            let placed = self.placements.get(&mate.listed)?;
+            Some(
+                self.model
+                    .ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .find(|occurrence| occurrence.id == placed.id)?
+                    .prototype
+                    .clone(),
+            )
+        };
+        // A path starts at the definition that lists the mate.
+        let local = |path: &[String]| {
+            (mate.listed.len() + 1..=path.len())
+                .map(|level| {
+                    self.placements
+                        .get(&path[..level])
+                        .map(|placement| placement.id.clone())
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        let [first, second] = &mate.native_paths;
+        Some(([local(first)?, local(second)?], component))
+    }
 }
 fn element_id(eid: &str) -> bool {
     !eid.is_empty()
@@ -631,7 +724,10 @@ impl Structure<'_, '_> {
                 self.report.give_up_as(
                     &format!("{source}/instances"),
                     &key(path),
-                    OnshapeLossCode::AssemblyRecordUnsupported,
+                    (
+                        Cause::Unreadable,
+                        OnshapeLossCode::AssemblyRecordUnsupported,
+                    ),
                     reason,
                 );
                 &[]
@@ -656,7 +752,10 @@ impl Structure<'_, '_> {
                     self.report.give_up_as(
                         &record,
                         &key(path),
-                        OnshapeLossCode::AssemblyRecordUnsupported,
+                        (
+                            Cause::Unreadable,
+                            OnshapeLossCode::AssemblyRecordUnsupported,
+                        ),
                         reason,
                     );
                     continue;
@@ -675,7 +774,7 @@ impl Structure<'_, '_> {
                     self.report.give_up_as(
                         &record,
                         &key(&child),
-                        OnshapeLossCode::AssemblyRecordRepeated,
+                        (Cause::Unreadable, OnshapeLossCode::AssemblyRecordRepeated),
                         "instance path repeats with different content; retained the first instance",
                     );
                 }
@@ -693,7 +792,10 @@ impl Structure<'_, '_> {
                     self.report.give_up_as(
                         &record,
                         &key(&child),
-                        OnshapeLossCode::AssemblyRecordUnsupported,
+                        (
+                            Cause::Unreadable,
+                            OnshapeLossCode::AssemblyRecordUnsupported,
+                        ),
                         reason,
                     );
                     self.given_up.insert(child, record);
@@ -831,20 +933,7 @@ impl Structure<'_, '_> {
             .and_then(Value::as_bool)
             == Some(true)
         {
-            let mut grounded = AssemblyJoint::grounded(
-                id("joint", &format!("fixed:{}", key(&path)))
-                    .try_into()
-                    .map_err(|e| Error::Decode(format!("{e}")))?,
-                JointConnector {
-                    operand: JointOperand::occurrence(oid.clone(), native, Vec::new()),
-                    frame: Transform::identity(),
-                    detached: false,
-                },
-                None,
-            );
-            grounded.suppressed = placed.suppressed == Some(true);
-            self.joint_ids.insert(grounded.id.clone());
-            self.model.ir.model.assembly_joints.push(grounded);
+            self.grounded.insert(oid.clone());
         }
         self.model.ir.model.occurrences.push(placed);
         self.placements.insert(

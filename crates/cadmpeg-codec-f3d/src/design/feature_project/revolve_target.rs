@@ -153,7 +153,8 @@ fn selected_target_plane<'a>(
         super::selected_origin_class(scope, group, entity_selection_operands, design_types)?,
     ) {
         (Some(work_plane), OriginClassification::NotOrigin) => {
-            let frame = super::work_plane_support_frame(work_plane.work_plane_transform()?.into())?;
+            let frame = crate::design::datum::Frame::from(work_plane.work_plane_transform()?)
+                .support_plane()?;
             Some((frame, Some(work_plane)))
         }
         (_, OriginClassification::Origin(OriginEntity::Plane(ordinal))) => {

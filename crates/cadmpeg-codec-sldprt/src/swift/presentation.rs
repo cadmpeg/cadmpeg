@@ -31,12 +31,12 @@ const CLASS_DECLARATION: u16 = 0xffff;
 const OBJECT_TAG: u16 = 0x8000;
 const NAME_TAG: u16 = 0x8003;
 const NO_OBJECT_ID: u32 = u32::MAX;
+// resource-cap: MAX_PATH_FEATURES = 1
 const MAX_PATH_FEATURES: u16 = 8;
 const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const WIDE_STRING_COUNT: u8 = 0xff;
 const FRAME_TEMPLATE_TOKEN: &str = "<Gtol>";
 const MODIFIER_PREFIX: &str = "<MOD-";
-const COMPOSITE_LOWER_TIER_SUFFIX: &str = ":lower-tier";
 const EPS_TIER_RATIO_E9: f64 = 1.0e-9;
 const EPS_INTERNAL_FLATNESS_UNIT_RELATIVE: f64 = 1.0e-9;
 
@@ -617,18 +617,25 @@ pub(super) fn annotations(
         {
             internal_flatness = internal_flatness.checked_add(1).ok_or_else(overflow)?;
         }
-        let id = PmiId::mint(format!("sldprt:model:pmi#display-{:x}", display.offset))
-            .map_err(|_| CodecError::malformed("invalid SWIFT display ID"))?;
+        let id = PmiId::mint(format!(
+            "{}display-{:x}",
+            super::PMI_ID_PREFIX,
+            display.offset
+        ))
+        .map_err(|_| CodecError::malformed("invalid SWIFT display ID"))?;
         presentations.push(PmiAnnotation {
+            unstated: semantics
+                .is_none()
+                .then_some(cadmpeg_ir::topology::Unstated::Members),
             id,
             name: display.name.clone(),
             visible: None,
             targets: Vec::new(),
-            definition: PmiDefinition::Presentation {
-                text: display.note.clone(),
-                placement: None,
-                semantics: semantics.unwrap_or_default(),
-            },
+            definition: PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(
+                display.note.clone(),
+                None,
+                semantics.unwrap_or_default(),
+            )),
             native_ref: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
@@ -692,6 +699,7 @@ fn apply_datum_systems(
         };
         *datum_system = Some(system.clone());
         projected.push(PmiAnnotation {
+            unstated: None,
             id: system,
             name: None,
             visible: None,
@@ -708,6 +716,7 @@ fn apply_datum_systems(
 /// One projected geometric tolerance.
 struct Tolerance<'a> {
     id: &'a PmiId,
+    composite_of: Option<&'a PmiId>,
     kind: &'a GeometricToleranceKind,
     magnitude: f64,
     datum_system: Option<&'a PmiId>,
@@ -768,9 +777,11 @@ impl<'a> SemanticIndex<'a> {
                     tolerance,
                     magnitude,
                     datum_system,
+                    composite_of,
                     ..
                 } => tolerances.push(Tolerance {
                     id: &annotation.id,
+                    composite_of: composite_of.as_ref(),
                     kind: tolerance,
                     magnitude: magnitude.get().value.get(),
                     datum_system: datum_system.as_ref(),
@@ -783,7 +794,9 @@ impl<'a> SemanticIndex<'a> {
                         })
                         .collect(),
                 }),
-                PmiDefinition::Datum { identification } => datums
+                PmiDefinition::Datum {
+                    identification: Some(identification),
+                } => datums
                     .entry(identification.as_str())
                     .or_default()
                     .push(&annotation.id),
@@ -817,10 +830,10 @@ impl<'a> SemanticIndex<'a> {
     ) -> impl Iterator<Item = &'s Tolerance<'a>> + 's {
         self.tolerances.iter().filter(move |tolerance| {
             tolerance
-                .id
+                .composite_of
+                .unwrap_or(tolerance.id)
                 .as_str()
-                .strip_prefix("sldprt:model:pmi#")
-                .map(|id| id.strip_suffix(COMPOSITE_LOWER_TIER_SUFFIX).unwrap_or(id))
+                .strip_prefix(super::PMI_ID_PREFIX)
                 == Some(source)
         })
     }
@@ -1055,13 +1068,9 @@ fn pair_rows<'r, 't, 'a>(
     let ([upper_row, lower_row], [first, second]) = (rows, tolerances) else {
         return None;
     };
-    let (upper, lower) = if second.id.as_str().strip_suffix(COMPOSITE_LOWER_TIER_SUFFIX)
-        == Some(first.id.as_str())
-    {
+    let (upper, lower) = if second.composite_of == Some(first.id) {
         (*first, *second)
-    } else if first.id.as_str().strip_suffix(COMPOSITE_LOWER_TIER_SUFFIX)
-        == Some(second.id.as_str())
-    {
+    } else if first.composite_of == Some(second.id) {
         (*second, *first)
     } else {
         return None;

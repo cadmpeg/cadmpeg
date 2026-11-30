@@ -13,10 +13,6 @@
             "members": [
               {
                 "kind": "feature",
-                "value": "creo:model:sketch_feature#917"
-              },
-              {
-                "kind": "feature",
                 "value": "creo:model:feature#40"
               },
               {
@@ -32,16 +28,42 @@
         {
           "definition": {
             "operation": {
-              "kind": "native",
+              "kind": "curve",
               "value": {
-                "kind": "creo:CurveFromEquation",
+                "definition": {
+                  "kind": "equation",
+                  "value": {
+                    "coordinates": {
+                      "kind": "native",
+                      "value": "creo:depdb:curve_expression#active-7-269"
+                    },
+                    "frame": {
+                      "after": [],
+                      "inputs": [
+                        {
+                          "reference": {
+                            "kind": "picks",
+                            "value": {
+                              "at": {
+                                "kind": "input"
+                              },
+                              "picks": {
+                                "kind": "unread"
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "resolved_in": {}
+                    }
+                  }
+                },
                 "native_options": {},
                 "source_settings": {}
               }
             }
           },
           "id": "creo:depdb:curve_expression_feature#7-269",
-          "name": "Curve Equation 7",
           "native_ref": "creo:depdb:curve_expression#active-7-269"
         },
         {
@@ -55,11 +77,16 @@
                   "at": {
                     "kind": "input"
                   },
-                  "native": [
-                    "creo:featdefs:sketch#917"
-                  ],
                   "picks": {
-                    "kind": "unread"
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "creo:model:sketch#917"
+                        }
+                      }
+                    ]
                   }
                 },
                 "source_settings": {}
@@ -68,17 +95,8 @@
           },
           "id": "creo:model:feature#40",
           "name": "Extrude id 40",
-          "native_ref": "creo:featdefs:feature_definition#917"
-        },
-        {
-          "definition": {
-            "operation": {
-              "kind": "sketch",
-              "value": "creo:model:sketch#917"
-            }
-          },
-          "id": "creo:model:sketch_feature#917",
-          "native_ref": "creo:featdefs:sketch#917"
+          "native_ref": "creo:featdefs:feature_definition#917",
+          "unstated": "members"
         }
       ],
       "names": [],
@@ -97,7 +115,8 @@
                     "kind": "text",
                     "value": "d42+1[deg]"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -129,17 +148,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "creo"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "1"
-                  }
-                ]
+                "measures": [],
+                "refs": [],
+                "text": "1[rad]"
               }
             }
           },
@@ -158,8 +171,9 @@
           "native_ref": "creo:featdefs:sketch#917",
           "owner": {
             "kind": "feature",
-            "value": "creo:model:sketch_feature#917"
+            "value": "creo:model:feature#40"
           },
+          "position": 0,
           "scope": "creo:model:product_definition#root",
           "source_settings": {},
           "value": {
@@ -171,17 +185,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "creo"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "1"
-                  }
-                ]
+                "measures": [],
+                "refs": [],
+                "text": "1[rad]"
               }
             }
           },
@@ -200,8 +208,9 @@
           "native_ref": "creo:featdefs:sketch#917",
           "owner": {
             "kind": "feature",
-            "value": "creo:model:sketch_feature#917"
+            "value": "creo:model:feature#40"
           },
+          "position": 1,
           "scope": "creo:model:product_definition#root",
           "source_settings": {},
           "value": {
@@ -245,7 +254,7 @@
           "id": "creo:model:sketch#917",
           "native_options": {},
           "native_ref": "creo:featdefs:sketch#917",
-          "owner": "creo:model:sketch_feature#917",
+          "owner": "creo:model:feature#40",
           "plane": {
             "after": [],
             "inputs": [
@@ -311,7 +320,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -321,7 +329,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -329,10 +336,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -482,20 +487,13 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
-        "section.0.name": "FeatDefs",
         "section.0.raw_name": "FeatDefs",
-        "section.0.role": "model-data",
-        "section.1.name": "MdlStatus",
         "section.1.raw_name": "MdlStatus",
-        "section.1.role": "metadata",
-        "section.2.name": "DEPDB_DATA",
         "section.2.raw_name": "DEPDB_DATA",
-        "section.2.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {
@@ -992,6 +990,18 @@
         },
         "message": "1 history feature definition(s) retain only source-native semantics.",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -1002,7 +1012,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -1041,10 +1051,11 @@
           "fields": {},
           "kind": "entity"
         },
-        "creo:model:sketch_feature#917": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+        "creo:model:timeline#root": {
+          "fields": {
+            "value.members": "inferred"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {
@@ -1097,11 +1108,6 @@
           "offset": 86,
           "stream": "creo:FeatDefs",
           "tag": "unplaced_section"
-        },
-        "creo:model:sketch_feature#917": {
-          "offset": 86,
-          "stream": "creo:FeatDefs",
-          "tag": "section_sketch_feature"
         }
       }
     },

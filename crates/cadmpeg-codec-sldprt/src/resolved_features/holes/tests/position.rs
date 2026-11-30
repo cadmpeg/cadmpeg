@@ -123,7 +123,6 @@ fn object_indexed_curve_markers_select_a_congruent_bore_pattern() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let mut surfaces = vec![surface(0, -9.0), surface(1, 13.0), surface(2, 100.0)];
 
@@ -190,7 +189,6 @@ fn object_indexed_curve_markers_select_a_congruent_bore_pattern() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     surfaces.extend([opposite_side(3, -9.0), opposite_side(4, 13.0)]);
     assert!(
@@ -293,7 +291,6 @@ fn curve_markers_can_contain_unmatched_construction_loci() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         })
         .collect::<Vec<_>>();
 
@@ -460,7 +457,6 @@ fn paired_object_loci_select_a_congruent_bore_pattern() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     assert_eq!(
         marker_pattern_bore_axes(&ctx, &lane, "position", 2.0, &surfaces, None)
@@ -890,8 +886,7 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
         &entities,
         std::slice::from_ref(&history),
         &[lane, alternate_configuration],
-    )
-    .unwrap();
+    );
 
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         features[0].evaluation.definition()
@@ -927,8 +922,7 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&paired_lane),
-    )
-    .unwrap();
+    );
     let FeatureDefinition::Operation(FeatureOperation::Hole {
         placements: paired_placements,
         ..
@@ -991,8 +985,7 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&incomplete_lane),
-    )
-    .unwrap();
+    );
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         incomplete_features[0].evaluation.definition()
     else {
@@ -1086,8 +1079,7 @@ fn unique_unindexed_point_locus_is_projected() {
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
-    )
-    .unwrap();
+    );
 
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         features[0].evaluation.definition()
@@ -1119,8 +1111,7 @@ fn unique_unindexed_point_locus_is_projected() {
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
-    )
-    .unwrap();
+    );
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         ambiguous_features[0].evaluation.definition()
     else {
@@ -1253,7 +1244,6 @@ fn spatial_position_point_uses_unique_radius_matched_bore_axis() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let mut features = vec![hole, sketch_feature];
 
@@ -1498,7 +1488,6 @@ fn spatial_position_relation_handle_uses_its_model_space_bore_locus() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let mut features = vec![hole, sketch_feature];
 
@@ -1667,7 +1656,7 @@ fn source_intervals_supply_legacy_hole_profiles() {
     let mut histories = [history];
     enrich_history_parameters(&mut histories, [&lane], true);
     assert_eq!(histories[0].features[1].parameters["depth"], "6.8mm");
-    enrich_history_hole_constructions(&mut histories, &[lane]).unwrap();
+    enrich_history_hole_constructions(&mut histories, &[lane]);
     assert_eq!(
         histories[0].features[0]
             .properties
@@ -1685,7 +1674,7 @@ fn source_intervals_supply_legacy_hole_profiles() {
     next_hole.source_id = FeatureSource::from_value(20);
     next_hole.ordinal = 1;
     histories[0].features.push(next_hole);
-    enrich_history_hole_constructions(&mut histories, &[]).unwrap();
+    enrich_history_hole_constructions(&mut histories, &[]);
     assert_eq!(
         histories[0].features[0]
             .properties
@@ -1758,7 +1747,7 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         },
     ]);
 
-    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane.clone()]).unwrap();
+    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane.clone()]);
     assert_eq!(
         history.features[0]
             .properties
@@ -1801,8 +1790,7 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
             object_id: ObjectId::from_value(58),
         },
     ]);
-    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane, alternate_lane])
-        .unwrap();
+    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane, alternate_lane]);
     assert!(!history.features[0]
         .properties
         .contains_key("DissectableChildren"));
@@ -1849,7 +1837,7 @@ fn ordered_legacy_sketch_children_identify_the_unique_hole_profile() {
         ],
     });
 
-    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[]).unwrap();
+    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[]);
 
     assert_eq!(
         history.features[0]
@@ -1960,8 +1948,7 @@ fn table_top_position_sketch_places_the_hole_on_the_top_mapping() {
         &entities,
         std::slice::from_ref(&history),
         &lanes,
-    )
-    .unwrap();
+    );
 
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         features[0].evaluation.definition()

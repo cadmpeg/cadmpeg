@@ -6,6 +6,7 @@ pub(crate) mod base_envelope;
 pub(crate) mod coil;
 pub(crate) mod combine;
 pub(crate) mod history_carrier;
+pub(crate) mod records;
 pub(crate) mod rse_compression;
 pub(crate) mod test_fixtures;
 pub(crate) mod truncation;
@@ -18,6 +19,7 @@ pub(crate) mod surface_extrusion;
 
 pub(crate) mod sketch_curves;
 pub(crate) mod sketch_relations;
+pub(crate) mod sketches;
 pub(crate) mod split;
 pub(crate) mod thicken;
 

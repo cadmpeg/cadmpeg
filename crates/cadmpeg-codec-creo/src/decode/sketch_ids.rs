@@ -7,7 +7,7 @@ use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use crate::container::ContainerScan;
 
-use super::feature_history::outputs::owned_section_feature_id;
+use super::feature_history::outputs::{has_rejected_state, owned_section_feature_id};
 use super::native_records::{CreoSketchBucketHeader, CreoSketchTableHeader, CreoSketchTableKind};
 use super::uniqueness::exactly_one;
 
@@ -325,12 +325,18 @@ pub(super) fn sketch_feature_id(sketch: &SketchId) -> Option<IrFeatureId> {
     IrFeatureId::try_from(text).ok()
 }
 
+/// The feature whose row holds the section, where the model lists it.
+pub(super) fn listed_section_feature_id(scan: &ContainerScan, definition_id: u32) -> Option<u32> {
+    owned_section_feature_id(scan, definition_id)
+        .filter(|feature_id| !has_rejected_state(scan, *feature_id))
+}
+
 pub(super) fn section_owner_feature_id(
     scan: &ContainerScan,
     definition_id: u32,
     sketch: &SketchId,
 ) -> Option<IrFeatureId> {
-    let text = if let Some(feature_id) = owned_section_feature_id(scan, definition_id) {
+    let text = if let Some(feature_id) = listed_section_feature_id(scan, definition_id) {
         format!("creo:model:feature#{feature_id}")
     } else {
         format!(

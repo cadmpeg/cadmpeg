@@ -17,11 +17,9 @@ use crate::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
 use crate::features::parameters::{DesignConfiguration, DesignParameter};
 use crate::features::Feature;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
-use crate::presentation::{PresentationDocument, ViewPresentation};
 use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
 use crate::provenance::Exactness;
 use crate::schema::{EntityKind, EntitySchema};
-use crate::semantic_annotations::SemanticAnnotation;
 use crate::sketches::{
     Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity,
@@ -1278,7 +1276,6 @@ mod tests {
                 id: id.try_into().expect("valid identity"),
                 point: point.try_into().expect("valid identity"),
                 tolerance: None,
-                native_ref: None,
             })
             .expect("insert vertex into draft");
         draft
@@ -1500,7 +1497,6 @@ mod tests {
             id: owner.try_into().expect("valid identity"),
             point: target.try_into().expect("valid identity"),
             tolerance: None,
-            native_ref: None,
         });
         let mut ir = CadIr::empty();
 
@@ -1701,7 +1697,6 @@ mod tests {
                     .try_into()
                     .expect("valid identity"),
                 tolerance: None,
-                native_ref: None,
             })
             .expect("insert rejected vertex");
         assert!(!session.contains(rejected_identity).unwrap());
