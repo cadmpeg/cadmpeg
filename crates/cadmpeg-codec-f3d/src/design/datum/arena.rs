@@ -10,7 +10,7 @@ use crate::records::parameters::DesignParameter;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use std::collections::HashMap;
 
-pub(super) fn work_point_edge_operand<'a>(
+pub(in crate::design) fn work_point_edge_operand<'a>(
     scope: &DesignParameterScope,
     input: &crate::records::feature::work_geometry::DesignWorkPointInput,
     edge_operands: &'a [DesignEdgeOperand],
@@ -32,7 +32,7 @@ pub(super) fn work_point_edge_operand<'a>(
     matching.next().is_none().then_some(operand)
 }
 
-pub(super) fn work_point_input_history_state_id(
+pub(in crate::design) fn work_point_input_history_state_id(
     scope: &DesignParameterScope,
     input: &crate::records::feature::work_geometry::DesignWorkPointInput,
     edge_operands: &[DesignEdgeOperand],
@@ -67,7 +67,7 @@ pub(crate) fn work_point_recipe_state_id(
     states.all(|candidate| candidate == state).then_some(state)
 }
 
-pub(super) fn project_work_point_construction(
+pub(in crate::design) fn project_work_point_construction(
     scope: &DesignParameterScope,
     construction: &crate::records::feature::work_geometry::DesignWorkPointConstruction,
     parameters: &[(u32, &DesignParameter)],
@@ -193,7 +193,7 @@ pub(super) fn project_work_point_construction(
     })
 }
 
-pub(super) fn project_work_plane(
+pub(in crate::design) fn project_work_plane(
     scope: &DesignParameterScope,
     transform: [[f64; 4]; 4],
 ) -> cadmpeg_ir::features::FeatureDefinition {
@@ -319,3 +319,6 @@ pub(crate) fn bind_work_point_sketch_point_constructions(
         });
     }
 }
+
+#[cfg(test)]
+mod tests;

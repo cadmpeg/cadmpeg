@@ -210,7 +210,7 @@ pub(crate) struct Axis {
     pub(crate) native_options: NativeOptions,
 }
 
-pub(super) fn project(
+pub(in crate::design) fn project(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &DesignParameterScope,
     losses: &mut Vec<LossNote>,

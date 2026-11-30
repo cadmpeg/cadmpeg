@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project parameter-design features and dispatch per feature family.
 
+use crate::design::datum::arena::project_work_plane;
+use crate::design::datum::arena::project_work_point_construction;
+use crate::design::datum::arena::work_point_input_history_state_id;
 use crate::design::feature_project::body_ops::project_align;
 use crate::design::feature_project::body_ops::project_combine;
 use crate::design::feature_project::body_ops::project_modify;
@@ -31,9 +34,6 @@ use crate::design::feature_project::surface_edit::project_surface_stitch;
 use crate::design::feature_project::surface_edit::project_surface_trim;
 use crate::design::feature_project::sweep_loft::project_fixed_loft;
 use crate::design::feature_project::sweep_loft::project_fixed_sweep;
-use crate::design::feature_project::work_points::project_work_plane;
-use crate::design::feature_project::work_points::project_work_point_construction;
-use crate::design::feature_project::work_points::work_point_input_history_state_id;
 
 use crate::design::dimensions::expression_identifiers;
 use crate::design::edge_resolve::resolved_edge_group;
@@ -98,7 +98,6 @@ pub(crate) mod thicken;
 mod thread_companions;
 mod thread_detail;
 mod unstitch;
-pub(crate) mod work_axes;
 
 /// Millimetres per Design length unit (the Design stream stores centimetres).
 pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
@@ -992,7 +991,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::WorkAxis
                     {
-                        work_axes::project(ctx, scope, &mut projection_losses)?
+                        crate::design::datum::axis::project(ctx, scope, &mut projection_losses)?
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::WorkPoint
                     {
@@ -2904,4 +2903,3 @@ pub(in crate::design) mod surface_edit;
 pub(crate) mod sweep_loft;
 #[cfg(test)]
 mod tests;
-pub(crate) mod work_points;

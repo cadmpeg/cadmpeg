@@ -10,6 +10,7 @@ pub(crate) mod body;
 pub(crate) mod components;
 pub(crate) mod configurations;
 pub(crate) mod constraints;
+pub(crate) mod datum;
 pub(crate) mod decode;
 pub(crate) mod dimensions;
 pub(crate) mod edge_resolve;

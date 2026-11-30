@@ -144,7 +144,7 @@ pub(super) fn axis(
     source: &mut Source<'_>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
     // The axis record charges its losses where the timeline reads it.
-    let axis = crate::design::feature_project::work_axes::read(ctx, source.scope, &mut Vec::new())?;
+    let axis = crate::design::datum::axis::read(ctx, source.scope, &mut Vec::new())?;
     let resolved = axis
         .origin
         .zip(axis.direction)
