@@ -405,8 +405,8 @@ fn value_option(
         ),
         Value::Opaque { type_code, range } => Some(NativeOption::List(vec![
             integer(i64::from(*type_code)),
-            integer(i64::try_from(range.start).unwrap_or(i64::MAX)),
-            integer(i64::try_from(range.end).unwrap_or(i64::MAX)),
+            integer_index(range.start)?,
+            integer_index(range.end)?,
         ])),
     })
 }
@@ -425,6 +425,12 @@ pub(crate) fn boolean(value: bool) -> NativeOption {
 
 pub(crate) fn integer(value: i64) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(value))
+}
+
+fn integer_index(value: usize) -> Result<NativeOption, CodecError> {
+    i64::try_from(cadmpeg_core::decode::u64_from_index(value))
+        .map(integer)
+        .map_err(|_| CodecError::malformed("Rhino index exceeds i64"))
 }
 
 pub(crate) fn real(value: FiniteReal) -> NativeOption {
@@ -726,24 +732,21 @@ pub(crate) fn cage_native(
         key,
     );
     let mut native_options = NativeOptions::default();
-    native_options.insert(
-        codec_name("dimension")?,
-        integer(i64::try_from(cage.dimension).unwrap_or(i64::MAX)),
-    );
+    native_options.insert(codec_name("dimension")?, integer_index(cage.dimension)?);
     native_options.insert(codec_name("rational")?, boolean(cage.rational()));
     if let Some(orders) = wrap(
         cage.orders
             .iter()
-            .map(|order| integer(i64::try_from(*order).unwrap_or(i64::MAX)))
-            .collect(),
+            .map(|order| integer_index(*order))
+            .collect::<Result<Vec<_>, _>>()?,
     ) {
         native_options.insert(codec_name("orders")?, orders);
     }
     if let Some(counts) = wrap(
         cage.counts
             .iter()
-            .map(|count| integer(i64::try_from(*count).unwrap_or(i64::MAX)))
-            .collect(),
+            .map(|count| integer_index(*count))
+            .collect::<Result<Vec<_>, _>>()?,
     ) {
         native_options.insert(codec_name("counts")?, counts);
     }
@@ -776,7 +779,7 @@ pub(crate) fn cage_native(
     let mut source_settings = NativeOptions::default();
     source_settings.insert(
         codec_name("source_offset")?,
-        integer(i64::try_from(cage.source_range.start).unwrap_or(i64::MAX)),
+        integer_index(cage.source_range.start)?,
     );
     Ok(PendingNative {
         id,
@@ -891,7 +894,7 @@ pub(crate) fn morph_native(
     let mut source_settings = NativeOptions::default();
     source_settings.insert(
         codec_name("source_offset")?,
-        integer(i64::try_from(morph.source_range.start).unwrap_or(i64::MAX)),
+        integer_index(morph.source_range.start)?,
     );
     Ok(PendingNative {
         id,

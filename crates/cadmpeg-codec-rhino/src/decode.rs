@@ -1286,6 +1286,7 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         }
         for segment in &polyedge.segments {
+            // discarded-value: resolution charges missing and ambiguous UUIDs; the bound record is not a design home
             let _ = self.resolve_object_record(
                 source_order,
                 "polyedge segment",
@@ -1326,6 +1327,8 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let association = self.source_association(identity)?;
+        // discarded-value: the view payload is bounded in the retained object record; drawings work states the view
+        let _ = cadmpeg_core::decode::u64_from_index(detail.view_range.start);
         let curve_id = format!("rhino:object:curve#{key}.detail-boundary");
         let session = self.expand.ctx();
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
