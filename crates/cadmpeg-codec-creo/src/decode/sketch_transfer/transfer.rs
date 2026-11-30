@@ -29,6 +29,7 @@ use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
 use crate::container::ContainerScan;
 use crate::coverage::SketchSegmentFamily;
+use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame, SectionGeometry};
 use crate::decode::sketch_transfer::constraints::{
     native_section_segment_verhor_definition, reconcile_constraint_entity_references,
@@ -59,13 +60,12 @@ use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::Feature;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::features::{
     FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::{SketchConstraint, SketchConstraintDefinitionInput, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,10 +109,7 @@ pub(in super::super) fn transfer_sketches(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<SketchSegmentTransferCoverage, cadmpeg_core::CodecError> {
     let mut coverage = SketchSegmentTransferCoverage::default();
-    let available_parameter_ids = available_parameter_ids(
-        ir.model.parameters.iter().map(|parameter| &parameter.id),
-        planned_feature_dimension_parameter_ids(scan),
-    );
+    let available_parameter_ids = planned_feature_dimension_parameter_ids(scan);
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
@@ -557,9 +554,7 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            if let Some(definition) =
-                section_segment_verhor_definition(segment, &sketch_id, entity)?
-            {
+            if let Some(definition) = section_segment_verhor_definition(segment, entity)? {
                 emit_verhor_constraint(
                     ctx,
                     (annotations, &mut constraints),
@@ -584,12 +579,8 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition = native_section_segment_verhor_definition(
-                &sketch_id,
-                entity,
-                segment.external_id,
-                0,
-            )?;
+            let definition =
+                native_section_segment_verhor_definition(entity, segment.external_id, 0)?;
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -616,12 +607,8 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition = native_section_segment_verhor_definition(
-                &sketch_id,
-                entity,
-                segment.external_id,
-                verhor,
-            )?;
+            let definition =
+                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -648,12 +635,8 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition = native_section_segment_verhor_definition(
-                &sketch_id,
-                entity,
-                segment.external_id,
-                verhor,
-            )?;
+            let definition =
+                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -676,12 +659,8 @@ pub(in super::super) fn transfer_sketches(
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
-            let definition = native_section_segment_verhor_definition(
-                &sketch_id,
-                entity,
-                segment.external_id,
-                verhor,
-            )?;
+            let definition =
+                native_section_segment_verhor_definition(entity, segment.external_id, verhor)?;
             emit_verhor_constraint(
                 ctx,
                 (annotations, &mut constraints),
@@ -702,19 +681,14 @@ pub(in super::super) fn transfer_sketches(
             else {
                 continue;
             };
-            let reconciled = match constraint.definition.edit(|kind| {
-                reconcile_section_dimension_constraint(
-                    kind,
-                    definition,
-                    &sketch_id,
-                    relation,
-                    &emitted_entity_ids,
-                    &available_parameter_ids,
-                )
-            }) {
-                Ok(result) => result?,
-                Err(_) => false,
-            };
+            let reconciled = reconcile_section_dimension_constraint(
+                &mut constraint.kind,
+                definition,
+                &sketch_id,
+                relation,
+                &emitted_entity_ids,
+                &available_parameter_ids,
+            )? && constraint.kind.is_stated();
             if !reconciled {
                 continue;
             }
@@ -792,17 +766,13 @@ pub(in super::super) fn transfer_sketches(
         let mut rejected_equation_offsets = BTreeSet::new();
         let mut reconciled_equation_constraints = Vec::new();
         for (mut constraint, offset) in equation_constraints {
-            let entity_reconciled = constraint
-                .definition
-                .edit(|kind| reconcile_constraint_entity_references(kind, &emitted_entity_ids))
-                .unwrap_or(false);
-            let parameter_reconciled = constraint
-                .definition
-                .edit(|kind| {
-                    reconcile_constraint_parameter_reference(kind, &available_parameter_ids)
-                })
-                .unwrap_or(false);
-            if !entity_reconciled || !parameter_reconciled {
+            if !reconcile_constraint_entity_references(&mut constraint.kind, &emitted_entity_ids)
+                || !reconcile_constraint_parameter_reference(
+                    &mut constraint.kind,
+                    &available_parameter_ids,
+                )
+                || !constraint.kind.is_stated()
+            {
                 rejected_equation_offsets.insert(offset);
                 continue;
             }
@@ -850,10 +820,8 @@ pub(in super::super) fn transfer_sketches(
             &sketch_id,
             Some(&emitted_entity_geometry),
         )? {
-            if !constraint
-                .definition
-                .edit(|kind| reconcile_constraint_entity_references(kind, &emitted_entity_ids))
-                .unwrap_or(false)
+            if !reconcile_constraint_entity_references(&mut constraint.kind, &emitted_entity_ids)
+                || !constraint.kind.is_stated()
             {
                 continue;
             }
@@ -867,7 +835,6 @@ pub(in super::super) fn transfer_sketches(
             )?;
             admit_constraint_row(ctx, &mut constraints, constraint)?;
         }
-        source_carriers.admit_sketch_constraints(ir, constraints)?;
         let source_offset = transform.map_or(definition.offset, |transform| transform.offset);
         annotate(
             annotations,
@@ -893,6 +860,10 @@ pub(in super::super) fn transfer_sketches(
                     .map(|entity| SectionCurve::read(entity, length_scale_mm))
                     .collect::<Result<_, _>>()?,
                 profiles,
+                relations: constraints
+                    .into_iter()
+                    .map(|constraint| SectionRelation::read(constraint, length_scale_mm))
+                    .collect::<Result<_, _>>()?,
                 native_ref: Some(sketch_native_ref(&sketch_id)),
             },
         )?;
@@ -953,8 +924,8 @@ fn emitted_entity_views(
 
 fn admit_constraint_row(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    rows: &mut Vec<SketchConstraint>,
-    constraint: SketchConstraint,
+    rows: &mut Vec<SectionRelation>,
+    constraint: SectionRelation,
 ) -> Result<(), cadmpeg_core::CodecError> {
     ctx.charge_entities(1, "admit Creo model sketch_constraints")?;
     rows.push(constraint);
@@ -963,11 +934,11 @@ fn admit_constraint_row(
 
 fn emit_verhor_constraint(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    output: (&mut AnnotationBuilder, &mut Vec<SketchConstraint>),
+    output: (&mut AnnotationBuilder, &mut Vec<SectionRelation>),
     emitted_entity_ids: &BTreeSet<SketchEntityId>,
     sketch: &SketchId,
     suffix: &str,
-    mut constraint_definition: SketchConstraintDefinitionInput,
+    mut constraint_definition: SectionRelationKind,
     offset: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let (annotations, constraints) = output;
@@ -978,51 +949,18 @@ fn emit_verhor_constraint(
     let Some(id) = sketch_constraint_id(sketch, format_args!("verhor:{suffix}")) else {
         return Ok(());
     };
-    let Ok(definition) =
-        cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(constraint_definition)
-    else {
+    let Some(constraint) = SectionRelation::new(id, constraint_definition, None) else {
         return Ok(());
     };
     annotate(
         annotations,
-        &id,
+        &constraint.id,
         "FeatDefs",
         cadmpeg_core::decode::u64_from_index(offset),
         "section_verhor_constraint",
         Exactness::ByteExact,
     )?;
-    let constraint = SketchConstraint {
-        id,
-        sketch: sketch.clone(),
-        definition,
-        name: None,
-        driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
-        native_ref: Some(sketch_native_ref(sketch)),
-    };
     admit_constraint_row(ctx, constraints, constraint)
-}
-
-fn available_parameter_ids<'a>(
-    existing: impl IntoIterator<Item = &'a ParameterId>,
-    planned: BTreeSet<ParameterId>,
-) -> BTreeSet<ParameterId> {
-    let mut ids = BTreeSet::new();
-    for id in existing {
-        if !ids.contains(id) {
-            ids.insert(id.clone());
-        }
-    }
-    for id in planned {
-        ids.insert(id);
-    }
-    ids
 }
 
 fn collect_numeric_set<T: Ord>(values: impl IntoIterator<Item = T>) -> BTreeSet<T> {

@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use cadmpeg_ir::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface,
@@ -15,11 +14,13 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::sketches::{SketchConstraint, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 
+use super::parameter::Parameter;
 use super::section::Section;
+use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
 use super::uniqueness::exactly_one;
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ pub(super) struct SourceUnitCarriers {
     curves: BTreeMap<CurveId, CurveGeometry>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
     sections: Vec<Section>,
+    parameters: Vec<Parameter>,
 }
 
 impl SourceUnitCarriers {
@@ -43,6 +45,7 @@ impl SourceUnitCarriers {
             curves: BTreeMap::new(),
             edge_parameter_ranges: BTreeMap::new(),
             sections: Vec::new(),
+            parameters: Vec::new(),
         }
     }
 
@@ -111,18 +114,19 @@ impl SourceUnitCarriers {
     }
 
     pub(super) fn admit_parameter(
-        &self,
+        &mut self,
         ir: &mut CadIr,
-        mut parameter: DesignParameter,
+        parameter: Parameter,
     ) -> Result<(), CodecError> {
-        if let (Some(scale), Some(ParameterValue::Length(length))) =
-            (self.length_scale_mm, parameter.value.as_mut())
-        {
-            crate::decode::build::units::scale_length(length, scale)
-                .map_err(Self::unrepresentable_length)?;
-        }
-        ir.model.parameters.push(parameter);
+        let parameter = Parameter::read(parameter, self.length_scale_mm)?;
+        ir.model.parameters.push(parameter.arena()?);
+        self.parameters.push(parameter);
         Ok(())
+    }
+
+    /// The parameters of the file, in the order of their records.
+    pub(super) fn parameters(&self) -> &[Parameter] {
+        &self.parameters
     }
 
     fn unrepresentable_length(error: CodecError) -> CodecError {
@@ -158,23 +162,22 @@ impl SourceUnitCarriers {
         exactly_one(self.sections.iter().filter(|section| section.id == *id))
     }
 
-    pub(super) fn admit_sketch_constraints(
-        &self,
-        ir: &mut CadIr,
-        constraints: Vec<SketchConstraint>,
-    ) -> Result<(), CodecError> {
-        for mut constraint in constraints {
-            if let Some(scale) = self.length_scale_mm {
-                constraint.definition.scale_lengths(scale).map_err(|error| match error {
-                    cadmpeg_ir::sketches::scaling::SketchConstraintScaleError::LengthOverflow => {
-                        CodecError::NotImplemented("Creo scaled length must be finite".into())
-                    }
-                    cadmpeg_ir::sketches::scaling::SketchConstraintScaleError::InvalidLocalValue => {
-                        CodecError::malformed("invalid sketch constraint local arity or scalar value")
-                    }
-                })?;
+    /// Ends the read of the sections' relations: a relation keeps only a
+    /// parameter the file states, and the constraint arena takes its copy.
+    pub(super) fn admit_relations(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
+        let stated = self
+            .parameters
+            .iter()
+            .map(|parameter| parameter.id.clone())
+            .collect::<BTreeSet<_>>();
+        for section in &mut self.sections {
+            section.relations.retain_mut(|relation| {
+                reconcile_constraint_parameter_reference(&mut relation.kind, &stated)
+                    && relation.kind.is_stated()
+            });
+            for relation in &section.relations {
+                ir.model.sketch_constraints.push(relation.arena(section)?);
             }
-            ir.model.sketch_constraints.push(constraint);
         }
         Ok(())
     }
@@ -557,11 +560,12 @@ impl SourceUnitCarriers {
 #[cfg(test)]
 mod tests {
     use super::SourceUnitCarriers;
+    use crate::decode::parameter::test_support::dimension;
+    use crate::feature::definitions::DimensionValue;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::features::evaluation::FeatureEvaluation;
     use cadmpeg_ir::features::operation_settings::FuzzyTolerance;
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
     use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -574,9 +578,6 @@ mod tests {
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::scalar::PositiveReal;
-    use cadmpeg_ir::sketches::{
-        SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput, SketchLocus,
-    };
     use cadmpeg_ir::topology::{
         Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops,
         ParameterInterval, Point, Sense, Vertex,
@@ -797,84 +798,6 @@ mod tests {
         }
     }
 
-    fn source_length_parameter(value: f64) -> DesignParameter {
-        DesignParameter {
-            product_definition: None,
-            id: cadmpeg_ir::features::ParameterId::mint("creo:test:parameter#1")
-                .expect("identity grammar"),
-            owner: None,
-            ordinal: 0,
-            name: "length".into(),
-            expression: "length".into(),
-            display: None,
-            value: Some(ParameterValue::Length(
-                cadmpeg_ir::scalar::Length::new(value).expect("finite source length"),
-            )),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        }
-    }
-
-    fn source_distance_constraint(value: f64) -> SketchConstraint {
-        let entity = cadmpeg_ir::sketches::SketchEntityId::mint("creo:test:sketch_entity#1")
-            .expect("identity grammar");
-        SketchConstraint {
-            id: cadmpeg_ir::sketches::SketchConstraintId::mint("creo:test:sketch_constraint#1")
-                .expect("identity grammar"),
-            sketch: cadmpeg_ir::sketches::SketchId::mint("creo:test:sketch#1")
-                .expect("identity grammar"),
-            definition: SketchConstraintDefinition::try_from(
-                SketchConstraintDefinitionInput::DistanceLociValue {
-                    first: SketchLocus::Start(entity.clone()),
-                    second: SketchLocus::End(entity),
-                    distance: cadmpeg_ir::scalar::Length::new(value)
-                        .expect("finite source distance"),
-                    parameter: None,
-                },
-            )
-            .expect("valid source distance"),
-            name: None,
-            driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: None,
-        }
-    }
-
-    #[test]
-    fn sketch_constraint_lengths_are_in_millimeters_at_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        carriers
-            .admit_sketch_constraints(&mut ir, vec![source_distance_constraint(2.0)])
-            .expect("constraint admission");
-        let SketchConstraintDefinitionInput::DistanceLociValue { distance, .. } =
-            ir.model.sketch_constraints[0].definition.kind()
-        else {
-            panic!("distance constraint changed family");
-        };
-        assert_eq!(distance.get(), 50.8);
-    }
-
-    #[test]
-    fn sketch_constraint_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = {
-            carriers.admit_sketch_constraints(&mut ir, vec![source_distance_constraint(f64::MAX)])
-        }
-        .expect_err("millimeter constraint cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.sketch_constraints.is_empty());
-    }
-
     #[test]
     fn datum_offset_distance_is_in_millimeters_at_feature_admission() {
         let mut ir = CadIr::empty();
@@ -954,11 +877,13 @@ mod tests {
     #[test]
     fn parameter_length_overflow_refuses_before_admission() {
         let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = { carriers.admit_parameter(&mut ir, source_length_parameter(f64::MAX)) }
+        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        let error = carriers
+            .admit_parameter(&mut ir, dimension(1, DimensionValue::Resolved(f64::MAX)))
             .expect_err("millimeter parameter cannot be represented");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
         assert!(ir.model.parameters.is_empty());
+        assert!(carriers.parameters().is_empty());
     }
 
     fn translated_product_transform(x: f64) -> Transform {
