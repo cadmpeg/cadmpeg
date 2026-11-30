@@ -499,6 +499,26 @@ fn a_profile_that_is_no_list_of_whole_picks_of_the_sketch_takes_nothing() {
 }
 
 #[test]
+fn two_uses_of_one_piece_in_a_ring_cancel() {
+    // A square of side 10 and a square of side 4 in its upper left corner,
+    // drawn over the sides of the first.
+    let mut drawn = rectangle("a", (0.0, 0.0), (10.0, 10.0));
+    drawn.extend(rectangle("b", (0.0, 6.0), (4.0, 10.0)));
+    let arrangement = arrange(&drawn);
+    let whole = ["as", "ae", "an", "aw", "bs", "be", "bn", "bw"].map(|key| (key, None));
+    // The overlaps cancel and leave the first square without its corner:
+    // round it, up the right side, along the top to the corner square, down
+    // and left about it, and down the left side.
+    assert_eq!(
+        taken(&arrangement, &profile(vec![region(&whole, &[])])),
+        Ok(vec![vec![row(
+            &["-be", "-bs", "aw 1/2", "as", "ae", "an 0/2"],
+            &[]
+        )]])
+    );
+}
+
+#[test]
 fn a_hole_outside_its_region_is_refused() {
     let arrangement = arrange(&[
         circle("disc", (0.0, 0.0), 5.0),

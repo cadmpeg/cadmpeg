@@ -683,7 +683,8 @@ impl Arrangement {
         Ok(taken)
     }
 
-    /// The edges of a ring.
+    /// The edges that a ring runs an odd number of times: two uses of one
+    /// edge cancel.
     fn edges(&self, faces: &Faces, ring: &[BoundaryUse]) -> Projected<BTreeSet<usize>> {
         let mut found = BTreeSet::new();
         for usage in ring {
@@ -697,7 +698,10 @@ impl Arrangement {
                     .ok_or("a boundary use names a piece its entity does not have")?,
             };
             for edge in used {
-                found.insert(edge.ok_or(NO_REGION)?);
+                let edge = edge.ok_or(NO_REGION)?;
+                if !found.remove(&edge) {
+                    found.insert(edge);
+                }
             }
         }
         Ok(found)
