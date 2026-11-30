@@ -74,25 +74,7 @@ pub(super) fn standard_pcurve_geometry(
         }
     }
     if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) = surface {
-        let center = sphere_surface.center().get();
-        let axis = *sphere_surface.frame().axis().as_raw();
-        let radius = sphere_surface.radius().get();
-        let poles = [
-            center.translated(axis, radius),
-            center.translated(axis, -radius),
-        ];
-        if poles
-            .iter()
-            .any(|pole| start.distance_squared(*pole) <= EPS_STANDARD_DECODE_COARSE_GEOMETRY)
-        {
-            uv[0].u = uv[1].u;
-        }
-        if poles
-            .iter()
-            .any(|pole| end.distance_squared(*pole) <= EPS_STANDARD_DECODE_COARSE_GEOMETRY)
-        {
-            uv[1].u = uv[0].u;
-        }
+        snap_sphere_pole_azimuths(sphere_surface, start, end, &mut uv);
     }
     let reference_uv = uv[0];
     unwrap_standard_uv(surface, &mut uv[1], reference_uv);
@@ -2514,6 +2496,29 @@ pub(super) fn plane_for_face(
     }
 }
 
+fn snap_sphere_pole_azimuths(
+    sphere_surface: &cadmpeg_ir::geometry::analytic::SphereSurface,
+    start: Point3,
+    end: Point3,
+    uv: &mut [Point2; 2],
+) {
+    let center = sphere_surface.center().get();
+    let axis = *sphere_surface.frame().axis().as_raw();
+    let radius = sphere_surface.radius().get();
+    let poles = [
+        center.translated(axis, radius),
+        center.translated(axis, -radius),
+    ];
+    let pole_tol = radius.abs() * EPS_STANDARD_DECODE_COARSE_GEOMETRY;
+    let is_start_pole = poles.iter().any(|pole| start.distance(*pole) <= pole_tol);
+    let is_end_pole = poles.iter().any(|pole| end.distance(*pole) <= pole_tol);
+    if is_start_pole && !is_end_pole {
+        uv[0].u = uv[1].u;
+    } else if is_end_pole && !is_start_pole {
+        uv[1].u = uv[0].u;
+    }
+}
+
 #[cfg(test)]
 mod incidence_tests {
     use super::circle_axis_from_carrier;
@@ -2537,5 +2542,34 @@ mod incidence_tests {
 
         let center_far = Point3::new(1500.0, 2000.0, 500.1);
         assert!(circle_axis_from_carrier(center_far, 12.0, &plane).is_none());
+    }
+
+    #[test]
+    fn sphere_pole_azimuth_snaps_only_actual_pole_endpoints() {
+        use cadmpeg_ir::geometry::analytic::SphereSurface;
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::math::Vector3;
+
+        let sphere = SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0e-2,
+        )
+        .expect("small sphere");
+        let north_pole = Point3::new(0.0, 0.0, 1.0e-2);
+        let nonsingular = Point3::new(1.0e-2 * 0.5_f64.cos(), 0.0, 1.0e-2 * 0.5_f64.sin());
+        let mut uv_pole_start = [Point2::new(1.23, 1.57), Point2::new(0.45, 0.5)];
+        super::snap_sphere_pole_azimuths(&sphere, north_pole, nonsingular, &mut uv_pole_start);
+        assert!((uv_pole_start[0].u - 0.45).abs() < 1.0e-12);
+        assert!((uv_pole_start[1].u - 0.45).abs() < 1.0e-12);
+
+        // Nonsingular points near the pole (0.5 deg away on radius 1e-2: distance ~8.7e-5 > 1e-8)
+        // must keep their distinct azimuths instead of snapping.
+        let near_pole = Point3::new(1.0e-2 * 0.01_f64, 0.0, 1.0e-2 * (1.0 - 0.00005));
+        let mut uv_nonsingular = [Point2::new(0.0, 1.56), Point2::new(1.1, 0.5)];
+        super::snap_sphere_pole_azimuths(&sphere, near_pole, nonsingular, &mut uv_nonsingular);
+        assert!((uv_nonsingular[0].u - 0.0).abs() < 1.0e-12);
+        assert!((uv_nonsingular[1].u - 1.1).abs() < 1.0e-12);
     }
 }

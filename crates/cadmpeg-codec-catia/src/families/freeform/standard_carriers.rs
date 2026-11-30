@@ -1039,88 +1039,7 @@ impl<'a> CarrierResolver<'a> {
                             depth + 1,
                         )
                     }
-                    Some(0x82) => {
-                        const DUAL_ENDPOINT_TOL_MM: f64 = 0.05;
-                        let mut dat = 1;
-                        let Some(ref1) = allocation_reference(&dpl, &mut dat) else {
-                            return Ok(None);
-                        };
-                        let Some(ref2) = allocation_reference(&dpl, &mut dat) else {
-                            return Ok(None);
-                        };
-                        let Some(dslice) = dpl.get(dat..) else {
-                            return Ok(None);
-                        };
-                        let mut dview = View::over_retained(dslice);
-                        if dview.take(3) != Some(&[0x0a, 0x05, 0x00][..]) {
-                            return Ok(None);
-                        }
-                        let (Some(r1_lo), Some(r1_hi), Some(_gap), Some(r2_lo), Some(r2_hi)) = (
-                            dview.f64_le(),
-                            dview.f64_le(),
-                            dview.f64_le(),
-                            dview.f64_le(),
-                            dview.f64_le(),
-                        ) else {
-                            return Ok(None);
-                        };
-                        let (Some(r1), Some(r2)) = (
-                            IncreasingParameterInterval::new([r1_lo, r1_hi]),
-                            IncreasingParameterInterval::new([r2_lo, r2_hi]),
-                        ) else {
-                            return Ok(None);
-                        };
-                        let range1 = r1.endpoints();
-                        let range2 = r2.endpoints();
-                        let Some(t1) = resolve_ref(self.journal, curve_index, ref1) else {
-                            return Ok(None);
-                        };
-                        let Some(t1_idx) = self
-                            .journal
-                            .index(t1.source_index(), t1.source_range().start)
-                        else {
-                            return Ok(None);
-                        };
-                        let Some(t2) = resolve_ref(self.journal, curve_index, ref2) else {
-                            return Ok(None);
-                        };
-                        let Some(t2_idx) = self
-                            .journal
-                            .index(t2.source_index(), t2.source_range().start)
-                        else {
-                            return Ok(None);
-                        };
-                        let Some((c1, tol1)) =
-                            self.decode_3d_curve(t1_idx, t1, Some(range1), refusal, depth + 1)?
-                        else {
-                            return Ok(None);
-                        };
-                        let Some((c2, _)) =
-                            self.decode_3d_curve(t2_idx, t2, Some(range2), refusal, depth + 1)?
-                        else {
-                            return Ok(None);
-                        };
-                        // Cross-check both dual-carrier representations agree at their endpoints.
-                        let eval_end = |curve: &NurbsCurve, t: f64| -> Option<Point3> {
-                            let cg = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.clone()));
-                            eval::decode::curve_point(EvaluationAdmission::Standard, &cg, t)
-                                .ok()
-                                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
-                        };
-                        let (Some(p1a), Some(p1b), Some(p2a), Some(p2b)) = (
-                            eval_end(&c1, range1[0]),
-                            eval_end(&c1, range1[1]),
-                            eval_end(&c2, range2[0]),
-                            eval_end(&c2, range2[1]),
-                        ) else {
-                            return Ok(None);
-                        };
-                        let same_dir = p1a.distance(p2a) <= DUAL_ENDPOINT_TOL_MM
-                            && p1b.distance(p2b) <= DUAL_ENDPOINT_TOL_MM;
-                        let opp_dir = p1a.distance(p2b) <= DUAL_ENDPOINT_TOL_MM
-                            && p1b.distance(p2a) <= DUAL_ENDPOINT_TOL_MM;
-                        Ok((same_dir || opp_dir).then_some((c1, tol1)))
-                    }
+                    Some(0x82) => Ok(None),
                     _ => Ok(None),
                 }
             }
@@ -3001,5 +2920,89 @@ mod tests {
         assert!((range[0] - 0.0).abs() < TOL);
         assert!((range[1] - 10.0).abs() < TOL);
         assert!(refusal.take_notes().is_empty());
+    }
+
+    #[test]
+    fn u32_bspline_pcurve_supports_0x00_knot_marker_and_explicit_multiplicities() {
+        const TOL: f64 = 1.0e-12;
+        let mut payload = vec![0x05, 0x00, 0x00];
+        payload.extend_from_slice(&3_u32.to_le_bytes()); // degree 3
+        payload.extend_from_slice(&3_u32.to_le_bytes()); // 3 distinct knots
+        payload.push(0x00);
+        payload.extend_from_slice(&3_u32.to_le_bytes()); // flag/count u32le
+        for knot in [0.0_f64, 1.0, 2.0] {
+            payload.extend_from_slice(&knot.to_le_bytes());
+        }
+        payload.push(0x00); // explicit multiplicities [4, 2, 4] -> 10 - 4 = 6 poles
+        for mult in [4_u32, 2, 4] {
+            payload.extend_from_slice(&mult.to_le_bytes());
+        }
+        for i in 0..6 {
+            payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
+            payload.extend_from_slice(&(f64::from(i) * 0.5).to_le_bytes());
+        }
+        let mut frame = vec![
+            0xb2,
+            0x03,
+            0x21,
+            u8::try_from(payload.len()).expect("payload length fits in u8"),
+            0x05,
+        ];
+        frame.extend_from_slice(&payload);
+        let records = crate::wire::records::consolidated_records(&frame);
+        let (support_ref, nurbs, range) =
+            super::decode_u32_bspline_pcurve_payload(&payload).expect("0x21 explicit mults");
+        assert_eq!(records.len(), 1);
+        assert_eq!(support_ref.value, 1);
+        assert_eq!(nurbs.degree(), 3);
+        assert_eq!(nurbs.control_points().len(), 6);
+        assert!((range[0] - 0.0).abs() < TOL);
+        assert!((range[1] - 2.0).abs() < TOL);
+    }
+
+    #[test]
+    fn unproven_0x25_dual_carrier_0x82_is_refused() {
+        let mut dpl = vec![0x82, 0x05, 0x05, 0x0a, 0x05, 0x00];
+        for v in [0.0_f64, 1.0, 0.01, 0.0, 1.0] {
+            dpl.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut stream = vec![0xb2, 0x03, 0x25, u8::try_from(dpl.len()).unwrap(), 0x05];
+        stream.extend_from_slice(&dpl);
+        let records = crate::wire::records::consolidated_records(&stream);
+        let journal = AllocationJournal::new(&records);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
+                .expect("test context");
+        let empty_a5 = HashMap::new();
+        let empty_planes = HashMap::new();
+        let empty_cyl = HashMap::new();
+        let empty_cone = HashMap::new();
+        let empty_sph = HashMap::new();
+        let empty_tor = HashMap::new();
+        let empty_curves = HashMap::new();
+        let empty_offsets = HashMap::new();
+        let empty_jets = HashMap::new();
+        let resolver = CarrierResolver {
+            ctx: &ctx,
+            data: &stream,
+            sources: &[],
+            journal: &journal,
+            a5_by_pos: &empty_a5,
+            b2_planes: &empty_planes,
+            b2_cylinders: &empty_cyl,
+            b2_cones: &empty_cone,
+            b2_spheres: &empty_sph,
+            b2_tori: &empty_tor,
+            b2_nurbs_curves: &empty_curves,
+            b2_offsets: &empty_offsets,
+            compact_jets: &empty_jets,
+        };
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(resolver
+            .decode_3d_curve(0, &records[0], None, &mut refusal, 0)
+            .expect("no resource error")
+            .is_none());
     }
 }

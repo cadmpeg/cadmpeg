@@ -844,30 +844,32 @@ fn unambiguous_box_ellipse_range(
     let cosine = reference.scale(ellipse.major_radius().get());
     let sine = tangent.scale(ellipse.minor_radius().get());
     let scale = ellipse.minor_radius().get();
-
-    let max_raw_gap = |ordered: [f64; 2]| -> f64 {
-        bounds
-            .iter()
-            .map(|b| arc_bounds::branch_bounds_gap(center, cosine, sine, ordered, b).0)
-            .fold(0.0_f64, f64::max)
-    };
-    let pos_gap = max_raw_gap(pos);
-    let neg_gap = max_raw_gap(neg_ordered);
-    if !pos_gap.is_finite() || !neg_gap.is_finite() {
-        return None;
-    }
-    let max_allowed = (BOX_MAX_EXCESS_FRACTION * scale).min(BOX_MAX_EXCESS_MM);
     let min_other = BOX_MAX_EXCESS_FRACTION * scale;
-    if pos_gap <= max_allowed
-        && neg_gap >= min_other
-        && neg_gap >= BOX_DISAMBIGUATION_RATIO * pos_gap.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
-    {
+    let select_branch = |cand: [f64; 2], other: [f64; 2]| -> bool {
+        let mut cand_max_raw = 0.0_f64;
+        let mut other_max_raw = 0.0_f64;
+        for b in bounds {
+            let (cand_raw, cand_admitted) =
+                arc_bounds::branch_bounds_gap(center, cosine, sine, cand, b);
+            let (other_raw, _) = arc_bounds::branch_bounds_gap(center, cosine, sine, other, b);
+            if !cand_raw.is_finite()
+                || !other_raw.is_finite()
+                || cand_admitted > 0.0
+                || cand_raw >= other_raw
+            {
+                return false;
+            }
+            cand_max_raw = cand_max_raw.max(cand_raw);
+            other_max_raw = other_max_raw.max(other_raw);
+        }
+        other_max_raw >= min_other
+            && other_max_raw
+                >= BOX_DISAMBIGUATION_RATIO * cand_max_raw.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
+    };
+    if select_branch(pos, neg_ordered) {
         return Some(pos);
     }
-    if neg_gap <= max_allowed
-        && pos_gap >= min_other
-        && pos_gap >= BOX_DISAMBIGUATION_RATIO * neg_gap.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
-    {
+    if select_branch(neg_ordered, pos) {
         return Some(neg);
     }
     None
@@ -1179,6 +1181,71 @@ mod tests {
             .expect("first-quadrant arc fits inside the face box");
         assert!(range[0].abs() < 1.0e-12);
         assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn unambiguous_box_ellipse_range_rejects_excess_and_requires_per_box_strict_win() {
+        use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
+
+        let ellipse = EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+            5.0,
+        )
+        .expect("ellipse");
+        let ends = [Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 5.0, 0.0)];
+        // Box falls short of Y=5.0 by 0.1 mm (> STANDARD_FACE_BOUNDS_TOLERANCE): must return None
+        // so the deferred path charges GeometryConicBranchBoundsInferred.
+        let excess_center = [
+            FiniteReal::new(5.0).expect("finite"),
+            FiniteReal::new(2.45).expect("finite"),
+            FiniteReal::new(0.0).expect("finite"),
+        ];
+        let excess_box = StandardFaceBounds {
+            aabb_center: excess_center,
+            aabb_half_extents: [
+                NonNegativeLength::new(5.0).expect("non-negative"),
+                NonNegativeLength::new(2.45).expect("non-negative"),
+                NonNegativeLength::new(0.1).expect("non-negative"),
+            ],
+            sphere_center: excess_center,
+            sphere_radius: NonNegativeLength::new(6.0).expect("non-negative"),
+        };
+        assert!(unambiguous_box_ellipse_range(&ellipse, ends, &[excess_box]).is_none());
+
+        // Two boxes covering the whole ellipse (so pos_raw == neg_raw == 0 in box_tie) and one box
+        // favoring pos: per-box strict inequality rejects because pos_raw < neg_raw fails in box_tie.
+        let box_pos = StandardFaceBounds {
+            aabb_center: [
+                FiniteReal::new(5.0).expect("finite"),
+                FiniteReal::new(2.5).expect("finite"),
+                FiniteReal::new(0.0).expect("finite"),
+            ],
+            aabb_half_extents: [
+                NonNegativeLength::new(5.0).expect("non-negative"),
+                NonNegativeLength::new(2.5).expect("non-negative"),
+                NonNegativeLength::new(0.1).expect("non-negative"),
+            ],
+            sphere_center: excess_center,
+            sphere_radius: NonNegativeLength::new(6.0).expect("non-negative"),
+        };
+        let box_tie = StandardFaceBounds {
+            aabb_center: [
+                FiniteReal::new(0.0).expect("finite"),
+                FiniteReal::new(0.0).expect("finite"),
+                FiniteReal::new(0.0).expect("finite"),
+            ],
+            aabb_half_extents: [
+                NonNegativeLength::new(10.0).expect("non-negative"),
+                NonNegativeLength::new(5.0).expect("non-negative"),
+                NonNegativeLength::new(0.1).expect("non-negative"),
+            ],
+            sphere_center: excess_center,
+            sphere_radius: NonNegativeLength::new(12.0).expect("non-negative"),
+        };
+        assert!(unambiguous_box_ellipse_range(&ellipse, ends, &[box_pos, box_tie]).is_none());
     }
 
     #[test]
