@@ -676,7 +676,7 @@ fn model_profile_names_both_atomic_regions_of_a_split_exterior() {
         }
     }
     let scope = DesignParameterScope::empty(
-        scope.id,
+        &scope.id,
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
             ..DesignExtrudeScope::default()
