@@ -77,6 +77,7 @@ fn product(ir: &mut cadmpeg_ir::CadIr) {
         instance_bodies: Vec::new(),
         units: None,
         general_tolerance: None,
+        unstated: None,
     }];
 }
 

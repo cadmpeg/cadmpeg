@@ -178,12 +178,14 @@ pub(super) fn check(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
         let Some(entities) = entities.get(sketch.id.as_str()) else {
             continue;
         };
-        let active = index
-            .scope_of(MemberKey::Feature(sketch.owner.as_str()))
+        let scope = index.scope_of(MemberKey::Feature(sketch.owner.as_str()));
+        let active = scope
             .and_then(|scope| index.scopes.get(scope))
             .and_then(|scope| scope.active_configuration.as_ref())
             .map(crate::features::ConfigurationId::as_str);
-        let chain = index.configuration_chain(active);
+        let Some(chain) = index.configuration_chain(scope, active) else {
+            continue;
+        };
         for constraint in constraints
             .get(sketch.id.as_str())
             .map(Vec::as_slice)

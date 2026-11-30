@@ -84,6 +84,7 @@ fn placed_point_product() -> CadIr {
         instance_bodies: Vec::new(),
         units: None,
         general_tolerance: None,
+        unstated: None,
     });
     let mut root = ProductDefinition::root(
         "cadir:model:product#root".try_into().expect("identity"),

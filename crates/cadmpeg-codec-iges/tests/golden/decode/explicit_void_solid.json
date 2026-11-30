@@ -1655,6 +1655,30 @@
             },
             {
               "entity": {
+                "face": "iges:model:face#D109:D107:D101",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D103",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D105",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D99",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
                 "face": "iges:model:face#D109:D53:D45",
                 "kind": "face"
               }
@@ -1674,30 +1698,6 @@
             {
               "entity": {
                 "face": "iges:model:face#D109:D53:D51",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D99",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D101",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D103",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D105",
                 "kind": "face"
               }
             },

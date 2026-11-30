@@ -214,6 +214,7 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
         instance_bodies: Vec::new(),
         units: None,
         general_tolerance: None,
+        unstated: None,
     });
 
     let mut annotations = CadIr::empty();

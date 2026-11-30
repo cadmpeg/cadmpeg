@@ -423,6 +423,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
             material: MaterialRef::Named(NonBlankString::new("Steel").unwrap()),
         }],
         native_ref: None,
+        unstated: None,
     });
 
     ir.design.arrangements.push(Arrangement {
@@ -456,6 +457,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
 
     ir.design.sheet_metal_rules.push(SheetMetalRule {

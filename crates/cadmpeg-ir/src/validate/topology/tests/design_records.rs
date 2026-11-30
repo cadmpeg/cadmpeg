@@ -92,6 +92,7 @@ fn missing(home: Home) -> Vec<String> {
                     active_arrangements: BTreeSet::new(),
                     materials: Vec::new(),
                     native_ref: None,
+                    unstated: None,
                 });
         }
         Home::Neither => {}

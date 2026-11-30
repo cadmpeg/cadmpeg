@@ -241,6 +241,7 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
             occurrences: BTreeMap::from([(id("occurrence", 1), occurrence_designs().remove(0))]),
             current: current_states(),
             unproduced: BTreeSet::from([id("body", 8), id("body", 9)]),
+            unstated: None,
         },
         DesignScope {
             definition: id("product-definition", 2),
@@ -250,6 +251,7 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::default(),
+            unstated: None,
         },
     ]
 }
@@ -565,6 +567,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
             active_arrangements: BTreeSet::from([id("arrangement", 1)]),
             materials: material_overrides(),
             native_ref: Some("sldprt:configuration#1".to_owned()),
+            unstated: None,
         },
         DesignConfiguration {
             id: id("configuration", 2),
@@ -577,6 +580,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         },
     ]
 }
@@ -661,6 +665,7 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
             moves: arrangement_moves(),
             nested: nested_arrangements(),
             native_ref: Some("sldprt:display-state#1".to_owned()),
+            unstated: None,
         },
         Arrangement {
             id: id("arrangement", 2),
@@ -673,6 +678,7 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
             moves: Vec::new(),
             nested: Vec::new(),
             native_ref: None,
+            unstated: None,
         },
     ]
 }

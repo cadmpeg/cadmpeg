@@ -1317,7 +1317,6 @@ fn mark_parents(ir: &mut CadIr, parents: &[String], marked: &mut BTreeSet<String
 /// and marks each record that holds it in a form that keeps the rest,
 /// recording both in `released`. A stored state loses only what of its
 /// delta needs an id of `gone` that the delta does not hold itself. Then
-/// A scope that loses a root keeps its other roots (§5.2). Then
 /// removes every id it dropped from the collections keyed by id and from
 /// the stubs' links, which no record needs, and returns every id that no
 /// record holds after.
@@ -1376,16 +1375,11 @@ fn release(
                     continue;
                 }
             }
-            let kept = match keep_roots(ir, &holder) {
-                Some(kept) => kept,
-                None => {
-                    clear_native_refs(ir, &mut holder)
-                        || keep_topology(ir, &holder)
-                        || keep_pmi(ir, &holder)
-                        || restate(ir, &holder, here)
-                        || keep_feature(ir, &holder)
-                }
-            };
+            let kept = clear_native_refs(ir, &mut holder)
+                || keep_topology(ir, &holder)
+                || keep_pmi(ir, &holder)
+                || restate(ir, &holder, here)
+                || keep_feature(ir, &holder, here);
             if kept {
                 released.marked.insert(holder.id);
             } else {
@@ -1923,9 +1917,8 @@ fn clear_native_refs(ir: &mut CadIr, holder: &mut Holder) -> bool {
 
 /// States `holder` in its topology's partial form where it names the ids it
 /// lost only where that form leaves them unstated, and returns whether it
-/// did: a region that loses a shell, a shell that loses a wire edge or a
-/// free vertex, and a face that loses a loop are marked (§5.6, Unstated
-/// children).
+/// did: a region that loses a shell and a face that loses a loop are marked
+/// (§5.6, Unstated children).
 fn keep_topology(ir: &mut CadIr, holder: &Holder) -> bool {
     let Arena::Home {
         home: "geometry",
@@ -1941,14 +1934,6 @@ fn keep_topology(ir: &mut CadIr, holder: &Holder) -> bool {
             for region in records_mut(&mut ir.geometry.regions, id) {
                 for shell in lost() {
                     region.lose_shell(shell);
-                }
-            }
-            true
-        }
-        "shells" if holder.names_only_under(&["members"]) => {
-            for shell in records_mut(&mut ir.geometry.shells, id) {
-                for member in lost() {
-                    shell.lose_member(member);
                 }
             }
             true
@@ -2192,36 +2177,11 @@ fn restate(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> bool {
     })
 }
 
-/// Removes from `holder`, a scope that names a lost id only as a root, each
-/// lost root, and keeps its other roots in their order (§5.2). Returns
-/// `None` where `holder` is no such scope.
-fn keep_roots(ir: &mut CadIr, holder: &Holder) -> Option<bool> {
-    if holder.arena
-        != (Arena::Home {
-            home: "design",
-            field: "scopes",
-        })
-        || !holder.names_only_under(&["roots"])
-    {
-        return None;
-    }
-    let lost: BTreeSet<&str> = holder
-        .names
-        .iter()
-        .map(|(_, target)| target.as_str())
-        .collect();
-    for scope in records_mut(&mut ir.design.scopes, &holder.id) {
-        scope.roots.retain(|root| !lost.contains(root.as_str()));
-    }
-    Some(true)
-}
-
-/// Restates `holder`, a feature that names a lost id, and returns whether it
-/// is a feature. A lost `component` is not established. Where the feature
-/// names one elsewhere, its operation is `Unresolved` with its family, or
-/// `Native` where it has none (§6), and each optional value that names one
-/// goes.
-fn keep_feature(ir: &mut CadIr, holder: &Holder) -> bool {
+/// Restates `holder`, a feature whose operation needs an id of `gone`, and
+/// returns whether it is a feature: the operation is `Unresolved` with its
+/// family, or `Native` where it has none (§6), and the rest is restated as
+/// [`restate`] restates it.
+fn keep_feature(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> bool {
     if holder.arena
         != (Arena::Home {
             home: "design",
@@ -2230,35 +2190,18 @@ fn keep_feature(ir: &mut CadIr, holder: &Holder) -> bool {
     {
         return false;
     }
-    let names = |prefix: &str| holder.names.iter().any(|(path, _)| under(path, prefix));
     for feature in records_mut(&mut ir.design.features, &holder.id) {
-        if !holder.names_only_under(&["component"]) {
-            let operation = &mut feature.definition.operation;
-            *operation = match operation.family() {
-                Some(family) => FeatureOperation::unresolved(family),
-                None => FeatureOperation::Native {
-                    kind: crate::codec_name!("cadir:unread"),
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                },
-            };
-        }
-        if names("suppressed") {
-            feature.suppressed = None;
-        }
-        if names("definition.assembly") {
-            feature.definition.assembly = None;
-        }
-        if names("placement") {
-            feature.placement = None;
-        }
-        if names("component") {
-            feature.component = None;
-        }
-        if names("definition.fuzzy_tolerance") {
-            feature.definition.fuzzy_tolerance = None;
-        }
+        let operation = &mut feature.definition.operation;
+        *operation = match operation.family() {
+            Some(family) => FeatureOperation::unresolved(family),
+            None => FeatureOperation::Native {
+                kind: crate::codec_name!("cadir:unread"),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            },
+        };
     }
+    restate(ir, holder, gone);
     true
 }
 

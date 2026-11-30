@@ -197,6 +197,12 @@
             {
               "entity": {
                 "kind": "point",
+                "point": "iges:model:point#D11"
+              }
+            },
+            {
+              "entity": {
+                "kind": "point",
                 "point": "iges:model:point#D5"
               }
             },
@@ -204,12 +210,6 @@
               "entity": {
                 "kind": "point",
                 "point": "iges:model:point#D9"
-              }
-            },
-            {
-              "entity": {
-                "kind": "point",
-                "point": "iges:model:point#D11"
               }
             }
           ],

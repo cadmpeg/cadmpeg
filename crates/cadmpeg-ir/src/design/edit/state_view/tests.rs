@@ -103,6 +103,7 @@ fn current_document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir
 }

@@ -64,7 +64,7 @@ rewrite_enum!(TangentContact, []; {
     Outside,
     Inside,
 });
-rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, general_tolerance, native_ref});
+rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, general_tolerance, unstated, native_ref});
 rewrite_scalar!(ProductDefinitionKind);
 rewrite_scalar!(GeneralTolerance);
 rewrite_scalar!(LinearGeneral);
