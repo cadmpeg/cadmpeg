@@ -25,6 +25,8 @@ pub(crate) struct BoundFeatureOutputs {
     pub(crate) sweep_kinds: crate::design::feature_project::sweep_fallback::OutputFacts,
     /// The placed result state of each feature, in input slice order.
     pub(crate) placements: Vec<Option<PlacedState>>,
+    /// The bodies that the feature of each scope makes or changes, by scope.
+    pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
 }
 
 pub(crate) fn bind_feature_outputs(
@@ -606,6 +608,7 @@ pub(crate) fn bind_feature_outputs(
     ordered_indices.sort_by_key(|&i| features[i].ordinal);
     let mut prev_feature_solid = HashMap::<usize, &BTreeSet<i64>>::new();
     let mut absorbed_bodies = HashMap::<usize, BTreeSet<i64>>::new();
+    let mut bodies = HashMap::new();
     for idx in ordered_indices {
         let feature = &mut features[idx];
         if feature
@@ -1079,23 +1082,28 @@ pub(crate) fn bind_feature_outputs(
             );
         }
         let complete_sweep_output = resolved.len() == outputs.len() && saved_edges.is_empty();
-        feature.evaluation.set_outputs(
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(resolved)
-                .map_err(cadmpeg_core::CodecError::from)?,
-        );
+        let resolved = cadmpeg_ir::features::selections::DistinctMembers::try_from(resolved)
+            .map_err(cadmpeg_core::CodecError::from)?;
+        if let Some(scope) = feature.native_ref.clone() {
+            bodies.insert(scope, resolved.as_slice().to_vec());
+        }
+        feature.evaluation.set_outputs(resolved);
         sweep_kinds.record(feature, active_bodies, complete_sweep_output);
         if let Some(scope) = feature
             .native_ref
             .as_deref()
             .and_then(|id| scopes.iter().find(|scope| scope.id == id))
         {
-            if super::stored_bodies::bind_history_outputs(
+            let stored = super::stored_bodies::bind_history_outputs(
                 feature,
                 scope,
                 &outputs,
                 source,
                 &stored_active,
-            ) {
+            );
+            if let Some(stored) = stored {
+                bodies.insert(scope.id.clone(), stored.as_slice().to_vec());
+                feature.evaluation.set_outputs(stored);
                 bind_base_feature_output_selection(feature)?;
             }
         }
@@ -1117,6 +1125,7 @@ pub(crate) fn bind_feature_outputs(
     Ok(BoundFeatureOutputs {
         losses,
         sweep_kinds,
+        bodies,
         placements: placements
             .into_iter()
             .zip(feature_sources)

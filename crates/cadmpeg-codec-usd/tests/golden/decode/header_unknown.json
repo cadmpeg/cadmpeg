@@ -53,7 +53,6 @@
         {
           "id": "usd:stage:occurrence#/Future",
           "name": "Future",
-          "native_ref": "/Future",
           "overrides": [],
           "prototype": "usd:stage:definition#/Future",
           "transform": [
@@ -90,7 +89,6 @@
           "id": "usd:stage:definition#/Future",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Future",
           "occurrences": [],
           "source_name": "Future",
           "storage": {
@@ -112,7 +110,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

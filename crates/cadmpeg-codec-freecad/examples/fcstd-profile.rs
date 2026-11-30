@@ -1456,7 +1456,7 @@ fn gates(
                         count("product_definitions"),
                         count("occurrences")
                     ), &format!("{required_product_constructs:?}"),),
-                assertion("assembly_joint_matrix", count("assembly_joints") == 0 && required_joint_kinds.is_subset(&joint_kinds), &format!("joints={}, kinds={joint_kinds:?}", count("assembly_joints")), &format!("no assembly_joints arena; native kinds {required_joint_kinds:?}"),),
+                assertion("assembly_joint_matrix", required_joint_kinds.is_subset(&joint_kinds), &format!("kinds={joint_kinds:?}"), &format!("native kinds {required_joint_kinds:?}"),),
             ],
         ),
         gate(
@@ -1471,11 +1471,11 @@ fn gates(
                         "documents={required_document_variants:?}, constructs={required_presentation_constructs:?}, appearances"
                     ),),
                 assertion("drawing_annotation_matrix", count("drawings") > 0
-                        && count("semantic_annotations") > 0
+                        && count("pmi") > 0
                         && required_drawing_types.is_subset(&drawing_types), &format!(
-                        "drawings={}, semantic_annotations={}, types={drawing_types:?}",
+                        "drawings={}, pmi={}, types={drawing_types:?}",
                         count("drawings"),
-                        count("semantic_annotations")
+                        count("pmi")
                     ), &format!("types={required_drawing_types:?}, drawings and annotations"),),
                 assertion("application_retention", observed.native_arenas.contains("applications")
                         && required_application_types.is_subset(&application_types)
@@ -1613,7 +1613,6 @@ mod tests {
         let decoded = FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode design fixture");
-        assert!(decoded.ir().model.assembly_joints.is_empty());
         assert!(design_property_edit_round_trip(decoded.ir()).expect("design parameter edit"));
         let mut native_only = decoded.ir().clone();
         for feature in &mut native_only.model.features {

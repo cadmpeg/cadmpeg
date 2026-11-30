@@ -16,6 +16,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::patch::ShapingEdit;
+use crate::design_read::configurations::Configuration;
 
 /// The states of one write that take the stale mark.
 #[derive(Default)]
@@ -36,7 +37,7 @@ impl StaleStates {
     /// each edit in `shaped`, which the write carries without regenerating
     /// the solid it shapes, and the configuration of each evaluation the
     /// document states `Stale` or `Failed`.
-    pub(super) fn of(ir: &CadIr, shaped: &[ShapingEdit]) -> Self {
+    pub(super) fn of(ir: &CadIr, configurations: &[Configuration], shaped: &[ShapingEdit]) -> Self {
         let mut states = Self::default();
         let names = ir
             .design
@@ -54,14 +55,12 @@ impl StaleStates {
             .collect::<BTreeMap<_, _>>();
         for (configuration, record) in shaped {
             let name = match configuration {
-                Some(id) => ir
-                    .model
-                    .configurations
+                Some(id) => configurations
                     .iter()
                     .find(|candidate| &candidate.id == id)
                     .and_then(|configuration| configuration.name.clone())
                     .or_else(|| names.get(id).copied().flatten().map(str::to_owned)),
-                None => Some(super::active_configuration_name(ir)),
+                None => Some(super::active_configuration_name(ir, configurations)),
             };
             states.configurations.extend(name.clone());
             states
@@ -89,7 +88,7 @@ impl StaleStates {
         for scope in &ir.design.scopes {
             let name = match &scope.active_configuration {
                 Some(id) => names.get(id).copied().flatten().map(str::to_owned),
-                None => Some(super::active_configuration_name(ir)),
+                None => Some(super::active_configuration_name(ir, configurations)),
             };
             for current in &scope.current {
                 if current.status == EvaluationStatus::Current {

@@ -57,7 +57,7 @@ fn design(definition: ParameterDefinition) -> DesignParameter {
         owner: None,
         position: None,
         name: NonBlankString::new("depth".to_owned()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition,
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),

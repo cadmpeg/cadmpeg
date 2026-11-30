@@ -22,6 +22,7 @@ mod dialect;
 mod drawing;
 mod drawing_content;
 mod element_map;
+mod facts;
 mod gui;
 mod joint;
 /// Byte-offset constants generated from `docs/layouts/freecad.toml`.
@@ -237,45 +238,6 @@ fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, 
             None,
         )),
         _ => {}
-    }
-    let mut primitive_properties =
-        std::collections::HashMap::<&str, Vec<&native::PropertyRecord>>::new();
-    for property in &properties {
-        primitive_properties
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
-    let parent_map = product::ParentMap::new(&product_nodes, &objects, &primitive_properties);
-    for feature in &ir.model.features {
-        let operation = match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(operation)
-            | cadmpeg_ir::features::FeatureDefinition::PostProcess { operation, .. } => operation,
-        };
-        let cadmpeg_ir::features::FeatureOperation::Primitive { placement, .. } = operation else {
-            continue;
-        };
-        let Some(object) = objects
-            .iter()
-            .find(|object| feature.native_ref.as_deref() == Some(object.id().as_str()))
-        else {
-            continue;
-        };
-        match design::primitive_placement::resolve(object, &parent_map, &primitive_properties) {
-            Ok(expected)
-                if expected == *placement
-                    && (expected.is_some()
-                        || !design::primitive_placement::carries_frame(
-                            primitive_properties
-                                .get(object.id().as_str())
-                                .map_or(&[][..], Vec::as_slice),
-                        )) => {}
-            _ => findings.push(finding(
-                Check::NativeLinks,
-                "FCStd primitive placement does not match its resolved object and container frames",
-                Some(object.id().to_owned()),
-            )),
-        }
     }
     let gui_provider_ids = gui_providers
         .iter()
@@ -977,22 +939,18 @@ impl CodecBackend for FcstdCodec {
             namespace.set_arena(ctx, "joints", &joint_records)?;
             let drawings = drawing::transfer(ctx, &graph.objects, &graph.properties)?;
             let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
-            let link_targets = drawing::LinkTargets::new(&drawings, &annotations)?;
+            let link_targets = drawing::LinkTargets::new(&drawings)?;
+            let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);
             transfer_losses.extend(drawing::transfer_neutral(
                 ctx,
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
+                &scan.data,
                 &link_targets,
+                &hosts,
             )?);
             namespace.set_arena(ctx, "drawings", &drawings)?;
-            annotation::transfer_neutral(
-                ctx,
-                &mut ir.model,
-                &annotations,
-                &graph.properties,
-                &link_targets,
-            )?;
             drawing::content::enrich(
                 ctx,
                 &mut ir.model,
@@ -1000,7 +958,6 @@ impl CodecBackend for FcstdCodec {
                 &scan.data,
                 &mut scan.losses,
             )?;
-            annotation::enrich_dimensions(ctx, &mut ir.model, &graph.properties, &mut scan.losses)?;
             namespace.set_arena(ctx, "annotations", &annotations)?;
             application::install(
                 ctx,
@@ -1088,13 +1045,14 @@ impl CodecBackend for FcstdCodec {
                         .collect(),
                 );
             }
-            transfer_losses.extend(drawing_content::transfer(
+            let measurements = drawing_content::transfer(
                 ctx,
                 &mut ir,
                 &graph.objects,
                 &graph.properties,
                 &scan.data,
-            )?);
+                &mut transfer_losses,
+            )?;
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
                 &mut admitted_entities,
@@ -1181,6 +1139,22 @@ impl CodecBackend for FcstdCodec {
             } else {
                 gui::Graph::default()
             };
+            annotation::pmi::transfer(
+                ctx,
+                &mut ir,
+                &mut source_fidelity.annotations,
+                &annotation::pmi::Sources {
+                    records: &annotations,
+                    properties: &graph.properties,
+                    entries: &scan.data,
+                    targets: &link_targets,
+                    hosts: &hosts,
+                    measurements: &measurements,
+                    gui: &gui_graph,
+                    program_version: document.program_version.as_deref(),
+                },
+                &mut transfer_losses,
+            )?;
             visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
             if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
@@ -1217,9 +1191,14 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
             }
-            drawing::resolve_shows(&mut ir);
+            drawing::resolve_targets(
+                &mut ir,
+                &products.parents,
+                &graph.objects,
+                &mut transfer_losses,
+            );
             design_beyond_depth |=
-                ctx.depth() < DecodeDepth::Design && drawing::shows_feature(&ir, &graph.objects);
+                ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
             design::v11::states::state(
                 ctx,
                 &mut ir,

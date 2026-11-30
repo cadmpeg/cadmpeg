@@ -164,6 +164,7 @@ fn reference_edge_legacy_fallback_retains_different_and_missing_widths() {
             settings_record_index: 50,
             bend_radius: cadmpeg_ir::scalar::PositiveReal::new(0.25).expect("radius control"),
             bend_radius_offset: 90,
+            resolved_bend_radius: None,
             height_datum: DesignSheetMetalHeightDatum::OuterFaces,
             bend_position: DesignBendPosition::Inside,
             selection: DesignEdgeFlangeSelection::try_new(

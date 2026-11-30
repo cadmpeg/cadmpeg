@@ -13,7 +13,7 @@ use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
 use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
 use crate::features::ParameterId;
-use crate::ids::{CurveId, Identity};
+use crate::ids::CurveId;
 use crate::ids::{PmiId, ProductDefinitionId};
 use crate::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use crate::pmi::{
@@ -27,7 +27,7 @@ use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
-use crate::units::FiniteVector;
+use crate::units::{FiniteVector, NonzeroVector};
 use crate::validate::validate_neutral;
 
 fn parameter_id(key: &str) -> ParameterId {
@@ -41,7 +41,7 @@ fn design_parameter(key: &str, kind: ValueKind) -> DesignParameter {
         owner: None,
         position: None,
         name: Some(NonBlankString::new(key).expect("nonblank name")),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
@@ -766,7 +766,15 @@ fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
     let mut angular = PmiDimension::new(PmiDimensionKind::Angular);
     angular.angle_selection = Some(AngleSelection::Small);
     angular.measured = Some(MeasuredIn::Model);
+    let mut width = PmiDimension::new(PmiDimensionKind::Linear);
+    width.measured = Some(MeasuredIn::Sheet(page_id.clone()));
+    width.along = Some(MeasuredAlong::SheetX);
     let mut ir = CadIr::empty();
+    ir.model.pmi.push(PmiAnnotation::new(
+        pmi_id("width"),
+        Vec::new(),
+        PmiDefinition::Dimension(width),
+    ));
     ir.model.drawings.extend([view, page]);
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("located"),
@@ -924,6 +932,24 @@ fn angle_selection_sheet_axis_and_measured_view_name_what_they_measure() {
     ));
     let mut ir = with_dimension(size);
     assert_errors(&mut ir, "names no view", 1);
+
+    let front = drawing("front", DrawingDefinition::View(Box::default()));
+    let page = drawing("sheet", DrawingDefinition::Sheet(Sheet::default()));
+    for (named, along, message) in [
+        (&front, MeasuredAlong::SheetX, "names no sheet"),
+        (
+            &page,
+            MeasuredAlong::Direction(NonzeroVector::new([1.0, 0.0, 0.0]).expect("nonzero")),
+            "model direction",
+        ),
+    ] {
+        let mut size = PmiDimension::new(PmiDimensionKind::Size);
+        size.measured = Some(MeasuredIn::Sheet(named.id.clone()));
+        size.along = Some(along);
+        let mut ir = with_dimension(size);
+        ir.model.drawings.extend([front.clone(), page.clone()]);
+        assert_errors(&mut ir, message, 1);
+    }
 }
 
 #[test]
@@ -985,7 +1011,8 @@ fn a_presentation_curve_and_asset_name_records() {
 
     let mut ir = CadIr::empty();
     let mut missing = Presentation::new(None, None, Vec::new());
-    missing.assets = vec![Identity::new("test:model:asset#missing").expect("valid identity")];
+    missing.assets =
+        vec![crate::assets::AssetId::mint("test:model:asset#missing").expect("valid identity")];
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("show"),
         Vec::new(),
@@ -1032,7 +1059,7 @@ fn negated_or_line_directions_are_refused_on_an_angular_dimension() {
     presentation.form = Some(PresentationForm::Dimension(DimensionDisplay {
         number_format: None,
         negated: None,
-        line_directions: Some(crate::semantic_annotations::LineDirections {
+        line_directions: Some(crate::pmi::display::LineDirections {
             dimension_line: crate::scalar::Angle::new(0.0).expect("finite angle"),
             extension_lines: crate::scalar::Angle::new(1.0).expect("finite angle"),
         }),
@@ -1061,6 +1088,7 @@ fn a_placement_states_one_frame() {
         Some(Placement::Plane {
             plane: skewed,
             at: None,
+            rotation: None,
         }),
         None,
     ));
@@ -1252,7 +1280,7 @@ fn tolerance(
     let magnitude = PmiValue::new(0.1, PmiQuantity::Length).expect("finite");
     let definition = PmiDefinition::GeometricTolerance {
         tolerance: GeometricToleranceKind::Position,
-        magnitude: PmiMagnitude::new(magnitude).expect("not negative"),
+        magnitude: Some(PmiMagnitude::new(magnitude).expect("not negative")),
         defined_unit: None,
         defined_area_unit: None,
         defined_area_second_unit: None,
@@ -1267,6 +1295,30 @@ fn tolerance(
         }],
     };
     PmiAnnotation::new(pmi_id(key), targets, definition)
+}
+
+#[test]
+fn a_tolerance_without_a_magnitude_keeps_its_zone_and_largest_value() {
+    let mut ir = CadIr::empty();
+    let mut annotation = tolerance("t", Vec::new(), Vec::new());
+    let PmiDefinition::GeometricTolerance {
+        magnitude,
+        modifiers,
+        maximum_upper,
+        ..
+    } = &mut annotation.definition
+    else {
+        panic!("a tolerance");
+    };
+    *magnitude = None;
+    *maximum_upper = crate::scalar::PositiveLength::new(0.05);
+    modifiers.push("maximum_material_requirement".to_owned());
+    let value = cadmpeg_core::serde_erase::json::to_value(&annotation.definition).expect("write");
+    assert!(value.get("magnitude").is_none());
+    let read: PmiDefinition = cadmpeg_core::serde_erase::json::from_value(value).expect("read");
+    assert_eq!(read, annotation.definition);
+    ir.model.pmi = vec![annotation];
+    assert_errors(&mut ir, "", 0);
 }
 
 #[test]

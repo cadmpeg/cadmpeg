@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters that place and size a datum target.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -248,11 +248,10 @@ pub(super) fn state_coordinates(
     let states_coordinates = |parameters: &Parameters| {
         !parameters.placement.items.is_empty() || !parameters.direction.items.is_empty()
     };
-    let contexts = if all.values().any(states_coordinates) {
-        cadmpeg_ir::validate::datum_target_contexts(ir)
-    } else {
-        HashMap::new()
-    };
+    let contexts = all
+        .values()
+        .any(states_coordinates)
+        .then(|| cadmpeg_ir::validate::PmiContexts::new(ir));
     for (id, parameters) in all {
         let Some(index) = annotations.get(id) else {
             continue;
@@ -267,8 +266,9 @@ pub(super) fn state_coordinates(
             .and_then(ValueExt::reference)
             .and_then(|shape| products.get(&shape));
         let framed = contexts
-            .get(annotation.id.as_str())
-            .is_some_and(|context| owner.is_none_or(|owner| owner.as_str() == *context));
+            .as_ref()
+            .and_then(|contexts| contexts.of_datum_target(annotation))
+            .is_some_and(|context| owner.is_none_or(|owner| owner.as_str() == context));
         let mut complete = true;
         let mut settle = |name: &str, items: Vec<u64>, refused: Option<&str>| match refused {
             None => typed.extend(items),

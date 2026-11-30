@@ -3,16 +3,17 @@
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::features::extents::AngularTermination;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
+use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityId, SketchGeometryDefinition};
+use cadmpeg_ir::sketches::SketchEntityId;
 use serde::{Deserialize, Serialize};
 
+use super::maps::{ProfileRead, RegionRead};
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily, AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
@@ -23,6 +24,7 @@ use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
 use crate::pmdc::{type_id_string, Cursor, PmDcListMetadata, PmDcReference};
 use crate::record_identity::{Located, RecordPayload};
+use crate::sketch::read::{ReadEntity, ReadSketch};
 
 pub(super) const CONTROL_TYPE: [u8; 16] = [
     0xc2, 0x6a, 0xa0, 0xc7, 0x28, 0x41, 0x23, 0x12, 0xab, 0xf0, 0x72, 0x8f, 0x9d, 0x59, 0x8b, 0xc9,
@@ -367,9 +369,9 @@ pub(crate) struct SketchAxis {
 impl SketchAxis {
     /// The axis in the sketch plane, or `None` when the axis does not lie in
     /// that plane or the sketch is unplaced.
-    pub(crate) fn in_sketch(sketch: &Sketch, axis: &RevolutionAxis) -> Option<Self> {
-        let (frame_origin, normal, u_axis) = sketch.resolved_placement()?;
-        let (frame_origin, normal, u) = (frame_origin.get(), normal.get(), u_axis.get());
+    pub(crate) fn in_sketch(sketch: &ReadSketch, axis: &RevolutionAxis) -> Option<Self> {
+        let axes = &sketch.axes;
+        let (frame_origin, normal, u) = (axes.origin.get(), axes.normal.get(), axes.u_axis.get());
         let normal = unit([normal.x, normal.y, normal.z])?;
         let u = unit([u.x, u.y, u.z])?;
         let v = [
@@ -408,27 +410,27 @@ impl SketchAxis {
     /// a curve kind this predicate does not evaluate. The side is linear in the
     /// point, so a circle spans `side(center) ± radius * |direction|`, and an
     /// arc spans its endpoint values plus each extreme its sweep passes.
-    fn side_range(&self, geometry: &SketchGeometryDefinition) -> Option<(f64, f64)> {
+    fn side_range(&self, curve: &PlanarCurve) -> Option<(f64, f64)> {
         let span =
             (self.direction[0] * self.direction[0] + self.direction[1] * self.direction[1]).sqrt();
-        match geometry {
-            SketchGeometryDefinition::Line { start, end } => {
+        match curve {
+            PlanarCurve::Line { start, end } => {
                 let (a, b) = (self.side([start.u, start.v]), self.side([end.u, end.v]));
                 Some((a.min(b), a.max(b)))
             }
-            SketchGeometryDefinition::Circle { center, radius } => {
+            PlanarCurve::Circle { center, radius } => {
                 let middle = self.side([center.u, center.v]);
                 let reach = radius.get() * span;
                 Some((middle - reach, middle + reach))
             }
-            SketchGeometryDefinition::Arc {
+            PlanarCurve::Arc {
                 center,
                 radius,
-                start_angle,
-                end_angle,
+                start,
+                end,
             } => {
-                let start = start_angle.get();
-                let mut sweep = end_angle.get() - start;
+                let start = start.get();
+                let mut sweep = end.get() - start;
                 if sweep <= 0.0 {
                     sweep += std::f64::consts::TAU;
                 }
@@ -464,50 +466,31 @@ fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
 /// what this predicate evaluates: whole-loop regions of lines, arcs, and
 /// circles about an axis in the sketch plane.
 pub(crate) fn profile_crosses_axis<'a>(
-    profile: &PlanarProfileRef,
+    profile: &ProfileRead,
     axis: &RevolutionAxis,
-    sketch: impl Fn(&cadmpeg_ir::sketches::SketchId) -> Option<&'a Sketch>,
-    entity: impl Fn(&SketchEntityId) -> Option<&'a SketchEntity>,
+    sketch: impl Fn(&cadmpeg_ir::sketches::SketchId) -> Option<&'a ReadSketch>,
+    entity: impl Fn(&SketchEntityId) -> Option<&'a ReadEntity>,
 ) -> Option<bool> {
-    let PlanarProfileRef::SketchRegions {
+    let ProfileRead::Regions {
         sketch: id,
         regions,
     } = profile
     else {
         return None;
     };
-    let sketch = sketch(id)?;
-    let axis = SketchAxis::in_sketch(sketch, axis)?;
+    let axis = SketchAxis::in_sketch(sketch(id)?, axis)?;
     let (mut negative, mut positive) = (false, false);
-    for region in regions.as_slice() {
-        let SketchProfileRegion::Loops { loops } = region else {
+    for region in regions {
+        let RegionRead::Loops { outer, holes, .. } = region else {
             return None;
         };
-        for index in std::iter::once(loops.outer()).chain(loops.holes().iter().copied()) {
-            let chain = sketch
-                .profiles
-                .as_slice()
-                .get(cadmpeg_core::decode::index_from_u32(index))?;
-            for entity_use in chain {
-                let geometry = entity(&entity_use.entity)?;
-                let (low, high) = axis.side_range(&geometry.geometry.definition().to_raw())?;
-                negative |= low < -EPS_AXIS_SIDE;
-                positive |= high > EPS_AXIS_SIDE;
-            }
+        for member in outer.iter().chain(holes.iter().flatten()) {
+            let (low, high) = axis.side_range(entity(member)?.curve.planar.as_ref()?)?;
+            negative |= low < -EPS_AXIS_SIDE;
+            positive |= high > EPS_AXIS_SIDE;
         }
     }
     Some(negative && positive)
-}
-
-pub(crate) fn matches(
-    expected: &Operands,
-    construction: &RevolveConstruction,
-    op: BooleanOp,
-) -> bool {
-    matches!(construction, RevolveConstruction::Resolved {
-        axis, extent, solid: Some(true), face_maker: None, fuse_order: None,
-        allow_multi_profile_faces: None, ..
-    } if *axis == expected.axis && *extent == expected.extent && op == expected.op)
 }
 
 #[cfg(test)]

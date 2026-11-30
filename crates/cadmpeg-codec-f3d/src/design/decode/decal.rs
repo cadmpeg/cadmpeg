@@ -61,7 +61,6 @@ pub(crate) fn project_decal_images(
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
     let mut assumed_mappings = 0usize;
-    let mut native_placements = 0usize;
     let mut assumed_layouts = 0usize;
     let mut assumed_normals = 0usize;
     let mut unresolved_targets = 0usize;
@@ -88,7 +87,6 @@ pub(crate) fn project_decal_images(
                 }
             };
             if let Some(placement) = &image.placement {
-                native_placements += 1;
                 assumed_layouts += usize::from(!placement.has_stated_layout());
                 assumed_normals += usize::from(!placement.normal_is_parallel_to_axes());
                 let target_faces = match targets.faces(scope, image.target_group_record_index) {
@@ -177,11 +175,6 @@ pub(crate) fn project_decal_images(
     if assumed_mappings != 0 {
         losses.push(F3dLossCode::DecalMappingAssumed.note(format!(
             "{assumed_mappings} Decal feature(s) have no decoded placement record; the decoder assumes the fit-to-faces mapping (DR-484)."
-        )));
-    }
-    if native_placements != 0 {
-        losses.push(F3dLossCode::DecalPlacementNative.note(format!(
-            "{native_placements} Decal feature(s) keep their placement frame in the native Decal image record and name their image, target group, and resolved target faces in source properties; the feature definition stays native."
         )));
     }
     if assumed_layouts != 0 {
@@ -864,13 +857,7 @@ mod tests {
             assert_eq!(assets.len(), 1);
             assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
             assert_eq!(definition, native);
-            assert_eq!(
-                loss_codes(&losses),
-                [
-                    "appearance.decal-placement-native",
-                    "appearance.decal-target-unresolved"
-                ]
-            );
+            assert_eq!(loss_codes(&losses), ["appearance.decal-target-unresolved"]);
         }
     }
 
@@ -946,7 +933,7 @@ mod tests {
                 .map(|(_, value)| value.as_str()),
             Some(face.as_str())
         );
-        assert_eq!(loss_codes(&losses), ["appearance.decal-placement-native"]);
+        assert!(losses.is_empty());
     }
 
     #[test]

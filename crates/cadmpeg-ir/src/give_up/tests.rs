@@ -1610,25 +1610,25 @@ fn names_by_holder(
     names
 }
 
-/// A collider on the first body of `ir` that projects `native_ref`.
-fn projecting(ir: &CadIr, name: &str, native_ref: Option<&str>) -> crate::physics::Collider {
-    use crate::physics::{Collider, ColliderShape, PhysicsTarget};
-
-    Collider {
-        id: crate::ids::ColliderId::mint(format!("test:model:collider#{name}")).unwrap(),
-        target: PhysicsTarget::Body {
-            body: ir.geometry.bodies[0].id.clone(),
-        }
-        .into(),
-        shape: ColliderShape::ConvexHull,
-        enabled: true,
-        material: None,
-        native_ref: native_ref.map(str::to_owned),
+/// A layer of the first body of `ir` that projects `native_ref`.
+fn projecting(
+    ir: &CadIr,
+    name: &str,
+    native_ref: Option<&str>,
+) -> crate::presentation::PresentationLayer {
+    let mut layer = cadmpeg_core::json!({
+        "id": format!("test:model:layer#{name}"),
+        "name": name,
+        "items": [{"entity": {"kind": "body", "body": ir.geometry.bodies[0].id.as_str()}}],
+    });
+    if let Some(native_ref) = native_ref {
+        layer["native_ref"] = native_ref.into();
     }
+    cadmpeg_core::serde_erase::json::from_value(layer).unwrap()
 }
 
-/// The unit cube with colliders on its body that project native records: one
-/// names a native face, one another collider, and one itself.
+/// The unit cube with layers of its body that project native records: one names
+/// a native face, one another layer, and one itself.
 fn projected_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     let records = ["face", "edge", "point", "body"]
@@ -1649,22 +1649,22 @@ fn projected_cube() -> CadIr {
     let cross = projecting(&ir, "cross", Some(named.id.as_str()));
     let point = projecting(&ir, "point", Some("test:native:point#1"));
     let edge = projecting(&ir, "edge", Some("test:native:edge#1"));
-    let own = projecting(&ir, "own", Some("test:model:collider#own"));
+    let own = projecting(&ir, "own", Some("test:model:layer#own"));
     ir.model
-        .colliders
+        .presentation_layers
         .extend([face, named, cross, point, edge, own]);
     ir
 }
 
-/// The projected cube with model records on its body and first face: a
-/// collider, a layer, and a point cloud that project native records, and a
-/// source attribute.
+/// The projected cube with model records on its body and first face: two
+/// layers and a point cloud that project native records, and a source
+/// attribute.
 fn cube_with_model_records() -> CadIr {
     use crate::attributes::{AttributeTarget, SourceAttribute};
 
     let mut ir = projected_cube();
-    let collider = projecting(&ir, "0", Some("test:native:body#1"));
-    ir.model.colliders.push(collider);
+    let layer = projecting(&ir, "0", Some("test:native:body#1"));
+    ir.model.presentation_layers.push(layer);
     ir.model.attributes.push(SourceAttribute {
         id: crate::ids::AttributeId::mint("test:model:attribute#1").unwrap(),
         target: AttributeTarget::Face(ir.geometry.faces[0].id.clone()).into(),
@@ -1762,7 +1762,6 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     assert_eq!(Walk::of("model", "colliders"), Walk::Typed);
     assert_eq!(Walk::of("model", "pmi"), Walk::Json);
     assert_eq!(Walk::of("model", "features"), Walk::Typed);
-    assert_eq!(Walk::of("model", "history_bodies"), Walk::Typed);
 
     let mut pointless = crate::examples::unit_cube().unwrap();
     let point = pointless.geometry.points.remove(0).id;
@@ -1776,8 +1775,8 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
             Some(point.as_str().to_owned()),
         ),
         (
-            "cube with a history body",
-            crate::examples::unit_cube_with_history_body().unwrap(),
+            "cube with a feature",
+            crate::examples::unit_cube_with_feature().unwrap(),
             None,
         ),
         (
@@ -1821,7 +1820,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     };
     let cube = projected_cube();
     assert_eq!(
-        holder("colliders", "test:model:collider#0"),
+        holder("presentation_layers", "test:model:layer#0"),
         BTreeSet::from([
             cube.geometry.bodies[0].id.as_str().to_owned(),
             "test:native:body#1".to_owned()
@@ -1857,22 +1856,14 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
         "{model:?}"
     );
 
-    let history = crate::examples::unit_cube_with_history_body().unwrap();
-    let nest = history.model.history_bodies[0].id.as_str().to_owned();
-    let names = names_by_holder(&history, References::new(NativeLinks::Unread));
-    assert_eq!(
-        names[&(Arena::home("model", "history_bodies").unwrap(), nest)],
-        BTreeSet::from(["synthetic:model:feature#base".to_owned()])
-    );
-
     let body = cube.geometry.bodies[0].id.as_str();
     for (name, target) in [
         ("face", "test:native:face#1"),
-        ("cross", "test:model:collider#named"),
+        ("cross", "test:model:layer#named"),
         ("point", "test:native:point#1"),
     ] {
         assert_eq!(
-            holder("colliders", &format!("test:model:collider#{name}")),
+            holder("presentation_layers", &format!("test:model:layer#{name}")),
             BTreeSet::from([body.to_owned(), target.to_owned()])
         );
     }
@@ -1912,15 +1903,15 @@ fn a_native_ref_names_its_text_at_any_depth() {
 type Releases = Vec<(String, BTreeSet<String>, BTreeSet<String>, Vec<String>)>;
 
 /// Releases the cube's shell, which the stored state of [`stored_state`]
-/// removes and its own face names, and a native record that a collider on
+/// removes and its own face names, and a native record that a layer of
 /// the cube's body projects, with both gone from the document, by the walk
 /// that fills `references`. Returns the document and the releases.
 fn release_shell(references: super::References) -> (serde_json::Value, Releases) {
     let (mut ir, shell, _, _) = stored_state();
     let native = "test:native:body#lost".to_owned();
     ir.geometry.shells.retain(|kept| kept.id.as_str() != shell);
-    let collider = projecting(&ir, "lost", Some(&native));
-    ir.model.colliders.push(collider);
+    let layer = projecting(&ir, "lost", Some(&native));
+    ir.model.presentation_layers.push(layer);
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("root");
@@ -1980,7 +1971,7 @@ fn a_release_by_the_typed_walk_drops_and_marks_what_the_schema_walk_does() {
         "{typed:?}"
     );
     assert!(!stated.is_empty(), "{typed:?}");
-    assert!(marked.contains("test:model:collider#lost"), "{typed:?}");
+    assert!(marked.contains("test:model:layer#lost"), "{typed:?}");
 
     assert_eq!(typed, schema);
     assert_eq!(typed_ir, schema_ir);

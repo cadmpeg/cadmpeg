@@ -881,7 +881,7 @@ fn plain_frame_transfers_with_ordered_datum_system() {
                 tolerance,
                 magnitude,
                 ..
-            } => Some((tolerance.clone(), magnitude.get().value.get())),
+            } => Some((tolerance.clone(), magnitude.as_ref()?.get().value.get())),
             _ => None,
         })
         .expect("geometric tolerance");

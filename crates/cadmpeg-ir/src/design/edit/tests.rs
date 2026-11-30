@@ -50,9 +50,11 @@ use crate::CadIr;
 mod configuration_switch;
 mod configurations;
 mod contract;
+mod created_occurrences;
 mod held_errors;
 mod product_members;
 mod rollback;
+mod tessellations;
 
 fn id<T>(kind: &str, key: u32) -> T
 where
@@ -162,7 +164,7 @@ fn parameter(
         owner: None,
         position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition,
         value,
@@ -1343,18 +1345,36 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
         ParameterDefinition::Expression(source(vec![ExpressionToken::Text("{1, 2}".into())])),
         None,
     ));
+    let mut unkinded = document.design.parameters.last().unwrap().clone();
+    unkinded.id = parameter_id(6);
+    unkinded.name = Some(NonBlankString::new("p6").unwrap());
+    unkinded.kind = None;
+    document.design.parameters.push(unkinded);
     let before = document.clone();
-    for text in ["$0", "$0 + 1[mm]", "if(true, $0, 1[mm])"] {
-        let refused = document
-            .edit(&crate::report::strictness::Strictness::default())
-            .unwrap()
-            .set_parameter_expression(&parameter_id(1), neutral(text, &[reference(5)], &[]));
-        assert!(
-            matches!(refused, Err(EditError::KindMismatch { .. })),
-            "{text} is refused: {refused:?}"
-        );
-        assert_eq!(document, before, "refusing {text} changes nothing");
+    for target in [5, 6] {
+        for text in ["$0", "$0 + 1[mm]", "if(true, $0, 1[mm])"] {
+            let refused = document
+                .edit(&crate::report::strictness::Strictness::default())
+                .unwrap()
+                .set_parameter_expression(
+                    &parameter_id(1),
+                    neutral(text, &[reference(target)], &[]),
+                );
+            assert!(
+                matches!(refused, Err(EditError::KindMismatch { .. })),
+                "{text} is refused: {refused:?}"
+            );
+            assert_eq!(document, before, "refusing {text} changes nothing");
+        }
     }
+    let refused = document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_parameter_expression(&parameter_id(6), neutral("2", &[], &[]));
+    assert!(
+        matches!(refused, Err(EditError::KindMismatch { .. })),
+        "a parameter of no kind takes no neutral expression: {refused:?}"
+    );
     document
         .edit(&crate::report::strictness::Strictness::default())
         .unwrap()

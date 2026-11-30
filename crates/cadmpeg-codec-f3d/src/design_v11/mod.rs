@@ -30,26 +30,38 @@
 //! parameters and configuration rows of a referenced design without a scope
 //! of its own belong to no scope here, and a loss names each of them.
 
+mod bodies;
 mod body;
+mod boundary_fill;
+mod coil;
 pub(crate) mod configurations;
 mod datum;
+mod draft;
+mod emboss;
+pub(crate) mod exactness;
+mod extrude;
 mod hole;
+mod image;
 pub(crate) mod joint;
+mod loft;
 mod native_values;
 mod operation;
 pub(crate) mod parameters;
+mod patch;
 pub(crate) mod pattern;
 mod pattern_layouts;
+mod place;
+mod primitive;
 mod read;
 pub(crate) mod records;
 mod revolve;
 mod selections;
 mod sheet_metal;
 mod sketch;
-mod split;
 mod states;
+mod stored;
+mod surfaces;
 mod sweep;
-mod swept;
 #[cfg(test)]
 mod tests;
 mod thread;
@@ -78,6 +90,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope_joint::ScopeJoint;
 
 /// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
@@ -94,21 +107,30 @@ pub(crate) struct Sources<'a> {
     pub(crate) fidelity: &'a SourceFidelity,
 }
 
+/// What the projection states beside the design.
+#[derive(Default)]
+pub(crate) struct Projected {
+    /// The native records that the evaluations reference and the document does
+    /// not hold.
+    pub(crate) carried: Vec<UnknownRecord>,
+    pub(crate) marks: Vec<exactness::Mark>,
+}
+
 /// Project the design of a decoded Fusion document into `ir.design`, beside
 /// its v10 records, and push what it leaves unstated to `losses`. The root
 /// definition is already stated. The stored states of the root scope's
-/// timeline are read from `sources`. Returns the native records that the
-/// evaluations reference and the document does not hold.
+/// timeline are read from `sources`.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     depth: DecodeDepth,
-    joint_roots: &joint::RootOperands,
+    scope_joints: &[ScopeJoint],
     sources: Option<&Sources<'_>>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<UnknownRecord>, CodecError> {
+) -> Result<Projected, CodecError> {
+    let mut marks = Vec::new();
     if depth < DecodeDepth::Design {
-        return Ok(Vec::new());
+        return Ok(Projected::default());
     }
     let merged;
     let records = match (sources, ir.native.namespace("f3d")) {
@@ -117,7 +139,7 @@ pub(crate) fn project(
             merged = Records::load(ctx, namespace)?;
             &merged
         }
-        (None, None) => return Ok(Vec::new()),
+        (None, None) => return Ok(Projected::default()),
     };
     let timelines = &records.design_feature_timelines;
     if ir.model.sketches.is_empty()
@@ -131,7 +153,8 @@ pub(crate) fn project(
             .iter()
             .any(|feature| sketch::construction(feature.evaluation.definition().operation()))
     {
-        return Ok(Vec::new());
+        losses.extend(joint::unbound(scope_joints, &ir.design.features));
+        return Ok(Projected::default());
     }
     let scope_records = records.design_parameter_scopes.as_slice();
     let tail_flags: timeline::TailFlags<'_> = scope_records
@@ -146,12 +169,6 @@ pub(crate) fn project(
             ))
         })
         .collect();
-    let current = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .collect::<BTreeSet<_>>();
     let documents = timeline::project(
         ctx,
         &ir.model.features,
@@ -161,7 +178,6 @@ pub(crate) fn project(
             records: scope_records,
             tail_flags: &tail_flags,
         },
-        &current,
         losses,
     )?;
     let tails: states::Tails<'_> = scope_records
@@ -219,7 +235,7 @@ pub(crate) fn project(
         .flat_map(|(_, projected)| &projected.features)
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
-    for (prefix, owners) in sketch::outside(&ir.model, &restated, &listing, losses)? {
+    for (prefix, owners) in sketch::outside(&ir.model, &restated, &listing)? {
         let enclosing = if scopes.contains_key(&prefix) {
             prefix.clone()
         } else if let Some(definition) = scope_definition(&ir.model.product_definitions, &prefix) {
@@ -292,8 +308,12 @@ pub(crate) fn project(
         .iter()
         .filter_map(|feature| Some((&feature.id, feature.product_definition.as_ref()?)))
         .collect::<HashMap<_, _>>();
-    let joints = (!ir.model.assembly_joints.is_empty())
-        .then(|| joint_inputs(records, &ir.model).with_roots(joint_roots));
+    let joints = (!scope_joints.is_empty()).then(|| joint_inputs(records, &ir.model, scope_joints));
+    let component_places = joint::Places::new(
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+        crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+    );
     let mut restated = Vec::new();
     let mut root = None;
     let mut unwalked = Vec::new();
@@ -397,17 +417,19 @@ pub(crate) fn project(
             .iter()
             .map(|feature| feature.id.clone())
             .collect::<BTreeSet<_>>();
-        let read = read::Read::new(records, ir, &sketches, &features);
-        swept::project(
-            &mut projected.features,
-            &ir.model,
+        let read = read::Read::new(
+            records,
+            ir,
             &sketches,
-            &in_scope,
-            scope_records,
-            &|scope| read.swept_profile(scope),
-            losses,
+            &features,
+            &read::Scope {
+                definition: &definition,
+                spanned: &spanned,
+                definitions: &definitions,
+                places: &component_places,
+            },
         );
-        body::project(
+        marks.extend(body::project(
             ctx,
             &mut projected.features,
             &read,
@@ -415,16 +437,7 @@ pub(crate) fn project(
             scope_records,
             &places,
             losses,
-        )?;
-        treatment::project(
-            &mut projected.features,
-            &ir.model,
-            &in_scope,
-            scope_records,
-            &records.design_construction_operand_groups,
-            &places,
-            losses,
-        );
+        )?);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
@@ -453,6 +466,7 @@ pub(crate) fn project(
         }
     }
     joint::record(&mut ir.model, restated);
+    losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())
             .map_err(|_| CodecError::malformed("F3D v11 design record count exceeds u64"))?,
@@ -504,8 +518,8 @@ pub(crate) fn project(
     ir.design
         .configurations
         .extend(scoped_configurations.records);
-    sheet_metal::project(ctx, ir, records, &definitions, losses)?;
-    thread::project(ir, scope_records, losses);
+    ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;
+    thread::unowned(&ir.design.features, scope_records, losses);
     native_values::project(
         &mut ir.design.features,
         &ir.design.parameters,
@@ -522,9 +536,10 @@ pub(crate) fn project(
             losses,
         );
     }
+    let mut carried = Vec::new();
     match (root, sources) {
         (Some(root), Some(sources)) => {
-            return states::project(ctx, ir, sources, &root, &tails, losses);
+            carried = states::project(ctx, ir, sources, &root, &tails, losses)?;
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -534,7 +549,7 @@ pub(crate) fn project(
         }
         _ => {}
     }
-    Ok(Vec::new())
+    Ok(Projected { carried, marks })
 }
 
 /// Reports built state-changing features outside the stored-state walk.
@@ -611,12 +626,12 @@ fn built_prefix<'a>(members: &'a [Member], rollback: Option<&Rollback>) -> Optio
 fn joint_inputs<'a>(
     records: &'a Records,
     model: &'a cadmpeg_ir::document::Model,
+    joints: &'a [ScopeJoint],
 ) -> joint::Inputs<'a> {
     let scopes = records.design_parameter_scopes.as_slice();
-    let joined = model
-        .assembly_joints
+    let joined = joints
         .iter()
-        .filter_map(|joint| joint.native_ref.as_deref())
+        .map(|joint| joint.scope.as_str())
         .collect::<BTreeSet<_>>();
     let sources = scopes
         .iter()
@@ -650,7 +665,7 @@ fn joint_inputs<'a>(
         .collect();
     joint::Inputs::new(
         &model.features,
-        &model.assembly_joints,
+        joints,
         sources,
         joint::Places::new(
             &model.product_definitions,

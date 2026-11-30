@@ -471,7 +471,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     )
     .unwrap();
     let recovered = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::resolved_edge_group(
+        crate::design::edge_resolve::arena::resolved_edge_group(
             &recovered_group,
             std::slice::from_ref(&recovered_group),
             std::slice::from_ref(&proven_operand),
@@ -525,7 +525,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         },
     ];
     let terminal = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::resolved_edge_group(
+        crate::design::edge_resolve::arena::resolved_edge_group(
             &terminal_group,
             std::slice::from_ref(&terminal_group),
             &[terminal_resolved, terminal_unresolved.clone()],
@@ -582,7 +582,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     recipe_unresolved.recipe_state_id = Some(8);
     recipe_unresolved.changed_boundary_edge_slots.clear();
     let merged = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::resolved_edge_group(
+        crate::design::edge_resolve::arena::resolved_edge_group(
             &terminal_group,
             std::slice::from_ref(&terminal_group),
             &[recipe_unresolved.clone(), terminal_unresolved.clone()],
@@ -599,7 +599,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         cadmpeg_ir::features::selections::EdgeSelection::Native(_)
     ));
     let complete = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::resolved_edge_group(
+        crate::design::edge_resolve::arena::resolved_edge_group(
             &terminal_group,
             std::slice::from_ref(&terminal_group),
             &[recipe_unresolved.clone(), terminal_unresolved],
@@ -620,7 +620,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     let mut second_rule = identity(104, 1, None);
     second_rule.resolved_edge_slots = vec![18, 19];
     let face_rules = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::resolved_edge_group(
+        crate::design::edge_resolve::arena::resolved_edge_group(
             &terminal_group,
             std::slice::from_ref(&terminal_group),
             &[recipe_unresolved.clone()],
@@ -658,7 +658,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     chain_recipe.changed_boundary_edge_slots = vec![17, 18];
     let mut chain_identity = identity(100, 0, None);
     chain_identity.transition_edge_candidates = vec![18, 17];
-    let chain = crate::design::edge_resolve::resolved_edge_treatment_group(
+    let chain = crate::design::edge_resolve::arena::resolved_edge_treatment_group(
         &chain_group,
         std::slice::from_ref(&chain_group),
         &[chain_recipe],
@@ -1102,7 +1102,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         )
         .unwrap();
     let surface_selection = crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::edge_resolve::resolved_edge_group(
+        crate::design::edge_resolve::arena::resolved_edge_group(
             &surface_patch_group,
             std::slice::from_ref(&surface_patch_group),
             std::slice::from_ref(&surface_patch_operand),
@@ -1122,7 +1122,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     surface_patch_operand.resolved_edge_slot = None;
     assert!(matches!(
         crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::resolved_edge_group(
+            crate::design::edge_resolve::arena::resolved_edge_group(
                 &surface_patch_group,
                 std::slice::from_ref(&surface_patch_group),
                 std::slice::from_ref(&surface_patch_operand),

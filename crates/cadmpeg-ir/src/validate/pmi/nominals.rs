@@ -72,7 +72,7 @@ pub(super) fn nominal_quantity(
         Dimension::Literal(value) => Some(value.quantity),
         Dimension::Parameter(id) | Dimension::Negated(id) => parameters
             .design(id.as_str())
-            .and_then(|parameter| bound_quantity(&parameter.kind)),
+            .and_then(|parameter| bound_quantity(parameter.kind.as_ref()?)),
     }
 }
 
@@ -98,9 +98,10 @@ pub(super) fn check_bound_nominal(
         }
         return;
     };
-    let quantity = match bound_quantity(&parameter.kind) {
+    let Some(kind) = &parameter.kind else { return };
+    let quantity = match bound_quantity(kind) {
         Some(quantity) => quantity,
-        None if matches!(parameter.kind, ValueKind::Native(_)) => return,
+        None if matches!(kind, ValueKind::Native(_)) => return,
         None => {
             error(
                 findings,

@@ -1,35 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact dimension measurements from persisted reference geometry.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::drawings::DrawingDefinition;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::semantic_annotations::AnnotationDimensionKind as DimensionKind;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{property, Properties};
+use crate::annotation::{dimension_type, enumeration_entry, enumeration_property, DimensionType};
 use crate::brep::{
     parse_reference_payload, Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry,
 };
+use crate::facts::attribute;
 use crate::loss::FreecadLossCode;
-use crate::native::ObjectRecord;
+use crate::native::{AnnotationRuntimeType, ObjectRecord};
 
-pub(super) fn transfer(
-    ir: &mut cadmpeg_ir::CadIr,
+/// What a dimension's saved reference geometry states: the value the
+/// dimension measures, and its end anchors in the frame of its view.
+pub(crate) struct Measurement {
+    pub(crate) value: Option<FiniteReal>,
+    pub(crate) anchors: Vec<FiniteVector<2>>,
+}
+
+/// Measures the dimensions whose saved reference geometry is that of their
+/// view's current sources, by object id.
+pub(super) fn measure(
+    ctx: &DecodeContext<'_>,
+    ir: &cadmpeg_ir::CadIr,
     objects: &[ObjectRecord],
     properties: &Properties<'_>,
     entries: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    if !ir.model.semantic_annotations.iter().any(|annotation| {
-        annotation.kind == cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Dimension
-    }) {
-        return Ok(());
+) -> Result<BTreeMap<String, Measurement>, CodecError> {
+    let mut measurements = BTreeMap::new();
+    let dimensions = objects
+        .iter()
+        .filter(|object| {
+            AnnotationRuntimeType::from_label(&object.type_name)
+                .is_some_and(AnnotationRuntimeType::is_dimension)
+        })
+        .collect::<Vec<_>>();
+    if dimensions.is_empty() {
+        return Ok(measurements);
     }
     let measures = measure_views(ir, objects, properties)?;
     let sources = super::reference::Sources::new(
@@ -44,17 +61,14 @@ pub(super) fn transfer(
             .iter()
             .all(|body| body.transform.is_none()),
     );
-    for annotation in &mut ir.model.semantic_annotations {
-        if annotation.kind != cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Dimension {
-            continue;
-        }
-        let owner = annotation.object.as_str();
+    for object in dimensions {
+        let owner = object.id().as_str();
         if property(properties, owner, "SavedGeometry")?
             .is_some_and(|saved| empty_cache(saved, entries))
         {
             continue;
         }
-        if annotation.runtime_type.as_deref() != Some("TechDraw::DrawViewDimension") {
+        if object.type_name != "TechDraw::DrawViewDimension" {
             losses.push(
                 FreecadLossCode::DrawingDimensionGeometryNotTransferred.note(format!(
                     "{owner}: dimension family has no admitted measurement or reference anchors"
@@ -62,42 +76,26 @@ pub(super) fn transfer(
             );
             continue;
         }
-        let Some(kind) = annotation.dimension_kind.as_ref() else {
-            losses.push(
-                FreecadLossCode::DrawingDimensionGeometryNotTransferred
-                    .note(format!("{owner}: dimension kind is absent")),
-            );
-            continue;
-        };
-        let measured = match exact_reference(&measures, properties, owner, entries, kind, &sources)
-        {
-            Ok(measured) => measured,
+        let owned = properties.get(owner).map_or(&[][..], Vec::as_slice);
+        let kind = dimension_type(ctx, owned)?;
+        match exact_reference(ctx, &measures, properties, owner, entries, &kind, &sources) {
+            Ok(Some(measurement)) => {
+                measurements.insert(owner.to_owned(), measurement);
+            }
+            Ok(None) => losses.push(
+                FreecadLossCode::DrawingDimensionGeometryNotTransferred.note(format!(
+                    "{owner}: the saved reference geometry states no value and no anchors"
+                )),
+            ),
             Err(CodecError::ResourceLimit(error)) => return Err(CodecError::ResourceLimit(error)),
-            Err(error) => {
-                losses.push(
-                    FreecadLossCode::DrawingDimensionGeometryNotTransferred.note(format!(
-                        "{owner}: saved reference geometry is invalid: {error}"
-                    )),
-                );
-                continue;
-            }
-        };
-        if let Some((value, anchors)) = measured {
-            annotation.value = Some(value);
-            if anchors.is_empty() && *kind != DimensionKind::Angle {
-                losses.push(FreecadLossCode::DimensionAnchorsNotTransferred.note(format!("{owner}: exact value retained without admitted page-space reference anchors")));
-            }
-            annotation.reference_anchors = anchors;
-        } else {
-            losses.push(FreecadLossCode::DrawingDimensionGeometryNotTransferred.note(format!("{owner}: no exact admitted saved reference geometry and page placement; value and anchors remain absent")));
+            Err(error) => losses.push(
+                FreecadLossCode::DrawingDimensionGeometryNotTransferred.note(format!(
+                    "{owner}: saved reference geometry is invalid: {error}"
+                )),
+            ),
         }
     }
-    if ir.model.semantic_annotations.iter().any(|annotation| {
-        annotation.reference_anchors.len() > annotation.admitted_reference_anchors()
-    }) {
-        return Err(CodecError::malformed("invalid dimension reference anchors"));
-    }
-    Ok(())
+    Ok(measurements)
 }
 
 fn empty_cache(
@@ -114,19 +112,13 @@ fn empty_cache(
         })
 }
 
-type ReferenceMeasurement = (FiniteReal, Vec<FiniteVector<2>>);
-
 struct MeasureView {
     direction: cadmpeg_ir::units::NonzeroVector<3>,
     x_direction: cadmpeg_ir::units::NonzeroVector<3>,
-    scale: Option<cadmpeg_ir::scalar::PositiveReal>,
-    position: Option<FiniteVector<2>>,
-    rotation: Option<f64>,
+    upright: bool,
 }
 
-/// The `TechDraw::DrawViewPart` views by object, each with its stored place
-/// on the page. A view that a group or a clip lists is not placed on the
-/// page.
+/// The `TechDraw::DrawViewPart` views by object.
 fn measure_views(
     ir: &cadmpeg_ir::CadIr,
     objects: &[ObjectRecord],
@@ -136,17 +128,6 @@ fn measure_views(
         .iter()
         .filter(|object| object.type_name == "TechDraw::DrawViewPart")
         .map(|object| object.id().as_str())
-        .collect::<BTreeSet<_>>();
-    let inside = ir
-        .model
-        .drawings
-        .iter()
-        .flat_map(|drawing| match &drawing.definition {
-            DrawingDefinition::ProjectionGroup(group) => group.items.as_slice(),
-            DrawingDefinition::Clip(clip) => clip.items.as_slice(),
-            _ => &[],
-        })
-        .map(|item| &item.drawing)
         .collect::<BTreeSet<_>>();
     let mut views = BTreeMap::new();
     for drawing in &ir.model.drawings {
@@ -162,24 +143,15 @@ fn measure_views(
         if !parts.contains(object) {
             continue;
         }
-        let stored = |name: &str| -> Result<Option<f64>, CodecError> {
-            Ok(property(properties, object, name)?
-                .and_then(|property| property.values().first())
-                .and_then(|value| value.attributes.get("value"))
-                .and_then(|value| value.parse().ok()))
-        };
-        let position = stored("X")?
-            .zip(stored("Y")?)
-            .filter(|_| !inside.contains(&drawing.id))
-            .and_then(|(x, y)| FiniteVector::new([x, y]));
+        let rotation = property(properties, object, "Rotation")?
+            .and_then(|property| attribute(property, "Float"))
+            .and_then(|text| text.parse::<f64>().ok());
         views.insert(
             object.to_owned(),
             MeasureView {
                 direction,
                 x_direction,
-                scale: view.scale,
-                position,
-                rotation: stored("Rotation")?.map(f64::to_radians),
+                upright: rotation == Some(0.0),
             },
         );
     }
@@ -187,25 +159,23 @@ fn measure_views(
 }
 
 fn exact_reference(
+    ctx: &DecodeContext<'_>,
     measures: &BTreeMap<String, MeasureView>,
     properties: &Properties<'_>,
     owner: &str,
     entries: &BTreeMap<String, cadmpeg_core::decode::View<'_>>,
-    kind: &DimensionKind,
+    kind: &DimensionType,
     sources: &super::reference::Sources<'_>,
-) -> Result<Option<ReferenceMeasurement>, CodecError> {
-    for flag in ["Arbitrary", "Inverted", "AngleOverride"] {
-        if !is_false(properties, owner, flag)? {
-            return Ok(None);
-        }
-    }
-    if selected_integer(properties, owner, "MeasureType")? != Some("1") {
+) -> Result<Option<Measurement>, CodecError> {
+    let owned = properties.get(owner).map_or(&[][..], Vec::as_slice);
+    let measure = enumeration_property(ctx, owned, "MeasureType")?;
+    if enumeration_entry(measure.as_ref(), &["True", "Projected"]) != Some("Projected") {
         return Ok(None);
     }
     let Some(reference) = property(properties, owner, "References2D")? else {
         return Ok(None);
     };
-    let required_references = if *kind == DimensionKind::Angle { 2 } else { 1 };
+    let required_references = if *kind == DimensionType::Angle { 2 } else { 1 };
     let Some(Some(link)) = reference.links().first() else {
         return Ok(None);
     };
@@ -239,14 +209,6 @@ fn exact_reference(
     let Some(view) = measures.get(object) else {
         return Ok(None);
     };
-    let rotation = view.rotation;
-    if matches!(
-        kind,
-        DimensionKind::HorizontalDistance | DimensionKind::VerticalDistance
-    ) && rotation != Some(0.0)
-    {
-        return Ok(None);
-    }
     if !is_false(properties, object, "Perspective")? {
         return Ok(None);
     }
@@ -326,26 +288,16 @@ fn exact_reference(
     {
         return Ok(None);
     }
-    let page = |points: [[f64; 2]; 2]| {
-        let (Some(position), Some(scale), Some(0.0)) = (view.position, view.scale, rotation) else {
-            return Vec::new();
-        };
-        let points = points.map(|point| {
-            FiniteVector::new([
-                position[0] + scale.get() * point[0],
-                position[1] - scale.get() * point[1],
-            ])
-        });
-        let [Some(first), Some(second)] = points else {
-            return Vec::new();
-        };
-        vec![first, second]
+    let anchors = |points: [[f64; 2]; 2]| {
+        points
+            .map(|[x, y]| FiniteVector::new([x, -y]))
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default()
     };
     let measured = match (kind, curves.as_slice()) {
         (
-            DimensionKind::Distance
-            | DimensionKind::HorizontalDistance
-            | DimensionKind::VerticalDistance,
+            DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY,
             [(TextCurve::Line { origin, direction }, range)],
         ) => {
             let origin = origin.get();
@@ -361,15 +313,18 @@ fn exact_reference(
             });
             let delta = [points[1][0] - points[0][0], points[1][1] - points[0][1]];
             let value = match kind {
-                DimensionKind::Distance => delta[0].hypot(delta[1]),
-                DimensionKind::HorizontalDistance => delta[0].abs(),
-                DimensionKind::VerticalDistance => delta[1].abs(),
-                _ => return Ok(None),
+                DimensionType::Distance => Some(delta[0].hypot(delta[1])),
+                DimensionType::DistanceX if view.upright => Some(delta[0].abs()),
+                DimensionType::DistanceY if view.upright => Some(delta[1].abs()),
+                _ => None,
             };
-            FiniteReal::new(value).map(|value| (value, page(points)))
+            Some(Measurement {
+                value: value.and_then(FiniteReal::new),
+                anchors: anchors(points),
+            })
         }
         (
-            DimensionKind::Radius | DimensionKind::Diameter,
+            DimensionType::Radius | DimensionType::Diameter,
             [(
                 TextCurve::Circle {
                     center,
@@ -395,28 +350,28 @@ fn exact_reference(
             }
             let center = [center.x, center.y];
             let delta = [radius.get() * direction.x, radius.get() * direction.y];
-            let first = if *kind == DimensionKind::Diameter {
+            let first = if *kind == DimensionType::Diameter {
                 [center[0] - delta[0], center[1] - delta[1]]
             } else {
                 center
             };
             let second = [center[0] + delta[0], center[1] + delta[1]];
-            let value = if *kind == DimensionKind::Diameter {
+            let value = if *kind == DimensionType::Diameter {
                 2.0 * radius.get()
             } else {
                 radius.get()
             };
-            FiniteReal::new(value).map(|value| {
-                let anchors = if range[0].get() == 0.0 && range[1].get() == std::f64::consts::TAU {
-                    page([first, second])
+            Some(Measurement {
+                value: FiniteReal::new(value),
+                anchors: if range[0].get() == 0.0 && range[1].get() == std::f64::consts::TAU {
+                    anchors([first, second])
                 } else {
                     Vec::new()
-                };
-                (value, anchors)
+                },
             })
         }
         (
-            DimensionKind::Angle,
+            DimensionType::Angle,
             [(
                 TextCurve::Line {
                     direction: first, ..
@@ -439,7 +394,10 @@ fn exact_reference(
             if dot != 0.0 || !cross.is_finite() || cross <= 0.0 {
                 return Ok(None);
             }
-            FiniteReal::new(std::f64::consts::FRAC_PI_2).map(|value| (value, Vec::new()))
+            Some(Measurement {
+                value: FiniteReal::new(std::f64::consts::FRAC_PI_2),
+                anchors: Vec::new(),
+            })
         }
         _ => None,
     };
@@ -464,30 +422,4 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> Result<bool
             .text
             .as_ref()
             .is_none_or(|text| text.trim().is_empty()))
-}
-
-fn selected_integer<'a>(
-    properties: &Properties<'a>,
-    owner: &str,
-    name: &str,
-) -> Result<Option<&'a str>, CodecError> {
-    let Some(property) = property(properties, owner, name)? else {
-        return Ok(None);
-    };
-    if property.type_name != "App::PropertyEnumeration" {
-        return Ok(None);
-    }
-    let [selected] = property.values() else {
-        return Ok(None);
-    };
-    if selected.tag != "Integer"
-        || selected.attributes.len() != 1
-        || selected
-            .text
-            .as_ref()
-            .is_some_and(|text| !text.trim().is_empty())
-    {
-        return Ok(None);
-    }
-    Ok(selected.attributes.get("value").map(String::as_str))
 }

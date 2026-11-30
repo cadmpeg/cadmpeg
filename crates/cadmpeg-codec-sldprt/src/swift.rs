@@ -400,6 +400,8 @@ impl WalkCaps {
 #[derive(Default)]
 struct WalkDepths<'a> {
     expanded: BTreeMap<&'a str, usize>,
+    /// Whether the walk met an expanded feature again.
+    shared: bool,
     /// Features met at `MAX_DEPTH`, where expansion stops.
     cut: Vec<&'a str>,
 }
@@ -412,6 +414,7 @@ impl<'a> WalkDepths<'a> {
             .get(id)
             .is_some_and(|expanded| *expanded <= depth)
         {
+            self.shared = true;
             return None;
         }
         let Some(child_depth) = swift_child_depth(depth) else {
@@ -1077,6 +1080,26 @@ impl AnnotationProjection {
                 )),
             );
         }
+        let unread_magnitudes = self
+            .annotations
+            .iter()
+            .filter(|annotation| {
+                matches!(
+                    annotation.definition,
+                    PmiDefinition::GeometricTolerance {
+                        magnitude: None,
+                        ..
+                    }
+                )
+            })
+            .count();
+        if unread_magnitudes > 0 {
+            losses.push(
+                crate::loss::SldprtLossCode::PmiSwiftToleranceMagnitudeUnread.note(format!(
+                    "{unread_magnitudes} SWIFT geometric tolerance(s) have no magnitude of at least 0; they were transferred without it."
+                )),
+            );
+        }
         if self.unresolved_position_targets > 0 {
             losses.push(
                 crate::loss::SldprtLossCode::PmiSwiftPositionTargetUnresolved.note(format!(
@@ -1113,43 +1136,16 @@ impl AnnotationProjection {
 enum AnnotationDisposition {
     Projected,
     Suppressed,
-    Malformed(&'static str),
     Unsupported,
-}
-
-fn missing_projection(entity: &Entity) -> AnnotationDisposition {
-    let class = short_class(&entity.class);
-    if tolerance_kind(class).is_some()
-        && entity
-            .doubles
-            .get("Tolerance")
-            .copied()
-            .and_then(NonNegativeReal::new)
-            .is_none()
-    {
-        return AnnotationDisposition::Malformed(
-            "Tolerance must be present, finite and non-negative",
-        );
-    }
-    AnnotationDisposition::Unsupported
 }
 
 fn record_projection(
     unsupported: &mut BTreeMap<String, usize>,
-    reference: &Reference,
     entity: &Entity,
     disposition: AnnotationDisposition,
 ) -> Result<(), CodecError> {
     match disposition {
         AnnotationDisposition::Projected | AnnotationDisposition::Suppressed => Ok(()),
-        AnnotationDisposition::Malformed(reason) => {
-            let message = format!(
-                "SWIFT annotation {} ({}): {reason}",
-                reference.id,
-                short_class(&entity.class)
-            );
-            Err(CodecError::Malformed(message))
-        }
         AnnotationDisposition::Unsupported => {
             let class = short_class(&entity.class);
             if let Some(count) = unsupported.get_mut(class) {
@@ -1256,9 +1252,9 @@ fn project_with_feature_index_and_displays(
             projected.push(annotation);
             AnnotationDisposition::Projected
         } else {
-            missing_projection(entity)
+            AnnotationDisposition::Unsupported
         };
-        record_projection(&mut unsupported, reference, entity, disposition)?;
+        record_projection(&mut unsupported, entity, disposition)?;
     }
     let counterbores = Counterbores::new(root, feature_index);
     let mut datum_systems = BTreeMap::<_, PmiId>::new();
@@ -1272,21 +1268,11 @@ fn project_with_feature_index_and_displays(
             continue;
         }
         if suppressed(entity) {
-            record_projection(
-                &mut unsupported,
-                reference,
-                entity,
-                AnnotationDisposition::Suppressed,
-            )?;
+            record_projection(&mut unsupported, entity, AnnotationDisposition::Suppressed)?;
             continue;
         }
         let Some(id) = pmi_id(&reference.id) else {
-            record_projection(
-                &mut unsupported,
-                reference,
-                entity,
-                AnnotationDisposition::Unsupported,
-            )?;
+            record_projection(&mut unsupported, entity, AnnotationDisposition::Unsupported)?;
             continue;
         };
         let mut unresolved_position_target = false;
@@ -1298,16 +1284,11 @@ fn project_with_feature_index_and_displays(
                 targets(ctx, entity, feature_index, topology)?.map(|targets| (targets, false))
             };
             let Some((targets, unresolved)) = target_selection else {
-                record_projection(
-                    &mut unsupported,
-                    reference,
-                    entity,
-                    AnnotationDisposition::Unsupported,
-                )?;
+                record_projection(&mut unsupported, entity, AnnotationDisposition::Unsupported)?;
                 continue;
             };
             unresolved_position_target = unresolved;
-            let datum_system = if tolerance.references.as_slice().is_empty() {
+            let datum_system = if tolerance.references.is_empty() {
                 None
             } else {
                 match datum_systems.entry(datum_system_key(&tolerance.references)) {
@@ -1401,9 +1382,9 @@ fn project_with_feature_index_and_displays(
             projected.push(annotation);
             AnnotationDisposition::Projected
         } else {
-            missing_projection(entity)
+            AnnotationDisposition::Unsupported
         };
-        record_projection(&mut unsupported, reference, entity, disposition)?;
+        record_projection(&mut unsupported, entity, disposition)?;
         if unresolved_position_target && matches!(disposition, AnnotationDisposition::Projected) {
             record_unresolved_position_target(&mut unresolved_position_targets)?;
         }
@@ -1439,20 +1420,16 @@ fn unresolved_implicit_diameter(entity: &Entity, annotation: &PmiAnnotation) -> 
 }
 
 /// The equality of `references`, as an ordered key.
-fn datum_system_key(
-    references: &cadmpeg_ir::pmi::DatumReferences,
-) -> Vec<(PmiId, NonZeroU32, Option<u32>, Vec<String>)> {
+fn datum_system_key(references: &[DatumReference]) -> Vec<(PmiId, NonZeroU32, Vec<String>)> {
     references
-        .as_slice()
         .iter()
         .map(|reference| {
             let DatumReference {
                 datum,
                 precedence,
-                common_group,
                 modifiers,
             } = reference;
-            (datum.clone(), *precedence, *common_group, modifiers.clone())
+            (datum.clone(), *precedence, modifiers.clone())
         })
         .collect()
 }
@@ -1515,8 +1492,8 @@ fn project_datum(
 
 struct ProjectedTolerance {
     kind: GeometricToleranceKind,
-    magnitude: cadmpeg_ir::pmi::PmiMagnitude,
-    references: cadmpeg_ir::pmi::DatumReferences,
+    magnitude: Option<cadmpeg_ir::pmi::PmiMagnitude>,
+    references: Vec<DatumReference>,
 }
 
 /// The tolerance zones a tolerance record states: a `GdtPosition` whose
@@ -1538,22 +1515,24 @@ fn project_tolerance(
     let Some(kind) = tolerance_kind(short_class(&entity.class)) else {
         return Ok(None);
     };
-    let Some(magnitude) = entity
+    let magnitude = entity
         .doubles
         .get("Tolerance")
         .copied()
-        .and_then(NonNegativeReal::new)
-    else {
-        return Ok(None);
-    };
-    let Some(references) = datum_references(entity, datum_ids)?.try_into().ok() else {
+        .and_then(length_magnitude);
+    let Some(references) = datum_references(entity, datum_ids)? else {
         return Ok(None);
     };
     Ok(Some(ProjectedTolerance {
         kind,
-        magnitude: cadmpeg_ir::pmi::PmiMagnitude::from_parts(magnitude, PmiQuantity::Length),
+        magnitude,
         references,
     }))
+}
+
+fn length_magnitude(value: f64) -> Option<cadmpeg_ir::pmi::PmiMagnitude> {
+    NonNegativeReal::new(value)
+        .map(|value| cadmpeg_ir::pmi::PmiMagnitude::from_parts(value, PmiQuantity::Length))
 }
 
 fn project_lower_profile_tier(
@@ -1563,12 +1542,7 @@ fn project_lower_profile_tier(
     feature_index: &FeatureIndex<'_>,
     topology: Option<&TopologyIdentityIndex>,
 ) -> Result<Option<PmiAnnotation>, CodecError> {
-    let Some(magnitude) = entity
-        .doubles
-        .get("ToleranceLowerTier")
-        .copied()
-        .and_then(NonNegativeReal::new)
-    else {
+    let Some(magnitude) = entity.doubles.get("ToleranceLowerTier") else {
         return Ok(None);
     };
     let Some(id) = pmi_id(&reference.id) else {
@@ -1588,7 +1562,7 @@ fn project_lower_profile_tier(
         targets: targets.into_iter().map(InstanceTarget::new).collect(),
         definition: PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude: cadmpeg_ir::pmi::PmiMagnitude::from_parts(magnitude, PmiQuantity::Length),
+            magnitude: length_magnitude(*magnitude),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
@@ -1910,7 +1884,12 @@ fn project_dimension(
     let Some(id) = pmi_id(&reference.id) else {
         return Ok(None);
     };
-    let Some(mut targets) = targets(ctx, entity, feature_index, topology)? else {
+    let Some(PositionTargetSelection {
+        mut targets,
+        first_side,
+        unresolved: _,
+    }) = target_walk(ctx, entity, feature_index, topology, false)?
+    else {
         return Ok(None);
     };
     let inferred_spherical_target = (dimension == DimensionKind::SphericalDiameter)
@@ -1921,6 +1900,15 @@ fn project_dimension(
     dimension.nominal =
         nominal.map(|value| Dimension::Literal(PmiValue::from_parts(value, quantity)));
     dimension.tolerance = tolerance;
+    dimension.first_side = first_side
+        .filter(|_| {
+            matches!(
+                short_class(&entity.class),
+                "GdtDistanceBetween" | "GdtAngleBetween"
+            )
+        })
+        .and_then(|first| u32::try_from(first).ok())
+        .and_then(NonZeroU32::new);
     let places = entity.integers.get("BlockToleranceDecimalPlaces").copied();
     dimension.decimals = places.and_then(|places| u8::try_from(places).ok());
     let mut annotation = PmiAnnotation::new(
@@ -3354,10 +3342,12 @@ const PRIMARY_DATUM_PRECEDENCE: NonZeroU32 = NonZeroU32::MIN;
 const SECONDARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(2);
 const TERTIARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(3);
 
+/// The datum references of `entity`, or `None` where a member of a common datum
+/// is not read.
 fn datum_references(
     entity: &Entity,
     datum_ids: &BTreeMap<&str, PmiId>,
-) -> Result<Vec<DatumReference>, CodecError> {
+) -> Result<Option<Vec<DatumReference>>, CodecError> {
     let mut result = Vec::new();
     for (name, precedence) in [
         ("PrimaryDatums", Some(PRIMARY_DATUM_PRECEDENCE)),
@@ -3382,21 +3372,24 @@ fn datum_references(
             .iter()
             .filter(|object| object.class.ends_with(".GdtAppliedDatum"))
         {
-            let [reference] = datum.entity.annotations.references.as_slice() else {
-                continue;
+            let id = match datum.entity.annotations.references.as_slice() {
+                [reference] => datum_ids.get(reference.id.as_str()),
+                _ => None,
             };
-            let Some(id) = datum_ids.get(reference.id.as_str()) else {
+            let Some(id) = id else {
+                if applied_count > 1 {
+                    return Ok(None);
+                }
                 continue;
             };
             result.push(DatumReference {
                 datum: id.clone(),
                 precedence,
-                common_group: (applied_count > 1).then_some(precedence.get()),
                 modifiers: integer_modifier(datum.entity.integers.get("Modifier").copied()),
             });
         }
     }
-    Ok(result)
+    Ok(Some(result))
 }
 
 fn unique_related<'a>(entity: &'a Entity, name: &str) -> Option<&'a RelatedObject> {
@@ -3482,6 +3475,9 @@ impl CompoundHoleChildren {
 struct PositionTargetSelection {
     targets: Vec<PmiTarget>,
     unresolved: bool,
+    /// How many of `targets` the first of exactly two references names, where
+    /// each reference names targets and no feature is in both.
+    first_side: Option<usize>,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -3594,11 +3590,13 @@ fn target_walk(
     topology: Option<&TopologyIdentityIndex>,
     position_mode: bool,
 ) -> Result<Option<PositionTargetSelection>, CodecError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = SeenFeatures::default();
     let mut depths = WalkDepths::default();
     let mut targets = Vec::new();
     let mut unresolved = false;
-    for reference in &entity.features.references {
+    let mut side_ends = [0; 2];
+    for (side, reference) in entity.features.references.iter().enumerate() {
+        seen.side = side;
         let work_caps_at_start = feature_index.work_capped.get();
         let valid = visit_expanded_feature_ids(
             ctx,
@@ -3691,15 +3689,47 @@ fn target_walk(
                 return Ok(None);
             }
         }
+        if let Some(end) = side_ends.get_mut(side) {
+            *end = targets.len();
+        }
     }
     if depths.truncated() {
         feature_index.record_cap();
         return Ok(None);
     }
+    let sides = entity.features.references.len() == 2 && !seen.shared && !depths.shared;
+    let [first, all] = side_ends;
     Ok(Some(PositionTargetSelection {
         targets,
         unresolved,
+        first_side: (sides && 0 < first && first < all).then_some(first),
     }))
+}
+
+/// The features the references of an annotation reach.
+#[derive(Default)]
+struct SeenFeatures<'a> {
+    sides: BTreeMap<&'a str, usize>,
+    /// The reference being walked.
+    side: usize,
+    /// Whether two references reach one feature.
+    shared: bool,
+}
+
+impl<'a> SeenFeatures<'a> {
+    /// Whether no reference reached `id` before.
+    fn insert(&mut self, id: &'a str) -> bool {
+        match self.sides.get(id) {
+            Some(side) => {
+                self.shared |= *side != self.side;
+                false
+            }
+            None => {
+                self.sides.insert(id, self.side);
+                true
+            }
+        }
+    }
 }
 
 fn push_target_once(
@@ -3918,6 +3948,7 @@ fn compound_hole_position_targets(
     Ok(Some(PositionTargetSelection {
         targets,
         unresolved,
+        first_side: None,
     }))
 }
 
@@ -4176,11 +4207,11 @@ fn tolerance_modifiers(entity: &Entity, maximum_stated: bool) -> Vec<String> {
 
 fn maximum_tolerance(
     entity: &Entity,
-    magnitude: cadmpeg_ir::pmi::PmiMagnitude,
+    magnitude: Option<cadmpeg_ir::pmi::PmiMagnitude>,
 ) -> Option<PositiveLength> {
     if entity.integers.get("IsMaxTolerance").copied()? == 0
         || !matches!(entity.integers.get("Modifier"), Some(1 | 2))
-        || magnitude.get().quantity != PmiQuantity::Length
+        || magnitude.is_some_and(|magnitude| magnitude.get().quantity != PmiQuantity::Length)
     {
         return None;
     }
@@ -4189,7 +4220,9 @@ fn maximum_tolerance(
         .get("MaxTolerance")
         .copied()
         .and_then(PositiveLength::new)
-        .filter(|maximum| maximum.get() > magnitude.get().value.get())
+        .filter(|maximum| {
+            magnitude.is_none_or(|magnitude| maximum.get() > magnitude.get().value.get())
+        })
 }
 
 fn integer_modifier(value: Option<i32>) -> Vec<String> {
@@ -4306,8 +4339,16 @@ fn object_name(entity: &Entity) -> Option<String> {
         .cloned()
 }
 
+/// The id of each annotation of a SWIFT block starts with this.
+const PMI_ID_PREFIX: &str = "sldprt:model:pmi#";
+
+/// Whether a SWIFT block supplies `pmi`.
+pub(crate) fn supplies(pmi: &PmiAnnotation) -> bool {
+    pmi.id.as_str().starts_with(PMI_ID_PREFIX)
+}
+
 fn pmi_id(source_id: &str) -> Option<PmiId> {
-    PmiId::mint(format!("sldprt:model:pmi#{source_id}")).ok()
+    PmiId::mint(format!("{PMI_ID_PREFIX}{source_id}")).ok()
 }
 
 fn suppressed(entity: &Entity) -> bool {

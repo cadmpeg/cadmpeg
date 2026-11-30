@@ -10,7 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::design::spreadsheet::Spreadsheet as DesignSpreadsheet;
+use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::selections::DistinctMembers;
@@ -25,8 +25,7 @@ use cadmpeg_ir::sketches::{
     SketchNativeOperand, SketchPlacement,
 };
 use cadmpeg_ir::spreadsheets::{
-    CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId,
-    SpreadsheetRange,
+    CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId, SpreadsheetRange,
 };
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
@@ -64,6 +63,7 @@ mod feature;
 mod first_feature;
 mod helical_sweep;
 mod hole;
+pub(crate) use hole::freecad_program_version;
 mod loft;
 mod offset_parameters;
 mod operand;
@@ -322,14 +322,14 @@ pub(crate) fn transfer(
             starts_body: starts_body.get(object.id().as_str()).copied(),
         };
         let mut read = if is_spreadsheet(&object.type_name) {
-            ir.model.spreadsheets.push(append_spreadsheet(
+            append_spreadsheet(
                 ctx,
                 &mut ir.model.parameters,
                 &mut reads,
                 &mut sheets,
                 object,
                 &owned,
-            )?);
+            )?;
             Some(ReadOperation::Spreadsheet)
         } else if is_sketch(&object.type_name) {
             let profile_work = WorkBudget::new(MAX_PROFILE_ENDPOINT_CANDIDATES);
@@ -1140,7 +1140,7 @@ fn append_spreadsheet(
     sheets: &mut Vec<StoredSheet>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
-) -> Result<Spreadsheet, CodecError> {
+) -> Result<(), CodecError> {
     let property = crate::native::unique_property(properties.iter().copied(), |property| {
         property.name == "cells" && property.type_name == "Spreadsheet::PropertySheet"
     })
@@ -1276,30 +1276,19 @@ fn append_spreadsheet(
         format_args!(""),
     ))
     .map_err(CodecError::malformed)?;
-    let feature = feature_id(object)?;
-    let native_ref = Some(object.id().to_owned());
     sheets.push(StoredSheet {
-        feature: feature.clone(),
-        sheet: DesignSpreadsheet::new(
-            id.clone(),
-            cell_ids.clone(),
-            column_widths.clone(),
-            row_heights.clone(),
-            merged_ranges.clone(),
-            native_ref.clone(),
+        feature: feature_id(object)?,
+        sheet: Spreadsheet::new(
+            id,
+            cell_ids,
+            column_widths,
+            row_heights,
+            merged_ranges,
+            Some(object.id().to_owned()),
         )
         .map_err(CodecError::malformed)?,
     });
-    Spreadsheet::new(
-        id,
-        feature,
-        cell_ids,
-        column_widths,
-        row_heights,
-        merged_ranges,
-        native_ref,
-    )
-    .map_err(CodecError::malformed)
+    Ok(())
 }
 
 fn spreadsheet_dimensions(

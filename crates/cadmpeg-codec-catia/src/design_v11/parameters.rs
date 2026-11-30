@@ -57,7 +57,7 @@ pub(super) fn project(
     for parameter in user.values() {
         ctx.charge_entities(1, "project a CATIA v11 parameter")?;
         let kind = kind(parameter)?;
-        let expression = expression(parameter, &user, &kind);
+        let expression = expression(parameter, &user, kind.as_ref());
         let lost = dropped_inputs(parameter, &expression);
         if !lost.is_empty() {
             dropped.push(format!(
@@ -75,7 +75,7 @@ pub(super) fn project(
             owner: None,
             position: ranked.then_some(parameter.ordinal),
             name: NonBlankString::new(parameter.name.clone()),
-            value: value(parameter.value.as_ref(), &kind),
+            value: value(parameter.value.as_ref(), kind.as_ref()),
             definition: ParameterDefinition::Expression(expression),
             kind,
             unit: None,
@@ -135,25 +135,36 @@ fn property<'a>(parameter: &'a Parameter, key: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
-/// The quantity the parameter's CATIA signature declares.
-fn kind(parameter: &Parameter) -> Result<ValueKind, CodecError> {
-    Ok(match property(parameter, "value_type") {
-        Some("LENGTH") => ValueKind::Quantity(Quantity::LENGTH),
-        Some("ANGLE") => ValueKind::Quantity(Quantity::ANGLE),
-        Some("Real" | "R") | None => ValueKind::Quantity(Quantity::REAL),
-        Some("Integer" | "I") => ValueKind::Integer,
-        Some("Boolean") => ValueKind::Boolean,
-        Some("String") => ValueKind::Text,
-        Some(other) => ValueKind::Native(
+/// The quantity the parameter's CATIA signature declares, or the quantity of
+/// its value where the signature declares none.
+fn kind(parameter: &Parameter) -> Result<Option<ValueKind>, CodecError> {
+    let Some(declared) = property(parameter, "value_type") else {
+        return Ok(parameter.value.as_ref().map(|value| match value {
+            Value::Length(_) => ValueKind::Quantity(Quantity::LENGTH),
+            Value::Angle(_) => ValueKind::Quantity(Quantity::ANGLE),
+            Value::Real(_) => ValueKind::Quantity(Quantity::REAL),
+            Value::Integer(_) => ValueKind::Integer,
+            Value::Boolean(_) => ValueKind::Boolean,
+            Value::String(_) => ValueKind::Text,
+        }));
+    };
+    Ok(Some(match declared {
+        "LENGTH" => ValueKind::Quantity(Quantity::LENGTH),
+        "ANGLE" => ValueKind::Quantity(Quantity::ANGLE),
+        "Real" | "R" => ValueKind::Quantity(Quantity::REAL),
+        "Integer" | "I" => ValueKind::Integer,
+        "Boolean" => ValueKind::Boolean,
+        "String" => ValueKind::Text,
+        other => ValueKind::Native(
             NonBlankString::new(format!("catia:{other}"))
                 .ok_or_else(|| CodecError::malformed("CATIA v11 parameter kind is blank"))?,
         ),
-    })
+    }))
 }
 
 /// The stored value, where its variant is the one the kind declares.
-fn value(value: Option<&Value>, kind: &ValueKind) -> Option<ParameterValue> {
-    match (kind, value?) {
+fn value(value: Option<&Value>, kind: Option<&ValueKind>) -> Option<ParameterValue> {
+    match (kind?, value?) {
         (ValueKind::Quantity(quantity), Value::Length(value)) if *quantity == Quantity::LENGTH => {
             FiniteReal::new(value.get()).map(ParameterValue::Number)
         }
@@ -175,7 +186,7 @@ fn value(value: Option<&Value>, kind: &ValueKind) -> Option<ParameterValue> {
 fn expression(
     parameter: &Parameter,
     parameters: &BTreeMap<&ParameterId, &Parameter>,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
 ) -> Expression {
     let stored = parameter.value.as_ref();
     if parameter.dependencies.is_empty() {
@@ -305,7 +316,7 @@ fn number_end(bytes: &[u8], start: usize) -> Option<usize> {
 fn formula(
     parameter: &Parameter,
     parameters: &BTreeMap<&ParameterId, &Parameter>,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
 ) -> Expression {
     let inputs = parameter
         .dependencies
@@ -425,7 +436,7 @@ fn formula(
 fn whole_reference(
     reference: &ParameterRef,
     text: &str,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     parameters: &BTreeMap<&ParameterId, &Parameter>,
 ) -> Expression {
     let input_kind = match &reference.target {
@@ -434,8 +445,8 @@ fn whole_reference(
     };
     if matches!(
         kind,
-        ValueKind::Boolean | ValueKind::Integer | ValueKind::Text
-    ) && input_kind.as_ref() == Some(kind)
+        Some(ValueKind::Boolean | ValueKind::Integer | ValueKind::Text)
+    ) && input_kind.as_ref() == kind
     {
         return Expression::Neutral(Neutral(Node::Reference(reference.clone())));
     }
@@ -452,7 +463,7 @@ fn agrees(
     tree: &Node<ParameterRef>,
     parameter: &Parameter,
     parameters: &BTreeMap<&ParameterId, &Parameter>,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
 ) -> bool {
     let mut complete = true;
     let mut lookup = |reference: &ParameterRef| {
@@ -461,7 +472,7 @@ fn agrees(
         };
         let input = parameters.get(id)?;
         let kind = kind_of(input)?;
-        let stored = value(input.value.as_ref(), &kind);
+        let stored = value(input.value.as_ref(), Some(&kind));
         if stored.is_none() {
             complete = false;
         }
@@ -497,7 +508,7 @@ fn agrees(
     else {
         return false;
     };
-    let ValueKind::Quantity(declared) = kind else {
+    let Some(ValueKind::Quantity(declared)) = kind else {
         return false;
     };
     if quantity != *declared {
@@ -512,7 +523,7 @@ fn agrees(
 }
 
 fn kind_of(parameter: &Parameter) -> Option<ValueKind> {
-    kind(parameter).ok()
+    kind(parameter).ok().flatten()
 }
 
 #[cfg(test)]

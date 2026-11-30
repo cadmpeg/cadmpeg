@@ -7,7 +7,8 @@ use crate::test_support::exchange::decode_inline;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::pmi::{
-    Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm,
+    HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation,
+    PresentationForm, VerticalAnchor,
 };
 use cadmpeg_ir::presentation::PresentationItem;
 
@@ -88,7 +89,7 @@ fn opaque(result: &DecodeResult, id: u64) -> bool {
 
 fn origin(placement: &Placement) -> ([f64; 3], Option<[f64; 2]>) {
     match placement {
-        Placement::Plane { plane, at } => (
+        Placement::Plane { plane, at, .. } => (
             plane.affine_rows().map(|row| row[3]),
             at.map(|at| *at.as_raw()),
         ),
@@ -175,6 +176,25 @@ fn an_annotation_plane_with_other_axes_does_not_place_its_text() {
         origin(note.placement.as_ref().expect("placement")),
         ([13., 24., 35.], None)
     );
+}
+
+#[test]
+fn a_text_that_is_turned_in_its_annotation_plane_states_the_rotation() {
+    let result = decode(
+        "#50=DIRECTION('',(0.,1.,0.));
+#51=AXIS2_PLACEMENT_3D('',#12,#5,#50);
+#52=PLANE('',#51);
+#53=ANNOTATION_PLANE('',(),#52,(#24));
+#54=DRAUGHTING_MODEL('',(#24,#53),#2);",
+    );
+    let placement = presentation(&result, 24).placement.as_ref();
+    let placement = placement.expect("placement");
+    assert_eq!(origin(placement), ([10., 20., 35.], Some([4., -3.])));
+    let Placement::Plane { rotation, .. } = placement else {
+        panic!("{placement:?}");
+    };
+    let rotation = rotation.expect("rotation").get();
+    assert!((rotation + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
 }
 
 #[test]
@@ -321,6 +341,9 @@ fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
         rotation.map(cadmpeg_ir::scalar::Angle::get),
         Some(std::f64::consts::FRAC_PI_2)
     );
+    // The sheet's items state the text by its presentation.
+    assert!(!charged(&placed, StepLossCode::DrawingFactUnstated));
+    assert_eq!(placed.ir().model.drawings[0].unstated, None);
     // A size of one usage of the sheet gives the sheet the same corner.
     let used = decode(&format!(
         "{}#60=DRAWING_SHEET_REVISION('sheet',(#54),#55,'A');
@@ -341,17 +364,75 @@ fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
 }
 
 #[test]
-fn a_text_alignment_that_is_not_the_usual_one_is_charged() {
+fn a_text_of_a_view_is_placed_along_the_axes_of_the_sheet() {
+    let listed = |second: &str| {
+        decode(&format!(
+            "#50=CARTESIAN_POINT('',(10.,0.));
+#51=AXIS2_PLACEMENT_2D('',#50,$);
+#52=TEXT_LITERAL('','note',#51,'',.RIGHT.,#19);
+#53=ANNOTATION_TEXT_OCCURRENCE('',(),#52);
+#54=(GEOMETRIC_REPRESENTATION_CONTEXT(2) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('sheet','2D'));
+#55=PRESENTATION_VIEW('view',(#53),#54);
+#56=CARTESIAN_POINT('',(0.,0.));
+#57=AXIS2_PLACEMENT_2D('',#56,$);
+#58=REPRESENTATION_MAP(#57,#55);
+#59=CARTESIAN_POINT('',(100.,50.));
+#60=DIRECTION('',(0.,1.));
+#61=AXIS2_PLACEMENT_2D('',#59,#60);
+#62=MAPPED_ITEM('',#58,#61);
+#63=MAPPED_ITEM('',#58,{second});
+#64=DRAWING_SHEET_REVISION('sheet',(#62,#63),#54,'A');"
+        ))
+    };
+    let turned = listed("#61");
+    let Some(Placement::Drawing { at, rotation, .. }) = &presentation(&turned, 53).placement else {
+        panic!("{:?}", presentation(&turned, 53).placement)
+    };
+    let [x, y] = *at.expect("point").as_raw();
+    assert!(x.abs() < 1.0e-12 && (y - 10.0).abs() < 1.0e-12, "{x} {y}");
+    let rotation = rotation.expect("rotation").get();
+    assert!((rotation - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+
+    // A second listing at another turn gives the text two places.
+    let twice = listed("#57");
+    let Some(Placement::Drawing { at, rotation, .. }) = &presentation(&twice, 53).placement else {
+        panic!("{:?}", presentation(&twice, 53).placement)
+    };
+    assert_eq!((at, rotation), (&None, &None));
+    assert!(charged(&twice, StepLossCode::PmiDrawingFrameUnstated));
+}
+
+#[test]
+fn a_text_alignment_is_an_anchor_or_is_charged() {
     let aligned = |alignment: &str, path: &str| {
         let result = decode(&format!(
             "#50=TEXT_LITERAL('','dia 7',#17,'{alignment}',.{path}.,#19);
 #51=ANNOTATION_TEXT_OCCURRENCE('',(),#50);"
         ));
-        charged(&result, StepLossCode::PmiPresentationElementOmitted)
+        let anchor = presentation(&result, 51)
+            .anchor
+            .map(|anchor| (anchor.horizontal, anchor.vertical));
+        (
+            anchor,
+            charged(&result, StepLossCode::PmiPresentationElementOmitted),
+        )
     };
-    assert!(!aligned("baseline left", "RIGHT"));
-    assert!(aligned("baseline centre", "RIGHT"));
-    assert!(aligned("baseline left", "UP"));
+    let (left, center) = (HorizontalAnchor::Left, HorizontalAnchor::Center);
+    let baseline = VerticalAnchor::Baseline;
+    assert_eq!(
+        aligned("baseline left", "RIGHT"),
+        (Some((left, baseline)), false)
+    );
+    assert_eq!(
+        aligned("middle centre", "RIGHT"),
+        (Some((center, VerticalAnchor::Middle)), false)
+    );
+    assert_eq!(aligned("", "RIGHT"), (None, false));
+    assert_eq!(aligned("left", "RIGHT"), (None, true));
+    assert_eq!(
+        aligned("baseline left", "UP"),
+        (Some((left, baseline)), true)
+    );
 }
 
 #[test]

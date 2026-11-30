@@ -782,7 +782,7 @@ The `DissectableRoot` marker does not identify a sketch profile or replace an ex
 
 Keywords records bound to `moAlignGroup_c`, `moAttribute_c`, and `moConfigCommentsFolder_c` are metadata objects, not regeneration features. A classless source `-1` `Feature` record with type `Attribute-Definition` and a nonempty name defines an attribute family. A classless source `-1` record whose name prefixes an `moAttribute_c` instance name also defines that attribute family.
 
-A classless Keywords `Note` element whose type is `Note`, whose text is nonempty, and which has no parameters or properties is a standalone semantic text annotation. It is not a regeneration feature. Its element text is the ordered visible text content.
+A classless Keywords `Note` element whose type is `Note`, whose text is nonempty, and which has no parameters or properties is a standalone note. It is not a regeneration feature. It is a PMI presentation of form `Note`. Its element text is the text of the note, with each CR LF or CR as LF, and its `Name` is the name of the annotation. The element states no placement and no target, and the presentation states none.
 
 A classless Keywords `Feature` whose ordered dimension children exactly cover its parameters uses the parameter schema as its operation class. A `D2` value with a diameter modifier and no parameter outside `D1` and `D2` is a cosmetic thread. Exactly `D1` and `D2`, with positive distance `D1` and an explicitly unit-suffixed `D2` angle strictly between zero and pi, is a distance-angle chamfer.
 
@@ -1507,7 +1507,9 @@ and annotation rosters reference these part-owned identities. A
 `GdtAppliedDatumCollection` owns its ordered `GdtAppliedDatum` objects through
 `SubAnnotationN` related objects. Each applied datum references one part-owned
 `GdtDatum` annotation. The relation names `PrimaryDatums`, `SecondaryDatums`,
-and `TertiaryDatums` set datum precedence 1, 2, and 3.
+and `TertiaryDatums` set datum precedence 1, 2, and 3. The applied datums of one
+collection are one common datum. CADIR decision: a tolerance does not transfer
+where a member of a common datum references no datum of the part.
 
 A `GdtPattern` owns its ordered members through the `SubFeatures`
 `GdtAppliedFeatureCollection`. Each `SubFeatureN` related object is one
@@ -1522,7 +1524,8 @@ identifiers. Each child feature's class determines its role. Repeated paths to
 one child identify the same feature.
 
 GDT-analysis double fields use millimetres for lengths and radians for angles.
-`Tolerance` is the geometric-tolerance magnitude. `Nominal`, `LowerLimit`,
+`Tolerance` is the geometric-tolerance magnitude. A tolerance with no such field
+of at least 0 transfers without a magnitude. `Nominal`, `LowerLimit`,
 `UpperLimit`, `MinusTolerance`, and `PlusTolerance` are dimension values. A
 signed `MinusTolerance` is already the lower deviation. A zero `Nominal` with
 an absent or zero integer `Dimension` is an omitted nominal sentinel, not a
@@ -1675,6 +1678,12 @@ The geometric-tolerance classes map by their suffix: `GdtStraightness`,
 `GdtCounterSinkAngle`, `GdtDistanceBetween`, `GdtWidth`, `GdtLength`,
 `GdtDepth`, `GdtCounterBore`, and `GdtCounterSinkDiameter`. `GdtCounterBore`
 and `GdtCounterSinkDiameter` state diameters.
+
+A `GdtDistanceBetween` or `GdtAngleBetween` measures between its feature
+references. With exactly two references, the targets of the first reference are
+the first side and those of the second the second side. `first_side` states the
+count of the first side's targets where each reference names one or more and
+the two reach no feature in common.
 
 A `GdtDiameter` with one direct feature reference whose declared class matches
 the referenced `GdtSphere` entity defines a spherical diameter. A `GdtRadius`
@@ -3732,7 +3741,7 @@ The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) hold
 | --- | --- |
 | `brep_local_sha256` | The B-rep: geometry, topology, and face appearances, without names, colors, tessellations, history, and native records. |
 | `sldprt_linear_tolerance_local_sha256` | The linear tolerance. |
-| `sldprt_pmi_local_sha256` | The PMI annotations. |
+| `sldprt_pmi_local_sha256` | The PMI annotations that the SWIFT block supplies (§2.1), whose ids start with `sldprt:model:pmi#`. The notes of the Keywords history (§2) are not among them: a writer compares each note with the history it writes. |
 | `sldprt_swobjects_local_sha256` | The metadata attributes and the materials of the `swObjects` stream. |
 | `sldprt_swobjects_material_local_sha256` | The materials of the `swObjects` stream. |
 | `sldprt_swobjects_metadata_identity_local_sha256` | The ids and names of the metadata attributes of the `swObjects` stream. |

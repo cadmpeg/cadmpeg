@@ -5,14 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{Model, Topology};
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId};
-use cadmpeg_ir::CadIr;
 
 use super::AppearanceDefinition;
 use crate::brep::attrib::NativeIdentity;
 use crate::brep::feature_source::FeatureSourceId;
 use crate::container::{ContainerScan, Section};
+use crate::design_read::configurations::Configuration;
+use crate::design_read::DesignRead;
 use crate::layout::{
     visual_component_body_prefix as body_prefix, visual_states_feature_appearance_prefix as record,
 };
@@ -20,7 +21,8 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
-    pub(crate) ir: &'a CadIr,
+    pub(crate) geometry: &'a Topology,
+    pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) lanes: &'a [FeatureInputLane],
     pub(crate) faces: &'a [NativeIdentity<FaceId>],
@@ -89,7 +91,7 @@ fn framed_string(
 fn selected_bodies(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-    model: &Model,
+    configurations: &[Configuration],
 ) -> Result<Option<BTreeSet<BodyId>>, CodecError> {
     let classes = crate::tessellation::class_intervals(bytes);
     let mut keys = Vec::new();
@@ -118,8 +120,7 @@ fn selected_bodies(
     {
         return Ok(None);
     }
-    let matches: Vec<_> = model
-        .configurations
+    let matches: Vec<_> = configurations
         .iter()
         .filter(|configuration| {
             configuration.name.as_deref().is_some_and(|name| {
@@ -217,14 +218,13 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
     let [feature] = candidates.as_slice() else {
         return None;
     };
-    let mut model_features = inputs
-        .ir
-        .model
-        .features
+    let mut nodes = inputs
+        .read
+        .nodes
         .iter()
-        .filter(|candidate| candidate.native_ref.as_deref() == Some(feature.id.as_str()));
-    model_features.next()?;
-    if model_features.next().is_some() {
+        .filter(|node| node.native_ref == feature.id);
+    nodes.next()?;
+    if nodes.next().is_some() {
         return None;
     }
     let mut objects = Vec::new();
@@ -327,7 +327,7 @@ pub(crate) fn resolve(
     }) {
         let bytes = section.payload();
         let classes = crate::tessellation::class_intervals(bytes);
-        let Some(bodies) = selected_bodies(ctx, bytes, &inputs.ir.model)? else {
+        let Some(bodies) = selected_bodies(ctx, bytes, &inputs.read.configurations)? else {
             plan.unresolved += 1;
             plan.unresolved_details
                 .push(super::UnresolvedAppearanceBinding {
@@ -344,7 +344,7 @@ pub(crate) fn resolve(
                 });
             continue;
         };
-        let scope = faces_of_bodies(&inputs.ir.geometry, &bodies);
+        let scope = faces_of_bodies(inputs.geometry, &bodies);
         for (index, class) in classes.iter().enumerate() {
             if class.name == "moVisualProperties_c" {
                 let previous: Vec<_> = classes[..index]
@@ -427,7 +427,7 @@ pub(crate) fn resolve(
                                 .map(|identity| identity.target.clone())
                                 .collect();
                             (candidates.len() == 1)
-                                .then(|| faces_of_bodies(&inputs.ir.geometry, &candidates))
+                                .then(|| faces_of_bodies(inputs.geometry, &candidates))
                         }),
                     3 => {
                         let source = View::u32_le_at(bytes, at + record::FEATURE_SOURCE_ID);
