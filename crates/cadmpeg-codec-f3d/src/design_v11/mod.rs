@@ -89,6 +89,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope_joint::ScopeJoint;
 
 /// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
@@ -122,7 +123,7 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     depth: DecodeDepth,
-    joint_roots: &joint::RootOperands,
+    scope_joints: &[ScopeJoint],
     sources: Option<&Sources<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
@@ -151,6 +152,7 @@ pub(crate) fn project(
             .iter()
             .any(|feature| sketch::construction(feature.evaluation.definition().operation()))
     {
+        losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected::default());
     }
     let scope_records = records.design_parameter_scopes.as_slice();
@@ -308,8 +310,7 @@ pub(crate) fn project(
         .collect::<HashMap<_, _>>();
     let unstated = unstated_components(scope_records);
     settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
-    let joints = (!ir.model.assembly_joints.is_empty())
-        .then(|| joint_inputs(records, &ir.model).with_roots(joint_roots));
+    let joints = (!scope_joints.is_empty()).then(|| joint_inputs(records, &ir.model, scope_joints));
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
@@ -446,6 +447,7 @@ pub(crate) fn project(
         }
     }
     joint::record(&mut ir.model, restated);
+    losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())
             .map_err(|_| CodecError::malformed("F3D v11 design record count exceeds u64"))?,
@@ -605,12 +607,12 @@ fn built_prefix<'a>(members: &'a [Member], rollback: Option<&Rollback>) -> Optio
 fn joint_inputs<'a>(
     records: &'a Records,
     model: &'a cadmpeg_ir::document::Model,
+    joints: &'a [ScopeJoint],
 ) -> joint::Inputs<'a> {
     let scopes = records.design_parameter_scopes.as_slice();
-    let joined = model
-        .assembly_joints
+    let joined = joints
         .iter()
-        .filter_map(|joint| joint.native_ref.as_deref())
+        .map(|joint| joint.scope.as_str())
         .collect::<BTreeSet<_>>();
     let sources = scopes
         .iter()
@@ -644,7 +646,7 @@ fn joint_inputs<'a>(
         .collect();
     joint::Inputs::new(
         &model.features,
-        &model.assembly_joints,
+        joints,
         sources,
         joint::Places::new(
             &model.product_definitions,
