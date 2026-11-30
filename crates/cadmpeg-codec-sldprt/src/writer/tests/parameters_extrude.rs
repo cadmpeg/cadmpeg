@@ -110,6 +110,7 @@ fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
                     }),
                     ExpressionToken::Text(" + 2".into()),
                 ],
+                unplaced: Vec::new(),
             },
         )
         .unwrap();

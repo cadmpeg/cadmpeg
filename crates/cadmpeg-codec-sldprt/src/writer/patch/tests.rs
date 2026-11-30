@@ -3,14 +3,20 @@
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
+use cadmpeg_core::nonblank_literal;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
-use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::features::geometry::FinitePoint3;
@@ -19,6 +25,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 
@@ -216,10 +223,7 @@ fn extrusion_length(ir: &CadIr) -> &DesignParameter {
             matches!(&parameter.owner, Some(ParameterOwner::Feature(owner))
                 if ir.design.features.iter().any(|feature| feature.id == *owner
                     && matches!(feature.definition.operation, FeatureOperation::Extrude(_))))
-                && matches!(
-                    &parameter.definition,
-                    cadmpeg_ir::design::parameter::ParameterDefinition::Expression(_)
-                )
+                && matches!(&parameter.definition, ParameterDefinition::Expression(_))
                 && matches!(parameter.value, Some(ParameterValue::Number(_)))
         })
         .unwrap()
@@ -351,6 +355,82 @@ fn a_spatial_point_edit_of_a_nist_part_is_written_and_nothing_else_changes() {
     carried(&ir, source);
 }
 
+/// The reversal that an extrusion with unread operands does not state is not
+/// the cleared one.
+#[test]
+fn an_unread_reversal_is_no_cleared_reversal() {
+    let source = specimen("corpus/sldprt/Pair1/plane_front_flip.SLDPRT");
+    let mut ir = source.ir().clone();
+    let boss = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Boss-Extrude1"))
+        .unwrap();
+    let FeatureOperation::Extrude(extrude) = &mut boss.definition.operation else {
+        panic!("{boss:?}");
+    };
+    let Some(ExtrudeDirection::ProfileNormal { reversed }) = &mut extrude.direction else {
+        panic!("{extrude:?}");
+    };
+    assert_eq!(*reversed, Some(Dimension::Literal(true)));
+    *reversed = None;
+    boss.unstated = Some(Unstated::Members);
+    let path = format!("design.features[{}].definition", boss.id);
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    let messages = dropped(&report);
+    assert!(
+        matches!(messages.as_slice(), [message] if message.contains(&path)),
+        "{messages:?}"
+    );
+    assert_eq!(
+        records(&source.ir().design),
+        records(&decode(bytes).ir().design)
+    );
+}
+
+/// Source text that the document does not state, or not whole, is no text to
+/// write.
+#[test]
+fn an_unread_expression_is_not_written() {
+    let source = part(
+        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
+    );
+    let depth = parameter(source.ir(), "Boss", "Depth").id.clone();
+    for (tokens, unplaced) in [
+        (Vec::new(), Vec::new()),
+        (
+            vec![ExpressionToken::Text("2 * ".to_owned())],
+            vec![ParameterRef {
+                through: None,
+                target: RefTarget::Parameter(depth.clone()),
+            }],
+        ),
+    ] {
+        let mut ir = source.ir().clone();
+        ir.design
+            .parameters
+            .iter_mut()
+            .find(|parameter| parameter.id == depth)
+            .unwrap()
+            .definition = ParameterDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::SolidWorks,
+            tokens,
+            unplaced,
+        });
+        let (report, bytes) = write(&ir, source.source_fidelity());
+        let messages = dropped(&report);
+        assert!(
+            matches!(messages.as_slice(), [message] if message.contains(depth.as_str())),
+            "{messages:?}"
+        );
+        assert_eq!(
+            records(&source.ir().design),
+            records(&decode(bytes).ir().design)
+        );
+    }
+}
+
 /// A manifest lists the names of the configurations, so a rename beside it
 /// is named, and the other edits are written.
 #[test]
@@ -360,7 +440,7 @@ fn a_configuration_rename_beside_a_manifest_is_named() {
     let depth = parameter(&ir, "Boss-Extrude1", "D1").id.clone();
     set(&mut ir, &depth, 12.0, UnitSymbol::Mm);
     let edited = ir.clone();
-    ir.design.configurations[0].name = "Renamed".to_owned();
+    ir.design.configurations[0].name = Some(nonblank_literal!("Renamed"));
     let path = format!(
         "design.configurations[{}].name",
         ir.design.configurations[0].id
@@ -535,7 +615,8 @@ fn a_configuration_rename_and_a_new_active_configuration_are_written() {
     let source = decode(native_envelope_fixture(&bytes));
     let mut ir = source.ir().clone();
     for configuration in &mut ir.design.configurations {
-        configuration.name = format!("{} renamed", configuration.name);
+        let name = configuration.name.as_ref().unwrap();
+        configuration.name = NonBlankString::new(format!("{name} renamed"));
     }
     let (_, written) = carried(&ir, &source);
     let names = written
@@ -543,7 +624,7 @@ fn a_configuration_rename_and_a_new_active_configuration_are_written() {
         .design
         .configurations
         .iter()
-        .map(|configuration| configuration.name.as_str())
+        .map(|configuration| configuration.name.as_ref().unwrap().as_str())
         .collect::<BTreeSet<_>>();
     assert_eq!(names, BTreeSet::from(["Default renamed", "Large renamed"]));
 
@@ -552,7 +633,12 @@ fn a_configuration_rename_and_a_new_active_configuration_are_written() {
         .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == "Large")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| *name == "Large")
+        })
         .unwrap()
         .id
         .clone();
@@ -575,5 +661,5 @@ fn a_configuration_rename_and_a_new_active_configuration_are_written() {
         .iter()
         .find(|configuration| configuration.id == *active)
         .unwrap();
-    assert_eq!(active.name, "Large");
+    assert_eq!(active.name, Some(nonblank_literal!("Large")));
 }

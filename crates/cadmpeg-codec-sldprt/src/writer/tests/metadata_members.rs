@@ -983,7 +983,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
                 .iter_mut()
                 .find(|configuration| configuration.id == selected.id)
                 .unwrap()
-                .name = "RenamedSaved".into();
+                .name = Some(cadmpeg_core::nonblank_literal!("RenamedSaved"));
             let mut renamed = Vec::new();
             crate::test_support::plan_inherited_write(
                 decoded.ir(),

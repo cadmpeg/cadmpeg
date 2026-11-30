@@ -28,8 +28,8 @@ use cadmpeg_core::decode::{DecodeContext, DepthGuard};
 use cadmpeg_core::CodecError;
 
 use crate::design::construction::{
-    kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference,
-    PostStep, ScalarDimension,
+    kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameValue,
+    InputReference, PostStep, ScalarDimension,
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, MeasureTarget, Neutral, Node};
@@ -70,10 +70,17 @@ pub(super) struct Collect<'a, 'c> {
     pub(super) selections: Vec<SelectionView<'a>>,
     /// The constructions, nested ones included, in walk order.
     pub(super) constructions: Vec<ConstructionView<'a>>,
+    /// Native option frames, including frames in lists.
+    pub(super) native_frames: Vec<&'a FrameValue>,
     /// The expressions held inside feature operations and sheet-metal rules.
     pub(super) expressions: Vec<(ExpressionPlace<'a>, &'a Expression)>,
     /// The dimensions that bind a parameter.
     pub(super) dimensions: Vec<BoundDimension<'a>>,
+    /// The operands an operation needs and the record does not state, each
+    /// with the feature whose configured definition holds the operation.
+    pub(super) unread: Vec<(Option<&'a str>, &'static str)>,
+    /// The feature whose configured definition the walk is inside.
+    configured: Option<&'a str>,
     /// Whether the walk is inside an assembly context's participants.
     in_participants: bool,
     /// Whether the walk is inside the angle of a rotation step.
@@ -86,8 +93,11 @@ impl<'a, 'c> Collect<'a, 'c> {
             ctx,
             selections: Vec::new(),
             constructions: Vec::new(),
+            native_frames: Vec::new(),
             expressions: Vec::new(),
             dimensions: Vec::new(),
+            unread: Vec::new(),
+            configured: None,
             in_participants: false,
             in_rotation: false,
         }
@@ -99,6 +109,20 @@ impl<'a, 'c> Collect<'a, 'c> {
         expression: &'a Expression,
     ) {
         self.expressions.push((place, expression));
+    }
+
+    /// Walks `value`, an operand that only a feature marked `unstated` leaves
+    /// out.
+    fn operand<T: Walk>(
+        &mut self,
+        value: Option<&'a T>,
+        operand: &'static str,
+    ) -> Result<(), CodecError> {
+        if let Some(value) = value {
+            return value.walk(self);
+        }
+        self.unread.push((self.configured, operand));
+        Ok(())
     }
 
     /// Walks the angle of a rotation step.
@@ -522,6 +546,12 @@ impl<T: Bound> Walk for Dimension<T> {
             value: value_type::<T>(),
             rotation: into.in_rotation,
         });
+        Ok(())
+    }
+}
+
+impl Walk for bool {
+    fn walk<'a>(&'a self, _: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         Ok(())
     }
 }

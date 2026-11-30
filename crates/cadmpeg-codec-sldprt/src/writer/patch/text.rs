@@ -53,7 +53,11 @@ impl Patcher<'_> {
             Expression::Source {
                 dialect: ExpressionDialect::SolidWorks,
                 tokens,
+                unplaced,
             } => {
+                if tokens.is_empty() || !unplaced.is_empty() {
+                    return Err("it is source text that is not read, or not read whole".into());
+                }
                 let mut text = String::new();
                 for token in tokens {
                     match token {

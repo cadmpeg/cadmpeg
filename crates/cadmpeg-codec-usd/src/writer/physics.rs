@@ -256,7 +256,10 @@ impl Plan {
             .design
             .features
             .iter()
-            .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+            .filter(|feature| {
+                feature.unstated.is_none()
+                    && matches!(feature.definition.operation, FeatureOperation::Joint(_))
+            })
             .cloned()
             .collect();
         joints.sort_by(|a, b| a.id.cmp(&b.id));

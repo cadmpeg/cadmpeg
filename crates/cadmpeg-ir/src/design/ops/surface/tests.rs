@@ -59,11 +59,11 @@ fn helix_samples() -> Vec<Helix> {
 fn helix_start_samples() -> Vec<HelixStart> {
     vec![
         HelixStart::Radius {
-            radius: RadialDimension::Diameter(lit(positive(3.0))),
+            radius: Some(RadialDimension::Diameter(lit(positive(3.0)))),
             angle: Some(bound(1)),
         },
         HelixStart::Radius {
-            radius: RadialDimension::Diameter(lit(positive(3.0))),
+            radius: Some(RadialDimension::Diameter(lit(positive(3.0)))),
             angle: None,
         },
         HelixStart::Point(point_construction()),
@@ -92,16 +92,16 @@ fn helix_shape_samples() -> Vec<HelixShape> {
 fn helix_law_samples() -> Vec<HelixLaw> {
     vec![
         HelixLaw::PitchHeight {
-            pitch: lit(positive(2.0)),
-            height: lit(positive(2.0)),
+            pitch: Some(lit(positive(2.0))),
+            height: Some(lit(positive(2.0))),
         },
         HelixLaw::PitchTurns {
-            pitch: lit(positive(2.0)),
-            turns: lit(positive_real(1.5)),
+            pitch: Some(lit(positive(2.0))),
+            turns: Some(lit(positive_real(1.5))),
         },
         HelixLaw::HeightTurns {
-            height: lit(positive(2.0)),
-            turns: lit(positive_real(1.5)),
+            height: Some(lit(positive(2.0))),
+            turns: Some(lit(positive_real(1.5))),
         },
         HelixLaw::Native(text("codec:native")),
     ]
@@ -118,16 +118,16 @@ fn helix_taper_samples() -> Vec<HelixTaper> {
 fn spiral_law_samples() -> Vec<SpiralLaw> {
     vec![
         SpiralLaw::PitchTurns {
-            pitch: lit(nonzero(-0.5)),
-            turns: lit(positive_real(1.5)),
+            pitch: Some(lit(nonzero(-0.5))),
+            turns: Some(lit(positive_real(1.5))),
         },
         SpiralLaw::EndRadiusTurns {
-            end: lit(positive(2.0)),
-            turns: lit(positive_real(1.5)),
+            end: Some(lit(positive(2.0))),
+            turns: Some(lit(positive_real(1.5))),
         },
         SpiralLaw::EndRadiusPitch {
-            end: lit(positive(2.0)),
-            pitch: lit(nonzero(-0.5)),
+            end: Some(lit(positive(2.0))),
+            pitch: Some(lit(nonzero(-0.5))),
         },
     ]
 }
@@ -362,8 +362,8 @@ fn line_mode_samples() -> Vec<LineMode> {
             reference: face_reference_samples().remove(0),
             from: Some(surface_relation_samples().remove(0)),
             angle: Some(Law::Linear {
-                start: bound(2),
-                end: lit(angle(0.5)),
+                start: Some(bound(2)),
+                end: Some(lit(angle(0.5))),
             }),
         },
         LineMode::Surface {
@@ -377,8 +377,8 @@ fn line_mode_samples() -> Vec<LineMode> {
             curve: selection(4),
             from: Some(curve_relation_samples().remove(0)),
             angle: Some(Law::Linear {
-                start: bound(2),
-                end: lit(angle(0.5)),
+                start: Some(bound(2)),
+                end: Some(lit(angle(0.5))),
             }),
         },
         LineMode::Curve {
@@ -392,8 +392,8 @@ fn line_mode_samples() -> Vec<LineMode> {
             direction: direction(),
             from: Some(direction_relation_samples().remove(0)),
             angle: Some(Law::Linear {
-                start: bound(2),
-                end: lit(angle(0.5)),
+                start: Some(bound(2)),
+                end: Some(lit(angle(0.5))),
             }),
         },
         LineMode::Direction {
@@ -454,7 +454,7 @@ fn circle_mode_samples() -> Vec<CircleMode> {
         },
         CircleMode::TwoGuidesRadius {
             guides: [selection(4), selection(4)],
-            radius: Law::Constant(lit(length(2.0))),
+            radius: Some(Law::Constant(lit(length(2.0)))),
         },
         CircleMode::CenterAngles {
             center: selection(4),
@@ -462,12 +462,12 @@ fn circle_mode_samples() -> Vec<CircleMode> {
             from: Some(curve_relation_samples().remove(0)),
             angles: [
                 Some(Law::Linear {
-                    start: bound(2),
-                    end: lit(angle(0.5)),
+                    start: Some(bound(2)),
+                    end: Some(lit(angle(0.5))),
                 }),
                 Some(Law::Linear {
-                    start: bound(2),
-                    end: lit(angle(0.5)),
+                    start: Some(bound(2)),
+                    end: Some(lit(angle(0.5))),
                 }),
             ],
         },
@@ -479,7 +479,7 @@ fn circle_mode_samples() -> Vec<CircleMode> {
         },
         CircleMode::CenterRadius {
             center: selection(4),
-            radius: Law::Constant(lit(length(2.0))),
+            radius: Some(Law::Constant(lit(length(2.0)))),
         },
         CircleMode::TangentTwoGuides {
             passing: selection(4),
@@ -489,34 +489,34 @@ fn circle_mode_samples() -> Vec<CircleMode> {
         CircleMode::TangentGuideRadius {
             passing: selection(4),
             surface: selection(1),
-            radius: Law::Constant(lit(length(2.0))),
+            radius: Some(Law::Constant(lit(length(2.0)))),
             trim: Some(lit(true)),
         },
         CircleMode::TangentGuideRadius {
             passing: selection(4),
             surface: selection(1),
-            radius: Law::Constant(lit(length(2.0))),
+            radius: Some(Law::Constant(lit(length(2.0)))),
             trim: None,
         },
         CircleMode::TangentLimitRadius {
             limit: selection(4),
             surface: selection(1),
-            radius: Law::Constant(lit(length(2.0))),
+            radius: Some(Law::Constant(lit(length(2.0)))),
             angles: [
                 Some(Law::Linear {
-                    start: bound(2),
-                    end: lit(angle(0.5)),
+                    start: Some(bound(2)),
+                    end: Some(lit(angle(0.5))),
                 }),
                 Some(Law::Linear {
-                    start: bound(2),
-                    end: lit(angle(0.5)),
+                    start: Some(bound(2)),
+                    end: Some(lit(angle(0.5))),
                 }),
             ],
         },
         CircleMode::TangentLimitRadius {
             limit: selection(4),
             surface: selection(1),
-            radius: Law::Constant(lit(length(2.0))),
+            radius: Some(Law::Constant(lit(length(2.0)))),
             angles: [None, None],
         },
         CircleMode::Native(text("codec:native")),
@@ -609,8 +609,8 @@ fn curve_definition_samples() -> Vec<CurveDefinition> {
         },
         CurveDefinition::Polygon {
             placement: frame(),
-            sides: lit(6),
-            circumradius: lit(positive(2.0)),
+            sides: Some(lit(6)),
+            circumradius: Some(lit(positive(2.0))),
         },
         CurveDefinition::Point(point_construction()),
         CurveDefinition::Equation {
@@ -630,7 +630,7 @@ fn curve_definition_samples() -> Vec<CurveDefinition> {
         CurveDefinition::Offset {
             curve: selection(2),
             support: selection(1),
-            offset: curve_offset_samples().remove(0),
+            offset: Some(curve_offset_samples().remove(0)),
             measure: Some(offset_measure_samples().remove(0)),
             corner: Some(corner_transition_samples().remove(0)),
             smoothing: Some(Continuity::G1),
@@ -638,7 +638,7 @@ fn curve_definition_samples() -> Vec<CurveDefinition> {
         CurveDefinition::Offset {
             curve: selection(2),
             support: selection(1),
-            offset: curve_offset_samples().remove(0),
+            offset: Some(curve_offset_samples().remove(0)),
             measure: None,
             corner: None,
             smoothing: None,
@@ -671,20 +671,20 @@ fn equation_coordinates_samples() -> Vec<EquationCoordinates> {
         EquationCoordinates::Cylindrical {
             r: Law::Constant(lit(length(2.0))),
             theta: Law::Linear {
-                start: bound(2),
-                end: lit(angle(0.5)),
+                start: Some(bound(2)),
+                end: Some(lit(angle(0.5))),
             },
             z: Law::Constant(lit(length(2.0))),
         },
         EquationCoordinates::Spherical {
             rho: Law::Constant(lit(length(2.0))),
             theta: Law::Linear {
-                start: bound(2),
-                end: lit(angle(0.5)),
+                start: Some(bound(2)),
+                end: Some(lit(angle(0.5))),
             },
             phi: Law::Linear {
-                start: bound(2),
-                end: lit(angle(0.5)),
+                start: Some(bound(2)),
+                end: Some(lit(angle(0.5))),
             },
         },
         EquationCoordinates::Native(text("codec:native")),

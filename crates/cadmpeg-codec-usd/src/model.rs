@@ -16,7 +16,8 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId, TextureMap2d,
+    TextureRef,
 };
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
 use cadmpeg_ir::codec::DecodeBody;
@@ -1254,7 +1255,7 @@ impl Builder<'_, '_, '_, '_> {
             };
             let real = |value: f64| FiniteReal::new(value).unwrap_or(FiniteReal::ZERO);
             out.push(TextureRef {
-                asset_guid: asset.to_string(),
+                asset_guid: TextureAssetId::Asset(asset),
                 slot: slot_name,
                 schema: texture.node.clone(),
                 paths: vec![texture.file.clone()],
@@ -1276,7 +1277,7 @@ impl Builder<'_, '_, '_, '_> {
                     coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
                 },
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
-                    normal_map: true,
+                    normal_map: Some(true),
                     depth: None,
                     normal_scale: None,
                 }),

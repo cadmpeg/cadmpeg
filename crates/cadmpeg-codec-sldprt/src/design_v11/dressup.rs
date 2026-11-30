@@ -413,11 +413,15 @@ fn fillet(
                 stations.push(ValueStation {
                     at: StationAt::Parameter {
                         along: Along::Chain {},
-                        fraction: position_parameter
-                            .map_or(Dimension::Literal(point.parameter), Dimension::Parameter),
+                        fraction: Some(
+                            position_parameter
+                                .map_or(Dimension::Literal(point.parameter), Dimension::Parameter),
+                        ),
                     },
-                    value: radius_parameter
-                        .map_or(Dimension::Literal(point.radius), Dimension::Parameter),
+                    value: Some(
+                        radius_parameter
+                            .map_or(Dimension::Literal(point.radius), Dimension::Parameter),
+                    ),
                 });
             }
             FilletSize::Variable(Stations {

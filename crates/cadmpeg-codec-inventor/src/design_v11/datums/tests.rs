@@ -443,9 +443,7 @@ fn unread_and_sketch_operands_keep_datums_unresolved() {
     for operation in incomplete {
         assert_eq!(
             project_operation(operation),
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Datum
-            }
+            FeatureOperation::unresolved(OperationFamily::Datum)
         );
     }
 }
@@ -456,8 +454,6 @@ fn sketch_features_keep_the_skeleton_operation() {
         project_operation(LegacyOperation::Sketch {
             sketch: SketchFeatureBinding::Unresolved
         }),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch
-        }
+        FeatureOperation::unresolved(OperationFamily::Sketch)
     );
 }

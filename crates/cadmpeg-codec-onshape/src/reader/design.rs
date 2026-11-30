@@ -401,7 +401,6 @@ pub(super) fn project(
     }
     let sketch_failures = sketched.failures;
     let definition = owner(ctx, ir)?;
-    let derived_parameters = std::cell::RefCell::new(Vec::new());
     let stated_sketches: BTreeSet<&str> = ir
         .design
         .sketches
@@ -431,7 +430,7 @@ pub(super) fn project(
             ))
         })
         .collect();
-    let (mut parameters, texts) = parameters::project(&ir.model.parameters, &definition, sources);
+    let (parameters, texts) = parameters::project(&ir.model.parameters, &definition, sources);
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let mut designed = Vec::with_capacity(ir.model.features.len());
     let mut preceding = BTreeSet::new();
@@ -450,8 +449,6 @@ pub(super) fn project(
             arrangements: &arrangements,
             topology: inputs,
             model: &ir.model,
-            scope: &definition,
-            derived_parameters: &derived_parameters,
         };
         let thin = source.and_then(|source| Some((source.thin.as_ref()?, source)));
         let typed = match (thin, sketch_failures.get(&model.id)) {
@@ -463,9 +460,7 @@ pub(super) fn project(
                 }
             },
             (None, Some(reason)) => Err(Some((
-                FeatureOperation::Unresolved {
-                    family: OperationFamily::Sketch,
-                },
+                FeatureOperation::unresolved(OperationFamily::Sketch),
                 OnshapeLossCode::DesignOperationUnresolved,
                 format!("{reason}; the model record carries the decoded sketch"),
             ))),
@@ -490,9 +485,7 @@ pub(super) fn project(
                 }
                 operation
             }
-            Err(None) => FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            Err(None) => FeatureOperation::unresolved(OperationFamily::Extrude),
             Err(Some((operation, code, reason))) => {
                 if !reason.is_empty()
                     && !legacy_loss.is_some_and(|loss| {
@@ -534,6 +527,7 @@ pub(super) fn project(
             preceding.insert(sketch.as_str().to_owned());
         }
         designed.push(Feature {
+            unstated: None,
             id: model.id.clone(),
             name: model.name.clone(),
             suppressed: model.suppressed.map(Dimension::Literal),
@@ -549,7 +543,6 @@ pub(super) fn project(
         });
     }
     ir.design.features.extend(designed);
-    parameters.extend(derived_parameters.into_inner());
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(parameters.len()),
         "Onshape design parameters",

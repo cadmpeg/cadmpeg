@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, ParameterOverride};
 use cadmpeg_ir::design::edit::{evaluate, kind_value, EditError};
@@ -59,7 +60,7 @@ impl Patcher<'_> {
                 continue;
             };
             if configuration.name != before.name {
-                let written = self.write_configuration_name(before, &configuration.name);
+                let written = self.write_configuration_name(before, configuration.name.as_ref());
                 if written.is_ok() {
                     self.replayed.design.configurations[at]
                         .name
@@ -161,8 +162,9 @@ impl Patcher<'_> {
     fn write_configuration_name(
         &mut self,
         configuration: &DesignConfiguration,
-        name: &str,
+        name: Option<&NonBlankString>,
     ) -> Result<(), Unwritable> {
+        let name = name.ok_or("a stored history record has a name")?.as_str();
         let (history, at) = configuration
             .native_ref
             .as_deref()

@@ -834,7 +834,12 @@ fn override_alternate(
     ir.design
         .configurations
         .iter_mut()
-        .find(|configuration| configuration.name == "Alternate")
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| *name == "Alternate")
+        })
         .expect("the configuration Alternate")
         .overrides
         .parameters

@@ -61,10 +61,10 @@ fn run(
     }
     Ok(PatternRun {
         spacing: Spacing::Pitch {
-            count: Dimension::Literal(count),
-            pitch: Dimension::Literal(
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(
                 Length::new(spacing.get()).ok_or("the pattern pitch is invalid")?,
-            ),
+            )),
         },
         sides: Some(RunSides::One),
         seed: None,
@@ -153,11 +153,11 @@ pub(super) fn project(seeds: &[PatternSeed], pattern: &PatternKind) -> Projected
             axis: swept::axis(*axis_origin, *axis_dir)?,
             angular: PatternRun {
                 spacing: Spacing::Span {
-                    count: Dimension::Literal(*count),
-                    span: Dimension::Literal(
+                    count: Some(Dimension::Literal(*count)),
+                    span: Some(Dimension::Literal(
                         cadmpeg_ir::scalar::Angle::new(angle.get())
                             .ok_or("the pattern angle is invalid")?,
-                    ),
+                    )),
                 },
                 sides: Some(RunSides::One),
                 seed: None,

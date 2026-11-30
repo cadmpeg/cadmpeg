@@ -340,7 +340,8 @@ fn a_sketch_under_the_annotations_node_is_a_group_member_that_owns_its_dimension
             .definition
             .operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude
+            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
+            ..
         }
     ));
 }

@@ -169,9 +169,7 @@ fn the_root_definition_is_stated_once_and_owns_every_body() {
 fn operations_keep_their_family_or_their_native_kind() {
     assert_eq!(
         operation(&unresolved(UnresolvedFamily::Fillet), &BTreeSet::new()).expect("family"),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet
-        }
+        FeatureOperation::unresolved(OperationFamily::Fillet)
     );
     assert_eq!(
         operation(
@@ -215,9 +213,7 @@ fn a_sketch_feature_names_its_sketch_only_where_the_sketch_is_stated() {
     );
     assert_eq!(
         operation(&feature, &BTreeSet::new()).expect("sketch"),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch
-        }
+        FeatureOperation::unresolved(OperationFamily::Sketch)
     );
 }
 

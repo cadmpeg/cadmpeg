@@ -18,7 +18,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{ArenaName, CadIr};
@@ -412,8 +412,8 @@ impl Patcher<'_> {
             let FeatureOperation::Extrude(edited) = &feature.definition.operation else {
                 continue;
             };
-            if reversal(extrude.direction.as_ref()) == Some(true)
-                && reversal(edited.direction.as_ref()) == Some(false)
+            if reversal(before, extrude.direction.as_ref()) == Some(true)
+                && reversal(feature, edited.direction.as_ref()) == Some(false)
             {
                 let written = self.clear_reversal(before);
                 if written.is_ok() {
@@ -528,11 +528,11 @@ fn defined(parameter: &DesignParameter, before: &DesignParameter) -> Option<Expr
     }
 }
 
-/// The stated reversal of an extrusion along its profile normal.
-fn reversal(direction: Option<&ExtrudeDirection>) -> Option<bool> {
+/// The stated reversal of the extrusion `feature` along its profile normal.
+fn reversal(feature: &Feature, direction: Option<&ExtrudeDirection>) -> Option<bool> {
     match direction {
         Some(ExtrudeDirection::ProfileNormal { reversed }) => match reversed {
-            None => Some(false),
+            None => feature.unstated.is_none().then_some(false),
             Some(Dimension::Literal(reversed)) => Some(*reversed),
             Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
         },
