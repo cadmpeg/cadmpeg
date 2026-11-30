@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::selections::feature_result_edge_ids_by_feature;
-use super::{feature_result_surface_ids, knit_surface_feature_definition};
+use super::{feature_result_surface_ids, merge_operation};
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::{Operand, Operation};
 
 fn feature_result_topology(
     tables: &[crate::feature::entity::FeatureEntityTable],
@@ -68,15 +70,12 @@ fn one_knit_scan() -> crate::container::ContainerScan<'static> {
 #[test]
 fn knit_operand_fixture_generates_a_surface_face() {
     let scan = one_knit_scan();
-    let definition = (knit_surface_feature_definition(&scan, 416)).expect("knit surface selection");
+    let operation = merge_operation(&scan, 416).expect("merge operands");
     assert!(matches!(
-        definition,
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::KnitSurface {
-                faces: cadmpeg_ir::features::selections::FaceSelection::Generated { .. },
-                ..
-            }
-        )
+        operation,
+        Operation::Merge {
+            faces: Operand::Generated { .. }
+        }
     ));
 }
 
@@ -105,33 +104,18 @@ fn one_result_surface() -> (
 
 #[test]
 fn feature_result_topology_emits_one_row_per_result_surface() {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{
-        Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-    };
-
     let (tables, rows) = one_result_surface();
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables = tables;
     scan.surfaces.rows = rows;
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("creo:model:feature#17").expect("fixture identity"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::StoredGeometry {},
-        )),
-        native_ref: None,
-    });
+    let feature = FeatureRecord::new(
+        cadmpeg_ir::features::FeatureId::mint("creo:model:feature#17").expect("fixture identity"),
+        Operation::StoredGeometry,
+    );
+    ir.model
+        .features
+        .push(feature.arena().expect("feature copy"));
     crate::decode::with_service_context(|ctx| {
         super::emit_feature_result_topologies(ctx, &scan, &mut ir)
     })
@@ -180,9 +164,7 @@ fn draft_neutral_plane_rejects_duplicate_materialized_roster_entry() {
 
     assert_eq!(
         super::draft_neutral_plane_selection(&scan, 225),
-        cadmpeg_ir::features::selections::FaceSelection::Native(
-            "creo:visibgeom:surface#226".to_string()
-        )
+        Operand::Native("creo:visibgeom:surface#226".to_string())
     );
 
     scan.features.entity_tables[0]
@@ -190,7 +172,7 @@ fn draft_neutral_plane_rejects_duplicate_materialized_roster_entry() {
         .push(crate::feature::entity::dummy_table_entry(226));
     assert_eq!(
         super::draft_neutral_plane_selection(&scan, 225),
-        cadmpeg_ir::features::selections::FaceSelection::Unresolved
+        Operand::Unread
     );
 }
 

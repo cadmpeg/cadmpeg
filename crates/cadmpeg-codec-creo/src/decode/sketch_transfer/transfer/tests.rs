@@ -41,6 +41,7 @@ fn empty_section_scan() -> crate::container::ContainerScan<'static> {
 fn empty_section_transfer_preserves_sketch_and_feature() {
     let scan = empty_section_scan();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     crate::decode::with_service_context(|ctx| {
         super::transfer_sketches(
             ctx,
@@ -48,13 +49,15 @@ fn empty_section_transfer_preserves_sketch_and_feature() {
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &mut Vec::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("transfer the sketches");
     assert_eq!(ir.model.sketches.len(), 1);
-    assert_eq!(ir.model.features.len(), 1);
-    assert_eq!(ir.model.features[0].source_tag.as_deref(), Some("section"));
+    let [feature] = carriers.features() else {
+        panic!("one section feature expected");
+    };
+    assert_eq!(feature.copy.source_tag.as_deref(), Some("section"));
 }
 
 #[test]

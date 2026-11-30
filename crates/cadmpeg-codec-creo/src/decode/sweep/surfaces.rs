@@ -27,6 +27,7 @@ use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::pcurves::{
     linear_pcurve_carrier, unresolved_plane_chart_ids, ModelSurfaceIndex,
 };
+use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
@@ -37,7 +38,6 @@ use crate::scalar;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::revolve::RevolutionAxis;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;

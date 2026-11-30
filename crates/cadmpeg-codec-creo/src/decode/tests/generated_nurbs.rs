@@ -6,6 +6,7 @@ use crate::decode::feature_history::dependencies::{
     agreed_feature_replay_edge_ids, agreed_feature_replay_geometry_ids,
 };
 use crate::decode::feature_history::selections::agreed_feature_geometry_ids;
+use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sketch::coordinates::{resolved_section_coordinates, resolved_section_points};
 use crate::decode::sketch::equations_scalar::resolved_section_scalar_values;
 use crate::decode::sketch::geometry::{section_line_geometry, section_point_geometry};
@@ -30,10 +31,10 @@ use crate::decode::uniqueness::{
 use crate::feature::definitions::ScalarLane;
 use crate::feature::rows::agreed_feature_affected_ids;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::section::SectionGeometry;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -164,15 +165,7 @@ fn generated_nurbs_translations_define_a_blind_extrusion() {
             )
             .expect("admitted extent"),
             Some((
-                ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: cadmpeg_ir::scalar::NonZeroLength::new(2.0)
-                                .expect("nonzero length fixture"),
-                        },
-                        draft: None,
-                    },
-                },
+                ExtrudeExtent::OneSided(NonZeroLength::new(2.0).expect("nonzero length fixture")),
                 [0.0, 0.0, 1.0],
             ))
         );

@@ -1,33 +1,84 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    add_surface_prototype_feature_dependencies, feature_dependencies,
-    feature_generated_dependencies, reconciled_dependencies,
-};
+use super::{add_surface_prototype_feature_dependencies, reconciled_dependencies};
+use crate::container::ContainerScan;
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::{Chamfer, Faces, Operand, Operation, Round, Thicken};
+use crate::decode::source_carriers::SourceUnitCarriers;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::edge_treatments::RadiusSpec;
-use cadmpeg_ir::features::selections::{
-    EdgeSelection, FaceSelection, GeneratedEdgeRef, GeneratedFaceRef,
-};
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureId as IrFeatureId,
-    FeatureOperation as IrFeatureOperation,
-};
+use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 
-#[test]
-fn feature_dependency_fixture_retains_source_order() {
-    let scan = crate::test_support::empty_container_scan();
-    let mut ir = reconciliation_ir_with_generated_dependency();
-    ir.model.features[0].id =
-        IrFeatureId::mint("creo:model:feature#3").expect("fixture feature ID");
-    let dependencies = feature_dependencies(&scan, &ir, 17, &BTreeMap::from([(17, vec![3])]))
-        .expect("feature dependencies");
-    assert_eq!(
-        dependencies,
-        vec![IrFeatureId::mint("creo:model:feature#3").expect("fixture feature ID")]
-    );
+fn feature_id(id: &str) -> IrFeatureId {
+    IrFeatureId::mint(id).expect("identity grammar")
 }
+
+fn merge(id: &str) -> FeatureRecord {
+    FeatureRecord::new(
+        feature_id(id),
+        Operation::Merge {
+            faces: Faces::Unread,
+        },
+    )
+}
+
+struct Reconciled {
+    carriers: SourceUnitCarriers,
+    ir: CadIr,
+    losses: Vec<LossNote>,
+}
+
+impl Reconciled {
+    fn dependencies(&self, id: &str) -> &[IrFeatureId] {
+        &self
+            .carriers
+            .features()
+            .iter()
+            .find(|feature| feature.id.as_str() == id)
+            .expect("admitted feature")
+            .dependencies
+    }
+
+    fn regeneration_parent(&self, id: &str) -> Option<&str> {
+        self.ir
+            .model
+            .feature_regeneration_parent(&feature_id(id))
+            .map(IrFeatureId::as_str)
+    }
+}
+
+fn reconciled(
+    scan: &ContainerScan<'_>,
+    features: impl IntoIterator<Item = FeatureRecord>,
+    prototype_dependencies: &BTreeMap<u32, Vec<u32>>,
+) -> Reconciled {
+    let mut carriers = SourceUnitCarriers::default();
+    for feature in features {
+        carriers.admit_feature(feature).expect("feature admission");
+    }
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::reconcile_feature_links(
+            ctx,
+            scan,
+            &mut ir,
+            &mut carriers,
+            prototype_dependencies,
+            &mut losses,
+        )
+    })
+    .expect("feature link reconciliation");
+    Reconciled {
+        carriers,
+        ir,
+        losses,
+    }
+}
+
+const CHILD: &str = "creo:model:feature#10";
+const PARENT: &str = "creo:model:feature#3";
 
 #[test]
 fn conflicting_creation_recipe_keeps_independent_parent_evidence() {
@@ -40,7 +91,7 @@ fn conflicting_creation_recipe_keeps_independent_parent_evidence() {
 
     let mut scan = crate::test_support::empty_container_scan();
     let audit = FeatureOperation {
-        feature_id: 17,
+        feature_id: 10,
         kind: OperationKind::Extrude,
         name: OperationName::Derived,
         recipe: RecipeResolution::Resolved(FeatureRecipe::ProtrudeExtrude),
@@ -53,32 +104,30 @@ fn conflicting_creation_recipe_keeps_independent_parent_evidence() {
     };
     scan.features.operations.push(audit.clone());
     scan.features.rows.push(FeatureRow {
-        feature_id: 17,
+        feature_id: 10,
         root_schema_class: Some(SchemaClass::Cut),
         stream_offset: 0,
         body: vec![0; 2].try_into().expect("row header"),
         body_offset: 0,
         offset: 0,
     });
-    let ir = reconciliation_ir_with_emitted_parent();
-    assert!(feature_dependencies(&scan, &ir, 17, &BTreeMap::new())
-        .expect("dependencies")
-        .is_empty());
+    let dependencies = |scan: &ContainerScan<'_>, prototypes: &BTreeMap<u32, Vec<u32>>| {
+        reconciled(scan, [merge(PARENT), merge(CHILD)], prototypes)
+            .dependencies(CHILD)
+            .to_vec()
+    };
+    assert!(dependencies(&scan, &BTreeMap::new()).is_empty());
     scan.features.affected_ids.push(FeatureAffectedIds {
-        feature_id: 17,
+        feature_id: 10,
         kind: AffectedIdKind::Parents,
         ids: vec![3],
         offset: 0,
     });
-    let expected = vec![IrFeatureId::mint("creo:model:feature#3").expect("parent")];
-    assert_eq!(
-        feature_dependencies(&scan, &ir, 17, &BTreeMap::new()).expect("dependencies"),
-        expected
-    );
+    let expected = vec![feature_id(PARENT)];
+    assert_eq!(dependencies(&scan, &BTreeMap::new()), expected);
     scan.features.affected_ids.clear();
     assert_eq!(
-        feature_dependencies(&scan, &ir, 17, &BTreeMap::from([(17, vec![3])]))
-            .expect("dependencies"),
+        dependencies(&scan, &BTreeMap::from([(10, vec![3])])),
         expected
     );
     assert_eq!(scan.features.operations[0], audit);
@@ -122,108 +171,24 @@ fn dependency_reconciliation_preserves_typed_history_edges() {
 
 #[test]
 fn generated_face_dependencies_follow_the_producer_feature() {
-    let producer =
-        IrFeatureId::mint("creo:model:feature#97".to_string()).expect("identity grammar");
-    let definition = IrFeatureDefinition::Operation(IrFeatureOperation::thicken(
-        FaceSelection::generated(
-            vec![
-                GeneratedFaceRef::new(producer.clone(), "surface#98".to_string())
-                    .expect("valid test fixture"),
-            ],
+    let producer = feature_id("creo:model:feature#97");
+    let thicken = Operation::Thicken(Thicken {
+        faces: Operand::generated(
+            vec![(producer.clone(), 98)],
             "creo:allfeatur:thicken#9".to_string(),
-        )
-        .expect("valid test fixture"),
-        None,
-        None,
-    ));
-    assert_eq!(
-        feature_generated_dependencies(&definition)
-            .expect("generated dependencies")
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![producer]
-    );
-}
-
-fn one_generated_face_dependency() -> IrFeatureDefinition {
-    let producer = IrFeatureId::mint("creo:model:feature#97").expect("identity grammar");
-    IrFeatureDefinition::Operation(IrFeatureOperation::thicken(
-        FaceSelection::generated(
-            vec![GeneratedFaceRef::new(producer, "surface#98".to_string())
-                .expect("valid test fixture")],
-            "creo:allfeatur:thicken#9".to_string(),
-        )
-        .expect("valid test fixture"),
-        None,
-        None,
-    ))
-}
-
-fn reconciliation_ir_with_generated_dependency() -> CadIr {
-    let mut ir = CadIr::empty();
-    ir.model.features.push(cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: IrFeatureId::mint("creo:model:feature#10").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            one_generated_face_dependency(),
         ),
-        native_ref: None,
+        offset: None,
     });
-    ir
-}
-
-fn reconciliation_ir_with_emitted_parent() -> CadIr {
-    let mut ir = reconciliation_ir_with_generated_dependency();
-    let mut parent = ir.model.features[0].clone();
-    parent.id = IrFeatureId::mint("creo:model:feature#3").expect("fixture parent ID");
-    parent.ordinal = 0;
-    parent.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        IrFeatureDefinition::Operation(IrFeatureOperation::KnitSurface {
-            faces: FaceSelection::Unresolved,
-            merge_entities: Some(true),
-            create_solid: Some(false),
-            gap_tolerance: None,
-        }),
-    );
-    ir.model.features[0].ordinal = 1;
-    ir.model.features.insert(0, parent);
-    ir
-}
-
-fn reconciliation_ir_for_ordering() -> CadIr {
-    let mut ir = reconciliation_ir_with_emitted_parent();
-    for feature in &mut ir.model.features {
-        feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            IrFeatureDefinition::Operation(IrFeatureOperation::KnitSurface {
-                faces: FaceSelection::Unresolved,
-                merge_entities: Some(true),
-                create_solid: Some(false),
-                gap_tolerance: None,
-            }),
-        );
-    }
-    ir
+    assert_eq!(thicken.producers(), vec![&producer]);
 }
 
 #[test]
-fn feature_order_fixture_preserves_parent_before_child() {
+fn feature_order_preserves_parent_before_child() {
     let scan = crate::test_support::empty_container_scan();
-    let mut ir = reconciliation_ir_for_ordering();
-    crate::decode::with_service_context(|ctx| {
-        super::reconcile_feature_links(ctx, &scan, &mut ir, &BTreeMap::new(), &mut Vec::new())
-    })
-    .expect("feature ordering");
-    assert_eq!(ir.model.features[0].ordinal, 0);
-    assert_eq!(ir.model.features[1].ordinal, 1);
+    let reconciled = reconciled(&scan, [merge(PARENT), merge(CHILD)], &BTreeMap::new());
+    let features = &reconciled.ir.model.features;
+    assert_eq!(features[0].ordinal, 0);
+    assert_eq!(features[1].ordinal, 1);
 }
 
 fn regeneration_scan() -> crate::container::ContainerScan<'static> {
@@ -249,67 +214,45 @@ fn regeneration_scan() -> crate::container::ContainerScan<'static> {
 
 #[test]
 fn regeneration_fixture_preserves_parent_relation() {
-    let scan = regeneration_scan();
-    let mut ir = reconciliation_ir_for_ordering();
-    crate::decode::with_service_context(|ctx| {
-        super::reconcile_feature_links(ctx, &scan, &mut ir, &BTreeMap::new(), &mut Vec::new())
-    })
-    .expect("regeneration parent");
-    let child = IrFeatureId::mint("creo:model:feature#10").expect("fixture child ID");
-    let parent = IrFeatureId::mint("creo:model:feature#3").expect("fixture parent ID");
-    assert_eq!(ir.model.feature_regeneration_parent(&child), Some(&parent));
+    let reconciled = reconciled(
+        &regeneration_scan(),
+        [merge(PARENT), merge(CHILD)],
+        &BTreeMap::new(),
+    );
+    assert_eq!(reconciled.regeneration_parent(CHILD), Some(PARENT));
 }
 
 #[test]
 fn recipe_parent_stored_after_its_child_keeps_its_edge_after_ordering() {
-    let scan = regeneration_scan();
-    let mut ir = reconciliation_ir_for_ordering();
-    ir.model.features.reverse();
-    for (ordinal, feature) in ir.model.features.iter_mut().enumerate() {
-        feature.ordinal = cadmpeg_core::decode::u64_from_index(ordinal);
-    }
-    let mut losses = Vec::new();
-    crate::decode::with_service_context(|ctx| {
-        super::reconcile_feature_links(ctx, &scan, &mut ir, &BTreeMap::new(), &mut losses)
-    })
-    .expect("a later recipe parent keeps the decode");
-    let child = IrFeatureId::mint("creo:model:feature#10").expect("fixture child ID");
-    let parent = IrFeatureId::mint("creo:model:feature#3").expect("fixture parent ID");
-    assert_eq!(ir.model.features.len(), 2);
-    assert_eq!(ir.model.feature_regeneration_parent(&child), Some(&parent));
-    assert!(losses.is_empty());
+    let reconciled = reconciled(
+        &regeneration_scan(),
+        [merge(CHILD), merge(PARENT)],
+        &BTreeMap::new(),
+    );
+    assert_eq!(reconciled.ir.model.features.len(), 2);
+    assert_eq!(reconciled.regeneration_parent(CHILD), Some(PARENT));
+    assert!(reconciled.losses.is_empty());
 }
 
 #[test]
 fn recipe_parent_that_depends_on_its_child_drops_that_edge() {
-    let scan = regeneration_scan();
-    let mut ir = reconciliation_ir_for_ordering();
-    ir.model.features.reverse();
-    let child = IrFeatureId::mint("creo:model:feature#10").expect("fixture child ID");
-    let parent = IrFeatureId::mint("creo:model:feature#3").expect("fixture parent ID");
-    for (ordinal, feature) in ir.model.features.iter_mut().enumerate() {
-        feature.ordinal = cadmpeg_core::decode::u64_from_index(ordinal);
-        if feature.id == parent {
-            feature.dependencies =
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![child.clone()])
-                    .expect("one dependency");
-        }
-    }
-    let mut losses = Vec::new();
-    crate::decode::with_service_context(|ctx| {
-        super::reconcile_feature_links(ctx, &scan, &mut ir, &BTreeMap::new(), &mut losses)
-    })
-    .expect("a cyclic recipe parent keeps the decode");
-    assert_eq!(ir.model.features.len(), 2);
-    assert_eq!(ir.model.feature_regeneration_parent(&child), None);
-    assert_eq!(losses.len(), 1);
+    let mut parent = merge(PARENT);
+    parent.dependencies = vec![feature_id(CHILD)];
+    let reconciled = reconciled(
+        &regeneration_scan(),
+        [merge(CHILD), parent],
+        &BTreeMap::new(),
+    );
+    assert_eq!(reconciled.ir.model.features.len(), 2);
+    assert_eq!(reconciled.regeneration_parent(CHILD), None);
+    assert_eq!(reconciled.losses.len(), 1);
     assert_eq!(
-        losses[0].code,
+        reconciled.losses[0].code,
         crate::loss::CreoLossCode::FeatureRegenerationParentDropped
             .note(String::new())
             .code
     );
-    assert!(losses[0].message.starts_with(
+    assert!(reconciled.losses[0].message.starts_with(
         "feature creo:model:feature#10 keeps no regeneration parent creo:model:feature#3: "
     ));
 }
@@ -317,105 +260,44 @@ fn recipe_parent_that_depends_on_its_child_drops_that_edge() {
 #[test]
 fn reconciled_native_dependency_preserves_emitted_parent() {
     let scan = crate::test_support::empty_container_scan();
-    let mut ir = reconciliation_ir_with_emitted_parent();
-    crate::decode::with_service_context(|ctx| {
-        super::reconcile_feature_links(
-            ctx,
-            &scan,
-            &mut ir,
-            &BTreeMap::from([(10, vec![3])]),
-            &mut Vec::new(),
-        )
-    })
-    .expect("native dependency reconciliation");
-    let feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#10")
-        .expect("child feature exists");
-    assert_eq!(
-        feature.dependencies.as_slice(),
-        &[IrFeatureId::mint("creo:model:feature#3").expect("fixture parent ID")]
+    let reconciled = reconciled(
+        &scan,
+        [merge(PARENT), merge(CHILD)],
+        &BTreeMap::from([(10, vec![3])]),
     );
+    assert_eq!(reconciled.dependencies(CHILD), [feature_id(PARENT)]);
 }
 
 #[test]
 fn duplicate_generated_edges_keep_one_dependency() {
-    let producer = IrFeatureId::mint("creo:model:feature#97").expect("identity grammar");
-    let edges = EdgeSelection::generated(
-        vec![
-            GeneratedEdgeRef::new(producer.clone(), "curve#77".to_string())
-                .expect("valid generated edge"),
-            GeneratedEdgeRef::new(producer.clone(), "curve#78".to_string())
-                .expect("valid generated edge"),
-        ],
-        "creo:allfeatur:fillet#9".to_string(),
-    )
-    .expect("valid edge selection");
-    let definition = IrFeatureDefinition::Operation(IrFeatureOperation::Fillet {
-        groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-            cadmpeg_ir::features::edge_treatments::FilletGroup {
-                edges,
-                radius: RadiusSpec::Unresolved { form: None },
-                tangency_weight: None,
-            },
+    let producer = feature_id("creo:model:feature#97");
+    let round = Operation::Round(Round {
+        edges: Operand::generated(
+            vec![(producer.clone(), 77), (producer.clone(), 78)],
+            "creo:allfeatur:fillet#9".to_string(),
         ),
+        radius: None,
     });
-    let dependencies = feature_generated_dependencies(&definition).expect("unique dependency");
-    assert_eq!(
-        dependencies.into_iter().cloned().collect::<Vec<_>>(),
-        vec![producer]
-    );
+    assert_eq!(round.producers(), vec![&producer]);
 }
 
 #[test]
 fn generated_edge_dependencies_follow_the_producer_feature() {
-    let producer =
-        IrFeatureId::mint("creo:model:feature#97".to_string()).expect("identity grammar");
-    let generated_edges = EdgeSelection::generated(
-        vec![
-            GeneratedEdgeRef::new(producer.clone(), "curve#77".to_string())
-                .expect("valid test fixture"),
-        ],
+    let producer = feature_id("creo:model:feature#97");
+    let edges = Operand::generated(
+        vec![(producer.clone(), 77)],
         "creo:allfeatur:fillet#9".to_string(),
-    )
-    .expect("valid test fixture");
-    let fillet = IrFeatureDefinition::Operation(IrFeatureOperation::Fillet {
-        groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-            cadmpeg_ir::features::edge_treatments::FilletGroup {
-                edges: generated_edges.clone(),
-                radius: RadiusSpec::Unresolved { form: None },
-                tangency_weight: None,
-            },
-        ),
-    });
-    assert_eq!(
-        feature_generated_dependencies(&fillet)
-            .expect("generated dependencies")
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![producer.clone()]
     );
-
-    let chamfer = IrFeatureDefinition::Operation(IrFeatureOperation::Chamfer {
-        groups: cadmpeg_ir::features::selections::NonEmptyMembers::one(
-            cadmpeg_ir::features::edge_treatments::ChamferGroup {
-                edges: generated_edges,
-                spec: cadmpeg_ir::features::edge_treatments::ChamferSpec::Unresolved { form: None },
-            },
-        ),
-        flip_direction: false,
+    let round = Operation::Round(Round {
+        edges: edges.clone(),
+        radius: None,
     });
-    assert_eq!(
-        feature_generated_dependencies(&chamfer)
-            .expect("generated dependencies")
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![producer]
-    );
+    assert_eq!(round.producers(), vec![&producer]);
+    let chamfer = Operation::Chamfer(Chamfer {
+        edges,
+        distance: None,
+    });
+    assert_eq!(chamfer.producers(), vec![&producer]);
 }
 
 #[test]
@@ -424,39 +306,24 @@ fn recipe_parent_naming_its_own_feature_is_charged() {
     if let Some(depdb) = scan.features.operations[0].depdb.as_mut() {
         depdb.parent = 10;
     }
-    let mut ir = reconciliation_ir_for_ordering();
-    let mut losses = Vec::new();
-    crate::decode::with_service_context(|ctx| {
-        super::reconcile_feature_links(ctx, &scan, &mut ir, &BTreeMap::new(), &mut losses)
-    })
-    .expect("a self-named recipe parent keeps the decode");
-    let child = IrFeatureId::mint("creo:model:feature#10").expect("fixture child ID");
-    assert_eq!(ir.model.feature_regeneration_parent(&child), None);
-    assert_eq!(losses.len(), 1);
+    let reconciled = reconciled(&scan, [merge(PARENT), merge(CHILD)], &BTreeMap::new());
+    assert_eq!(reconciled.regeneration_parent(CHILD), None);
+    assert_eq!(reconciled.losses.len(), 1);
     assert_eq!(
-        losses[0].message,
+        reconciled.losses[0].message,
         "feature creo:model:feature#10 names itself as its recipe parent"
     );
 }
 
 #[test]
 fn recipe_parent_in_a_cycle_stored_first_keeps_its_edge() {
-    let scan = regeneration_scan();
-    let mut ir = reconciliation_ir_for_ordering();
-    let child = IrFeatureId::mint("creo:model:feature#10").expect("fixture child ID");
-    let parent = IrFeatureId::mint("creo:model:feature#3").expect("fixture parent ID");
-    for feature in &mut ir.model.features {
-        if feature.id == parent {
-            feature.dependencies =
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![child.clone()])
-                    .expect("one dependency");
-        }
-    }
-    let mut losses = Vec::new();
-    crate::decode::with_service_context(|ctx| {
-        super::reconcile_feature_links(ctx, &scan, &mut ir, &BTreeMap::new(), &mut losses)
-    })
-    .expect("a cyclic recipe parent keeps the decode");
-    assert_eq!(ir.model.feature_regeneration_parent(&child), Some(&parent));
-    assert!(losses.is_empty());
+    let mut parent = merge(PARENT);
+    parent.dependencies = vec![feature_id(CHILD)];
+    let reconciled = reconciled(
+        &regeneration_scan(),
+        [parent, merge(CHILD)],
+        &BTreeMap::new(),
+    );
+    assert_eq!(reconciled.regeneration_parent(CHILD), Some(PARENT));
+    assert!(reconciled.losses.is_empty());
 }
