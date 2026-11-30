@@ -45,10 +45,16 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
     let sheet = stated.size.as_ref().unwrap();
     assert!((sheet.width.get() - 210.0).abs() < LENGTH_TOLERANCE);
     assert!((sheet.height.get() - 297.0).abs() < LENGTH_TOLERANCE);
-    assert!(template
-        .assets
-        .iter()
-        .any(|name| name.as_str().ends_with("cc0_template.svg")));
+    let [file] = decoded.ir().model.assets.as_slice() else {
+        panic!("the template's file");
+    };
+    assert_eq!(template.assets, std::slice::from_ref(&file.id));
+    assert_eq!(
+        file.name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("cc0_template.svg")
+    );
     let entries = decoded
         .ir()
         .native

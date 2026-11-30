@@ -32,7 +32,7 @@
 //! `geometry.vertex-tolerance-unmeasured` naming it. A geometry that still
 //! widens after one measure more than it holds vertices keeps the tolerances
 //! widened so far, and the pass charges that loss naming it. A record inside a
-//! history body or a witness body has no annotation key of its own, so its
+//! witness body has no annotation key of its own, so its
 //! widened tolerance could not be marked derived; it keeps its stored
 //! tolerance, and validation reports its gaps.
 

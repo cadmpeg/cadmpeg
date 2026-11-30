@@ -2886,8 +2886,9 @@ of those characteristic subtypes for each geometric tolerance. A Part 21
 complex instance uses the `GEOMETRIC_TOLERANCE` partial for inherited `name`,
 `description`, `magnitude`, and `toleranced_shape_aspect`; its exact
 characteristic leaf partial supplies the kind. `magnitude` is optional, and no
-measure of another partial stands for it: a tolerance with none is not
-transferred and is reported. CAx-IF AP242 PMI Recommended
+measure of another partial stands for it: a tolerance with none transfers
+without a magnitude. A magnitude that is stated and is not a measure of at least
+0 does not transfer, and `pmi.tolerance-magnitude-unread` reports it. CAx-IF AP242 PMI Recommended
 Practices 4.1 §6.9.3 shows the same complex form with
 `GEOMETRIC_TOLERANCE_WITH_MODIFIERS` and `POSITION_TOLERANCE` partials.
 `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` supplies the datum-system link and
@@ -2984,10 +2985,11 @@ absent, `pmi.presentation-annotation-text-unordered` reports it, and the
 carriers remain named opaque data. A callout whose occurrences hold several
 texts is one presentation for each text and one for the rest, reported as
 `pmi.callout-text-apart`. A presentation in one annotation plane lies in that
-plane, moved along its normal to the text, and the text is a point of it. A
-text or placeholder whose axes are not those of the plane lies in the plane of
-its own placement. The name of an annotation plane has no CADIR field. A plane
-with other axes, or with a name that is not the name of a presentation it lists,
+plane, moved along its normal to the text, and the text is a point of it. Where
+the x axes differ, the angle of the text's x axis from the plane's is the
+rotation of the placement. A text or placeholder whose normal is not that of the
+plane lies in the plane of its own placement. The name of an annotation plane has no CADIR field. A plane
+with another normal, or with a name that is not the name of a presentation it lists,
 remains a named opaque record and reports `pmi.presentation-element-omitted`. Planes or placements that
 differ state no placement and report
 `pmi.presentation-annotation-placement-ambiguous`. A two-dimensional text is
@@ -3028,10 +3030,11 @@ annotation with no STEP spelling is not written and reports
 `pmi.annotation-not-written`. A part of a written annotation that has none, or a
 value that STEP requires and the document does not state, reports
 `pmi.annotation-reduced`: `angle_selection`, the name of a size that states a
-category, a target with no item in the file, a direction that a movable datum
-target does not state, the `unstated` mark, and the visibility of a semantic
-annotation are examples, and any `native_options` entry that the writer has no
-attribute for. A dimension whose characteristic is only the nearest one reports
+category, the deviations of a dimension whose quantity is not stated, a target
+with no item in the file, a direction that a movable datum target does not
+state, the `unstated` mark, and the visibility of a semantic annotation are
+examples, and any `native_options` entry that the writer has no attribute for. A
+dimension whose characteristic is only the nearest one reports
 `pmi.dimension-kind-assumed`. Each report names the annotations.
 
 An annotation is written to one product definition: the one that its targets
@@ -3089,7 +3092,8 @@ presentation states other decimals.
 A presentation with one part is an annotation occurrence, and any other is a
 `DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a
 dimension form is a `DIMENSION_CALLOUT`, which admits any contents. A text is a
-`TEXT_LITERAL` at its point of the plane, and its font is the stated family in
+`TEXT_LITERAL` at its point of the plane, with the axes of the plane turned by
+its rotation, and its font is the stated family in
 an `EXTERNALLY_DEFINED_TEXT_FONT` or a `PRE_DEFINED_TEXT_FONT` with no name. An
 occurrence has a `NULL_STYLE`. A leader curve has no terminator; it begins at
 its tip. A curve or a mesh that only presentations draw is

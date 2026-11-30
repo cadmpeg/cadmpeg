@@ -25,7 +25,6 @@ fn every_example_document_has_one_spelling() {
     let documents = [
         cadmpeg_ir::CadIr::empty(),
         cadmpeg_ir::examples::unit_cube().expect("the unit cube builds"),
-        cadmpeg_ir::examples::unit_cube_with_history_body().expect("the history cube builds"),
         cadmpeg_ir::examples::directed_subd_sum().expect("the subd sum builds"),
     ];
     let values = documents

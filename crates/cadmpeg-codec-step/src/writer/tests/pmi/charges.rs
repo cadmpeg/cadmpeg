@@ -98,6 +98,13 @@ fn an_annotation_that_is_not_written_is_charged() {
             ),
             "on a drawing",
         ),
+        (
+            &top,
+            dimension(
+                r#""dimension":{"kind":"linear"},"measured":{"kind":"sheet","value":"test:drawing:sheet#1"}"#,
+            ),
+            "measures a sheet",
+        ),
     ] {
         is_charged(
             targets,
@@ -158,6 +165,13 @@ fn a_part_that_is_not_written_is_charged() {
             &top,
             dimension(r#""dimension":{"kind":"size"},"along":{"kind":"sheet_x"}"#),
             "axis of the sheet",
+        ),
+        (
+            &top,
+            dimension(
+                r#""dimension":{"kind":"other","value":"vendor"},"tolerance":{"kind":"deviations","value":{"lower":-0.1,"upper":0.1}}"#,
+            ),
+            "deviations of a dimension whose quantity is not stated",
         ),
         (&top, point("point"), "which has no direction"),
         (&top, drawn(r#""form":{"kind":"note"}"#), "form of a note"),

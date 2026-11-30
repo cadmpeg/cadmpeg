@@ -178,7 +178,7 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `AmDc` segment start w
 
 **Need.** Schema declarations must establish property ownership, channel precedence, ambiguity behavior, and omission semantics before material values can be transferred.
 
-**Note.** The current projection supplies schema-independent values when mapping properties are absent: map channel 1, UVW source 0, zero offsets and rotation, unit scale, enabled repeat, zero real-world mapping values and bump depth, and unit normal scale. These values are not yet established as the omission semantics of each Protein schema.
+**Note.** A texture mapping states only the properties that the asset holds. The decoder copies `UOffset`, `VOffset`, `UScale`, `VScale`, and `WAngle` and marks each copy `inferred`: that Protein applies them in the order and sense of `TextureMap2d` is open (DR-1095 in [`f3d-open-items.md`](f3d-open-items.md)).
 
 ### DE-01. Feature and history record graph
 

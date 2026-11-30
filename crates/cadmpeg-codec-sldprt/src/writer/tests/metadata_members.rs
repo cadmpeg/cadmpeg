@@ -510,6 +510,8 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
         crate::writer::RetainedBlockPatches {
             active_configuration: false,
             edited_parameters: &HashSet::new(),
+            configurations: &[],
+            parameters: &[],
             native: None,
             source: None,
             member_reads: &crate::writer::default_properties::PropertyReads::default(),

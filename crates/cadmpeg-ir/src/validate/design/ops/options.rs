@@ -167,8 +167,8 @@ pub(super) fn check_sheet_output(
     }
 }
 
-/// `Assemble`, `Compound`, and `UnionTrim` occur only in `Combine`; `Sew`
-/// only in a sheet output; `Selected` targets pick bodies; a member of a
+/// `Assemble` and `Compound` occur only in `Combine`; `Sew` only in a sheet
+/// output; `Selected` targets pick bodies; a member of a
 /// `Body` container names no targets.
 pub(super) fn check_boolean(
     index: &DesignRecords<'_>,
@@ -181,7 +181,7 @@ pub(super) fn check_boolean(
         return;
     };
     match op {
-        BooleanOp::Assemble | BooleanOp::Compound | BooleanOp::UnionTrim => error(
+        BooleanOp::Assemble | BooleanOp::Compound => error(
             findings,
             site.entity,
             crate::rule!(
@@ -279,7 +279,6 @@ const fn op_name(op: &BooleanOp) -> &'static str {
         BooleanOp::Assemble => "Assemble",
         BooleanOp::Sew => "Sew",
         BooleanOp::Compound => "Compound",
-        BooleanOp::UnionTrim => "UnionTrim",
         BooleanOp::Native(_) => "Native",
     }
 }

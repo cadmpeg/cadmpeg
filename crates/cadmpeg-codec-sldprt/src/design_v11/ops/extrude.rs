@@ -13,9 +13,9 @@ use cadmpeg_ir::design::selection::{Anchor, Selection, SetSelection};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
-use super::super::profile_check::{LoopUse, Unchecked};
+use super::super::profile_check::Unchecked;
 use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_differs, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
@@ -258,7 +258,7 @@ impl Reader<'_> {
 
     /// The curves of the profile `loops` of `sketch`, or of the whole sketch
     /// where it has no loop.
-    fn curves(&self, sketch: &SketchId, loops: &[Vec<LoopUse>]) -> Option<Vec<Curve>> {
+    fn curves(&self, sketch: &SketchId, loops: &[Vec<SketchEntityId>]) -> Option<Vec<Curve>> {
         let mut drawn = HashMap::new();
         for entity in self.context.entities {
             if &entity.sketch == sketch {
@@ -278,7 +278,7 @@ impl Reader<'_> {
             profile.collect::<Vec<_>>()
         } else {
             let mut seen = HashSet::new();
-            let uses = loops.iter().flatten().map(|usage| &usage.entity);
+            let uses = loops.iter().flatten();
             let once = uses.filter(|id| seen.insert(*id));
             let entities = once.map(|id| drawn.get(id).copied());
             entities.collect::<Option<Vec<_>>>()?

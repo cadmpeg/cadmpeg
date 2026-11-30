@@ -26,7 +26,6 @@ pub(crate) struct DesignDerivedBaseSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignDerivedBaseSnapshot {
-    pub(crate) history_body: cadmpeg_ir::ids::HistoryBodyId,
     pub(crate) body_slot: i64,
 }
 
@@ -54,7 +53,7 @@ impl DesignDerivedBaseSource {
 }
 
 rewrite_native_record!(DesignDerivedBaseSource, []; {parameter_body, result_body, owner_record, source_body, result_repeat_offset, snapshot});
-rewrite_native_record!(DesignDerivedBaseSnapshot, []; {history_body, body_slot});
+rewrite_native_record!(DesignDerivedBaseSnapshot, []; {body_slot});
 
 /// The record of the timeline object that owns the derived base `scope`.
 pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {

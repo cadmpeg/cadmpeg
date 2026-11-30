@@ -1,4 +1,5 @@
 use super::*;
+use crate::design_read::sketches::{SketchPlacement, SketchProfiles};
 use crate::records::{
     FeatureInputClass, FeatureInputName, FeatureSource, ObjectId, SketchInputEntity,
     SketchInputKind,
@@ -6,9 +7,9 @@ use crate::records::{
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureId};
+use cadmpeg_ir::features::{FeatureContent, FeatureId, SketchFeatureBinding};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchId, SketchPlacement, SketchProfiles, SpatialSketchId};
+use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use std::collections::BTreeMap;
 
 pub(super) fn lane(payload: Vec<u8>) -> FeatureInputLane {
@@ -304,7 +305,6 @@ fn input(spatial: bool, circular: bool) -> Input {
             id: id.clone(),
             name: None,
             configuration: None,
-            visible: None,
             placement: SketchPlacement::try_resolved(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -363,8 +363,8 @@ fn input(spatial: bool, circular: bool) -> Input {
 
 fn apply(input: &mut Input) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    bind(
-        &mut input.features,
+    let sweeps = sweeps(
+        &crate::test_support::design_read::nodes(&input.features),
         std::slice::from_ref(&input.history),
         std::slice::from_ref(&input.lane),
         Geometry {
@@ -374,6 +374,7 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
         },
         &mut losses,
     );
+    bind(&mut input.features, sweeps, &mut losses);
     losses
 }
 
@@ -516,8 +517,8 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     let point = sketch.point(2).unwrap();
     other.native_payload[point + 82..point + 90].copy_from_slice(&0.010f64.to_le_bytes());
     let mut losses = Vec::new();
-    bind(
-        &mut input.features,
+    let sweeps = sweeps(
+        &crate::test_support::design_read::nodes(&input.features),
         &[input.history],
         &[input.lane, other],
         Geometry {
@@ -527,6 +528,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
         },
         &mut losses,
     );
+    bind(&mut input.features, sweeps, &mut losses);
     assert!(matches!(
         input.features[1].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Sweep {

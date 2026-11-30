@@ -93,6 +93,7 @@ use crate::design::features;
 use crate::loss::F3dLossCode;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_joint::ScopeJoint;
 
 /// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
@@ -111,15 +112,6 @@ pub(crate) struct Sources<'a> {
     pub(crate) fidelity: &'a SourceFidelity,
 }
 
-/// What the merge of an archive states of its members beside their records.
-#[derive(Default)]
-pub(crate) struct Members {
-    pub(crate) joint_roots: joint::RootOperands,
-    /// The linear tolerance of each member by its identity prefix, in
-    /// millimetres.
-    pub(crate) linear_tolerances: HashMap<String, f64>,
-}
-
 /// What the projection states beside the design.
 #[derive(Default)]
 pub(crate) struct Projected {
@@ -132,12 +124,14 @@ pub(crate) struct Projected {
 /// Project the design of a decoded Fusion document into `ir.design`, beside
 /// its v10 records, and push what it leaves unstated to `losses`. The root
 /// definition is already stated. The stored states of the root scope's
-/// timeline are read from `sources`.
+/// timeline are read from `sources`. `linear_tolerances` holds the linear
+/// tolerance of each archive member by its identity prefix, in millimetres.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     depth: DecodeDepth,
-    members: &Members,
+    scope_joints: &[ScopeJoint],
+    linear_tolerances: &HashMap<String, f64>,
     sources: Option<&Sources<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
@@ -169,12 +163,8 @@ pub(crate) fn project(
         Some(sources) => sources.sketches,
         // The decode of each document raises the losses of this read.
         None => {
-            merged = records.sketches(
-                ctx,
-                &stored,
-                ir.tolerances.linear.get(),
-                &members.linear_tolerances,
-            )?;
+            merged =
+                records.sketches(ctx, &stored, ir.tolerances.linear.get(), linear_tolerances)?;
             &merged
         }
     };
@@ -185,6 +175,7 @@ pub(crate) fn project(
             .all(|timeline| timeline.frame().items().is_empty())
         && !stored.iter().any(sketch::construction)
     {
+        losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected::default());
     }
     let documents = timeline::project(
@@ -341,8 +332,7 @@ pub(crate) fn project(
             Some((&feature.id, owner))
         })
         .collect::<HashMap<_, _>>();
-    let joints = (!ir.model.assembly_joints.is_empty())
-        .then(|| joint_inputs(records, &ir.model).with_roots(&members.joint_roots));
+    let joints = (!scope_joints.is_empty()).then(|| joint_inputs(records, &ir.model, scope_joints));
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
@@ -506,6 +496,7 @@ pub(crate) fn project(
         }
     }
     joint::record(&mut ir.model, restated);
+    losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())
             .map_err(|_| CodecError::malformed("F3D v11 design record count exceeds u64"))?,
@@ -660,12 +651,12 @@ fn built_prefix<'a>(members: &'a [Member], rollback: Option<&Rollback>) -> Optio
 fn joint_inputs<'a>(
     records: &'a Records,
     model: &'a cadmpeg_ir::document::Model,
+    joints: &'a [ScopeJoint],
 ) -> joint::Inputs<'a> {
     let scopes = records.design_parameter_scopes.as_slice();
-    let joined = model
-        .assembly_joints
+    let joined = joints
         .iter()
-        .filter_map(|joint| joint.native_ref.as_deref())
+        .map(|joint| joint.scope.as_str())
         .collect::<BTreeSet<_>>();
     let sources = scopes
         .iter()
@@ -699,7 +690,7 @@ fn joint_inputs<'a>(
         .collect();
     joint::Inputs::new(
         &model.features,
-        &model.assembly_joints,
+        joints,
         sources,
         joint::Places::new(
             &model.product_definitions,
