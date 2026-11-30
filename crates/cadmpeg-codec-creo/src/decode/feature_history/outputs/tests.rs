@@ -120,7 +120,6 @@ fn generated_edge_outputs_follow_producer_history_before_ir_feature_insertion() 
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -163,7 +162,6 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     let mut carriers = thickened_feature();
@@ -216,7 +214,6 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.bodies.push(Body {
@@ -226,7 +223,6 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.regions.push(Region::new(
@@ -250,7 +246,6 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     let carriers = thickened_feature();
 
@@ -335,7 +330,6 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.regions.push(Region::new(
@@ -356,7 +350,6 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(IrLoop {
         id: loop_id.clone(),
@@ -365,7 +358,6 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
             cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
                 .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.coedges.push(Coedge {
         id: coedge_id.clone(),
@@ -375,7 +367,6 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     assert_eq!(
         bodies_containing_edges(&ir, std::slice::from_ref(&edge_id))
@@ -392,7 +383,6 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
             cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
                 .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     assert!(
         bodies_containing_edges(&duplicate_loop, std::slice::from_ref(&edge_id))
@@ -412,7 +402,6 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     assert!(
         bodies_containing_edges(&duplicate_face, std::slice::from_ref(&edge_id))
@@ -453,7 +442,6 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     assert!(
@@ -473,7 +461,6 @@ fn evaluated_sweep_body_joins_reject_duplicate_ids() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     assert_eq!(
@@ -492,7 +479,6 @@ fn evaluated_sweep_body_joins_reject_duplicate_ids() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     assert!(evaluated_sweep_output_bodies(&ir, 40)

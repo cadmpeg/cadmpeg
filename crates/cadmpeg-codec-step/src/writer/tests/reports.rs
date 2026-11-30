@@ -51,13 +51,11 @@ pub(super) fn edgeless_doc() -> CadIr {
         id: VertexId::mint("test:model:vertex#v0").expect("identity grammar"),
         point: PointId::mint("test:model:point#p0").expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.vertices.push(Vertex {
         id: VertexId::mint("test:model:vertex#v1").expect("identity grammar"),
         point: PointId::mint("test:model:point#p1").expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.edges.push(Edge {
         id: EdgeId::mint("test:model:edge#e0").expect("identity grammar"),
@@ -67,7 +65,6 @@ pub(super) fn edgeless_doc() -> CadIr {
             VertexId::mint("test:model:vertex#v1").expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: SurfaceId::mint("test:model:surface#s0").expect("identity grammar"),
@@ -80,7 +77,6 @@ pub(super) fn edgeless_doc() -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.coedges.push(Coedge {
         id: CoedgeId::mint("test:model:coedge#ce0").expect("identity grammar"),
@@ -90,7 +86,6 @@ pub(super) fn edgeless_doc() -> CadIr {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: LoopId::mint("test:model:loop#lp0").expect("identity grammar"),
@@ -102,7 +97,6 @@ pub(super) fn edgeless_doc() -> CadIr {
             )
             .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: FaceId::mint("test:model:face#f0").expect("identity grammar"),
@@ -116,7 +110,6 @@ pub(super) fn edgeless_doc() -> CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.shells.push(Shell::new(
         ShellId::mint("test:model:shell#sh0").expect("identity grammar"),
@@ -134,7 +127,6 @@ pub(super) fn edgeless_doc() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir
@@ -692,7 +684,6 @@ fn writer_reports_appearance_without_base_color() {
         base_color: None,
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: binding.try_into().expect("valid identity"),
@@ -759,7 +750,6 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
             base_color: Some(color),
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     }
     let mut bindings = vec![
@@ -1082,7 +1072,6 @@ fn unsupported_standalone_curve_is_reported_and_strict_export_rejects() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
 
     let report = write_step(
@@ -1172,7 +1161,6 @@ fn ap203e1_reports_hidden_appearance_visibility_loss() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#hidden-face"
@@ -1349,7 +1337,6 @@ fn edge_without_curve_is_reported_and_omitted() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let _ = curve; // silence unused import path
     assert!(report
@@ -1399,7 +1386,6 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
             scheme: cadmpeg_ir::SubdScheme::CatmullClark,
             source_object: Some(source_object.clone()),
             cage: cadmpeg_ir::subd::SubdCage::default(),
-            native_ref: None,
         },
         cadmpeg_ir::ids::BodyId::mint("test:step:body#cage").expect("identity grammar"),
         cadmpeg_ir::ids::RegionId::mint("test:step:region#cage").expect("identity grammar"),
@@ -1571,7 +1557,6 @@ fn procedural_surface_outside_the_writable_set_is_reported_not_panicked() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .procedural_surfaces
@@ -1615,7 +1600,6 @@ fn procedural_curve_outside_the_writable_set_is_reported_not_panicked() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .procedural_curves

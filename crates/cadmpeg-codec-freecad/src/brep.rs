@@ -5999,7 +5999,6 @@ fn append_text_curve(
         id,
         geometry,
         source_object: Some((association).clone()),
-        native_ref: None,
     });
     Ok(index)
 }
@@ -6340,7 +6339,6 @@ fn append_text_surface(
         id,
         geometry,
         source_object: Some((association).clone()),
-        native_ref: None,
     });
     Ok(index)
 }

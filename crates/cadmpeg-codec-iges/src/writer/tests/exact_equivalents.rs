@@ -567,7 +567,6 @@ fn a_line_pcurve_writes_as_a_degree_1_type_126() {
                 .expect("a unit direction"),
         ),
         metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, 2.0]), None),
-        native_ref: None,
     };
     let mut ir = CadIr::empty();
     ir.geometry.pcurves.push(pcurve.clone());

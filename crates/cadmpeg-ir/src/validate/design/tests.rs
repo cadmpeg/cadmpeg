@@ -1091,6 +1091,30 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
 }
 
 #[test]
+fn a_current_pick_resolves_in_the_unproduced_bodies_of_its_scope() {
+    let text = "not a record of its anchored state";
+    for unproduced in [false, true] {
+        let mut ir = named_cube();
+        let body = ir.geometry.bodies[0].id.clone();
+        let mut pick = current_pick(PickTarget::Native { within: None });
+        pick.resolved = Some(vec![EntityRef::Body(body.clone())]);
+        attach_current_pick(&mut ir, pick);
+        let scope = &mut ir.design.scopes[0];
+        assert!(!scope.current.is_empty());
+        for state in &mut scope.current {
+            state.bodies.retain(|held| *held != body);
+        }
+        if unproduced {
+            scope.unproduced.insert(body);
+        }
+        let refused = findings(&ir)
+            .iter()
+            .any(|finding| finding.message.contains(text));
+        assert_eq!(refused, !unproduced);
+    }
+}
+
+#[test]
 fn a_witness_body_is_closed_over_its_own_references() {
     let mut ir = named_cube();
     let mut body = ir.geometry.clone();

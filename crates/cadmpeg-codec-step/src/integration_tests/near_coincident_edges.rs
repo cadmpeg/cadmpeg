@@ -59,7 +59,6 @@ fn arc_wire(gap: f64, closed: bool) -> CadIr {
         )),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     }];
     ir.geometry.shells = vec![Shell::with_wire_edge(
         ir.geometry.shells[0].id.clone(),

@@ -25,7 +25,6 @@ fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
             VertexId::mint("test:audit:vertex#2").unwrap(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     for d in [1., 1e-16] {
         let surface = NurbsSurface::from_lanes(
@@ -74,7 +73,6 @@ fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
                             .expect("finite non-negative fixture tolerance"),
                     ),
                 ),
-                native_ref: None,
             };
             let edge = WritableEdge {
                 source: &source,
@@ -166,13 +164,11 @@ fn trim_refusal_on(
             VertexId::mint("test:overflow:vertex#2").unwrap(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let p = Pcurve {
         id: PcurveId::mint("test:overflow:pcurve#1").unwrap(),
         geometry,
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     };
     let edge = WritableEdge {
         source: &source,

@@ -92,7 +92,6 @@ fn open_cylinder(side_curves: [(&str, [f64; 2], [f64; 2], f64); 4]) -> CadIr {
                 .expect("a unit direction"),
             ),
             metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, length]), None),
-            native_ref: None,
         });
         geometry
             .coedges
@@ -376,7 +375,6 @@ fn bind_the_body(
             base_color: color,
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     ir.model
         .appearance_bindings
@@ -615,7 +613,6 @@ fn seamless_cylinder() -> CadIr {
             boundary: LoopBoundary::Ring(
                 LoopRing::new(vec![coedge.id.clone()], Vec::new()).expect("a ring"),
             ),
-            native_ref: None,
         });
         side_loops.push(loop_id);
     }

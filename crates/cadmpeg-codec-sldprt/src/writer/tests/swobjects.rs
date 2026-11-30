@@ -116,7 +116,6 @@ fn a_material_skipped_beside_retained_swobjects_is_named() {
             base_color: None,
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
 
     let plan = SldprtCodec
@@ -293,7 +292,6 @@ fn the_metadata_projection_cannot_hold_a_length_that_overflows_in_source_units()
             Some(AttributeValue::vector([1.0e10, 2.0, 3.0]).unwrap()),
             Some(AttributeValue::vector([0.0, 0.0, 1.0, 1.0, 0.0, 0.0]).unwrap()),
         ],
-        native_ref: None,
     };
     assert!(crate::writer::MetadataRecord::project(&attribute, 0.001, |_| Ok(())).is_ok());
     assert!(matches!(
@@ -319,7 +317,6 @@ fn patched_retained_metadata(
         target: AttributeTarget::Document.into(),
         name: name.into(),
         values: values.into_iter().map(Some).collect(),
-        native_ref: None,
     });
     let mut annotations = cadmpeg_ir::annotations::Annotations::default();
     crate::annotations::note(
@@ -440,7 +437,6 @@ fn configuration_manager_metadata_is_neither_patched_nor_generated() {
         target: AttributeTarget::Document.into(),
         name: "configuration_manager".into(),
         values: values.into_iter().map(Some).collect(),
-        native_ref: None,
     };
     assert!(matches!(
         crate::writer::MetadataRecord::project(&attribute, 0.001, |_| {
@@ -477,7 +473,6 @@ fn retained_part_edits_require_root_ownership_and_preserve_scalar_form() {
             target: AttributeTarget::Document.into(),
             name: "part_record".into(),
             values: values.into_iter().map(Some).collect(),
-            native_ref: None,
         });
         let mut annotations = cadmpeg_ir::annotations::Annotations::default();
         crate::annotations::note(
@@ -520,7 +515,6 @@ fn generated_part_metadata_needs_a_retained_root_serializer() {
         target: AttributeTarget::Document.into(),
         name: "part_record".into(),
         values: vec![Some(AttributeValue::Integer(17))],
-        native_ref: None,
     });
     let mut unwritten = UnwrittenAttributes::default();
     let (objects, units) =
@@ -547,7 +541,6 @@ fn generated_metadata_skips_a_record_with_a_null_value() {
         target: AttributeTarget::Document.into(),
         name: name.into(),
         values,
-        native_ref: None,
     };
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model
@@ -580,7 +573,6 @@ fn generated_metadata_skips_each_record_it_cannot_hold() {
         target: AttributeTarget::Document.into(),
         name: name.into(),
         values: values.into_iter().map(Some).collect(),
-        native_ref: None,
     };
     let mut on_body = attribute(
         "default_reference_plane",
@@ -930,7 +922,6 @@ fn an_unknown_or_removed_metadata_attribute_is_written_around_and_named() {
         target: AttributeTarget::Document.into(),
         name: "surface_finish".into(),
         values: vec![Some(AttributeValue::Integer(3))],
-        native_ref: None,
     });
     let bbox = ir
         .model
@@ -977,7 +968,6 @@ fn a_part_record_word_wider_than_32_bits_is_a_value_unwritable() {
         target: AttributeTarget::Document.into(),
         name: "part_record".into(),
         values: vec![Some(AttributeValue::Integer(1 << 32))],
-        native_ref: None,
     };
     assert!(matches!(
         crate::writer::MetadataRecord::project(&attribute, 1.0, |_| Ok(())),

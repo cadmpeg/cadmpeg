@@ -49,7 +49,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: second.clone(),
@@ -62,7 +61,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let first_spine_side = SurfaceId::mint("test:model:entity#synthetic:first-spine-side")
@@ -81,7 +79,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: second_spine_side.clone(),
@@ -94,7 +91,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let spine = CurveId::mint("test:model:entity#synthetic:spine").expect("identity grammar");
@@ -109,7 +105,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let surface =
             SurfaceId::mint("test:model:entity#synthetic:blend").expect("identity grammar");
@@ -123,7 +118,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
@@ -477,7 +471,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             id: boundary_curve.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let _attached = ir.geometry.add_procedural_curve(
             &boundary_curve,
@@ -529,7 +522,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
-            native_ref: None,
         });
         crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
@@ -665,7 +657,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let outer_spine =
             CurveId::mint("test:model:entity#synthetic:outer-spine").expect("identity grammar");
@@ -680,7 +671,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let outer =
             SurfaceId::mint("test:model:entity#synthetic:outer-blend").expect("identity grammar");
@@ -694,7 +684,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             outer_construction,

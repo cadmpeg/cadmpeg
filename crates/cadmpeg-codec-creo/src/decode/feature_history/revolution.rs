@@ -266,7 +266,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                         },
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -328,7 +327,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                             ))?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     },
                 )?;
                 transferred += 1;
@@ -442,7 +440,6 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             source_carriers.admit_procedural_surface(
@@ -587,7 +584,6 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
                     )?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -682,7 +678,6 @@ pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
                     )?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
