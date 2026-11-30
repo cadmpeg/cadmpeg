@@ -120,9 +120,11 @@ pub use pmi::{
 };
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{
-    AssemblyJoint, ExternalDocument, InstanceBodies, JointConnector, JointId, JointLimits,
-    JointOperand, JointOperands, Occurrence, OperandContainer, PairedJointKind, PlaneSense,
-    ProductDefinition, ProductDefinitionKind, Storage, TangentContact,
+    AssemblyJoint, ExternalDocument, GeneratedFrom, InstanceBodies, JointConnector, JointId,
+    JointLimits, JointOperand, JointOperands, ListedContent, MemberAction, MemberRule, Occurrence,
+    OperandContainer, PairedJointKind, PlaneSense, ProductDefinition, ProductDefinitionKind,
+    Representation, RepresentationContent, RepresentationDetail, RepresentationMember,
+    RepresentationRef, Storage, TangentContact,
 };
 /// Source location attached to a [`report::loss::LossNote`].
 pub use provenance::{

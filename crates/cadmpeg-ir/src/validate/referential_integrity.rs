@@ -189,6 +189,14 @@ pub(super) fn check_typed_references_with(
             }
         }
     }
+    for (definition, body) in ir.stored_listed_bodies() {
+        if !index.contains(body.as_str()) {
+            resolved
+                .entry(definition.as_str().to_owned())
+                .or_default()
+                .insert(body.as_str().to_owned());
+        }
+    }
     let not_read = (!ir.model.omitted_arenas_held()).then(|| {
         let arenas = crate::document::ArenaName::WIRE_OMITTED
             .iter()
@@ -548,13 +556,18 @@ mod tests {
                 part_number: None,
                 title: None,
                 bom_properties: std::collections::BTreeMap::new(),
+                generated_from: None,
                 bodies: vec![target.try_into().unwrap(), target.try_into().unwrap()],
                 native_ref: None,
                 storage: crate::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
+                representations: None,
+                default_representation: None,
                 units: None,
+                general_tolerance: None,
                 unstated: None,
+                active: None,
             });
         let identities = crate::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();

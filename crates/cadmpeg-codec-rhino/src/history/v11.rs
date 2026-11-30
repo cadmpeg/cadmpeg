@@ -819,6 +819,7 @@ fn native_feature(
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some(native_ref),
     }
 }

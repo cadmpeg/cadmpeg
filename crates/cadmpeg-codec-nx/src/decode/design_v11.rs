@@ -1,140 +1,189 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The v11 design layer of an NX part, projected from the decoded history.
+//! The v11 design layer of an NX part, stated from the records the decoder
+//! reads.
 //!
 //! The scope is the design of the part's root definition. The part navigator
-//! history is one ordered timeline of the decoded features in construction
-//! order. A part with no decoded history states a scope only where it holds
-//! expressions or arrangements; its bodies are then unproduced (§5.5).
+//! history is one ordered timeline of the operations in construction order. A
+//! part with no decoded history states a scope only where it holds expressions
+//! or arrangements; its bodies are then unproduced (§5.5).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{Arrangement, Overrides};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::feature::{
-    Feature, FeatureDefinition, FeatureOperation, Link, OperationFamily, StoredOrigin,
-};
-use cadmpeg_ir::design::ids::{ArrangementId, ContainerId};
-use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::projection::fields::{
-    ArrangementField, FeatureField, ModelConfigurationField, ModelFeatureField,
-};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::projection::restated::Restater;
-use cadmpeg_ir::design::projection::Restatement;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureOperation as LegacyOperation, SketchFeatureBinding,
-    UnresolvedFamily,
-};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::unknown::part::Cause;
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
+use crate::native::operation::{Definition, History};
+use operation::Operands;
 
-mod combine;
 mod native_values;
+mod operation;
 mod parameters;
 mod results;
 mod sketches;
 pub(super) mod states;
-mod swept;
+mod unread;
 
 /// The root definition of an NX part that states no assembly root.
 pub(super) const PART_ROOT: &str = "nx:document:product-definition#root";
 const TIMELINE: &str = "nx:feature-history:timeline#root";
 
-/// Project the decoded NX history, sketches, expressions and arrangements
-/// into `ir.design` as the design of `definition`.
+/// States `history` and the expressions of the part as the design of
+/// `definition`. A design that cannot be stated is given up as one part: `ir`
+/// keeps the design it holds, and one loss names the layer.
 pub(super) fn project(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    definition: ProductDefinitionId,
+    definition: &ProductDefinitionId,
+    history: &History,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut history = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| is_history(feature))
-        .collect::<Vec<_>>();
-    history.sort_by(|a, b| (a.ordinal, &a.id).cmp(&(b.ordinal, &b.id)));
-    let owners = sketches::owners(ir, &history);
-    let mut features = Vec::with_capacity(history.len());
-    for feature in &history {
-        let operation = match sketches::sketch_of(feature).map(SketchFeatureBinding::id) {
-            None => operation(feature)?,
-            Some(Some(sketch)) if owners.get(sketch) == Some(&feature.id) => {
-                FeatureOperation::Sketch(sketch.clone())
-            }
-            Some(sketch) => {
-                losses.push(sketches::unheld(&feature.id, sketch, &owners));
-                operation(feature)?
-            }
-        };
-        if matches!(&operation, FeatureOperation::Combine(combine) if combine.tools_after.is_none())
-        {
-            losses.push(NxLossCode::CombineToolDispositionUnresolved.note(format!(
-                "NX combine {} has a tool body in current geometry; its tool disposition is unstated.",
-                feature.id
-            )));
+    let mut design = ir.design.clone();
+    let mut raised = Vec::new();
+    match ctx.run_part(|| state(ir, definition, history, &mut design, &mut raised))? {
+        Ok(()) => {
+            ir.design = design;
+            losses.append(&mut raised);
+            restate(ir, history);
         }
-        features.push(Feature {
-            unstated: None,
-            id: feature.id.clone(),
-            name: feature.name.clone(),
-            suppressed: feature.suppressed.map(Dimension::Literal),
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            native_ref: feature.native_ref.clone(),
-        });
+        Err(error) => losses
+            .push(Cause::Undecoded.note(format!("nx v11 design layer is not stated: {error}"))),
     }
+    Ok(())
+}
+
+/// Names the records of `history` that the stated design holds to the writers
+/// of the model arenas.
+fn restate(ir: &mut CadIr, history: &History) {
+    if !ir.design.features.is_empty() {
+        results::restate(ir, &history.results);
+    }
+    for arrangement in &history.arrangements {
+        let id = arrangement.id.as_str();
+        let cut = [
+            ("name", arrangement.name.trim().is_empty()),
+            ("properties", arrangement.active_use.is_some()),
+            ("ordinal", history.arrangements.len() > 1),
+        ];
+        ir.model.restated_mut().record(
+            id,
+            Restater::Record(id.to_owned()),
+            cut.into_iter()
+                .filter_map(|(field, cut)| cut.then_some(field)),
+        );
+    }
+}
+
+fn state(
+    ir: &CadIr,
+    definition: &ProductDefinitionId,
+    history: &History,
+    design: &mut Design,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let bodies = ir
         .geometry
         .bodies
         .iter()
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
-    let (arrangements, active_arrangements) = arrangements(ir, &definition)?;
-    sketches::project(ir, &owners, losses);
-    parameters::project(ir, &definition, losses)?;
-    let uses = match ir.native.namespace("nx") {
-        Some(namespace) => crate::native::stated_parameter_uses(namespace)?,
-        None => Vec::new(),
-    };
-    native_values::project(
-        &mut features,
-        &ir.design.parameters,
-        &uses,
-        &ir.model,
-        losses,
-    );
-    if features.is_empty() && arrangements.is_empty() && ir.design.parameters.is_empty() {
+    let parameters = parameters::state(ir, &history.operations, definition, losses)?;
+    let lengths = parameters
+        .stated
+        .iter()
+        .filter(|parameter| parameter.kind == ValueKind::Quantity(Quantity::LENGTH))
+        .map(|parameter| &parameter.id)
+        .collect::<BTreeSet<_>>();
+    let mut unread = unread::Unread::default();
+    let mut features = Vec::with_capacity(history.operations.len());
+    for operation in &history.operations {
+        let mut stated = operation::state(operation, &lengths)?;
+        let mut sketch = match &operation.definition {
+            Definition::Sketch(record) => {
+                let (sketch, entities) = sketches::state(&operation.id, record)?;
+                if entities.is_empty() {
+                    losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
+                        "The decoder reads no entity of the sketch of NX feature {}.",
+                        operation.id
+                    )));
+                }
+                design.sketch_entities.extend(entities);
+                Some(sketch)
+            }
+            _ => None,
+        };
+        unread.note(operation, &stated);
+        native_values::bind(
+            operation,
+            &mut stated,
+            sketch.as_mut(),
+            &parameters.stated,
+            losses,
+        );
+        design.sketches.extend(sketch);
+        if matches!(
+            &stated.operation,
+            FeatureOperation::Combine(combine) if combine.tools_after.is_none()
+        ) {
+            losses.push(NxLossCode::CombineToolDispositionUnresolved.note(format!(
+                "NX combine {} has a tool body in current geometry; its tool disposition is unstated.",
+                operation.id
+            )));
+        }
+        features.push(Feature {
+            unstated: (stated.operands == Operands::PartlyRead).then_some(Unstated::Members),
+            id: operation.id.clone(),
+            name: Some(operation.label.clone()),
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: stated.operation,
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            native_ref: Some(operation.native_ref.clone()),
+        });
+    }
+    unread.charge(history, &parameters, losses);
+    let parameters = parameters.stated;
+    if features.is_empty() && history.arrangements.is_empty() && parameters.is_empty() {
         return Ok(());
     }
     let mut scope = DesignScope {
-        definition,
+        definition: definition.clone(),
         roots: Vec::new(),
         active_configuration: None,
-        active_arrangements,
+        active_arrangements: history
+            .arrangements
+            .iter()
+            .filter(|arrangement| arrangement.active_use.is_some())
+            .map(|arrangement| arrangement.id.clone())
+            .collect(),
         occurrences: BTreeMap::default(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
         unstated: None,
     };
-    let design = &mut ir.design;
     if features.is_empty() {
         scope.unproduced = bodies.into_iter().collect();
     } else {
@@ -142,61 +191,113 @@ pub(super) fn project(
         scope.roots.push(container.id().clone());
         scope.current = current;
         design.containers.push(container);
+        results::state(ir, history, design, losses);
     }
     design.scopes.push(scope);
     design.features.extend(features);
-    design.arrangements.extend(arrangements);
+    design.parameters.extend(parameters);
+    design
+        .arrangements
+        .extend(history.arrangements.iter().map(|arrangement| {
+            Arrangement {
+                id: arrangement.id.clone(),
+                scope: definition.clone(),
+                name: NonBlankString::new(arrangement.name.clone()),
+                kind: None,
+                configuration: None,
+                overrides: Overrides::default(),
+                appearances: Vec::new(),
+                moves: Vec::new(),
+                nested: Vec::new(),
+                native_ref: Some(arrangement.native_ref.clone()),
+                // The arrangement in force is the stored default, which states no
+                // overrides (§5.11).
+                unstated: arrangement
+                    .active_use
+                    .is_none()
+                    .then_some(Unstated::Members),
+            }
+        }));
     design
         .scopes
         .sort_by(|a, b| a.definition.cmp(&b.definition));
     design.containers.sort_by(|a, b| a.id().cmp(b.id()));
     design.features.sort_by(|a, b| a.id.cmp(&b.id));
+    design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
+    design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     design.arrangements.sort_by(|a, b| a.id.cmp(&b.id));
-    results::project(ir, losses);
     Ok(())
 }
 
-/// The model fields [`project`] reads to build each design field.
-pub(super) const RESTATEMENT: Restatement = Restatement {
-    feature: feature_inputs,
-    parameter: parameters::inputs,
-    arrangement: arrangement_inputs,
-    active_arrangements: &[ModelConfigurationField::Active],
-};
-
-/// The model feature fields [`project`] reads to build `field`: the
-/// operation reads the definition, the stored outputs and the source tag.
-#[deny(clippy::wildcard_enum_match_arm)]
-fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
-    match field {
-        FeatureField::Name => &[ModelFeatureField::Name],
-        FeatureField::Suppressed => &[ModelFeatureField::Suppressed],
-        FeatureField::Definition => &[
-            ModelFeatureField::Definition,
-            ModelFeatureField::Outputs,
-            ModelFeatureField::SourceTag,
-        ],
-        FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component | FeatureField::Unstated => &[],
+/// States the exactness of each design record of `ir` that `history` and the
+/// expressions state. The decoder composes a feature and an empty sketch from
+/// several records; of an expression and an arrangement it reads the name.
+pub(super) fn exactness(
+    ir: &CadIr,
+    history: &History,
+    annotations: &mut AnnotationBuilder,
+) -> Result<(), CodecError> {
+    let design = &ir.design;
+    let keys = design
+        .features
+        .iter()
+        .map(|feature| feature.id.as_str())
+        .chain(
+            design
+                .parameters
+                .iter()
+                .map(|parameter| parameter.id.as_str()),
+        )
+        .chain(
+            design
+                .arrangements
+                .iter()
+                .map(|arrangement| arrangement.id.as_str()),
+        )
+        .collect::<BTreeSet<_>>();
+    annotations.retain_exactness(|owner| !keys.contains(owner));
+    for feature in &design.features {
+        annotations.exactness(&feature.id, Exactness::Derived);
     }
-}
-
-/// The model configuration fields [`project`] reads to build each field of
-/// the arrangement that restates the configuration.
-#[deny(clippy::wildcard_enum_match_arm)]
-fn arrangement_inputs(field: ArrangementField) -> &'static [ModelConfigurationField] {
-    match field {
-        ArrangementField::Name => &[ModelConfigurationField::Name],
-        ArrangementField::NativeRef => &[ModelConfigurationField::NativeRef],
-        ArrangementField::Scope
-        | ArrangementField::Unstated
-        | ArrangementField::Kind
-        | ArrangementField::Configuration
-        | ArrangementField::Overrides
-        | ArrangementField::Appearances
-        | ArrangementField::Moves
-        | ArrangementField::Nested => &[],
+    for sketch in &design.sketches {
+        annotations.exactness(&sketch.id, Exactness::Derived);
     }
+    for parameter in &design.parameters {
+        let stated = [
+            ("definition", true),
+            ("kind", true),
+            ("native_ref", true),
+            ("owner", parameter.owner.is_some()),
+            ("position", parameter.position.is_some()),
+            ("unit", parameter.unit.is_some()),
+            ("value", parameter.value.is_some()),
+        ];
+        for (field, _) in stated.into_iter().filter(|(_, stated)| *stated) {
+            annotations.derived(&parameter.id, field)?;
+        }
+    }
+    for arrangement in &design.arrangements {
+        annotations.derived(&arrangement.id, "name")?;
+        annotations.derived(&arrangement.id, "native_ref")?;
+    }
+    if history
+        .arrangements
+        .iter()
+        .any(|arrangement| arrangement.active_use.is_some())
+    {
+        for scope in &design.scopes {
+            let derived = annotations
+                .annotations()
+                .exactness()
+                .get(scope.definition.as_str())
+                .is_some_and(|note| note.entity() == Exactness::Derived);
+            if !derived {
+                annotations.derived(&scope.definition, "active_arrangements")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The root definition of the document: the one the placement attachment
@@ -224,21 +325,6 @@ pub(super) fn root_definition(ir: &mut CadIr) -> Result<(ProductDefinitionId, bo
     ir.model.product_definitions.push(root);
     ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
     Ok((id, true))
-}
-
-/// Whether a decoded feature is a member of the part navigator history. An
-/// expression table is listed as a tree node of its own and is no feature.
-/// The retained-history input holds the bodies present when the retained
-/// history begins, which no source record lists as a feature.
-fn is_history(feature: &LegacyFeature) -> bool {
-    match feature.evaluation.definition().operation() {
-        LegacyOperation::TreeNode {
-            role: FeatureTreeNodeRole::Equations,
-            ..
-        } => false,
-        LegacyOperation::BaseFeature { .. } => feature.native_ref.is_some(),
-        _ => true,
-    }
 }
 
 /// One ordered timeline of the history in construction order. The decoder
@@ -271,226 +357,6 @@ fn timeline(
         native_ref: None,
     }];
     Ok((container, current))
-}
-
-/// The NX arrangements. Each restates the model configuration of its id
-/// and states no overrides. The file states no arrangement kind. A
-/// configuration with no name is an arrangement with no name.
-fn arrangements(
-    ir: &mut CadIr,
-    scope: &ProductDefinitionId,
-) -> Result<(Vec<Arrangement>, BTreeSet<ArrangementId>), CodecError> {
-    let mut arrangements = Vec::with_capacity(ir.model.configurations.len());
-    let mut active = BTreeSet::new();
-    let mut restated = Vec::new();
-    for configuration in &ir.model.configurations {
-        let name = configuration.name.clone().and_then(NonBlankString::new);
-        let id = ArrangementId::mint(configuration.id.as_str()).map_err(CodecError::malformed)?;
-        if configuration.active {
-            active.insert(id.clone());
-        }
-        let held = [
-            (
-                "name",
-                configuration.name.as_deref() != name.as_ref().map(NonBlankString::as_str),
-            ),
-            ("properties", !configuration.properties.is_empty()),
-            ("material", configuration.material.is_some()),
-            (
-                "parameter_overrides",
-                !configuration.parameter_overrides.is_empty(),
-            ),
-            (
-                "bodies",
-                configuration
-                    .bodies
-                    .as_ref()
-                    .is_some_and(|bodies| !bodies.is_empty()),
-            ),
-            (
-                "parameter_values",
-                !configuration.parameter_values.is_empty(),
-            ),
-            ("feature_states", !configuration.feature_states.is_empty()),
-            ("ordinal", ir.model.configurations.len() > 1),
-        ];
-        let cut = held
-            .into_iter()
-            .filter_map(|(field, cut)| cut.then_some(field))
-            .collect::<Vec<_>>();
-        restated.push((
-            configuration.id.as_str().to_owned(),
-            id.as_str().to_owned(),
-            cut,
-        ));
-        arrangements.push(Arrangement {
-            id,
-            scope: scope.clone(),
-            name,
-            kind: None,
-            configuration: None,
-            overrides: Overrides::default(),
-            appearances: Vec::new(),
-            moves: Vec::new(),
-            nested: Vec::new(),
-            native_ref: configuration.native_ref.clone(),
-            unstated: None,
-        });
-    }
-    for (configuration, arrangement, cut) in restated {
-        let by = Restater::Record(arrangement);
-        ir.model.restated_mut().record(&configuration, by, cut);
-    }
-    Ok((arrangements, active))
-}
-
-fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("nx"), kind)
-            .ok_or_else(|| CodecError::malformed("NX v11 operation kind is blank"))?,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })
-}
-
-fn operation(feature: &LegacyFeature) -> Result<FeatureOperation, CodecError> {
-    let kind = feature.source_tag.as_deref();
-    let family = match feature.evaluation.definition().operation() {
-        LegacyOperation::BaseFeature {
-            bodies: BodySelection::Resolved { bodies, .. },
-        } if !bodies.is_empty() => {
-            return Ok(FeatureOperation::Stored {
-                bodies: Some(bodies.iter().cloned().collect()),
-                tessellations: Vec::new(),
-                origin: StoredOrigin::Base {},
-            })
-        }
-        LegacyOperation::StoredGeometry {} => {
-            return stored_outputs(feature, StoredOrigin::Base {}, "stored_geometry")
-        }
-        LegacyOperation::Unresolved {
-            family: UnresolvedFamily::LinkedFace,
-        } => return stored_outputs(feature, wave_link(), "LINKED_FACE"),
-        LegacyOperation::Native { kind, .. } => return native(kind.as_str()),
-        LegacyOperation::TreeNode { .. } | LegacyOperation::BaseFeature { .. } => {
-            return native(kind.unwrap_or("base_feature"))
-        }
-        LegacyOperation::Sketch { .. } => OperationFamily::Sketch,
-        LegacyOperation::Block { .. } | LegacyOperation::Sphere { .. } => {
-            OperationFamily::Primitive
-        }
-        value @ LegacyOperation::Extrude { .. } => {
-            if let Some(operation) = swept::extrude(value) {
-                return Ok(operation);
-            }
-            OperationFamily::Extrude
-        }
-        LegacyOperation::Revolve { .. } => OperationFamily::Revolve,
-        LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
-        LegacyOperation::Loft { .. } => OperationFamily::Loft,
-        LegacyOperation::Rib { .. } => OperationFamily::Rib,
-        LegacyOperation::Fillet { .. } | LegacyOperation::FaceBlend { .. } => {
-            OperationFamily::Fillet
-        }
-        LegacyOperation::Chamfer { .. } => OperationFamily::Chamfer,
-        LegacyOperation::Shell { .. } => OperationFamily::Shell,
-        LegacyOperation::Draft { .. } => OperationFamily::Draft,
-        LegacyOperation::Thicken { .. } => OperationFamily::Thicken,
-        LegacyOperation::OffsetSurface { .. } => OperationFamily::Offset,
-        LegacyOperation::Hole { .. } => OperationFamily::Hole,
-        LegacyOperation::CosmeticThread { .. } => OperationFamily::Thread,
-        LegacyOperation::Pattern { .. } => OperationFamily::Pattern,
-        value @ LegacyOperation::Combine { .. } => {
-            if let Some(operation) = combine::operation(value) {
-                return Ok(operation);
-            }
-            OperationFamily::Combine
-        }
-        LegacyOperation::TrimBodies { .. } | LegacyOperation::TrimSurface { .. } => {
-            OperationFamily::Split
-        }
-        LegacyOperation::DeleteBody { .. } => OperationFamily::DeleteBodies,
-        LegacyOperation::ExtractBody { .. } => OperationFamily::Extract,
-        LegacyOperation::ReplaceFace { .. } => OperationFamily::ReplaceFaces,
-        LegacyOperation::SewBodies { .. } => OperationFamily::Knit,
-        LegacyOperation::ExtendSurface { .. } => OperationFamily::Extend,
-        LegacyOperation::SectionShape { .. } | LegacyOperation::ProjectedCurve { .. } => {
-            OperationFamily::Curve
-        }
-        LegacyOperation::DatumOffsetPlane { .. }
-        | LegacyOperation::DatumCoordinateSystem { .. } => OperationFamily::Datum,
-        LegacyOperation::Unresolved { family } => match unresolved_family(*family) {
-            Some(family) => family,
-            None => return native(kind.unwrap_or("unresolved")),
-        },
-        _ => return native(kind.unwrap_or("operation")),
-    };
-    Ok(FeatureOperation::unresolved(family))
-}
-
-/// A feature defined by stored geometry whose result bodies the decoder
-/// resolves holds them as its own content. Its bodies are a value of the
-/// design, so where they are not resolved the feature keeps its NX kind.
-fn stored_outputs(
-    feature: &LegacyFeature,
-    origin: StoredOrigin,
-    kind: &str,
-) -> Result<FeatureOperation, CodecError> {
-    let outputs = feature.evaluation.outputs();
-    if outputs.is_empty() {
-        return native(feature.source_tag.as_deref().unwrap_or(kind));
-    }
-    Ok(FeatureOperation::Stored {
-        bodies: Some(Vec::clone(outputs)),
-        tessellations: Vec::new(),
-        origin,
-    })
-}
-
-/// A WAVE link is a frozen copy of geometry in another part that keeps its
-/// link. The decoder reads none of the link's fields.
-fn wave_link() -> StoredOrigin {
-    StoredOrigin::Linked(Box::new(Link {
-        source: None,
-        document: None,
-        transform: None,
-        scale: None,
-        associative: None,
-        state: None,
-        native_ref: None,
-    }))
-}
-
-const fn unresolved_family(family: UnresolvedFamily) -> Option<OperationFamily> {
-    Some(match family {
-        UnresolvedFamily::DatumPlane
-        | UnresolvedFamily::DatumAxis
-        | UnresolvedFamily::DatumPoint
-        | UnresolvedFamily::DatumCoordinateSystem => OperationFamily::Datum,
-        UnresolvedFamily::BridgeCurve => OperationFamily::Curve,
-        UnresolvedFamily::Cylinder | UnresolvedFamily::Cone | UnresolvedFamily::Sphere => {
-            OperationFamily::Primitive
-        }
-        UnresolvedFamily::Thread | UnresolvedFamily::DetailedThread => OperationFamily::Thread,
-        UnresolvedFamily::Loft | UnresolvedFamily::ThroughCurveMesh => OperationFamily::Loft,
-        UnresolvedFamily::FreeformSurface
-        | UnresolvedFamily::FillHole
-        | UnresolvedFamily::BoundarySurface => OperationFamily::Patch,
-        UnresolvedFamily::Extrude => OperationFamily::Extrude,
-        UnresolvedFamily::Revolve => OperationFamily::Revolve,
-        UnresolvedFamily::Combine => OperationFamily::Combine,
-        UnresolvedFamily::Fillet => OperationFamily::Fillet,
-        UnresolvedFamily::ExtractFace | UnresolvedFamily::CopyFace => OperationFamily::Extract,
-        UnresolvedFamily::Draft => OperationFamily::Draft,
-        UnresolvedFamily::DeleteFace => OperationFamily::DeleteFaces,
-        UnresolvedFamily::MoveFace => OperationFamily::MoveFaces,
-        UnresolvedFamily::MirrorFace => OperationFamily::Pattern,
-        UnresolvedFamily::SubdivisionBody => OperationFamily::Form,
-        UnresolvedFamily::MoveObject => OperationFamily::TransformBodies,
-        UnresolvedFamily::LinkedFace
-        | UnresolvedFamily::Brep
-        | UnresolvedFamily::TopologyOptimization => return None,
-    })
 }
 
 #[cfg(test)]

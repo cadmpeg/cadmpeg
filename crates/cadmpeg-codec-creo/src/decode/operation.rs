@@ -96,6 +96,15 @@ pub(super) enum Effect {
     Unread,
 }
 
+impl Effect {
+    /// Whether the decoder infers the effect. The file stores that a sweep
+    /// adds material. That it starts a body or joins one follows from the
+    /// features before it.
+    pub(super) const fn is_inferred(self) -> bool {
+        matches!(self, Self::NewBody | Self::Join)
+    }
+}
+
 /// The depth of an extrusion about its section plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ExtrudeExtent {

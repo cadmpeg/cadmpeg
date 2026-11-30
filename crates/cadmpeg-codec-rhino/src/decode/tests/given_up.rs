@@ -154,3 +154,30 @@ fn a_given_up_record_past_the_codec_retention_cap_keeps_its_bytes_in_its_part() 
         Some(&scan.data[range])
     );
 }
+
+#[test]
+fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
+    let scan = scan_with_objects(&[object_record_with_payload(
+        ArchiveVersion::V5,
+        0x2000_0000,
+        crate::cage::CLASS.to_wire(),
+        &crate::test_support::cage_payload(),
+    )]);
+    with_expand(&scan, |expand| {
+        let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+        context.decode_geometry().expect("the cage decodes");
+        // The document has no root product before `commit` installs it.
+        let charged = context.report.typed_losses.len();
+        context.state_design().expect("the failure is a loss");
+        let design = &context.session.document().design;
+        assert!(design.features.is_empty());
+        assert!(design.containers.is_empty());
+        assert!(design.scopes.is_empty());
+        let [loss] = &context.report.typed_losses[charged..] else {
+            panic!("one loss: {:?}", context.report.typed_losses);
+        };
+        assert_eq!(loss.code, Cause::Undecoded.note(String::new()).code);
+        assert!(loss.message.contains("design is not stated"));
+        assert!(loss.message.contains("1 native object feature(s)"));
+    });
+}

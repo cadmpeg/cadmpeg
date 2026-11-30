@@ -228,6 +228,7 @@ pub(crate) fn project(
             lanes,
             datums,
             configured,
+            read::selections::EdgeHops::read(lanes, scan, persistent, active),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -239,6 +240,7 @@ pub(crate) fn project(
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
         },
+        persistent,
     )?;
     losses.extend(typed.loss);
     losses.extend(typed.assumed);
@@ -261,6 +263,7 @@ pub(crate) fn project(
     losses.extend(typed.sketch_notes);
     losses.extend(typed.datums);
     let mut sketches = typed.sketches;
+    let names = typed.names;
     let group = group(std::mem::take(&mut sketches.outside));
     if !listed && group.is_none() && configurations.records.is_empty() {
         losses.extend(equations::without_design(&managers, active));
@@ -366,17 +369,6 @@ pub(crate) fn project(
             .then(|| current_state(at.clone(), bodies.clone(), tip, stale))
             .into_iter()
             .collect();
-        let designed = sketches
-            .entities
-            .iter()
-            .map(|entity| &entity.id)
-            .collect::<HashSet<_>>();
-        let generators = crate::resolved_features::side_generators::SideGenerators::derive(
-            &ir.model, histories, lanes,
-        )
-        .into_stated(|id| designed.contains(id));
-        let names = names::Names::new(persistent, histories, &timeline.features_by_record)
-            .with_generators(generators);
         let table = names.entries(&ir.geometry, &bodies, |_| true);
         let mut resolver = CadIr::empty();
         resolver.design.features.clone_from(&timeline.features);

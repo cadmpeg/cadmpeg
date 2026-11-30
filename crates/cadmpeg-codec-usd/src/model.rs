@@ -765,14 +765,19 @@ impl Builder<'_, '_, '_, '_> {
             part_number: None,
             title: None,
             bom_properties: BTreeMap::new(),
+            generated_from: None,
             bodies,
             sketches: Vec::new(),
             native_ref: Some(prim.path.clone()),
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
             unstated: None,
+            active: None,
         });
         self.admit("usd_definition")
     }

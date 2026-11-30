@@ -727,6 +727,7 @@ impl super::Builder<'_, '_, '_, '_> {
             },
             placement: None,
             component: Some(component),
+            driven_by: None,
             native_ref: Some(path.to_owned()),
         });
         Some(id)

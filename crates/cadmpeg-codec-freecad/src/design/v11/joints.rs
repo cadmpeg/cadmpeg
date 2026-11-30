@@ -283,6 +283,7 @@ pub(super) fn project(
                     },
                     placement: None,
                     component: (definition != root).then(|| definition.clone()),
+                    driven_by: None,
                     native_ref: Some(record.object().to_owned()),
                 });
             }
