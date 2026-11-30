@@ -128,7 +128,9 @@ fn present_scope(feature: &Value, key: &str) -> Reading<bool> {
         .iter()
         .any(|parameter| parameter.get("parameterId").and_then(Value::as_str) == Some(key))
     {
-        Ok(!rows(parameter(feature, key)?, "queries")?.is_empty())
+        let list = rows(parameter(feature, key)?, "queries")
+            .map_err(|reason| Refusal::new(Cause::Parameter(key.to_owned()), reason))?;
+        Ok(!list.is_empty())
     } else {
         Ok(false)
     }

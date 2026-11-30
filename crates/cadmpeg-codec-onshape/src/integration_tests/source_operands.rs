@@ -68,7 +68,11 @@ fn a_fallback_operation_states_the_stored_parameters() {
             json!([
                 {"parameterId":"bodyType","value":"UNKNOWN"},
                 {"parameterId":"depth","expression":"5 mm"},
-                {"parameterId":"hasDraft","value":false}
+                {"parameterId":"hasDraft","value":false},
+                {"parameterId":"entities","queries":[
+                    {"deterministicIds":[],"queryString":"query = stored;"},
+                    {"deterministicIds":[],"featureId":"Base sketch"}
+                ]}
             ]),
         );
     });
@@ -83,7 +87,11 @@ fn a_fallback_operation_states_the_stored_parameters() {
         json!({
             "onshape:bodyType":{"kind":"text","value":{"kind":"literal","value":"UNKNOWN"}},
             "onshape:depth":{"kind":"text","value":{"kind":"literal","value":"5 mm"}},
-            "onshape:hasDraft":{"kind":"bool","value":{"kind":"literal","value":false}}
+            "onshape:hasDraft":{"kind":"bool","value":{"kind":"literal","value":false}},
+            "onshape:entities":{"kind":"list","value":[
+                {"kind":"text","value":{"kind":"literal","value":"query = stored;"}},
+                {"kind":"text","value":{"kind":"literal","value":"Base sketch"}}
+            ]}
         })
     );
     assert!(!unstated(&result, "Plate"));

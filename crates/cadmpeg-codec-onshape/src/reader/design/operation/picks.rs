@@ -21,7 +21,7 @@ use cadmpeg_ir::units::UnitVector3;
 use super::Context;
 use crate::reader::derived::BooleanBody;
 use crate::reader::design::Source;
-use crate::reader::refusal::Reading;
+use crate::reader::refusal::{Cause, Reading, Refusal};
 use crate::reader::selection::{Entities, Profile};
 use crate::reader::topology::{EdgeSample, InputState};
 use crate::reader::{features, query, rows};
@@ -66,7 +66,8 @@ pub(super) const UNREADABLE: &str = "contains a query with no readable determini
 pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
     let mut ids = Vec::new();
     let mut partial = false;
-    for query in rows(features::parameter(source.record, key)?, "queries")? {
+    let refuse = |reason| Refusal::new(Cause::Parameter(key.to_owned()), reason);
+    for query in rows(features::parameter(source.record, key)?, "queries").map_err(refuse)? {
         if query::needs_deterministic_ids(query) {
             partial = true;
             continue;

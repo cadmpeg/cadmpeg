@@ -94,7 +94,8 @@ fn value(row: &Value) -> Option<NativeOption> {
     }
 }
 
-/// The ids the query `query` stores, or its text where it stores none.
+/// The ids the query `query` stores, or else its text, or else the feature it
+/// names.
 fn query(query: &Value) -> Option<NativeOption> {
     let ids: Vec<_> = query
         .get("deterministicIds")
@@ -103,8 +104,15 @@ fn query(query: &Value) -> Option<NativeOption> {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    picks::named_ids(ids)
-        .map(NativeOption::OrderedSelection)
-        .ok()
-        .or_else(|| text(query.get("queryString")?.as_str()?))
+    let named = (!ids.is_empty())
+        .then(|| picks::named_ids(ids).ok())
+        .flatten()
+        .map(NativeOption::OrderedSelection);
+    let stated = |key| {
+        query
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+    };
+    named.or_else(|| text(stated("queryString").or_else(|| stated("featureId"))?))
 }
