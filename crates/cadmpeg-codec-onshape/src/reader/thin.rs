@@ -6,26 +6,24 @@ use cadmpeg_ir::document::Model;
 use serde_json::Value;
 
 use super::parameter_usage::ParameterUsage;
+use super::sketch::{self, SolvedSketch};
 use super::{features, id, number, rows, text, topology, Mapping};
 
-pub(super) fn profile(profile: Value, model: &Model) -> Mapping<Value> {
+pub(super) fn profile(profile: Value, sketches: &[SolvedSketch]) -> Mapping<Value> {
     if text(&profile, "kind")? != "sketch" {
         return Ok(profile);
     }
     let sketch = text(&profile, "value")?;
-    let entities: Vec<_> = model
-        .sketch_entities
-        .iter()
-        .filter(|entity| {
-            entity.sketch.as_str() == sketch
-                && !entity.construction
-                && !matches!(
-                    entity.geometry.definition(),
-                    cadmpeg_ir::sketches::SketchGeometryDefinition::Point { .. }
-                )
+    let entities: Vec<_> = sketch::find(sketches, sketch)
+        .map(|solved| {
+            solved
+                .entities
+                .iter()
+                .filter(|entity| !entity.construction && entity.geometry.kind() != "point")
+                .map(|entity| entity.id.as_str())
+                .collect()
         })
-        .map(|entity| entity.id().as_str())
-        .collect();
+        .unwrap_or_default();
     Ok(json!({"kind":"sketch_entities","value":{"sketch":sketch,"entities":entities}}))
 }
 

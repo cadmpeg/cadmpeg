@@ -58,8 +58,6 @@ pub(super) struct Context<'c, 'a> {
     pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
     /// The stored input states of the features.
     pub(super) inputs: &'c [cadmpeg_ir::features::evaluation::FeatureInputTopology],
-    /// The model sketch entities, which a trimmed region is cut against.
-    pub(super) model_entities: &'c [cadmpeg_ir::sketches::SketchEntity],
     /// The sketch arrangements built so far.
     pub(super) arrangements: &'c cadmpeg_ir::design::regions::Arrangements,
     pub(super) topology: &'c crate::reader::topology::Inputs<'a>,
@@ -731,7 +729,7 @@ fn revolve(
             .is_ok_and(|query| query["queryType"] == "SKETCH_ENTITY")
     });
     let axis: RevolutionAxis = json::from_value(if sketch_axis {
-        features::sketch_axis(source.record, context.model)?
+        features::sketch_axis(source.record, &context.topology.sketches.borrow())?
     } else {
         context
             .topology

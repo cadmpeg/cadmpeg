@@ -11,11 +11,13 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchSolve,
 };
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::sketches::SketchGeometryDefinition as Geometry;
 use cadmpeg_ir::units::{UnitVector2, UnitVector3};
 use cadmpeg_ir::CadIr;
+
+use super::super::sketch::{self, SolvedGeometry, SolvedSketch};
+use super::super::topology;
 
 /// What the sketch projection leaves to the notes.
 #[derive(Default)]
@@ -29,35 +31,35 @@ pub(super) struct Outcome {
 
 /// Project every sketch of `ir` whose frame and curves the design states,
 /// with its constraints.
-pub(super) fn project(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Outcome, CodecError> {
+pub(super) fn project(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    inputs: &topology::Inputs<'_>,
+) -> Result<Outcome, CodecError> {
     let mut outcome = Outcome::default();
-    for feature in &ir.model.features {
-        let FeatureOperation::Sketch { sketch } = feature.evaluation.definition().operation()
+    {
+        let mut solved = inputs.sketches.borrow_mut();
+        sketch::admit_model_sketches(&ir.model, &mut solved);
+    }
+    let solved = inputs.sketches.borrow();
+    for source in solved.iter() {
+        let Some(feature) = ir
+            .model
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str() == source.owner)
         else {
             continue;
         };
-        let Some(source) = sketch
-            .id()
-            .and_then(|id| ir.model.sketches.iter().find(|sketch| &sketch.id == id))
-        else {
-            continue;
-        };
-        match sketch_records(source, feature, &ir.model.sketch_entities) {
+        match sketch_records(source, feature) {
             Ok((sketch, entities)) => {
-                let model: Vec<_> = ir
-                    .model
-                    .sketch_constraints
+                let ends: BTreeMap<&str, &[String]> = source
+                    .entities
                     .iter()
-                    .filter(|constraint| constraint.sketch == source.id)
+                    .map(|entity| (entity.id.as_str(), entity.endpoint_refs.as_slice()))
                     .collect();
-                let ends: BTreeMap<&str, &[String]> = ir
-                    .model
-                    .sketch_entities
-                    .iter()
-                    .filter(|entity| entity.sketch == source.id)
-                    .map(|entity| (entity.id().as_str(), entity.endpoint_refs.as_slice()))
-                    .collect();
-                let constraints = super::constraints::project(&sketch.id, &entities, &model, &ends);
+                let constraints =
+                    super::constraints::project(&sketch.id, &entities, &source.relations, &ends);
                 ctx.charge_entities(
                     cadmpeg_core::decode::u64_from_index(
                         entities.len() + constraints.points.len() + constraints.relations.len(),
@@ -94,18 +96,19 @@ fn reserve<T>(rows: &mut Vec<T>, count: usize) -> Result<(), CodecError> {
 
 /// The design sketch of `source`, owned by `feature`, and its entities.
 fn sketch_records(
-    source: &cadmpeg_ir::sketches::Sketch,
+    source: &SolvedSketch,
     feature: &cadmpeg_ir::features::Feature,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
 ) -> Result<(Sketch, Vec<SketchEntity<Planar>>), String> {
-    let (origin, normal, u_axis) = source
-        .placement
-        .resolved()
+    let frame = source.frame.ok_or("the sketch frame is unresolved")?;
+    let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(frame.origin.into())
         .ok_or("the sketch frame is unresolved")?;
-    let axis =
-        |value| UnitVector3::normalized_nonzero(value).ok_or("the sketch axis is degenerate");
-    let x_axis = axis(u_axis)?;
-    let z_axis = axis(normal)?;
+    let axis = |value: [f64; 3]| {
+        let vector = cadmpeg_ir::features::geometry::FiniteVector3::new(value.into())
+            .ok_or("the sketch axis is degenerate")?;
+        UnitVector3::normalized_nonzero(vector).ok_or("the sketch axis is degenerate")
+    };
+    let x_axis = axis(frame.u_axis)?;
+    let z_axis = axis(frame.normal)?;
     let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))
         .ok_or("the sketch frame is degenerate")?;
     let sketch = Sketch {
@@ -131,14 +134,14 @@ fn sketch_records(
         },
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: source.native_ref.clone(),
+        native_ref: None,
     };
-    let entities = entities
+    let entities = source
+        .entities
         .iter()
-        .filter(|entity| entity.sketch == source.id)
         .map(|entity| {
             Ok(SketchEntity {
-                id: entity.id().clone(),
+                id: entity.id.clone(),
                 sketch: source.id.clone(),
                 definition: definition(&entity.geometry)?,
                 roles: Vec::new(),
@@ -147,16 +150,15 @@ fn sketch_records(
                 native: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-                native_ref: entity.native_ref.clone(),
+                native_ref: None,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok((sketch, entities))
 }
 
-fn definition(
-    geometry: &cadmpeg_ir::sketches::SketchGeometry,
-) -> Result<EntityDefinition<Planar>, String> {
+fn definition(geometry: &SolvedGeometry) -> Result<EntityDefinition<Planar>, String> {
+    let geometry = geometry.arena()?;
     Ok(EntityDefinition::Free(match geometry.definition() {
         Geometry::Point { position } => PlanarCurve::Point(*position),
         Geometry::Line { start, end } => PlanarCurve::Line {

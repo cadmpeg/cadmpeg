@@ -13,7 +13,7 @@ mod parameter_usage;
 mod planes;
 pub(super) mod query;
 mod regions;
-mod sketch;
+pub(in crate::reader) mod sketch;
 mod sweep;
 mod thin;
 pub(super) mod topology;
@@ -858,6 +858,7 @@ fn studio_in(
             model.ir.model.parameters.len(),
             model.ir.model.feature_input_topologies.len(),
             model.ir.model.feature_result_topologies.len(),
+            inputs.sketches.borrow().len(),
         );
         let mut reference = None;
         let mut dependencies = Vec::new();
@@ -936,6 +937,7 @@ fn studio_in(
                 model.ir.model.parameters.truncate(sizes.3);
                 model.ir.model.feature_input_topologies.truncate(sizes.4);
                 model.ir.model.feature_result_topologies.truncate(sizes.5);
+                inputs.sketches.borrow_mut().truncate(sizes.6);
                 thin_design = None;
                 let region_budget_exhausted = inputs
                     .regions

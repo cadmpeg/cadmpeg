@@ -10,7 +10,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
@@ -24,6 +23,8 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 use serde_json::Value;
+
+use super::super::sketch::SolvedRelation;
 
 /// The design constraints of one sketch, with the point entities they mint.
 #[derive(Default)]
@@ -39,7 +40,7 @@ pub(super) struct Projected {
 pub(super) fn project(
     sketch: &SketchId,
     entities: &[SketchEntity<Planar>],
-    constraints: &[&cadmpeg_ir::sketches::SketchConstraint],
+    constraints: &[SolvedRelation],
     ends: &BTreeMap<&str, &[String]>,
 ) -> Projected {
     let mut points = Points {
@@ -53,8 +54,8 @@ pub(super) fn project(
     };
     let mut out = Projected::default();
     for constraint in constraints {
-        let wire = json::to_value(&constraint.definition).unwrap_or(Value::Null);
-        let relation = relation(&wire, &mut points).unwrap_or_else(|reason| {
+        let wire = &constraint.definition;
+        let relation = relation(wire, &mut points).unwrap_or_else(|reason| {
             out.native.push((constraint.id.clone(), reason.to_owned()));
             SketchRelation::Native {
                 kind: NonBlankString::new(format!(
@@ -72,11 +73,11 @@ pub(super) fn project(
             id: constraint.id.clone(),
             sketch: sketch.clone(),
             relation,
-            name: constraint.name.clone(),
+            name: None,
             active: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
-            native_ref: constraint.native_ref.clone(),
+            native_ref: None,
         });
     }
     out.points = points.minted.into_values().collect();

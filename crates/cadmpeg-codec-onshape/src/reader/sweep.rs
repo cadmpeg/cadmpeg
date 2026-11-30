@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::{document::Model, sketches::SketchGeometryDefinition};
+use cadmpeg_ir::document::Model;
+use cadmpeg_ir::sketches::SketchGeometryDefinition;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
 use super::{definition, features, regions, rows, text, topology, Mapping};
 
 const PARAMETER_IDS: &[&str] = &[
@@ -161,25 +162,30 @@ pub(super) fn operands(
     inputs: &topology::Inputs<'_>,
 ) -> Mapping<(Value, Value)> {
     let profile = features::profile(feature, profile_key, model, inputs)?;
+    let sketches = inputs.sketches.borrow();
     let selected = features::sketch_entities_in_order(
         features::queries(feature, "path")?,
-        model,
+        &sketches,
         "EDGE",
         true,
     )?;
     let selection = selected.get("value").ok_or("the sweep path is missing")?;
-    let curves = order_path(rows(selection, "entities")?, model)?;
+    let curves = order_path(rows(selection, "entities")?, &sketches)?;
     Ok((
         profile,
         json!({"kind":"sketch_curves", "value":{"sketch":selection["sketch"], "curves":curves}}),
     ))
 }
 
-fn endpoints(entity: &cadmpeg_ir::sketches::SketchEntity) -> Mapping<[[f64; 2]; 2]> {
+fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
     if entity.construction {
         return Err("the sweep path contains a construction curve".into());
     }
-    if let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() {
+    if matches!(entity.geometry, SolvedGeometry::Nurbs { .. }) {
+        let geometry = entity.geometry.arena()?;
+        let SketchGeometryDefinition::Nurbs { curve } = geometry.definition() else {
+            return Err("the sweep path spline has no parameter domain".into());
+        };
         let points = curve.control_points();
         let [from, to] = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
             curve.degree(),
@@ -203,11 +209,10 @@ fn endpoints(entity: &cadmpeg_ir::sketches::SketchEntity) -> Mapping<[[f64; 2]; 
         let last = points.last().ok_or("the sweep path spline has no poles")?;
         return Ok([[first.u, first.v], [last.u, last.v]]);
     }
-    let wire = json::to_value(entity).map_err(|_| "the sweep path curve is unreadable")?;
-    regions::curve_endpoints(&wire)
+    regions::curve_endpoints(&json!({"geometry": entity.geometry.json()}))
 }
 
-fn order_path(entities: &[Value], model: &Model) -> Mapping<Vec<Value>> {
+fn order_path(entities: &[Value], sketches: &[SolvedSketch]) -> Mapping<Vec<Value>> {
     if entities
         .len()
         .checked_mul(entities.len())
@@ -218,11 +223,11 @@ fn order_path(entities: &[Value], model: &Model) -> Mapping<Vec<Value>> {
     let ends = entities
         .iter()
         .map(|id| {
-            let entity = model
-                .sketch_entities
-                .iter()
-                .find(|e| Some(e.id().as_str()) == id.as_str())
-                .ok_or("the sweep path curve is missing")?;
+            let entity = sketch::find_entity(
+                sketches,
+                id.as_str().ok_or("the sweep path curve is missing")?,
+            )
+            .ok_or("the sweep path curve is missing")?;
             endpoints(entity)
         })
         .collect::<Mapping<Vec<_>>>()?;

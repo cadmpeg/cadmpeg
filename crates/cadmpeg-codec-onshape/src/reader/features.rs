@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use super::Report;
 pub(super) const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
-use super::{definition, id, number, push, rows, sketch, text, topology, Mapping};
+use super::{definition, id, push, rows, sketch, text, topology, Mapping};
 
 pub(super) fn parameter<'a>(feature: &'a Value, key: &str) -> Mapping<&'a Value> {
     let mut found = rows(feature, "parameters")?
@@ -161,7 +161,7 @@ pub(super) fn profile(
 fn decode_profile(
     feature: &Value,
     key: &str,
-    model: &Model,
+    _model: &Model,
     inputs: &topology::Inputs<'_>,
 ) -> Mapping<Value> {
     inputs
@@ -176,7 +176,7 @@ fn decode_profile(
     }) {
         return sketch_entities(
             query,
-            model,
+            &inputs.sketches.borrow(),
             if value(feature, "bodyType") == Some("THIN") {
                 "EDGE"
             } else {
@@ -189,7 +189,7 @@ fn decode_profile(
             .and_then(Value::as_str)
             .is_some_and(|s| s.contains("qCompressed("))
     }) {
-        return super::regions::profile(query, model, inputs);
+        return super::regions::profile(query, inputs);
     }
     let [query] = query else {
         return Err("multiple profile queries are not supported yet".into());
@@ -213,24 +213,20 @@ fn decode_profile(
         return Err("the sketch query is not supported yet".into());
     }
     let sketch_id = id("sketch", text(query, "featureId")?);
-    if !model.sketches.iter().any(|s| s.id.as_str() == sketch_id) {
+    let sketches = inputs.sketches.borrow();
+    let Some(solved) = sketch::find(&sketches, &sketch_id) else {
         return Err("the selected sketch has no resolved geometry and plane".into());
-    }
-    if model.sketch_entities.iter().any(|e| {
-        e.sketch.as_str() == sketch_id
-            && matches!(
-                e.geometry.definition(),
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Native { .. }
-            )
-    }) {
+    };
+    if solved.has_native_geometry() {
         return Err("the selected sketch contains unresolved geometry".into());
     }
+    drop(sketches);
     if super::boolean_field(query, "filterInnerLoops")? {
         if query.get("btType").and_then(Value::as_str) != Some("BTMIndividualSketchRegionQuery-140")
         {
             return Err("filtered inner sketch regions are not supported yet".into());
         }
-        return super::regions::filtered_profile(&sketch_id, model, inputs);
+        return super::regions::filtered_profile(&sketch_id, inputs);
     }
     Ok(json!({"kind": "sketch", "value": sketch_id}))
 }
@@ -255,13 +251,17 @@ fn whole_sketch_region_query(query: &Value) -> bool {
     string.contains(&format!("\"{sketch}\""))
         && stripped == expected.replace(char::is_whitespace, "")
 }
-fn sketch_entities(queries: &[Value], model: &Model, entity_type: &str) -> Mapping<Value> {
-    sketch_entities_in_order(queries, model, entity_type, false)
+fn sketch_entities(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+    entity_type: &str,
+) -> Mapping<Value> {
+    sketch_entities_in_order(queries, sketches, entity_type, false)
 }
 
 pub(super) fn sketch_entities_in_order(
     queries: &[Value],
-    model: &Model,
+    sketches: &[sketch::SolvedSketch],
     entity_type: &str,
     source_order: bool,
 ) -> Mapping<Value> {
@@ -291,19 +291,12 @@ pub(super) fn sketch_entities_in_order(
                 "entity",
                 &format!("{native}/{}", text(&query, "sketchEntityId")?),
             );
-            let entity = model
-                .sketch_entities
-                .iter()
-                .find(|e| e.id().as_str() == entity_id)
+            let entity = sketch::find_entity(sketches, &entity_id)
                 .ok_or("the selected sketch entity has no solved geometry")?;
-            if entity_type == "VERTEX" {
-                let wire = json::to_value(entity)
-                    .map_err(|_| "the selected sketch entity is unreadable")?;
-                if wire.pointer("/geometry/kind").and_then(Value::as_str) != Some("point") {
-                    return Err(
-                        "hole locations on sketch curve endpoints are not supported yet".into(),
-                    );
-                }
+            if entity_type == "VERTEX" && entity.geometry.kind() != "point" {
+                return Err(
+                    "hole locations on sketch curve endpoints are not supported yet".into(),
+                );
             }
             selected_sketch = Some(sketch);
             if !selected.insert(entity_id.clone()) {
@@ -319,8 +312,8 @@ pub(super) fn sketch_entities_in_order(
         json!({"kind":"sketch_entities","value":{"sketch":selected_sketch.ok_or("the sketch selection is empty")?,"entities":ordered}}),
     )
 }
-pub(super) fn sketch_axis(feature: &Value, model: &Model) -> Mapping<Value> {
-    let profile = sketch_entities(queries(feature, "axis")?, model, "EDGE")?;
+pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Mapping<Value> {
+    let profile = sketch_entities(queries(feature, "axis")?, sketches, "EDGE")?;
     let sketch_id = profile
         .pointer("/value/sketch")
         .and_then(Value::as_str)
@@ -334,48 +327,27 @@ pub(super) fn sketch_axis(feature: &Value, model: &Model) -> Mapping<Value> {
     else {
         return Err("a revolve axis needs exactly one sketch construction line".into());
     };
-    let entity = model
-        .sketch_entities
-        .iter()
-        .find(|e| Some(e.id().as_str()) == entity_id.as_str())
-        .ok_or("the axis line is missing")?;
-    let entity = json::to_value(entity).map_err(|_| "the axis line is unreadable")?;
-    if entity.pointer("/geometry/kind").and_then(Value::as_str) != Some("line")
-        || entity.get("construction").and_then(Value::as_bool) != Some(true)
-    {
+    let entity = sketch::find_entity(
+        sketches,
+        entity_id.as_str().ok_or("the axis line is missing")?,
+    )
+    .ok_or("the axis line is missing")?;
+    if entity.geometry.kind() != "line" || !entity.construction {
         return Err("the selected revolve axis is not a sketch construction line; this axis is not supported yet".into());
     }
-    let sketch = model
-        .sketches
-        .iter()
-        .find(|s| s.id.as_str() == sketch_id)
-        .ok_or("the axis sketch has no resolved frame")?;
-    let sketch = json::to_value(sketch).map_err(|_| "the axis sketch is unreadable")?;
+    let sketch =
+        sketch::find(sketches, sketch_id).ok_or("the axis sketch has no resolved frame")?;
     let frame = sketch
-        .pointer("/placement/frame")
-        .ok_or("the axis frame is missing")?;
-    let origin = topology::vector(
-        frame.get("origin").ok_or("the axis origin is missing")?,
-        1.0,
-    )?;
-    let u = topology::vector(
-        frame
-            .get("u_axis")
-            .ok_or("the axis in-plane direction is missing")?,
-        1.0,
-    )?;
-    let normal = topology::vector(
-        frame.get("normal").ok_or("the axis normal is missing")?,
-        1.0,
-    )?;
+        .frame
+        .ok_or("the axis sketch has no resolved frame")?;
+    let origin = frame.origin;
+    let u = frame.u_axis;
+    let normal = frame.normal;
     let v = topology::cross(normal, u);
     let world = |key: &str| -> Mapping<[f64; 3]> {
-        let point = entity
-            .get("geometry")
-            .and_then(|g| g.get(key))
-            .ok_or("the axis endpoint is missing")?;
-        let a = number(point, "u")?;
-        let b = number(point, "v")?;
+        let point = entity.geometry.at(key)?;
+        let a = point.u;
+        let b = point.v;
         let [ox, oy, oz] = origin;
         let [ux, uy, uz] = u;
         let [vx, vy, vz] = v;
@@ -928,7 +900,7 @@ pub(super) fn map(
                 inputs,
             )?;
             let profile = if thin {
-                super::thin::profile(profile, model)?
+                super::thin::profile(profile, &inputs.sketches.borrow())?
             } else {
                 profile
             };
@@ -954,7 +926,7 @@ pub(super) fn map(
                             .into());
                     }
                     let state = scoped.map_or_else(|| inputs.load(ordinal, feature), Ok)?;
-                    let face = state.next_face(feature, &profile, model)?;
+                    let face = state.next_face(feature, &profile, &inputs.sketches.borrow())?;
                     state.require_planes(&face)?;
                     push(&mut model.feature_input_topologies, state.row.clone())?;
                     json!({"kind": "to_face", "face": face})
@@ -1000,7 +972,7 @@ pub(super) fn map(
                     q.get("queryType").and_then(Value::as_str) == Some("SKETCH_ENTITY")
                 })
             }) {
-                sketch_axis(feature, model)?
+                sketch_axis(feature, &inputs.sketches.borrow())?
             } else {
                 scoped
                     .map_or_else(|| inputs.load(ordinal, feature), Ok)?

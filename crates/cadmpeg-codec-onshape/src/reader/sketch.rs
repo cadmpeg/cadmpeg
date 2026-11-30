@@ -4,11 +4,12 @@ const POINT_U_TOLERANCE: f64 = 1e-6;
 const POINT_V_TOLERANCE: f64 = 1e-6;
 const EPS_FRAME_X_IN_PLANE: f64 = 64.0 * f64::EPSILON;
 const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
-use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
 use cadmpeg_ir::document::Model;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use serde_json::Value;
 
 use super::Report;
@@ -16,6 +17,12 @@ use super::{
     coordinate, definition,
     features::{parameter, quantity, queries},
     id, number, optional_rows, push, query as compressed, rows, text, topology, Mapping,
+};
+
+mod record;
+pub(in crate::reader) use record::{
+    admit_model_sketches, find, find_entity, Locus, LocusKind, SketchFrame, SolvedEntity,
+    SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
@@ -208,15 +215,18 @@ fn attachment_frame(feature: &Value, support: &Value) -> Mapping<Value> {
     Ok(frame)
 }
 
-fn point(u: f64, v: f64) -> Value {
-    json!({"u": u, "v": v})
+fn point(u: f64, v: f64) -> Point2 {
+    Point2 { u, v }
 }
 
-pub(super) fn geometry(entity: &Value) -> Mapping<Value> {
+pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
     if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchPoint-158") {
-        return Ok(
-            json!({"kind": "point", "position": point(coordinate(entity, "x")? * 1000.0, coordinate(entity, "y")? * 1000.0)}),
-        );
+        return Ok(SolvedGeometry::Point {
+            position: point(
+                coordinate(entity, "x")? * 1000.0,
+                coordinate(entity, "y")? * 1000.0,
+            ),
+        });
     }
     let geometry = entity
         .get("geometry")
@@ -232,10 +242,10 @@ pub(super) fn geometry(entity: &Value) -> Mapping<Value> {
             let dy = coordinate(geometry, "dirY")?;
             let start = coordinate(entity, "startParam")?;
             let end = coordinate(entity, "endParam")?;
-            Ok(
-                json!({"kind": "line", "start": point((x + start * dx) * 1000.0, (y + start * dy) * 1000.0),
-                "end": point((x + end * dx) * 1000.0, (y + end * dy) * 1000.0)}),
-            )
+            Ok(SolvedGeometry::Line {
+                start: point((x + start * dx) * 1000.0, (y + start * dy) * 1000.0),
+                end: point((x + end * dx) * 1000.0, (y + end * dy) * 1000.0),
+            })
         }
         "BTCurveGeometryCircle-115" => {
             let center = point(
@@ -244,7 +254,7 @@ pub(super) fn geometry(entity: &Value) -> Mapping<Value> {
             );
             let radius = number(geometry, "radius")? * 1000.0;
             if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchCurve-4") {
-                return Ok(json!({"kind": "circle", "center": center, "radius": radius}));
+                return Ok(SolvedGeometry::Circle { center, radius });
             }
             let direction = coordinate(geometry, "yDir")?.atan2(coordinate(geometry, "xDir")?);
             let sign = if super::boolean_field(geometry, "clockwise")? {
@@ -255,9 +265,12 @@ pub(super) fn geometry(entity: &Value) -> Mapping<Value> {
             let a = direction + sign * coordinate(entity, "startParam")?;
             let b = direction + sign * coordinate(entity, "endParam")?;
             let (a, b) = if sign < 0.0 { (b, a) } else { (a, b) };
-            Ok(
-                json!({"kind": "arc", "center": center, "radius": radius, "start_angle": a, "end_angle": b}),
-            )
+            Ok(SolvedGeometry::Arc {
+                center,
+                radius,
+                start_angle: a,
+                end_angle: b,
+            })
         }
         "BTCurveGeometryEllipse-1189" => {
             let x = coordinate(geometry, "xDir")?;
@@ -265,12 +278,7 @@ pub(super) fn geometry(entity: &Value) -> Mapping<Value> {
             if x == 0.0 && y == 0.0 {
                 return Err("the ellipse axis has no resolved direction".into());
             }
-            let mut curve = json!({"kind": "ellipse",
-                "center": point(coordinate(geometry, "xCenter")? * 1000.0,
-                    coordinate(geometry, "yCenter")? * 1000.0),
-                "major_angle": y.atan2(x),
-                "major_radius": number(geometry, "radius")? * 1000.0,
-                "minor_radius": number(geometry, "minorRadius")? * 1000.0});
+            let mut bounds = None;
             if entity.get("btType").and_then(Value::as_str) != Some("BTMSketchCurve-4") {
                 if entity.get("btType").and_then(Value::as_str) != Some("BTMSketchCurveSegment-155")
                 {
@@ -289,12 +297,18 @@ pub(super) fn geometry(entity: &Value) -> Mapping<Value> {
                             .into(),
                     );
                 }
-                curve
-                    .as_object_mut()
-                    .ok_or("ellipse is missing")?
-                    .insert("bounds".into(), json!([start, end]));
+                bounds = Some([start, end]);
             }
-            Ok(curve)
+            Ok(SolvedGeometry::Ellipse {
+                center: point(
+                    coordinate(geometry, "xCenter")? * 1000.0,
+                    coordinate(geometry, "yCenter")? * 1000.0,
+                ),
+                major_angle: y.atan2(x),
+                major_radius: number(geometry, "radius")? * 1000.0,
+                minor_radius: number(geometry, "minorRadius")? * 1000.0,
+                bounds,
+            })
         }
         "BTCurveGeometrySpline-118" | "BTCurveGeometryControlPointSpline-2197" => {
             let knots = rows(geometry, "knots")?;
@@ -337,10 +351,11 @@ pub(super) fn geometry(entity: &Value) -> Mapping<Value> {
                     v.as_f64().ok_or("spline coordinate is missing")? * 1000.0,
                 ));
             }
-            Ok(
-                json!({"kind": "nurbs", "curve": {"degree": geometry.get("degree"), "knots": knots,
-                "poles": {"kind": "polynomial", "points": points}, "periodic": false}}),
-            )
+            Ok(SolvedGeometry::Nurbs {
+                degree: geometry.get("degree").cloned().unwrap_or(Value::Null),
+                knots: knots.to_vec(),
+                points,
+            })
         }
         other => Err(format!("{other} sketch geometry is not supported yet")),
     }
@@ -358,7 +373,7 @@ pub(super) fn map(
         return Err("only planar sketches are supported yet".into());
     }
     let native = text(feature, "featureId")?;
-    let sketch_id = id("sketch", native);
+    let sketch_id = record::mint_sketch(native)?;
     let created_plane = std::cell::Cell::new(false);
     let mut plane = frame(
         feature,
@@ -392,14 +407,19 @@ pub(super) fn map(
             ),
         }
     }
+    let frame = SketchFrame::from_json(&plane)?;
     let mut loci = BTreeMap::new();
+    let mut entities = Vec::new();
     for entity in rows(feature, "entities")? {
         let native_entity = text(entity, "entityId")?;
-        let entity_id = id("entity", &format!("{native}/{native_entity}"));
+        let entity_id = record::mint_entity(native, native_entity)?;
         if loci
             .insert(
                 native_entity.to_owned(),
-                json!({"kind": "entity", "value": entity_id}),
+                Locus {
+                    kind: LocusKind::Entity,
+                    entity: entity_id.clone(),
+                },
             )
             .is_some()
         {
@@ -415,14 +435,28 @@ pub(super) fn map(
         };
         // A clockwise arc runs counterclockwise from Onshape's end point.
         let endpoint_refs = match (stored("startPointId"), stored("endPointId")) {
-            (Some(start), Some(end)) if clockwise => vec![end, start],
-            (Some(start), Some(end)) => vec![start, end],
+            (Some(start), Some(end)) if clockwise => vec![end.to_owned(), start.to_owned()],
+            (Some(start), Some(end)) => vec![start.to_owned(), end.to_owned()],
             _ => Vec::new(),
         };
         for (key, kind) in [
-            ("startPointId", if clockwise { "end" } else { "start" }),
-            ("endPointId", if clockwise { "start" } else { "end" }),
-            ("centerId", "center"),
+            (
+                "startPointId",
+                if clockwise {
+                    LocusKind::End
+                } else {
+                    LocusKind::Start
+                },
+            ),
+            (
+                "endPointId",
+                if clockwise {
+                    LocusKind::Start
+                } else {
+                    LocusKind::End
+                },
+            ),
+            ("centerId", LocusKind::Center),
         ] {
             if let Some(endpoint) = entity
                 .get(key)
@@ -432,7 +466,10 @@ pub(super) fn map(
                 if loci
                     .insert(
                         endpoint.to_owned(),
-                        json!({"kind": kind, "value": entity_id}),
+                        Locus {
+                            kind,
+                            entity: entity_id.clone(),
+                        },
                     )
                     .is_some()
                 {
@@ -440,101 +477,116 @@ pub(super) fn map(
                 }
             }
         }
-        push(
-            &mut model.sketch_entities,
-            json!({"id": entity_id, "sketch": sketch_id,
-            "endpoint_refs": endpoint_refs, "construction": super::boolean_field(entity,"isConstruction")?, "geometry": match geometry(entity).and_then(|geometry| {
-                json::from_value::<cadmpeg_ir::sketches::SketchGeometry>(geometry.clone()).map_err(|e| format!("sketch geometry admission failed ({e})"))?;
-                Ok(geometry)
-            }) {
-                Ok(geometry) => geometry,
+        let geometry = match geometry(entity) {
+            Ok(geometry) => match geometry.arena() {
+                Ok(_) => geometry,
                 Err(reason) => {
-                    report.push_coded(native, crate::loss::OnshapeLossCode::SketchGeometryNotSupported, reason.clone());
-                    json!({"kind":"native", "native_kind":format!("Onshape {reason}")})
+                    report.push_coded(
+                        native,
+                        crate::loss::OnshapeLossCode::SketchGeometryNotSupported,
+                        reason.clone(),
+                    );
+                    record::native_geometry(&reason)
                 }
-            }}),
-        )?;
+            },
+            Err(reason) => {
+                report.push_coded(
+                    native,
+                    crate::loss::OnshapeLossCode::SketchGeometryNotSupported,
+                    reason.clone(),
+                );
+                record::native_geometry(&reason)
+            }
+        };
+        entities.push(SolvedEntity {
+            id: entity_id,
+            construction: super::boolean_field(entity, "isConstruction")?,
+            endpoint_refs,
+            geometry,
+        });
     }
-    let mut sketch =
-        json!({"id": sketch_id, "placement": {"kind": "resolved", "frame": plane}, "profiles": []});
-    if let Some(name) = feature.get("name").filter(|name| !name.is_null()) {
-        sketch
-            .as_object_mut()
-            .ok_or("sketch is missing")?
-            .insert("name".into(), name.clone());
-    }
-    push(&mut model.sketches, sketch)?;
+    let name = feature
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let source_count = entities.len();
+    let mut sketch = SolvedSketch {
+        id: sketch_id.clone(),
+        owner: id("feature", native),
+        name,
+        frame: Some(frame),
+        entities,
+        source_count,
+        relations: Vec::new(),
+    };
     for constraint in optional_rows(feature, "constraints")? {
         let parameter_count = model.parameters.len();
-        let entity_count = model.sketch_entities.len();
-        let constraint_count = model.sketch_constraints.len();
+        let entity_count = sketch.entities.len();
+        let relation_count = sketch.relations.len();
         let result = constraint_row(
-            constraint, native, &sketch_id, &plane, &loci, model, unresolved,
-        )
-        .and_then(|row| push(&mut model.sketch_constraints, row));
-        if let Err(reason) = result {
-            model.parameters.truncate(parameter_count);
-            model.sketch_entities.truncate(entity_count);
-            model.sketch_constraints.truncate(constraint_count);
-            let kind = constraint
-                .get("constraintType")
-                .and_then(Value::as_str)
-                .unwrap_or("Unknown");
-            report.push_coded(
-                feature
-                    .get("name")
+            constraint,
+            native,
+            &plane,
+            &loci,
+            &sketch.entities,
+            model,
+            unresolved,
+        );
+        match result {
+            Ok(stated) => {
+                sketch.entities.extend(stated.entities);
+                sketch.relations.extend(stated.relations);
+            }
+            Err(reason) => {
+                model.parameters.truncate(parameter_count);
+                sketch.entities.truncate(entity_count);
+                sketch.relations.truncate(relation_count);
+                let kind = constraint
+                    .get("constraintType")
                     .and_then(Value::as_str)
-                    .unwrap_or(native),
-                crate::loss::OnshapeLossCode::ConstraintNotSupported,
-                format!("{kind} sketch constraint is not supported yet: {reason}; kept the solved sketch geometry"),
-            );
+                    .unwrap_or("Unknown");
+                report.push_coded(
+                    feature
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(native),
+                    crate::loss::OnshapeLossCode::ConstraintNotSupported,
+                    format!("{kind} sketch constraint is not supported yet: {reason}; kept the solved sketch geometry"),
+                );
+            }
         }
     }
+    sketch.arena(model)?;
+    inputs.sketches.borrow_mut().push(sketch);
     Ok(definition(
         "sketch",
-        json!({"sketch": {"kind": "planar", "sketch": sketch_id}}),
+        json!({"sketch": {"kind": "planar", "sketch": sketch_id.as_str()}}),
     ))
 }
 
-fn locus_position(locus: &Value, model: &Model) -> Mapping<Value> {
-    let entity_id = text(locus, "value")?;
-    let entity = model
-        .sketch_entities
+struct StatedConstraint {
+    entities: Vec<SolvedEntity>,
+    relations: Vec<SolvedRelation>,
+}
+
+fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
+    let entity = entities
         .iter()
-        .find(|e| e.id().as_str() == entity_id)
+        .find(|entity| entity.id == locus.entity)
         .ok_or("the sketch point's entity is missing")?;
-    let entity = json::to_value(entity).map_err(|_| "the sketch point's entity is unreadable")?;
-    let geometry = entity
-        .get("geometry")
-        .ok_or("the sketch point's geometry is missing")?;
-    let kind = text(locus, "kind")?;
-    if text(geometry, "kind")? == "arc" && matches!(kind, "start" | "end") {
-        let angle = number(
-            geometry,
-            if kind == "start" {
-                "start_angle"
-            } else {
-                "end_angle"
-            },
-        )?;
-        let center = geometry.get("center").ok_or("the arc center is missing")?;
-        let radius = number(geometry, "radius")?;
-        return Ok(point(
-            number(center, "u")? + radius * angle.cos(),
-            number(center, "v")? + radius * angle.sin(),
-        ));
+    if matches!(entity.geometry, SolvedGeometry::Arc { .. })
+        && matches!(locus.kind, LocusKind::Start | LocusKind::End)
+    {
+        return entity.geometry.arc_end(locus.kind == LocusKind::Start);
     }
-    let key = match kind {
-        "entity" if text(geometry, "kind")? == "point" => "position",
-        "start" if text(geometry, "kind")? == "line" => "start",
-        "end" if text(geometry, "kind")? == "line" => "end",
-        "center" => "center",
+    let key = match (locus.kind, entity.geometry.kind()) {
+        (LocusKind::Entity, "point") => "position",
+        (LocusKind::Start, "line") => "start",
+        (LocusKind::End, "line") => "end",
+        (LocusKind::Center, _) => "center",
         _ => return Err("this sketch point locus is not supported yet".into()),
     };
-    geometry
-        .get(key)
-        .cloned()
-        .ok_or("the sketch point's position is missing".into())
+    entity.geometry.at(key)
 }
 fn names_origin(query: &Value) -> bool {
     let source = query
@@ -598,19 +650,16 @@ pub(super) fn constraint_output(constraint: &Value) -> Mapping<ConstraintOutput>
 fn constraint_row(
     constraint: &Value,
     native: &str,
-    sketch_id: &str,
     plane: &Value,
-    loci: &BTreeMap<String, Value>,
+    loci: &BTreeMap<String, Locus>,
+    entities: &[SolvedEntity],
     model: &mut Model,
     unresolved: &BTreeSet<String>,
-) -> Mapping<Value> {
+) -> Mapping<StatedConstraint> {
     constraint_output(constraint)?;
     let kind = text(constraint, "constraintType")?;
-    let cid = id(
-        "constraint",
-        &format!("{native}/{}", text(constraint, "entityId")?),
-    );
-    let locus = |key: &str| -> Mapping<Value> {
+    let cid = record::mint_constraint(native, text(constraint, "entityId")?)?;
+    let locus = |key: &str| -> Mapping<Locus> {
         let operand = parameter(constraint, key)?
             .get("value")
             .and_then(Value::as_str)
@@ -619,22 +668,21 @@ fn constraint_row(
             .cloned()
             .ok_or_else(|| format!("constraint operand {operand} has no local geometry"))
     };
-    let entity = |key: &str| -> Mapping<Value> {
+    let entity = |key: &str| -> Mapping<SketchEntityId> {
         let locus = locus(key)?;
-        if locus.get("kind").and_then(Value::as_str) != Some("entity") {
+        if locus.kind != LocusKind::Entity {
             return Err("an endpoint constraint needs explicit loci".into());
         }
-        locus
-            .get("value")
-            .cloned()
-            .ok_or("constraint entity is missing".into())
+        Ok(locus.entity)
     };
+    let mut extra_entities = Vec::new();
+    let mut extra_relations = Vec::new();
     let definition = match kind {
         "HORIZONTAL" | "VERTICAL" | "FIX" => {
-            json!({"kind": if kind == "FIX" { "fixed" } else if kind == "HORIZONTAL" { "horizontal" } else { "vertical" }, "entity": entity("localFirst")?})
+            json!({"kind": if kind == "FIX" { "fixed" } else if kind == "HORIZONTAL" { "horizontal" } else { "vertical" }, "entity": entity("localFirst")?.as_str()})
         }
         "PARALLEL" | "PERPENDICULAR" | "TANGENT" | "EQUAL" | "CONCENTRIC" => {
-            json!({"kind": kind.to_ascii_lowercase(), "first": entity("localFirst")?, "second": entity("localSecond")?})
+            json!({"kind": kind.to_ascii_lowercase(), "first": entity("localFirst")?.as_str(), "second": entity("localSecond")?.as_str()})
         }
         "COINCIDENT" if parameter(constraint, "externalSecond").is_ok() => {
             let [query] = queries(constraint, "externalSecond")? else {
@@ -645,43 +693,51 @@ fn constraint_row(
             }
             let point = locus("localFirst")?;
             let [u, v] = projected_origin(plane)?;
-            let at = locus_position(&point, model)?;
-            if (number(&at, "u")? - u).abs() > POINT_U_TOLERANCE
-                || (number(&at, "v")? - v).abs() > POINT_V_TOLERANCE
-            {
+            let at = locus_position(&point, entities)?;
+            if (at.u - u).abs() > POINT_U_TOLERANCE || (at.v - v).abs() > POINT_V_TOLERANCE {
                 return Err("the point coincident with the origin is not at the origin in the solved sketch; this constraint is not supported yet".into());
             }
-            json!({"kind":"point_coordinate_values", "point":point,"values":[u, v]})
+            json!({"kind":"point_coordinate_values", "point":point.json(),"values":[u, v]})
         }
         "COINCIDENT" => {
-            json!({"kind": "coincident_loci", "loci": [locus("localFirst")?, locus("localSecond")?]})
+            json!({"kind": "coincident_loci", "loci": [locus("localFirst")?.json(), locus("localSecond")?.json()]})
         }
         "MIDPOINT" => {
             let midpoint = locus("localMidpoint")?;
             let first = locus("localEntity1")?;
             let second = locus("localEntity2")?;
-            let a = locus_position(&first, model)?;
-            let b = locus_position(&second, model)?;
+            let a = locus_position(&first, entities)?;
+            let b = locus_position(&second, entities)?;
             if a == b {
                 return Err("a midpoint needs two distinct source points".into());
             }
-            let carrier = id(
+            let carrier = SketchEntityId::mint(id(
                 "entity",
                 &format!("{native}/midpoint/{}", text(constraint, "entityId")?),
-            );
-            push(
-                &mut model.sketch_entities,
-                json!({"id":carrier,"sketch":sketch_id,"endpoint_refs":[],"construction":true,
-                "geometry":{"kind":"line","start":a,"end":b}}),
-            )?;
-            for (suffix, endpoint, source) in [("a", "start", first), ("b", "end", second)] {
-                push(
-                    &mut model.sketch_constraints,
-                    json!({"id":format!("{cid}-{suffix}"),"sketch":sketch_id,
-                    "definition":{"kind":"coincident_loci","loci":[{"kind":endpoint,"value":carrier},source]}}),
-                )?;
+            ))
+            .map_err(|_| "the sketch entity id is not an id")?;
+            extra_entities.push(SolvedEntity {
+                id: carrier.clone(),
+                construction: true,
+                endpoint_refs: Vec::new(),
+                geometry: SolvedGeometry::Line { start: a, end: b },
+            });
+            for (suffix, endpoint, source) in [
+                ("a", LocusKind::Start, first),
+                ("b", LocusKind::End, second),
+            ] {
+                extra_relations.push(SolvedRelation {
+                    id: SketchConstraintId::mint(format!("{}-{suffix}", cid.as_str()))
+                        .map_err(|_| "the sketch constraint id is not an id")?,
+                    definition: json!({"kind":"coincident_loci","loci":[
+                        {"kind": endpoint.as_str(), "value": carrier.as_str()},
+                        source.json(),
+                    ]}),
+                    active: None,
+                    driving: None,
+                });
             }
-            json!({"kind":"midpoint","point":midpoint,"entity":carrier})
+            json!({"kind":"midpoint","point":midpoint.json(),"entity":carrier.as_str()})
         }
         "LENGTH" | "DISTANCE" | "RADIUS" | "DIAMETER" | "ANGLE" => {
             if super::boolean_field(constraint, "drivenDimension")? {
@@ -747,22 +803,31 @@ fn constraint_row(
             push(&mut model.parameters, record)?;
             match kind {
                 "LENGTH" => {
-                    json!({"kind": "distance", "entities": [entity("localFirst")?], "parameter": pid})
+                    json!({"kind": "distance", "entities": [entity("localFirst")?.as_str()], "parameter": pid})
                 }
                 "DISTANCE" => {
-                    json!({"kind": "distance_loci", "first": locus("localFirst")?, "second": locus("localSecond")?, "parameter": pid})
+                    json!({"kind": "distance_loci", "first": locus("localFirst")?.json(), "second": locus("localSecond")?.json(), "parameter": pid})
                 }
                 "ANGLE" => {
-                    json!({"kind": "angle", "first": entity("localFirst")?, "second": entity("localSecond")?, "parameter": pid})
+                    json!({"kind": "angle", "first": entity("localFirst")?.as_str(), "second": entity("localSecond")?.as_str(), "parameter": pid})
                 }
                 _ => {
-                    json!({"kind": kind.to_ascii_lowercase(), "entity": entity("localFirst")?, "parameter": pid})
+                    json!({"kind": kind.to_ascii_lowercase(), "entity": entity("localFirst")?.as_str(), "parameter": pid})
                 }
             }
         }
         _ => return Err(format!("{kind} sketch constraints are not supported yet")),
     };
-    Ok(json!({"id": cid, "sketch": sketch_id, "definition": definition}))
+    extra_relations.push(SolvedRelation {
+        id: cid,
+        definition,
+        active: None,
+        driving: None,
+    });
+    Ok(StatedConstraint {
+        entities: extra_entities,
+        relations: extra_relations,
+    })
 }
 
 #[cfg(test)]

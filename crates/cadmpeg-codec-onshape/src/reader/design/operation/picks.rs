@@ -198,7 +198,14 @@ pub(super) fn profile(
                 .collect::<Mapping<_>>()?,
         ),
         PlanarProfileRef::SketchRegions { sketch, regions } => {
-            let arrangement = context.arrangements.get(context.model_entities, sketch)?;
+            let sketches = context.topology.sketches.borrow();
+            let solved = super::super::super::sketch::find(&sketches, sketch.as_str())
+                .ok_or("the profile sketch is missing")?;
+            let entities = solved
+                .arena_entities()
+                .map_err(|_| "the profile sketch entities are unreadable")?;
+            drop(sketches);
+            let arrangement = context.arrangements.get(&entities, sketch)?;
             let picks = regions
                 .iter()
                 .map(|region| {

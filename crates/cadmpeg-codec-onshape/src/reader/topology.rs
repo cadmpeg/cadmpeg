@@ -82,6 +82,7 @@ pub(crate) struct Inputs<'a> {
     pub(super) regions: std::cell::RefCell<super::regions::Recovery>,
     pub(super) profiles: std::cell::RefCell<BTreeMap<(String, String), Mapping<Value>>>,
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
+    pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
 }
 
 fn rollback_indices(bundle: &Bundle<'_>, prefix: &str) -> Mapping<BTreeSet<usize>> {
@@ -177,6 +178,7 @@ impl<'a> Inputs<'a> {
             regions: std::cell::RefCell::default(),
             profiles: std::cell::RefCell::default(),
             sampling_report: std::cell::RefCell::default(),
+            sketches: std::cell::RefCell::default(),
         }
     }
 
@@ -869,13 +871,13 @@ impl State {
         }
         Ok(())
     }
-    pub(crate) fn next_face(
+    pub(in crate::reader) fn next_face(
         &self,
         feature: &Value,
         profile: &Value,
-        model: &cadmpeg_ir::document::Model,
+        sketches: &[super::sketch::SolvedSketch],
     ) -> Mapping<Value> {
-        next::prove(self, feature, profile, model).map_err(|reason| {
+        next::prove(self, feature, profile, sketches).map_err(|reason| {
             format!(
                 "UP_TO_NEXT needs exact coverage and first intersection over the complete profile: {reason}"
             )

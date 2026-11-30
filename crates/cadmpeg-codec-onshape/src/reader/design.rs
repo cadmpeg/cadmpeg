@@ -390,7 +390,7 @@ pub(super) fn project(
     let malformed = |reason: String| CodecError::malformed(reason);
     super::reserve_history(&mut ir.design.features, ir.model.features.len())
         .map_err(CodecError::from)?;
-    let sketched = sketches::project(ctx, ir)?;
+    let sketched = sketches::project(ctx, ir, inputs)?;
     for (constraint, reason) in &sketched.native {
         note(
             notes,
@@ -445,7 +445,6 @@ pub(super) fn project(
             preceding: &preceding,
             owned: &owned,
             inputs: &ir.model.feature_input_topologies,
-            model_entities: &ir.model.sketch_entities,
             arrangements: &arrangements,
             topology: inputs,
             model: &ir.model,
