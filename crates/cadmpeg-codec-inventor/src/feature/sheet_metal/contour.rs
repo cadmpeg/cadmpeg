@@ -14,9 +14,7 @@ use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::sheet_metal::{
     SheetMetalContourFlangeConstruction, SheetMetalContourThicknessSide,
 };
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureId};
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, NonZeroLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -928,18 +926,12 @@ impl Refusals {
     /// features.
     pub(in crate::feature) fn losses(
         &self,
-        features: &[Feature],
+        nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { .. })
-                )
-            })
-            .filter_map(|feature| {
-                let refusal = self.0.get(feature.native_ref.as_deref()?)?;
+        nodes
+            .native()
+            .filter_map(|(node, _)| {
+                let refusal = self.0.get(node.record.as_str())?;
                 let attachment = match refusal {
                     ContourRefusal::EdgeAttached(count) => format!("; decoded attachment selects {count} input edge(s)"),
                     _ => String::new(),
@@ -948,7 +940,7 @@ impl Refusals {
                     crate::loss::InventorLossCode::FeatureSheetMetalContourFlangeRefused.note(
                         format!(
                             "The legacy feature record of {} and its bend and corner stay native: the first refused contour-flange check is {}{}.",
-                            feature.id,
+                            node.id,
                             refusal.detail(),
                             attachment
                         ),

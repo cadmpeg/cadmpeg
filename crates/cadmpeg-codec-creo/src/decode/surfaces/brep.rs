@@ -2744,7 +2744,6 @@ pub(in super::super) fn transfer_native_brep(
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
-                                native_ref: None,
                             },
                         )?;
                     }
@@ -2832,7 +2831,6 @@ pub(in super::super) fn transfer_native_brep(
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
-                                native_ref: None,
                             },
                         )?;
                     }
@@ -3287,7 +3285,6 @@ pub(in super::super) fn transfer_native_brep(
                 id: vertex,
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             },
         )?;
         vertex_ids.admit(
@@ -3439,7 +3436,6 @@ pub(in super::super) fn transfer_native_brep(
                     crate::identity::compose_checked(&crate::identity::VISIBGEOM_VERTEX, end)?,
                 )),
                 tolerance: None,
-                native_ref: None,
             },
         )?;
         numbered_edges.admit(ir.geometry.edges[edge_position].id.as_str(), edge_position);
@@ -3477,7 +3473,6 @@ pub(in super::super) fn transfer_native_brep(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             let admitted = ir.geometry.curves[curve_position].id.as_str();
@@ -3594,7 +3589,6 @@ pub(in super::super) fn transfer_native_brep(
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             },
         )?;
@@ -3664,7 +3658,6 @@ pub(in super::super) fn transfer_native_brep(
                             })?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     },
                 )?;
                 surface_positions.admit(&ir.geometry.surfaces, ir.geometry.surfaces.len() - 1);
@@ -3744,7 +3737,6 @@ pub(in super::super) fn transfer_native_brep(
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 },
             )?;
             for (native_loop, loop_id) in native_loops.iter().zip(loop_ids) {
@@ -3754,7 +3746,6 @@ pub(in super::super) fn transfer_native_brep(
                     id: crate::identity::copy_checked_id(loop_id.as_str())?,
                     face: crate::identity::copy_checked_id(face.as_str())?,
                     boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                    native_ref: None,
                 });
                 for half_edge in native_loop.half_edges() {
                     let id = crate::identity::compose_checked::<CoedgeId>(
@@ -3984,7 +3975,6 @@ pub(in super::super) fn transfer_native_brep(
                                     id: crate::identity::copy_checked_id(pcurve.as_str())?,
                                     geometry,
                                     metadata,
-                                    native_ref: None,
                                 };
                                 if intersection_pcurve {
                                     ir.geometry.pcurves.push(record);
@@ -4022,7 +4012,6 @@ pub(in super::super) fn transfer_native_brep(
                             sense: native_coedge_sense(half_edge.side),
                             pcurves,
                             use_curve: None,
-                            native_ref: None,
                         },
                     )?;
                 }
@@ -4097,7 +4086,6 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         surface_ids.admit(
@@ -4172,7 +4160,6 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             curve_ids.admit(

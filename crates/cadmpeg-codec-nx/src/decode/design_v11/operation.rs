@@ -25,8 +25,10 @@ use cadmpeg_ir::design::ops::dressup::{
     FilletSet, Offset, OffsetResult, OffsetSet, ShellFeature, Thicken, Thread, ThreadSpec,
 };
 use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+use cadmpeg_ir::design::ops::sketch::TextContent;
 use cadmpeg_ir::design::ops::surface::{
-    BridgeEnd, CombineOperand, CurveDefinition, CurveFeature, Extend, Patch, PatchBounds, PatchEdge,
+    BridgeEnd, CombineOperand, CurveDefinition, CurveFeature, Extend, Patch, PatchBounds,
+    PatchEdge, TextCurve,
 };
 use cadmpeg_ir::design::ops::swept::{Extrude, Primitive, PrimitiveShape, Rib};
 use cadmpeg_ir::design::options::{
@@ -52,31 +54,43 @@ use crate::native::operation::{
 mod body;
 mod hole;
 
+/// How much of an operation the decoder reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Operands {
+    Read,
+    /// An input is a selection or a construction that states itself unread.
+    InputUnread,
+    /// The operation holds operands that the design operation leaves out.
+    PartlyRead,
+}
+
 /// The design operation of one NX operation.
 pub(super) struct Stated {
     pub(super) operation: FeatureOperation,
-    /// Whether the operation holds operands that the design operation leaves
-    /// out.
-    pub(super) unstated: bool,
+    pub(super) operands: Operands,
     /// The uses that an operand of the design operation states.
     pub(super) bound: BTreeSet<String>,
 }
 
 impl Stated {
-    const fn new(operation: FeatureOperation, unstated: bool) -> Self {
+    const fn new(operation: FeatureOperation, operands: Operands) -> Self {
         Self {
             operation,
-            unstated,
+            operands,
             bound: BTreeSet::new(),
         }
     }
 
     const fn read(operation: FeatureOperation) -> Self {
-        Self::new(operation, false)
+        Self::new(operation, Operands::Read)
+    }
+
+    const fn input_unread(operation: FeatureOperation) -> Self {
+        Self::new(operation, Operands::InputUnread)
     }
 
     const fn partly_read(operation: FeatureOperation) -> Self {
-        Self::new(operation, true)
+        Self::new(operation, Operands::PartlyRead)
     }
 }
 
@@ -122,9 +136,13 @@ pub(super) fn state(
             Stated::partly_read(body::split(body::selection(target), body::selection(tools)))
         }
         Definition::TrimSheet => Stated::partly_read(body::split(unread(), unread())),
-        Definition::DeleteBody { bodies } => Stated::read(body::delete(bodies)),
-        Definition::ExtractBody { source } => Stated::read(body::extract(body::selection(source))),
-        Definition::ExtractFace | Definition::CopyFace => Stated::read(body::extract(unread())),
+        Definition::DeleteBody { bodies } => body::of(bodies, body::delete(bodies)),
+        Definition::ExtractBody { source } => {
+            body::of(source, body::extract(body::selection(source)))
+        }
+        Definition::ExtractFace | Definition::CopyFace => {
+            Stated::input_unread(body::extract(unread()))
+        }
         Definition::LinkedFace(source) => linked_face(source.as_ref(), operation),
         Definition::Sew { bodies } => Stated::partly_read(body::knit(bodies)),
         Definition::Extrude(value) => Stated::partly_read(extrude(value)),
@@ -193,7 +211,7 @@ pub(super) fn state(
             near: None,
             trim: None,
         }),
-        Definition::Datum(kind) => Stated::read(FeatureOperation::Datum(Box::new(Datum {
+        Definition::Datum(kind) => Stated::input_unread(FeatureOperation::Datum(Box::new(Datum {
             element: match kind {
                 DatumKind::Plane => DatumElement::Plane(unread_construction()),
                 DatumKind::Axis => DatumElement::Axis(unread_construction()),
@@ -225,10 +243,31 @@ pub(super) fn state(
                 nearest: None,
             }))
         }
-        Definition::IntersectionCurve => Stated::read(curve(CurveDefinition::Intersection {
-            first: unread(),
-            second: unread(),
-        })),
+        Definition::IntersectionCurve => {
+            Stated::input_unread(curve(CurveDefinition::Intersection {
+                first: unread(),
+                second: unread(),
+            }))
+        }
+        Definition::TextCurve { content, font } => {
+            Stated::partly_read(curve(CurveDefinition::Text(TextCurve {
+                text: TextContent {
+                    content: content.clone(),
+                    font: font.clone(),
+                    height: None,
+                    width_factor: None,
+                    angle: None,
+                    horizontal: None,
+                    vertical: None,
+                    horizontal_box: None,
+                    vertical_box: None,
+                    tracking: None,
+                    oblique: None,
+                    filled: None,
+                },
+                placement: None,
+            })))
+        }
         Definition::Loft | Definition::CurveMesh | Definition::FreeformSurface => {
             unresolved(OperationFamily::Loft)
         }
@@ -270,16 +309,18 @@ pub(super) fn state(
                 source_settings: NativeOptions::new(),
             })))
         }
-        Definition::MirrorFace => Stated::read(FeatureOperation::Pattern(Box::new(Pattern {
-            seeds: PatternSeeds::Faces(unread()),
-            layout: PatternLayout::Mirror(MirrorLayout {
-                plane: unread_construction(),
-                stitch_tolerance: None,
-            }),
-            instances: PatternInstances::Implicit(Vec::new()),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+        Definition::MirrorFace => {
+            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
+                seeds: PatternSeeds::Faces(unread()),
+                layout: PatternLayout::Mirror(MirrorLayout {
+                    plane: unread_construction(),
+                    stitch_tolerance: None,
+                }),
+                instances: PatternInstances::Implicit(Vec::new()),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })))
+        }
         Definition::Subdivision => unresolved(OperationFamily::Form),
         Definition::Rib => Stated::partly_read(FeatureOperation::Rib(Box::new(Rib {
             profile: unread(),
@@ -508,7 +549,11 @@ fn block(value: &Block, operation: &Operation, lengths: &BTreeSet<&ParameterId>)
         .placement
         .and_then(frame)
         .map(|frame| resolved_construction(Some(frame)));
-    let unstated = value.size.is_none() || placement.is_none() || !value.new_body;
+    let operands = if value.size.is_none() || placement.is_none() || !value.new_body {
+        Operands::PartlyRead
+    } else {
+        Operands::Read
+    };
     Stated {
         operation: FeatureOperation::Primitive(Box::new(Primitive {
             shape: PrimitiveShape::Box { size },
@@ -520,7 +565,7 @@ fn block(value: &Block, operation: &Operation, lengths: &BTreeSet<&ParameterId>)
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
-        unstated,
+        operands,
         bound,
     }
 }
@@ -619,8 +664,8 @@ fn thread(
     }))
 }
 
-/// A symbolic thread leaves the geometry as it is. Its record assigns no
-/// start, hand, or length.
+/// A symbolic thread leaves the geometry as it is. The decoder does not read
+/// its start, hand, and length.
 fn symbolic_thread(value: &SymbolicThread) -> Stated {
     let mut options = NativeOptions::new();
     if let Some(mode) = &value.mode {
@@ -629,38 +674,40 @@ fn symbolic_thread(value: &SymbolicThread) -> Stated {
             NativeOption::Text(Dimension::Literal(mode.clone())),
         );
     }
-    let read = value.diameter.is_some() && value.pitch.is_some() && value.standard.is_some();
-    Stated::new(
-        thread(
-            faces_selection(&value.face),
-            ThreadSpec {
-                standard: value.standard.clone(),
-                major_diameter: value.diameter.map(Dimension::Literal),
-                minor_diameter: None,
-                pitch_diameter: None,
-                pitch: value.pitch.map(Dimension::Literal),
-                hand: None,
-                length: None,
-                modeled: Some(Dimension::Literal(false)),
-            },
-            options,
-        ),
-        !read,
-    )
+    Stated::partly_read(thread(
+        faces_selection(&value.face),
+        ThreadSpec {
+            standard: value.standard.clone(),
+            major_diameter: value.diameter.map(Dimension::Literal),
+            minor_diameter: None,
+            pitch_diameter: None,
+            pitch: value.pitch.map(Dimension::Literal),
+            hand: None,
+            length: None,
+            modeled: Some(Dimension::Literal(false)),
+        },
+        options,
+    ))
 }
 
 /// Geometry that the operation stores. Its bodies are unstated where the
 /// decoder relates none to it.
 fn stored(operation: &Operation, origin: StoredOrigin) -> Stated {
     let bodies = (!operation.outputs.is_empty()).then(|| operation.outputs.clone());
-    let unstated = bodies.is_none();
+    let operands = if bodies.is_none() {
+        Operands::PartlyRead
+    } else {
+        Operands::Read
+    };
     Stated::new(
         FeatureOperation::Stored {
             bodies,
             tessellations: Vec::new(),
             origin,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         },
-        unstated,
+        operands,
     )
 }
 

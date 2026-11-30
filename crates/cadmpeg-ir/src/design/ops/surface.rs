@@ -1093,8 +1093,13 @@ pub struct BridgeEnd {
 pub struct TextCurve {
     /// The content, font, and size, in the sketch text form.
     pub text: TextContent,
-    /// Where the text lies.
-    pub placement: TextPlacement,
+    /// Where the text lies. Absent only on a feature marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement"
+    )]
+    pub placement: Option<TextPlacement>,
 }
 
 /// Where a text curve lies.
@@ -1417,6 +1422,7 @@ cadmpeg_core::named_optional_field!(deserialize_shape<T>, T, "shape");
 cadmpeg_core::named_optional_field!(deserialize_simplified<T>, T, "simplified");
 cadmpeg_core::named_optional_field!(deserialize_simplify<T>, T, "simplify");
 cadmpeg_core::named_optional_field!(deserialize_smoothing<T>, T, "smoothing");
+cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_smoothness<T>, T, "smoothness");
 cadmpeg_core::named_optional_field!(deserialize_solution<T>, T, "solution");
 cadmpeg_core::named_optional_field!(deserialize_spine<T>, T, "spine");

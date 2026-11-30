@@ -1,27 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Revolves typed from the decoder's revolutions: the profile sketch, the
-//! axis picked as a line of that sketch, the angle, and the boolean.
-
-use cadmpeg_core::serde_erase::json;
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+//! Revolves: the profile sketch, the axis picked as a line of that sketch, the
+//! angle, and the boolean.
 
 use cadmpeg_core::json;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::{AxisValue, InputReference, InputRole, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 use serde_json::Value;
 
-use super::{assert_no_design_findings, part_with_history, timeline_feature, typed_timeline};
+use super::{
+    assert_no_design_findings, feature_named, noted, objects, part_with_history, timeline_feature,
+    typed_timeline_with,
+};
+use crate::design_v11::parameters::Entries;
+use crate::design_v11::read::objects::Objects;
+use crate::design_v11::tree::Timeline;
+use crate::design_v11::typed::Typed;
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
+use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchRelationKind};
+use crate::resolved_features::axes::RevolutionInput;
+use crate::resolved_features::turn_sense::TurnSense;
+use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 
 const SKETCH: &str = "sldprt:model:sketch#spin";
 
@@ -66,87 +79,77 @@ fn rectangle(left: f64) -> Vec<Line> {
     ]
 }
 
-/// A revolution of `Sketch1` about the axis through `origin` along
-/// `direction`, with `extent` and `op`.
-fn revolution(origin: [f64; 3], direction: [f64; 3], extent: &Value, op: &str) -> Value {
-    json!({"kind": "resolved", "value": {
-        "profile": {"kind": "sketch", "value": SKETCH},
-        "axis": {
-            "origin": {"x": origin[0], "y": origin[1], "z": origin[2]},
-            "direction": {"x": direction[0], "y": direction[1], "z": direction[2]}},
-        "extent": extent,
-        "solid": true},
-        "op": op})
+/// What the record and the lane objects of a revolve state.
+struct Turn {
+    /// The origin and the direction of the stored axis.
+    axis: Option<([f64; 3], [f64; 3])>,
+    sense: Option<TurnSense>,
+    op: Option<BooleanOp>,
+    /// The `x` of the axis, along the model y axis, that the records of the
+    /// profile give.
+    derived: Option<f64>,
+    /// The source id of the profile.
+    profile: Option<u32>,
 }
 
-fn one_sided(angle: f64) -> Value {
-    json!({"kind": "one_sided", "termination": {"kind": "angle", "angle": angle}})
-}
-
-/// The full turn about the model y axis, which lies on the sketch's `u = 0`
-/// line.
-fn about_y() -> Value {
-    revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &one_sided(TAU), "join")
-}
-
-/// A revolution whose axis no record stores: the decoder derived it.
-fn derived(mut revolution: Value) -> Value {
-    revolution["stored"] = json!(false);
-    revolution
-}
-
-/// The `AxisOrigin` and `AxisDirection` properties the decoder gives a
-/// revolution whose record stores its axis, and none where `"stored"` is
-/// `false` or the construction holds no axis, with the `TurnSense` of a
-/// revolution that states a `"sense"`.
-fn axis_properties(revolution: &Value) -> Vec<(&'static str, String)> {
-    let mut properties = revolution["sense"]
-        .as_str()
-        .map(|sense| ("TurnSense", sense.to_owned()))
-        .into_iter()
-        .collect::<Vec<_>>();
-    let axis = &revolution["value"]["axis"];
-    if revolution["stored"] == json!(false) || axis.is_null() {
-        return properties;
+/// The join about the axis through `origin` along `direction`.
+fn about(origin: [f64; 3], direction: [f64; 3]) -> Turn {
+    Turn {
+        axis: Some((origin, direction)),
+        sense: None,
+        op: Some(BooleanOp::Join),
+        derived: None,
+        profile: Some(8),
     }
-    let triple = |value: &Value, unit: &str| {
-        ["x", "y", "z"]
-            .iter()
-            .map(|key| format!("{}{unit}", value[key]))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    properties.extend([
-        ("AxisOrigin", triple(&axis["origin"], "mm")),
-        ("AxisDirection", triple(&axis["direction"], "")),
-    ]);
-    properties
 }
 
-/// `revolution`, whose record stores the turn sense `sense`.
-fn sensed(mut revolution: Value, sense: &str) -> Value {
-    revolution["sense"] = json!(sense);
-    revolution
+/// The join about the model y axis, which lies on the sketch's `u = 0` line.
+fn about_y() -> Turn {
+    about([0.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+}
+
+/// `turn` about an axis that no record stores.
+fn derived(turn: Turn) -> Turn {
+    Turn {
+        derived: turn.axis.map(|(origin, _)| origin[0]),
+        axis: None,
+        ..turn
+    }
+}
+
+/// `turn`, whose record stores the turn sense `sense`.
+fn sensed(turn: Turn, sense: TurnSense) -> Turn {
+    Turn {
+        sense: Some(sense),
+        ..turn
+    }
+}
+
+fn axis_value((origin, direction): ([f64; 3], [f64; 3])) -> AxisValue {
+    AxisValue {
+        origin: FinitePoint3::new(Point3::new(origin[0], origin[1], origin[2])).unwrap(),
+        direction: UnitVector3::new(Vector3::from(direction)).unwrap(),
+    }
 }
 
 /// A part whose history holds the built-in planes, the origin, a sketch
-/// `Sketch1` on the XY plane holding `lines`, and one revolve per entry of
-/// `revolves` (`Revolve1`, `Revolve2`), each with the dimensions `dimensions`
-/// and the decoded construction and operation of its entry (`{"kind":
-/// "resolved", "value": …, "op": …}`). A `feature` profile names
-/// `Sketch1`'s feature.
-fn part(dimensions: &str, lines: &[Line], revolves: &[Value]) -> (CadIr, SldprtNative) {
-    part_in_order(dimensions, lines, revolves, true)
+/// `Sketch1` on the XY plane, and the revolves `Revolve1` and `Revolve2`.
+struct Part {
+    ir: CadIr,
+    native: SldprtNative,
+    turns: Vec<Turn>,
+}
+
+/// The part whose sketch holds `lines`, with one revolve per entry of
+/// `turns`, each with the dimensions `dimensions`.
+fn part(dimensions: &str, lines: &[Line], turns: Vec<Turn>) -> Part {
+    part_in_order(dimensions, lines, turns, true)
 }
 
 /// [`part`], with `Sketch1` after the revolves where `sketch_first` is
 /// `false`.
-fn part_in_order(
-    dimensions: &str,
-    lines: &[Line],
-    revolves: &[Value],
-    sketch_first: bool,
-) -> (CadIr, SldprtNative) {
+fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_first: bool) -> Part {
+    let revolves = &turns;
     let revolve_records = (0..revolves.len())
         .map(|index| {
             format!(
@@ -191,7 +194,7 @@ fn part_in_order(
         classes.push(("moProfileFeature_c", "Sketch1", 8));
     }
     let mut ir = part_with_history(keywords.as_bytes(), &classes);
-    let native = crate::test_support::native::load_under(
+    let mut native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
@@ -207,11 +210,6 @@ fn part_in_order(
             .clone()
     };
     let sketch_feature = id("Sketch1");
-    let revolve_ids = names
-        .iter()
-        .take(revolves.len())
-        .map(|name| id(name))
-        .collect::<Vec<_>>();
     ir.model.sketch_entities = json::from_value(Value::Array(
         lines
             .iter()
@@ -233,45 +231,126 @@ fn part_in_order(
     }]))
     .unwrap();
     for feature in &mut ir.model.features {
-        let definition = if feature.id == sketch_feature {
-            json!({"kind": "operation", "value": {"kind": "sketch",
-                "value": {"sketch": {"kind": "planar", "sketch": SKETCH}}}})
-        } else if let Some(index) = revolve_ids.iter().position(|id| *id == feature.id) {
-            let mut revolve = revolves[index].clone();
-            if revolve["value"]["profile"]["kind"] == json!("feature") {
-                revolve["value"]["profile"]["value"] = json!(sketch_feature.as_str());
-            }
-            for (key, value) in axis_properties(&revolve) {
-                feature
-                    .source_properties
-                    .insert(NonBlankString::new(key).unwrap(), value);
-            }
-            json!({"kind": "operation", "value": {"kind": "revolve", "value": {
-                "construction": {"kind": revolve["kind"], "value": revolve["value"]},
-                "op": revolve["op"]}}})
-        } else {
+        if feature.id != sketch_feature {
             continue;
-        };
+        }
+        let definition = json!({"kind": "operation", "value": {"kind": "sketch",
+            "value": {"sketch": {"kind": "planar", "sketch": SKETCH}}}});
         let definition = json::from_value(definition).unwrap();
         feature.evaluation.edit(|current, _| *current = definition);
     }
-    (ir, native)
+    if let Some(x) = turns.iter().find_map(|turn| turn.derived) {
+        let mut records = native.feature_histories.iter();
+        let records = records.next().unwrap().features.iter();
+        let mut records = records.filter(|record| record.name == "Sketch1");
+        let profile = records.next().unwrap().id.clone();
+        draw_axis(&mut native.feature_input_lanes[0], &profile, x);
+    }
+    Part { ir, native, turns }
 }
 
-/// The typed revolve `name`, or the reason the design leaves it
-/// `Unresolved`, from the note naming it.
-fn typed(ir: &CadIr, native: &SldprtNative, name: &str) -> Result<Revolve, String> {
-    let (timeline, _, typed) = typed_timeline(ir, native);
-    let feature = timeline_feature(&timeline, name);
-    match &feature.definition.operation {
-        FeatureOperation::Revolve(revolve) => Ok(revolve.as_ref().clone()),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Revolve,
-            ..
-        } => Err(typed.loss.map_or_else(String::new, |note| note.message)),
-        other => panic!("{name} is {other:?}"),
+/// Draw in `lane` the construction line of `profile` along the model y axis
+/// at `x`.
+fn draw_axis(lane: &mut FeatureInputLane, profile: &str, x: f64) {
+    let base = lane.native_payload.len();
+    let mut payload = lane.native_payload.to_vec();
+    payload.resize(base + 300, 0);
+    for offset in [0, 100, 200] {
+        payload[base + offset..][..5].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
+    }
+    payload[base + 217..][..4].copy_from_slice(&2_u32.to_le_bytes());
+    payload[base + 258..][..2].copy_from_slice(&2_u16.to_le_bytes());
+    payload[base + 260..][..4].copy_from_slice(&[1, 0, 0, 0]);
+    lane.native_payload = payload.into();
+    let mut marker = |id: &str, offset: usize, index: Option<u32>, y: Option<f64>, kind| {
+        let offset = u64::try_from(base + offset).unwrap();
+        let parent = lane.id.clone();
+        let mut marker = SketchInputEntity::new(id, parent, index.unwrap_or(3), offset, kind)
+            .with_test_identity(index, None);
+        marker.feature_ref = Some(profile.to_owned());
+        marker.state_value = None;
+        marker.coordinates_m = y.and_then(|y| FiniteVector::new([x / 1000.0, y / 1000.0]));
+        marker.links = None;
+        lane.sketch_entities.push(marker);
+    };
+    marker("first", 0, Some(1), Some(-5.0), SketchInputKind::Point);
+    let relation = SketchInputKind::Relation(SketchRelationKind::Distance);
+    marker("relation", 50, None, None, relation);
+    marker("second", 100, Some(2), Some(25.0), SketchInputKind::Point);
+    marker("axis", 200, None, None, SketchInputKind::LineOrCircle);
+}
+
+impl Part {
+    fn timeline(&self) -> (Timeline, Entries<'_>, Typed<'static>) {
+        typed_timeline_with(&self.ir, &self.native, None, self.objects())
+    }
+
+    fn objects(&self) -> Objects<'_> {
+        let histories = &self.native.feature_histories;
+        let mut objects = objects(histories, &self.native.feature_input_lanes);
+        for (index, turn) in self.turns.iter().enumerate() {
+            let name = format!("Revolve{}", index + 1);
+            let record = histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .find(|record| record.name == name)
+                .unwrap();
+            let mut input = RevolutionInput::default();
+            input.profile = turn.profile;
+            input.axis = turn.axis.map(axis_value);
+            input.sense = turn.sense;
+            objects.revolutions.inputs.insert(record.id.clone(), input);
+            objects.operations.remove(&record.id);
+            if let Some(op) = &turn.op {
+                objects.operations.insert(record.id.clone(), op.clone());
+            }
+        }
+        objects
+    }
+
+    /// The revolve `name`, and its unread operands.
+    fn revolve(&self, name: &str) -> (Revolve, Vec<String>) {
+        let (timeline, _, typed) = self.timeline();
+        let feature = timeline_feature(&timeline, name);
+        let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("{name} is {:?}", feature.definition.operation);
+        };
+        let unread = noted(&typed.operations, SldprtLossCode::DesignOperandUnread)
+            .map(|note| note.message.clone())
+            .filter(|message| message.contains(feature.id.as_str()));
+        assert_eq!(feature.unstated, unread.as_ref().map(|_| Unstated::Members));
+        (revolve.as_ref().clone(), unread.into_iter().collect())
+    }
+
+    fn note(&self, code: SldprtLossCode) -> Option<LossNote> {
+        let (_, _, typed) = self.timeline();
+        noted(&typed.operations, code).cloned()
+    }
+
+    fn feature(&self, name: &str) -> &str {
+        feature_named(&self.ir, name).id.as_str()
     }
 }
+
+/// The revolve `name` of `part`, of which nothing is unread.
+fn read(part: &Part, name: &str) -> Revolve {
+    let (revolve, unread) = part.revolve(name);
+    assert!(unread.is_empty(), "{unread:?}");
+    revolve
+}
+
+/// The revolve `name` of `part`, whose operand `operand` is unread.
+fn partly_read(part: &Part, name: &str, operand: &str) -> Revolve {
+    let (revolve, unread) = part.revolve(name);
+    assert!(
+        unread.iter().any(|message| message.contains(operand)),
+        "{unread:?}"
+    );
+    revolve
+}
+
+const FULL: &str = r#"<Dimension Name="D1">360deg</Dimension>"#;
+const QUARTER: &str = r#"<Dimension Name="D1">90deg</Dimension>"#;
 
 /// The sketch entity the revolve's axis picks, and whether the axis runs
 /// against it.
@@ -314,12 +393,9 @@ fn with_centreline() -> Vec<Line> {
 
 #[test]
 fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
-    let (mut ir, native) = part(
-        r#"<Dimension Name="D1">360deg</Dimension>"#,
-        &with_centreline(),
-        &[about_y()],
-    );
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let part = part(FULL, &with_centreline(), vec![about_y()]);
+    let (timeline, entries, typed) = part.timeline();
+    let mut ir = part.ir.clone();
     let feature = timeline_feature(&timeline, "Revolve1");
     let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
         panic!(
@@ -349,11 +425,18 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
             end: Box::new(Limit::Amount(Dimension::Parameter(angle.clone()))),
         })
     );
-    assert_eq!(typed.bound.get(&angle), Some(&Quantity::ANGLE));
+    assert_eq!(
+        typed.bound.get(&angle),
+        Some(&ValueKind::Quantity(Quantity::ANGLE))
+    );
     assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
     assert_eq!(revolve.output.body, Some(BodyForm::Solid));
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
-    let note = typed.revolve_axis_lines.expect("the picked line is named");
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignRevolveAxisLineInferred,
+    )
+    .expect("the picked line is named");
     assert_eq!(
         note.code,
         SldprtLossCode::DesignRevolveAxisLineInferred.kind()
@@ -366,9 +449,11 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
         "{}",
         note.message
     );
-    let unchecked = typed
-        .revolve_profile_unchecked
-        .expect("no stored loop to compare");
+    let unchecked = noted(
+        &typed.operations,
+        SldprtLossCode::DesignRevolveProfileUnchecked,
+    )
+    .expect("no stored loop to compare");
     assert_eq!(
         unchecked.code,
         SldprtLossCode::DesignRevolveProfileUnchecked.kind()
@@ -401,33 +486,60 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     assert_no_design_findings(&ir);
 }
 
+/// A lane gives a profile whose record states no source id the source id that
+/// a revolve names.
+#[test]
+fn the_source_id_of_a_profile_names_one_record() {
+    let named = |turn| Turn {
+        profile: Some(99),
+        ..turn
+    };
+    let mut part = part(FULL, &with_centreline(), vec![named(about_y())]);
+    let history = &mut part.native.feature_histories[0];
+    for record in &mut history.features {
+        if ["Sketch1", "Origin"].contains(&record.name.as_str()) {
+            record.source_id = None;
+        }
+    }
+    for (assigned, stated) in [(&["Sketch1"][..], true), (&["Sketch1", "Origin"], false)] {
+        let mut objects = part.objects();
+        for record in &part.native.feature_histories[0].features {
+            if assigned.contains(&record.name.as_str()) {
+                objects.revolutions.sources.insert(record.id.as_str(), 99);
+            }
+        }
+        let (timeline, _, _) = typed_timeline_with(&part.ir, &part.native, None, objects);
+        let feature = timeline_feature(&timeline, "Revolve1");
+        let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("{:?}", feature.definition.operation);
+        };
+        assert_eq!(matches!(revolve.profile.picks, Picks::Named(_)), stated);
+    }
+}
+
 #[test]
 fn an_axis_that_runs_against_its_line_reverses_the_input() {
-    let (ir, native) = part(
-        r#"<Dimension Name="D1">360deg</Dimension>"#,
+    let part = part(
+        FULL,
         &with_centreline(),
-        &[revolution(
-            [0.0, 4.0, 0.0],
-            [0.0, -1.0, 0.0],
-            &one_sided(TAU),
-            "join",
-        )],
+        vec![about([0.0, 4.0, 0.0], [0.0, -1.0, 0.0])],
     );
-    let revolve = typed(&ir, &native, "Revolve1").unwrap();
+    let revolve = read(&part, "Revolve1");
     assert_eq!(axis_pick(&revolve), (Some(entity("axis")), Some(true)));
 }
 
 #[test]
 fn a_profile_line_on_the_axis_is_picked_where_no_centreline_lies_on_it() {
-    let (ir, native) = part("", &rectangle(0.0), &[about_y()]);
-    let revolve = typed(&ir, &native, "Revolve1").unwrap();
+    let bare = part(FULL, &rectangle(0.0), vec![about_y()]);
+    let revolve = read(&bare, "Revolve1");
     assert_eq!(axis_pick(&revolve), (Some(entity("left")), Some(true)));
 
     let mut lines = rectangle(0.0);
     lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
-    let (ir, native) = part("", &lines, &[about_y()]);
-    let (_, _, typed) = typed_timeline(&ir, &native);
-    let message = typed.revolve_axis_lines.unwrap().message;
+    let message = part(FULL, &lines, vec![about_y()])
+        .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+        .unwrap()
+        .message;
     assert!(
         message.contains(&entity("axis")) && message.contains("one of 2 lines on the axis"),
         "{message}"
@@ -436,264 +548,164 @@ fn a_profile_line_on_the_axis_is_picked_where_no_centreline_lies_on_it() {
 
 #[test]
 fn an_axis_on_no_line_of_the_sketch_states_only_its_value() {
-    let (ir, native) = part(
-        "",
+    let part = part(
+        FULL,
         &rectangle(10.0),
-        &[revolution(
-            [-5.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            &one_sided(TAU),
-            "join",
-        )],
+        vec![about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
     );
-    let revolve = typed(&ir, &native, "Revolve1").unwrap();
+    let revolve = read(&part, "Revolve1");
     assert_eq!(axis_pick(&revolve), (None, None));
     assert!(revolve.axis.unwrap().resolved.is_some());
-    let (_, _, typed) = typed_timeline(&ir, &native);
-    assert!(typed.revolve_axis_lines.is_none());
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+        .is_none());
+}
+
+fn axis_unread(revolve: &Revolve) -> bool {
+    let axis = revolve.axis.as_ref().unwrap();
+    axis.resolved.is_none()
+        && matches!(&axis.inputs[..], [input]
+            if matches!(&input.reference, Some(InputReference::Picks(selection))
+                if selection.picks == Picks::Unread))
 }
 
 #[test]
-fn an_axis_outside_the_sketch_plane_leaves_the_revolve_unresolved() {
-    let (ir, native) = part(
-        "",
-        &with_centreline(),
-        &[revolution(
-            [0.0, 0.0, 5.0],
-            [0.0, 1.0, 0.0],
-            &one_sided(TAU),
-            "join",
-        )],
-    );
-    let reason = typed(&ir, &native, "Revolve1").unwrap_err();
-    assert!(
-        reason.starts_with("0 sketch, 0 extrude and 1 revolve features"),
-        "{reason}"
-    );
-    assert!(
-        reason.contains("outside its profile sketch's plane (DI-85)"),
-        "{reason}"
-    );
-}
-
-#[test]
-fn a_turn_whose_sense_matters_leaves_the_revolve_unresolved() {
-    for (extent, reason) in [
-        (one_sided(PI), "less than a full turn on one side"),
-        (
-            json!({"kind": "two_sided",
-                "first": {"kind": "angle", "angle": PI}, "second": {"kind": "angle", "angle": 1.0}}),
-            "two-sided",
-        ),
-        (
-            json!({"kind": "one_sided", "termination": {"kind": "through_all"}}),
-            "limit is no angle",
-        ),
-    ] {
-        let (ir, native) = part(
-            "",
-            &with_centreline(),
-            &[revolution(
-                [0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                &extent,
-                "join",
-            )],
-        );
-        let message = typed(&ir, &native, "Revolve1").unwrap_err();
-        assert!(message.contains(reason), "{message}");
+fn an_axis_outside_the_sketch_plane_or_absent_is_unread() {
+    let outside = about([0.0, 0.0, 5.0], [0.0, 1.0, 0.0]);
+    let absent = Turn {
+        axis: None,
+        ..about_y()
+    };
+    let derived_off_the_lines = derived(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+    for turn in [outside, absent, derived_off_the_lines] {
+        let part = part(FULL, &with_centreline(), vec![turn]);
+        let revolve = partly_read(&part, "Revolve1", "the axis of a revolve");
+        assert!(axis_unread(&revolve));
+        assert!(matches!(revolve.profile.picks, Picks::Named(_)));
+        assert!(revolve.span.is_some());
     }
 }
 
 #[test]
-fn a_mid_plane_angle_is_a_symmetric_total() {
-    let (ir, native) = part(
-        r#"<Dimension Name="Angle">90deg</Dimension>"#,
-        &with_centreline(),
-        &[revolution(
-            [0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            &json!({"kind": "symmetric", "termination": {"kind": "angle", "angle": PI / 2.0}}),
-            "join",
-        )],
-    );
-    let (timeline, entries, _) = typed_timeline(&ir, &native);
-    let feature = timeline_feature(&timeline, "Revolve1");
-    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
-        panic!("typed: {:?}", feature.definition.operation);
-    };
+fn a_partial_turn_without_a_stored_sense_states_no_span() {
+    let derived = derived(sensed(about_y(), TurnSense::Stored));
+    for turn in [about_y(), derived] {
+        let part = part(QUARTER, &with_centreline(), vec![turn]);
+        let revolve = partly_read(&part, "Revolve1", "the sense of a partial turn");
+        assert_eq!(revolve.span, None);
+        assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveSenseAssumed)
+            .is_none());
+    }
+}
+
+#[test]
+fn a_revolve_without_an_angle_dimension_states_an_unread_end() {
+    let part = part("", &with_centreline(), vec![about_y()]);
+    let revolve = partly_read(&part, "Revolve1", "the angle of a revolve");
     assert_eq!(
         revolve.span,
-        Some(Span::Symmetric {
-            amount: Some(Dimension::Parameter(
-                entries.owned(&feature.id, "Angle").unwrap().clone()
-            )),
-            measure: Some(SymmetricMeasure::Total),
+        Some(Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Unread),
         })
     );
-}
-
-#[test]
-fn an_angle_no_dimension_holds_is_a_literal() {
-    for dimensions in ["", r#"<Dimension Name="D1">90deg</Dimension>"#] {
-        let (ir, native) = part(dimensions, &with_centreline(), &[about_y()]);
-        let revolve = typed(&ir, &native, "Revolve1").unwrap();
-        let Some(Span::Between { end, .. }) = revolve.span else {
-            panic!("one-sided");
-        };
-        let Limit::Amount(Dimension::Literal(angle)) = *end else {
-            panic!("a literal angle: {end:?}");
-        };
-        assert!((angle.get() - TAU).abs() < 1e-12);
-        let (_, _, typed) = typed_timeline(&ir, &native);
-        assert!(typed.bound.is_empty(), "{dimensions}: {:?}", typed.bound);
-    }
 }
 
 #[test]
 fn a_join_after_a_body_joins_and_a_cut_cuts() {
-    let (ir, native) = part(
-        "",
-        &with_centreline(),
-        &[
-            about_y(),
-            revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &one_sided(TAU), "join"),
-        ],
-    );
+    let applied = |revolve: Revolve, expected: BooleanOp| {
+        assert!(
+            matches!(&revolve.output.boolean,
+                Some(Boolean::Apply {
+                    op,
+                    targets: Some(Targets::Selected(Selection {
+                        picks: Picks::Unread,
+                        ..
+                    }))
+                }) if *op == expected),
+            "{:?}",
+            revolve.output.boolean
+        );
+    };
+    let joins = part(FULL, &with_centreline(), vec![about_y(), about_y()]);
     assert_eq!(
-        typed(&ir, &native, "Revolve1").unwrap().output.boolean,
+        read(&joins, "Revolve1").output.boolean,
         Some(Boolean::NewBody)
     );
-    assert!(matches!(
-        typed(&ir, &native, "Revolve2").unwrap().output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: Some(Targets::Selected(Selection {
-                picks: Picks::Unread,
-                ..
-            }))
-        })
-    ));
-    let (ir, native) = part(
-        "",
-        &with_centreline(),
-        &[revolution(
-            [0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            &one_sided(TAU),
-            "cut",
-        )],
-    );
-    assert!(matches!(
-        typed(&ir, &native, "Revolve1").unwrap().output.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: Some(Targets::Selected(Selection {
-                picks: Picks::Unread,
-                ..
-            }))
-        })
-    ));
-}
-
-#[test]
-fn an_unread_operand_or_an_empty_sketch_leaves_the_revolve_unresolved() {
-    let unread = json!({"kind": "unresolved", "value": {"kind": "axis",
-        "profile": {"kind": "sketch", "value": SKETCH}, "solid": true}, "op": "join"});
-    let (ir, native) = part("", &with_centreline(), &[unread]);
-    let message = typed(&ir, &native, "Revolve1").unwrap_err();
-    assert!(
-        message.contains("the revolve's axis is not read"),
-        "{message}"
-    );
-
-    let (ir, native) = part(
-        "",
-        &[centreline("axis", (0.0, -5.0), (0.0, 25.0))],
-        &[about_y()],
-    );
-    let message = typed(&ir, &native, "Revolve1").unwrap_err();
-    assert!(message.contains("holds no profile curve"), "{message}");
-
-    let native_profile = json!({"kind": "resolved", "value": {
-        "profile": {"kind": "native", "value": "sldprt:history:feature#0:8"},
-        "axis": {"origin": {"x": 0.0, "y": 0.0, "z": 0.0}, "direction": {"x": 0.0, "y": 1.0, "z": 0.0}},
-        "extent": one_sided(TAU), "solid": true}, "op": "join"});
-    let (ir, native) = part("", &with_centreline(), &[native_profile]);
-    let message = typed(&ir, &native, "Revolve1").unwrap_err();
-    assert!(message.contains("profile is no whole sketch"), "{message}");
+    applied(read(&joins, "Revolve2"), BooleanOp::Join);
+    let cut = Turn {
+        op: Some(BooleanOp::Cut),
+        ..about_y()
+    };
+    let cuts = part(FULL, &with_centreline(), vec![cut]);
+    applied(read(&cuts, "Revolve1"), BooleanOp::Cut);
 }
 
 #[test]
 fn a_revolve_that_adds_material_after_a_body_states_no_boolean() {
-    let unread = || {
-        revolution(
-            [0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            &one_sided(TAU),
-            "unresolved",
-        )
+    let unstated = || Turn {
+        op: None,
+        ..about_y()
     };
-    let (ir, native) = part("", &with_centreline(), &[unread(), unread()]);
-    assert_eq!(
-        typed(&ir, &native, "Revolve1").unwrap().output.boolean,
-        Some(Boolean::NewBody)
-    );
-    assert_eq!(
-        typed(&ir, &native, "Revolve2").unwrap().output.boolean,
-        None
-    );
-    let (timeline, _, projected) = typed_timeline(&ir, &native);
-    let note = projected
-        .revolve_boolean_unstated
-        .expect("the unstated boolean is named");
-    assert_eq!(
-        note.code,
-        SldprtLossCode::DesignRevolveBooleanUnstated.kind()
-    );
-    let second = timeline_feature(&timeline, "Revolve2");
-    assert!(
-        note.message.starts_with("1 revolves")
-            && note.message.contains(second.id.as_str())
-            && note.message.contains("tells a new body from a join"),
-        "{}",
-        note.message
-    );
+    let part = part(FULL, &with_centreline(), vec![unstated(), unstated()]);
+    let (timeline, _, _) = part.timeline();
+    let first = timeline_feature(&timeline, "Revolve1");
+    let FeatureOperation::Revolve(revolve) = &first.definition.operation else {
+        panic!("expected revolve")
+    };
+    assert_eq!(first.unstated, None);
+    assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
+    let second = partly_read(&part, "Revolve2", "how the result combines with the bodies");
+    assert_eq!(second.output.boolean, None);
+}
 
-    let (ir, native) = part(
-        "",
-        &with_centreline(),
-        &[
-            unread(),
-            revolution(
-                [0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                &one_sided(TAU),
-                "new_body",
-            ),
-        ],
-    );
-    assert_eq!(
-        typed(&ir, &native, "Revolve2").unwrap().output.boolean,
-        Some(Boolean::NewBody)
-    );
+#[test]
+fn a_profile_that_is_absent_or_later_is_unread() {
+    let absent = Turn {
+        profile: None,
+        ..about_y()
+    };
+    for part in [
+        part(FULL, &with_centreline(), vec![absent]),
+        part_in_order(FULL, &with_centreline(), vec![about_y()], false),
+    ] {
+        let revolve = partly_read(&part, "Revolve1", "the profile of a revolve");
+        assert_eq!(revolve.profile.picks, Picks::Unread);
+        assert!(revolve.axis.unwrap().resolved.is_some());
+    }
+}
+
+#[test]
+fn a_profile_sketch_that_holds_no_profile_curve_is_picked_and_named() {
+    let axis = [centreline("axis", (0.0, -5.0), (0.0, 25.0))];
+    let part = part(FULL, &axis, vec![about_y()]);
+    assert!(matches!(
+        read(&part, "Revolve1").profile.picks,
+        Picks::Named(_)
+    ));
+    let message = part
+        .note(SldprtLossCode::DesignRevolveProfileUnchecked)
+        .unwrap()
+        .message;
+    assert!(message.contains("holds no profile curve"), "{message}");
 }
 
 #[test]
 fn a_derived_axis_on_a_line_of_the_sketch_states_that_line_with_a_warning() {
-    let (ir, native) = part("", &with_centreline(), &[derived(about_y())]);
-    let revolve = typed(&ir, &native, "Revolve1").unwrap();
+    let part = part(FULL, &with_centreline(), vec![derived(about_y())]);
+    let revolve = read(&part, "Revolve1");
     assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
-    let (timeline, _, typed) = typed_timeline(&ir, &native);
-    assert!(typed.revolve_axis_lines.is_none());
-    let note = typed
-        .revolve_axis_derived
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+        .is_none());
+    let note = part
+        .note(SldprtLossCode::DesignRevolveAxisDerived)
         .expect("the derived axis is named");
-    assert_eq!(note.code, SldprtLossCode::DesignRevolveAxisDerived.kind());
     assert_eq!(note.severity, Severity::Warning);
-    let feature = timeline_feature(&timeline, "Revolve1");
     assert!(
-        note.message.contains(feature.id.as_str())
+        note.message.contains(part.feature("Revolve1"))
             && note.message.contains(&entity("axis"))
             && note.message.contains("no record stores the axis"),
         "{}",
@@ -702,32 +714,13 @@ fn a_derived_axis_on_a_line_of_the_sketch_states_that_line_with_a_warning() {
 }
 
 #[test]
-fn a_derived_axis_on_no_line_of_the_sketch_leaves_the_revolve_unresolved() {
-    let (ir, native) = part(
-        "",
-        &rectangle(10.0),
-        &[derived(revolution(
-            [-5.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            &one_sided(TAU),
-            "join",
-        ))],
-    );
-    let message = typed(&ir, &native, "Revolve1").unwrap_err();
-    assert!(
-        message.contains("no record stores the revolve's axis, and no line of its sketch"),
-        "{message}"
-    );
-}
-
-#[test]
 fn an_angle_without_angle_or_d1_binds_the_first_positive_angle_dimension() {
-    let (ir, native) = part(
+    let part = part(
         r#"<Dimension Name="D3">360deg</Dimension>"#,
         &with_centreline(),
-        &[about_y()],
+        vec![about_y()],
     );
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
+    let (timeline, entries, typed) = part.timeline();
     let feature = timeline_feature(&timeline, "Revolve1");
     let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
         panic!("typed: {:?}", feature.definition.operation);
@@ -740,79 +733,30 @@ fn an_angle_without_angle_or_d1_binds_the_first_positive_angle_dimension() {
             end: Box::new(Limit::Amount(Dimension::Parameter(angle.clone()))),
         })
     );
-    assert_eq!(typed.bound.get(&angle), Some(&Quantity::ANGLE));
-}
-
-#[test]
-fn a_feature_profile_picks_the_sketch_of_that_feature() {
-    let mut revolution = about_y();
-    revolution["value"]["profile"] = json!({"kind": "feature"});
-    let (ir, native) = part("", &with_centreline(), &[revolution]);
-    let revolve = typed(&ir, &native, "Revolve1").unwrap();
-    let Picks::Named(picks) = &revolve.profile.picks else {
-        panic!("the profile names its pick");
-    };
-    assert!(matches!(picks.as_slice(),
-        [pick] if pick.target == PickTarget::Sketch(json::from_value(json!(SKETCH)).unwrap())));
-}
-
-#[test]
-fn a_sketch_the_revolve_cannot_see_leaves_it_unresolved() {
-    let (ir, native) = part_in_order("", &with_centreline(), &[about_y()], false);
-    let message = typed(&ir, &native, "Revolve1").unwrap_err();
-    assert!(
-        message.contains("sketch follows it in the timeline"),
-        "{message}"
+    assert_eq!(
+        typed.bound.get(&angle),
+        Some(&ValueKind::Quantity(Quantity::ANGLE))
     );
-
-    let mut elsewhere = about_y();
-    elsewhere["value"]["profile"]["value"] = json!("sldprt:model:sketch#elsewhere");
-    let (ir, native) = part("", &with_centreline(), &[elsewhere]);
-    let message = typed(&ir, &native, "Revolve1").unwrap_err();
-    assert!(message.contains("sketch is not stated"), "{message}");
-}
-
-#[test]
-fn an_option_of_another_format_leaves_the_revolve_unresolved() {
-    let mut revolution = about_y();
-    revolution["value"]["allow_multi_profile_faces"] = json!(true);
-    let (ir, native) = part("", &with_centreline(), &[revolution]);
-    let message = typed(&ir, &native, "Revolve1").unwrap_err();
-    assert!(message.contains("option of another format"), "{message}");
 }
 
 #[test]
 fn a_partial_turn_whose_record_stores_its_sense_is_typed_with_a_warning() {
-    for sense in ["Stored", "Reversed"] {
-        let (ir, native) = part(
-            r#"<Dimension Name="D1">90deg</Dimension>"#,
-            &with_centreline(),
-            &[sensed(
-                revolution(
-                    [0.0, 0.0, 0.0],
-                    [0.0, -1.0, 0.0],
-                    &one_sided(FRAC_PI_2),
-                    "join",
-                ),
-                sense,
-            )],
-        );
-        let revolve = typed(&ir, &native, "Revolve1").unwrap();
-        assert_eq!(axis_pick(&revolve), (Some(entity("axis")), Some(true)));
+    for (sense, reversed) in [(TurnSense::Stored, Some(true)), (TurnSense::Reversed, None)] {
+        let turn = sensed(about([0.0, 0.0, 0.0], [0.0, -1.0, 0.0]), sense);
+        let part = part(QUARTER, &with_centreline(), vec![turn]);
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), (Some(entity("axis")), reversed));
         let Some(Span::Between { start, end }) = &revolve.span else {
             panic!("a one-sided span: {:?}", revolve.span);
         };
         assert!(matches!(**start, Limit::AtOrigin));
         assert!(matches!(**end, Limit::Amount(Dimension::Parameter(_))));
-        let (timeline, _, typed) = typed_timeline(&ir, &native);
-        let note = typed
-            .revolve_sense_assumed
+        let note = part
+            .note(SldprtLossCode::DesignRevolveSenseAssumed)
             .expect("the partial turn is named");
-        assert_eq!(note.code, SldprtLossCode::DesignRevolveSenseAssumed.kind());
         assert_eq!(note.severity, Severity::Warning);
-        let feature = timeline_feature(&timeline, "Revolve1");
         assert!(
-            note.message.contains(feature.id.as_str()) && note.message.contains("EV-25"),
+            note.message.contains(part.feature("Revolve1")) && note.message.contains("EV-25"),
             "{}",
             note.message
         );
@@ -822,159 +766,20 @@ fn a_partial_turn_whose_record_stores_its_sense_is_typed_with_a_warning() {
 #[test]
 fn a_reversed_full_turn_is_typed_about_the_reversed_axis_without_a_warning() {
     for (sense, direction, reversed) in [
-        ("Stored", [0.0, 1.0, 0.0], None),
-        ("Reversed", [0.0, -1.0, 0.0], Some(true)),
+        (TurnSense::Stored, [0.0, 1.0, 0.0], None),
+        (TurnSense::Reversed, [0.0, -1.0, 0.0], Some(true)),
     ] {
-        let (ir, native) = part(
-            r#"<Dimension Name="D1">360deg</Dimension>"#,
-            &with_centreline(),
-            &[sensed(
-                revolution([0.0, 0.0, 0.0], direction, &one_sided(TAU), "join"),
-                sense,
-            )],
-        );
-        let revolve = typed(&ir, &native, "Revolve1").unwrap();
+        let part = part(FULL, &with_centreline(), vec![sensed(about_y(), sense)]);
+        let revolve = read(&part, "Revolve1");
         assert_eq!(axis_pick(&revolve), (Some(entity("axis")), reversed));
         assert_eq!(
             revolve.axis.as_ref().unwrap().resolved,
-            Some(
-                json::from_value::<AxisValue>(json!({
-                "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "direction": {"x": direction[0], "y": direction[1], "z": direction[2]}}))
-                .unwrap()
-            )
+            Some(axis_value(([0.0, 0.0, 0.0], direction)))
         );
         assert!(matches!(&revolve.span, Some(Span::Between { start, .. })
             if matches!(**start, Limit::AtOrigin)));
-        let (_, _, projected) = typed_timeline(&ir, &native);
-        assert!(projected.revolve_sense_assumed.is_none());
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveSenseAssumed)
+            .is_none());
     }
-}
-
-#[test]
-fn only_a_sense_read_with_the_axis_that_the_solid_depends_on_is_named() {
-    let two_sided = json!({"kind": "resolved", "value": {
-        "profile": {"kind": "sketch", "value": SKETCH},
-        "axis": {"origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "direction": {"x": 0.0, "y": 1.0, "z": 0.0}},
-        "extent": {"kind": "two_sided",
-            "first": {"kind": "angle", "angle": PI},
-            "second": {"kind": "angle", "angle": 1.0}},
-        "solid": true},
-        "op": "join"});
-    let partial = revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &one_sided(PI), "join");
-    for (revolve, named, reason) in [
-        (sensed(about_y(), "Reversed"), false, None),
-        (
-            partial.clone(),
-            false,
-            Some("less than a full turn on one side"),
-        ),
-        (
-            derived(sensed(partial, "Stored")),
-            false,
-            Some("less than a full turn on one side"),
-        ),
-        (sensed(two_sided, "Stored"), true, None),
-    ] {
-        let (ir, native) = part("", &with_centreline(), &[revolve]);
-        match (typed(&ir, &native, "Revolve1"), reason) {
-            (Ok(_), None) => {}
-            (Err(message), Some(reason)) => assert!(message.contains(reason), "{message}"),
-            (result, reason) => panic!("{reason:?}: {result:?}"),
-        }
-        let (_, _, projected) = typed_timeline(&ir, &native);
-        assert_eq!(projected.revolve_sense_assumed.is_some(), named);
-    }
-}
-
-#[test]
-fn a_sensed_two_sided_turn_keeps_both_angles() {
-    let extent = json!({"kind": "two_sided",
-        "first": {"kind": "angle", "angle": PI},
-        "second": {"kind": "angle", "angle": 1.0}});
-    let (ir, native) = part(
-        "",
-        &with_centreline(),
-        &[sensed(
-            revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &extent, "join"),
-            "Stored",
-        )],
-    );
-    let revolve = typed(&ir, &native, "Revolve1").unwrap();
-    let Some(Span::Between { start, end }) = revolve.span else {
-        panic!("expected two limits")
-    };
-    assert!(matches!(*start, Limit::Amount(Dimension::Literal(value)) if value.get() == 1.0));
-    assert!(matches!(*end, Limit::Amount(Dimension::Literal(value)) if value.get() == PI));
-}
-
-#[test]
-fn a_two_sided_turn_binds_both_named_angles() {
-    let extent = json!({"kind": "two_sided",
-        "first": {"kind": "angle", "angle": PI},
-        "second": {"kind": "angle", "angle": FRAC_PI_2}});
-    let (ir, native) = part(
-        r#"<Dimension Name="Angle">180deg</Dimension><Dimension Name="Angle2">90deg</Dimension>"#,
-        &with_centreline(),
-        &[sensed(
-            revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &extent, "join"),
-            "Stored",
-        )],
-    );
-    let (timeline, entries, _) = typed_timeline(&ir, &native);
-    let feature = timeline_feature(&timeline, "Revolve1");
-    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
-        panic!("expected revolve")
-    };
-    let Some(Span::Between { start, end }) = &revolve.span else {
-        panic!("expected two limits")
-    };
-    assert_eq!(
-        **start,
-        Limit::Amount(Dimension::Parameter(
-            entries.owned(&feature.id, "Angle2").unwrap().clone()
-        ))
-    );
-    assert_eq!(
-        **end,
-        Limit::Amount(Dimension::Parameter(
-            entries.owned(&feature.id, "Angle").unwrap().clone()
-        ))
-    );
-}
-
-#[test]
-fn a_two_sided_turn_binds_the_ordered_source_angles() {
-    let extent = json!({"kind": "two_sided",
-        "first": {"kind": "angle", "angle": PI},
-        "second": {"kind": "angle", "angle": FRAC_PI_2}});
-    let (ir, native) = part(
-        r#"<Dimension Name="First">180deg</Dimension><Dimension Name="Second">90deg</Dimension>"#,
-        &with_centreline(),
-        &[sensed(
-            revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &extent, "join"),
-            "Stored",
-        )],
-    );
-    let (timeline, entries, _) = typed_timeline(&ir, &native);
-    let feature = timeline_feature(&timeline, "Revolve1");
-    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
-        panic!("expected revolve")
-    };
-    let Some(Span::Between { start, end }) = &revolve.span else {
-        panic!("expected two limits")
-    };
-    assert_eq!(
-        **start,
-        Limit::Amount(Dimension::Parameter(
-            entries.owned(&feature.id, "Second").unwrap().clone()
-        ))
-    );
-    assert_eq!(
-        **end,
-        Limit::Amount(Dimension::Parameter(
-            entries.owned(&feature.id, "First").unwrap().clone()
-        ))
-    );
 }

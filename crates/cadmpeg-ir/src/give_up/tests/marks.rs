@@ -258,3 +258,81 @@ fn a_setup_and_a_program_lose_a_listed_record() {
     assert_eq!(ir.process.programs[0].unstated, Some(Unstated::Members));
     assert_eq!(error_messages(&ir), Vec::<String>::new());
 }
+
+/// A preset that loses its tool keeps its technology, and so does each
+/// operation that uses the preset.
+#[test]
+fn a_preset_loses_its_tool() {
+    use crate::process::technology::JetCut;
+    use crate::process::tool::ToolClass;
+    use crate::validate::process::fixture::document;
+
+    let tool: String = process_id("tool", "1");
+    let mut ir = document();
+    ir.process.tools[0].class = ToolClass::JetCutter;
+    let jet = crate::process::Choice {
+        value: Some(JetCut::Through),
+        parameters: BTreeSet::new(),
+    };
+    ir.process.presets[0].technology.jet_cut = Some(jet.clone());
+    ir.process.operations[2].technology.jet_cut = Some(jet);
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+    let mill = ir.process.operations[2].clone();
+    let mut preset = ir.process.presets[0].clone();
+
+    let outcome = lose(&mut ir, &seed("process", "tools", &tool));
+    assert!(outcome.marked.contains(preset.id.as_str()), "{outcome:?}");
+    preset.tool = None;
+    preset.unstated = Some(Unstated::Members);
+    assert_eq!(ir.process.presets, [preset]);
+    assert!(ir.process.operations.contains(&mill));
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}
+
+/// A step that binds a lost parameter goes, and its setup and its program
+/// keep the others.
+#[test]
+fn a_step_that_binds_a_lost_parameter_goes() {
+    use crate::design::dimension::{Dimension, ParamRef};
+    use crate::process::groups::ProcessOwner;
+    use crate::process::setup::{FunctionStep, NcFunction, ProgramStep, Step};
+    use crate::validate::process::fixture::document;
+
+    let held = document();
+    let active: crate::design::ids::ProcessParameterId = process_id("parameter", "active");
+    let stop = FunctionStep {
+        function: NcFunction::Stop,
+        suppressed: Some(Dimension::Negated(ParamRef::Process(active.clone()))),
+        native_ref: None,
+    };
+    let mut ir = held.clone();
+    ir.process.setups[0]
+        .steps
+        .push(Step::Function(stop.clone()));
+    ir.process.programs[0]
+        .steps
+        .push(ProgramStep::Function(stop));
+    let mut record = held.process.parameters[0].clone();
+    record.id = active.clone();
+    record.owner = ProcessOwner::Setup(process_id("setup", "1"));
+    record.kind = Some(crate::design::units::ValueKind::Boolean);
+    record.value = Some(crate::design::parameter::ParameterValue::Boolean(true));
+    ir.process.parameters.push(record);
+    ir.finalize();
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+
+    let outcome = lose(&mut ir, &seed("process", "parameters", active.as_str()));
+    assert!(outcome.dropped.is_empty(), "{outcome:?}");
+    assert_eq!(
+        outcome.marked,
+        BTreeSet::from([
+            process_id::<String>("setup", "1"),
+            process_id::<String>("program", "1"),
+        ])
+    );
+    assert_eq!(ir.process.setups[0].steps, held.process.setups[0].steps);
+    assert_eq!(ir.process.setups[0].unstated, Some(Unstated::Members));
+    assert_eq!(ir.process.programs[0].steps, held.process.programs[0].steps);
+    assert_eq!(ir.process.programs[0].unstated, Some(Unstated::Members));
+    assert_eq!(error_messages(&ir), Vec::<String>::new());
+}

@@ -1,5 +1,3 @@
-use crate::decode::feature_completeness::combine_definition_is_incomplete;
-
 use crate::native::attach::attach_initial_segment_bodies;
 use crate::native::attach::body_selection::boolean_participant_writer;
 use crate::native::attach::body_selection::boolean_target_writer;
@@ -12,24 +10,11 @@ use crate::native::attach::AnnotationBuilder;
 use crate::native::attach::CadIr;
 use crate::native::attach::FeatureId;
 use crate::native::history::BodyWriterHistory;
-use crate::native::operation::{BodyOperand, Definition, Operation};
+use crate::native::operation::{BodyOperand, Definition};
 use crate::native::segments::BooleanOffsetStoreResolution;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::ids::BodyId;
 use std::collections::BTreeMap;
-
-fn arena(definition: Definition) -> cadmpeg_ir::features::FeatureDefinition {
-    Operation {
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        label: "SUBTRACT".to_owned(),
-        native_ref: "operation".to_owned(),
-        definition,
-        outputs: Vec::new(),
-        uses: Vec::new(),
-    }
-    .arena()
-    .expect("admitted arena copy")
-}
 
 #[test]
 fn feature_body_selection_retains_complete_input_local_identities_atomically() {
@@ -291,7 +276,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
         Body {
@@ -301,7 +285,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
     ]);
@@ -342,18 +325,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             },
         })
     );
-    assert_eq!(
-        crate::evaluation::saved_body_census_evidence(&ir),
-        crate::evaluation::BodyCensusEvaluation::mismatch(
-            vec![bound],
-            ir.geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect()
-        )
-        .unwrap()
-    );
 }
 
 #[test]
@@ -372,7 +343,6 @@ fn segment_bound_bodies_match_bindings_by_exact_stream_prefix() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     }));
     let bindings = (0..256_u32)
@@ -458,8 +428,6 @@ fn body_write_does_not_materialize_missing_neutral_geometry() {
 
 #[test]
 fn nx_boolean_retains_disjoint_current_and_input_local_bodies() {
-    use cadmpeg_ir::features::{Feature, FeatureId};
-
     let operation = crate::native::features::FeatureBooleanOperation {
         id: "boolean#0".to_string(),
         operation_label: "operation#0".to_string(),
@@ -483,7 +451,7 @@ fn nx_boolean_retains_disjoint_current_and_input_local_bodies() {
         Definition::Combine {
             kind: crate::native::features::FeatureBooleanKind::Subtract,
             target: BodyOperand::resolved(
-                vec![("nx:om-body-object#94".to_string(), body.clone())],
+                vec![("nx:om-body-object#94".to_string(), body)],
                 "nx:om-object-index#94".to_string()
             ),
             tools: BodyOperand::local(
@@ -492,25 +460,6 @@ fn nx_boolean_retains_disjoint_current_and_input_local_bodies() {
             )
         }
     );
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature".to_string()).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            arena(definition),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body]).unwrap(),
-        ),
-        native_ref: None,
-    };
-    assert!(!combine_definition_is_incomplete(&feature));
 }
 
 #[test]

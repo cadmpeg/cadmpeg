@@ -892,7 +892,6 @@ pub(crate) fn decode_with_body_bindings<'a>(
                 base_color: None,
                 properties: BTreeMap::new(),
                 textures: Vec::new(),
-                native_ref: None,
             });
         }
     }
@@ -1044,7 +1043,6 @@ fn appearances_from_schema_records(
                 properties,
             )?,
             textures: connected,
-            native_ref: None,
         };
         appearances.push(appearance);
     }
@@ -2262,7 +2260,6 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
         base_color: color,
         properties,
         textures: Vec::new(),
-        native_ref: None,
     }))
 }
 

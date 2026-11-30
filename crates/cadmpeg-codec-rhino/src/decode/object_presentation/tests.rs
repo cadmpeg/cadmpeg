@@ -28,7 +28,6 @@ fn free_circle() -> CadIr {
             geometry_role: None,
             instance_path: Vec::new(),
         }),
-        native_ref: None,
     });
     ir
 }
@@ -98,7 +97,6 @@ fn a_cage_body_is_placed_by_its_cage_object() {
                 instance_path: Vec::new(),
             }),
             cage: cadmpeg_ir::subd::SubdCage::default(),
-            native_ref: None,
         },
         body.clone(),
         cadmpeg_ir::ids::RegionId::mint("rhino:object:region#cage").expect("identity grammar"),

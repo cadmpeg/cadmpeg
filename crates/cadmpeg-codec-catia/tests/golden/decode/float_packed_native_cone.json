@@ -502,11 +502,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   2.0,
                   4.0
@@ -559,11 +554,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.5707963267948966
@@ -616,11 +606,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   -4.0,
                   -2.0
@@ -673,11 +658,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   4.71238898038469,
                   6.283185307179586
@@ -1237,7 +1217,6 @@
       "supported_surface_roster_record_count": 0,
       "transferred_appearance_asset_count": 0,
       "transferred_appearance_binding_count": 0,
-      "transferred_configuration_count": 0,
       "transferred_consolidated_line_profile_count": 0,
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
@@ -1254,7 +1233,6 @@
       "transferred_relation_program_input_parameter_count": 0,
       "transferred_sketch_constraint_count": 0,
       "transferred_sketch_count": 0,
-      "transferred_sketch_entity_count": 0,
       "typed_object_stream_class_21_pcurve_suffix_scalar_count": 4,
       "typed_object_stream_edge_terminal_control_01_count": 0,
       "typed_object_stream_edge_terminal_control_02_count": 0,

@@ -86,6 +86,9 @@ pub(super) fn check<'a>(
         }
     }
     for publication in &index.records.ir.design.publications {
+        let Some(target) = &publication.target else {
+            continue;
+        };
         let site = Site {
             holder: Holder::Record {
                 record: publication.id.as_str(),
@@ -94,14 +97,8 @@ pub(super) fn check<'a>(
             anchor: &Anchor::Current,
             owner: Some(&publication.scope),
         };
-        check_pick(index, matchers, site, &publication.target, moved, findings);
-        check_witness_body(
-            ctx,
-            document,
-            publication.id.as_str(),
-            &publication.target,
-            findings,
-        )?;
+        check_pick(index, matchers, site, target, moved, findings);
+        check_witness_body(ctx, document, publication.id.as_str(), target, findings)?;
     }
     for evaluation in &index.records.ir.design.evaluations {
         for path in evaluation
@@ -675,7 +672,7 @@ fn check_anchored<'a>(
         );
     }
     for state in stored {
-        check_in_state(states, matchers, &state, pick, at, findings);
+        check_in_state(states, matchers, &state, site, pick, findings);
     }
 }
 
@@ -784,21 +781,28 @@ pub(super) fn anchored_states<'a>(
 }
 
 /// An `Entity` pick matches an entity of its stored anchored state by the
-/// matching rule of §5.7, and its `resolved` entries are records of it.
+/// matching rule of §5.7, and its `resolved` entries are records of it. The
+/// state `Current` names includes the scope's unproduced bodies (§5.5).
 fn check_in_state<'a>(
     states: &States<'a>,
     matchers: &Matchers<'a>,
     state: &Stored<'a>,
+    site: Site<'_>,
     pick: &Picked,
-    at: &str,
     findings: &mut Vec<Finding>,
 ) {
+    let at = site.holder.record();
+    let unproduced = match site.anchor {
+        Anchor::Current => site.owner.map(ProductDefinitionId::as_str),
+        _ => None,
+    };
     let holds = |entity: &EntityRef| match state {
         Stored::Extents(extents) => {
-            states.geometry_holds(entity)
+            (states.geometry_holds(entity)
                 && extents
                     .iter()
-                    .any(|extent| extent.records.contains(entity.id()))
+                    .any(|extent| extent.records.contains(entity.id())))
+                || unproduced.is_some_and(|scope| states.unproduced_holds(scope, entity))
         }
         Stored::Evaluation(evaluation) => states.holds(evaluation, entity) == Some(true),
     };

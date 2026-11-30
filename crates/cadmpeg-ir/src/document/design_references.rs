@@ -7,6 +7,7 @@ use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use crate::declared_measures::DeclaredTarget;
 use crate::physics::solver::{SolverTarget, SolverValue};
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
+use crate::products::RepresentationContent;
 use crate::references::{InstanceTarget, ReferenceSelection, ReferenceTarget};
 use crate::schema::ArenaRecord;
 
@@ -14,10 +15,10 @@ use crate::schema::ArenaRecord;
 /// class: an instance target's or a tessellation's state, a declared
 /// measure of a state, a reference to a feature, a solver target that names
 /// a joint feature, an attribute on a
-/// configuration, a feature, a sketch, or a parameter, or an attribute's
-/// parameter value or expression.
+/// configuration, a feature, a sketch, or a parameter, an attribute's
+/// parameter value or expression, or a representation's features.
 pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
-    let arenas: [(&str, Vec<&str>); 13] = [
+    let arenas: [(&str, Vec<&str>); 14] = [
         (
             "appearance_bindings",
             reading(&model.appearance_bindings, |binding| {
@@ -84,13 +85,27 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
         (
             "drawings",
             reading(&model.drawings, |drawing| {
-                references_read_design(drawing.relationships.values())
+                drawing.shows().iter().any(pmi_target_reads_design)
             }),
         ),
         (
             "semantic_annotations",
             reading(&model.semantic_annotations, |annotation| {
                 references_read_design(annotation.references.values())
+            }),
+        ),
+        (
+            "product_definitions",
+            reading(&model.product_definitions, |definition| {
+                definition
+                    .representations
+                    .iter()
+                    .flatten()
+                    .filter_map(|representation| representation.content.as_ref())
+                    .any(|content| {
+                        matches!(content, RepresentationContent::Listed(listed)
+                            if !listed.features.is_empty())
+                    })
             }),
         ),
     ];
@@ -273,13 +288,34 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
     each(
         "drawings",
         fates(&mut model.drawings, |drawing| {
-            kept_if(references(drawing.relationships.values_mut()))
+            let Some(shows) = drawing.shows_mut() else {
+                return Fate::Untouched;
+            };
+            let dropped = drop_features(shows);
+            let cleared = targets(shows);
+            if dropped {
+                drawing.unstated = Some(crate::topology::Unstated::Members);
+            }
+            kept_if(dropped || cleared)
         }),
     );
     each(
         "semantic_annotations",
         fates(&mut model.semantic_annotations, |annotation| {
             kept_if(references(annotation.references.values_mut()))
+        }),
+    );
+    each(
+        "product_definitions",
+        fates(&mut model.product_definitions, |definition| {
+            let mut changed = false;
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    changed |= !listed.features.is_empty();
+                    listed.features.clear();
+                }
+            }
+            kept_if(changed)
         }),
     );
     (kept, left_out)
@@ -382,15 +418,11 @@ fn scrub_pmi_definition(definition: &mut PmiDefinition) -> (bool, bool) {
             let mut dropped = false;
             let mut cleared = false;
             for zone in zones.iter_mut() {
-                let before = zone.projections.len();
-                zone.projections.retain(|projection| {
-                    !matches!(projection.end.entity, PmiTarget::Feature { .. })
-                });
-                dropped |= zone.projections.len() != before;
                 for projection in &mut zone.projections {
                     dropped |= drop_features(&mut projection.boundaries);
+                    dropped |= drop_features(&mut projection.end);
                     cleared |= targets(&mut projection.boundaries);
-                    cleared |= target(&mut projection.end);
+                    cleared |= targets(&mut projection.end);
                 }
             }
             (dropped, cleared)

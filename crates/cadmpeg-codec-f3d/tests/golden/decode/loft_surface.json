@@ -822,8 +822,8 @@
                 ]
               }
             ],
-            "parameters": {
-              "kind": "ordered_ranges",
+            "layout": {
+              "kind": "legacy",
               "ranges": [
                 [
                   -1.0,
@@ -833,41 +833,42 @@
                   -3.0,
                   4.0
                 ]
-              ]
-            },
-            "closures": [
-              1,
-              2
-            ],
-            "singularities": [
-              3,
-              4
-            ],
-            "mode": 2,
-            "bridge": [
-              {
-                "kind": "boolean",
-                "value": true
-              },
-              {
-                "kind": "integer",
-                "value": 17
-              },
-              {
-                "kind": "double",
-                "value": 0.125
-              },
-              {
-                "kind": "text",
-                "value": "bridge"
-              },
-              {
-                "kind": "enum",
-                "value": -7
-              }
-            ],
-            "cache": {
-              "kind": "legacy",
+              ],
+              "closures": [
+                {
+                  "kind": "closed"
+                },
+                {
+                  "kind": "periodic"
+                }
+              ],
+              "singularities": [
+                3,
+                4
+              ],
+              "mode": 2,
+              "bridge": [
+                {
+                  "kind": "boolean",
+                  "value": true
+                },
+                {
+                  "kind": "integer",
+                  "value": 17
+                },
+                {
+                  "kind": "double",
+                  "value": 0.125
+                },
+                {
+                  "kind": "text",
+                  "value": "bridge"
+                },
+                {
+                  "kind": "enum",
+                  "value": -7
+                }
+              ],
               "cache": {
                 "fit_tolerance": 0.085
               }

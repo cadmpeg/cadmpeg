@@ -128,9 +128,11 @@ pub(crate) fn design_operation(ir: &cadmpeg_ir::CadIr, native: &str) -> Value {
         .unwrap_or_else(|| panic!("{native} has no design feature"));
     json::to_value(&feature.definition.operation).unwrap()
 }
-/// The wire form of an `Unresolved` operation of `family`.
-pub(crate) fn unresolved(family: &str) -> Value {
-    json!({"kind":"unresolved","value":{"family":family,"native_options":{},"source_settings":{}}})
+/// The family of the `Unresolved` operation `operation`.
+pub(crate) fn family(operation: &Value) -> Option<&str> {
+    (operation["kind"] == "unresolved")
+        .then(|| operation["value"]["family"].as_str())
+        .flatten()
 }
 /// The document a CADIR write of `result` writes, read back, and the write's
 /// losses.

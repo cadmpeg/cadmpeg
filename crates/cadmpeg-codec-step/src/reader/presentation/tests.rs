@@ -372,7 +372,7 @@ fn complex_presentation_annotation_inherits_text_and_placement() {
     )
     .replace(
         "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
-        "#8=(ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') MAPPED_ITEM(#7,#7));",
+        "#8=(ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
     );
     let result = StepCodec::default()
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -441,7 +441,7 @@ fn presentation_graph_search_does_not_hide_unmodeled_tessellated_carriers() {
     )
     .replace(
         "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
-        "#8=(TESSELLATED_GEOMETRIC_SET((#11)) ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') MAPPED_ITEM(#7,#7));",
+        "#8=(TESSELLATED_GEOMETRIC_SET((#11)) ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
     )
     .replace(
         "ENDSEC;\nEND-ISO-10303-21;",
@@ -1637,7 +1637,6 @@ pub(crate) fn face_appearance_binding_styles_the_advanced_face() {
         ),
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#face"
@@ -1689,7 +1688,6 @@ fn vertex_appearance_binding_styles_the_vertex_point() {
         ),
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#vertex"
@@ -1899,7 +1897,6 @@ pub(crate) fn face_override_wins_over_body_color_and_body_fills_the_rest() {
         ),
         properties: std::collections::BTreeMap::default(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#face"

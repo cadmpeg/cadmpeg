@@ -478,7 +478,6 @@ pub(super) fn cylinder_surface_doc() -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir
 }
@@ -933,14 +932,12 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
             id: CurveId::mint("test:model:curve#parabola").expect("identity grammar"),
             geometry: parabola.clone(),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
             id: CurveId::mint("test:model:curve#hyperbola").expect("identity grammar"),
             geometry: hyperbola.clone(),
             source_object: None,
-            native_ref: None,
         },
     ]);
 
@@ -983,7 +980,6 @@ pub(crate) fn standalone_geometry_uses_general_shape_representation() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let output = export(&ir);
     assert!(output.contains("SHAPE_REPRESENTATION('',"));
@@ -1185,7 +1181,6 @@ fn writer_round_trips_binding_scoped_appearance_visibility() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#hidden-face"
@@ -1249,7 +1244,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearances.push(Appearance {
         id: second_appearance.clone(),
@@ -1265,7 +1259,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#transparent-face"
@@ -1478,7 +1471,6 @@ fn analytic_surfaces_map_to_their_step_entities() {
             id: SurfaceId::mint("test:model:surface#s").expect("identity grammar"),
             geometry: geom,
             source_object: None,
-            native_ref: None,
         });
         // Surfaces alone aren't reachable from a shell, so they won't be emitted
         // by the topology walk; emit directly via the geometry module instead.

@@ -68,7 +68,6 @@ pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     }
 }
 

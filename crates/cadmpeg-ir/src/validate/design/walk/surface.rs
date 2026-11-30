@@ -597,7 +597,7 @@ impl Walk for TextCurve {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { text, placement } = self;
         text.walk(into)?;
-        placement.walk(into)?;
+        into.operand(placement.as_ref(), "TextCurve.placement")?;
         Ok(())
     }
 }

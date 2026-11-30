@@ -2015,7 +2015,7 @@ pub(super) fn check_references_with<'ir>(
                     }
                 }
             }
-            ProceduralCurveDefinition::SurfaceCurve { family } => {
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                 for side in family.context().sides() {
                     if let Some(surface) = &side.surface {
                         if ids

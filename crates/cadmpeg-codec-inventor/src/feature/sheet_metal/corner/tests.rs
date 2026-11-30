@@ -287,36 +287,161 @@ fn independent_result_collections_retain_operands_but_do_not_supply_the_shared_r
 
 #[test]
 fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
-    use cadmpeg_ir::features::selections::{GeneratedEdgeRef, SelectionReference};
+    use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
+    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::features::FeatureId;
     use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, IdentityKey};
-    let named = |name: &str| GeneratedEdgeRef {
+    let native = "inventor:pmdc:feature-property#fixture-10".to_owned();
+    let named = |name: &str| GeneratedEdge {
         feature: FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("test", "design", "feature"),
             IdentityKey::try_new("base").expect("key"),
         ),
-        local_id: SelectionReference::new(name.to_owned()).expect("name"),
+        local_id: NonBlankString::new(name).expect("name"),
     };
-    let stored = |source: u32| {
-        HistoricalEdgeId::mint(format!("inventor:input-edge#fixture-{source}")).expect("edge")
+    let generated = |edges| EdgeRead::Generated {
+        edges,
+        native: native.clone(),
     };
-    let state = FeatureInputTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("test", "design", "feature-input"),
-        IdentityKey::try_new("bend").expect("key"),
+    let stored = |selector: u32| InputEdge {
+        id: HistoricalEdgeId::mint(format!("inventor:input-edge#fixture-{selector}"))
+            .expect("edge"),
+        selector,
+        sample: crate::test_support::records::sample(),
+    };
+    let historical = |edges| EdgeRead::Historical {
+        state: FeatureInputTopologyId::compose(
+            &cadmpeg_ir::identity_namespace!("test", "design", "feature-input"),
+            IdentityKey::try_new("bend").expect("key"),
+        ),
+        edges,
+        native: native.clone(),
+    };
+    assert!(single_edge(&generated(vec![named("a")])));
+    assert!(!single_edge(&generated(vec![named("a"), named("b")])));
+    assert!(single_edge(&historical(vec![stored(61)])));
+    assert!(!single_edge(&historical(vec![stored(61), stored(62)])));
+    assert!(!single_edge(&EdgeRead::Native(native.clone())));
+}
+
+/// The feature ids of native corners at `records`, and what their projection
+/// adds and charges. Each corner has its own flange over one plate and bend.
+fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossNote>) {
+    use super::projection::tests::{flange_of, label};
+    use crate::feature::{history, node::Node, PLATE_CLASS_ID};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::features::parameters::ParameterValue;
+
+    let (corner, plate, properties) = fixture();
+    let slots = |source: &PmDcFeature| {
+        let references = source.properties.references();
+        references.iter().map(|r| r.index()).collect::<Vec<_>>()
+    };
+    let corners: Vec<_> = records
+        .iter()
+        .map(|record| feature(*record, &slots(&corner)))
+        .collect();
+    let mut features = vec![feature(100, &slots(&plate)), feature(200, &[])];
+    features.extend(corners.iter().cloned());
+    let mut labels = vec![
+        label(501, 100, PLATE_CLASS_ID, &[]),
+        label(502, 200, super::super::BEND_CLASS, &[]),
+    ];
+    let mut flanges = Vec::new();
+    for &record in records {
+        let flange = record + 100;
+        labels.push(label(
+            record + 300,
+            flange,
+            PLATE_CLASS_ID,
+            &[51, 101, 201, record + 1],
+        ));
+        labels.push(label(record + 400, record, super::super::CORNER_CLASS, &[]));
+        flanges.push(flange_of(flange, [100, 200, record]));
+    }
+    let parameters = [20, 21, 22].map(|index| {
+        crate::feature::fillet::tests::parameter(
+            index - 1,
+            ParameterValue::Length(Length::new(2.5).expect("length")),
+        )
+    });
+    let index = ProjectionIndex {
+        sketches: [(("fixture", 50), None)].into_iter().collect(),
+        properties: properties
+            .iter()
+            .map(|property| {
+                (
+                    ("fixture", property.identity.record_ordinal),
+                    Some(property),
+                )
+            })
+            .collect(),
+        parameters: parameters
+            .iter()
+            .map(|(raw, _)| (("fixture", raw.identity.record_ordinal), Some(raw)))
+            .collect(),
+        parameter_values: parameters
+            .iter()
+            .map(|(_, value)| (value.native_ref.as_deref().expect("ref"), Some(value)))
+            .collect(),
+        ..ProjectionIndex::default()
+    };
+    let inventory = FeatureInventory {
+        features,
+        labels,
+        sheet_metal_flanges: flanges,
+        ..FeatureInventory::default()
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut items: Vec<_> = corners
+        .iter()
+        .map(|corner| HistoryItem {
+            record: corner.identity.record_ordinal,
+            kind: history::HistoryNodeKind::Feature,
+            node: Node::feature(&corner.identity, corner.id(), 0, None).expect("node"),
+            label: None,
+            feature: crate::feature::native_feature(&ctx, &corner.identity, None, corner.id())
+                .expect("feature"),
+            result: None,
+            neutral: false,
+        })
+        .collect();
+    let mut losses = Vec::new();
+    let mut operations = Operations::new();
+    let added =
+        project(&mut items, &mut operations, &index, &inventory, &mut losses).expect("projection");
+    let ids = items
+        .iter()
+        .map(|item| item.node.id.as_str().to_owned())
+        .collect();
+    (ids, added, operations, losses)
+}
+
+/// The read controls of a corner that stays native have no statement, so the
+/// projection reports them.
+#[test]
+fn a_native_corner_reports_its_read_controls() {
+    let (ids, added, operations, losses) = project_native(&[300]);
+    assert_eq!(added, 0);
+    assert!(operations.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.design-operation-native"
     );
-    let native = "inventor:pmdc:feature-property#fixture-10".to_owned();
-    assert!(single_edge(
-        &EdgeSelection::generated(vec![named("a")], native.clone()).expect("one")
-    ));
-    assert!(!single_edge(
-        &EdgeSelection::generated(vec![named("a"), named("b")], native.clone()).expect("two")
-    ));
-    assert!(single_edge(
-        &EdgeSelection::historical(state.clone(), vec![stored(61)], native.clone()).expect("one")
-    ));
-    assert!(!single_edge(
-        &EdgeSelection::historical(state, vec![stored(61), stored(62)], native.clone())
-            .expect("two")
-    ));
-    assert!(!single_edge(&EdgeSelection::Native(native)));
+    assert!(losses[0].message.contains(&ids[0]));
+}
+
+#[test]
+fn native_corners_report_in_record_order() {
+    let records: Vec<_> = (300..308).collect();
+    let (ids, _, _, losses) = project_native(&records);
+    let expected: Vec<_> = ids
+        .iter()
+        .map(|id| format!("Feature {id} has unstated native operation parameters."))
+        .collect();
+    let reported: Vec<_> = losses.into_iter().map(|loss| loss.message).collect();
+    assert_eq!(reported, expected);
 }

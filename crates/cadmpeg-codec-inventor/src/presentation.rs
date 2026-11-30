@@ -409,7 +409,6 @@ fn project_face_bindings(
                 base_color: Some(color),
                 properties: BTreeMap::new(),
                 textures: Vec::new(),
-                native_ref: None,
             });
             appearance_ids.insert(appearance_key, id.clone());
             id
@@ -1242,7 +1241,6 @@ mod tests {
             base_color: None,
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         };
         let body = BodyId::mint("inventor:test:body#1").expect("body id");
         (inventory, appearance, body)
@@ -1478,7 +1476,6 @@ mod tests {
             base_color: None,
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         };
 
         let arena = DecodeArena::new();

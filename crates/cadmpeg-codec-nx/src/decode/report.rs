@@ -1,26 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry-report losses for NX decode.
 
-use super::feature_completeness::operands::{
-    body_selection_is_incomplete, face_selection_is_incomplete, path_ref_is_incomplete,
-    pattern_feature_is_incomplete,
-};
-use super::feature_completeness::{
-    chamfer_definition_is_incomplete, combine_definition_is_incomplete,
-    datum_coordinate_system_is_incomplete, delete_body_definition_is_incomplete,
-    draft_definition_is_incomplete, extend_surface_definition_is_incomplete,
-    extrude_definition_is_incomplete, face_blend_definition_is_incomplete,
-    fillet_definition_is_incomplete, hole_definition_is_incomplete,
-    incomplete_expression_parameters, loft_definition_is_incomplete,
-    offset_surface_definition_is_incomplete, output_free_local_body_construction,
-    output_free_native_snapshot, output_free_pattern_construction,
-    output_free_trim_surface_construction, projected_curve_direction_is_incomplete,
-    replace_face_definition_is_incomplete, revolve_definition_is_incomplete,
-    rib_definition_is_incomplete, sew_bodies_definition_is_incomplete,
-    shell_definition_is_incomplete, sphere_definition_is_incomplete,
-    sweep_definition_is_incomplete, thicken_definition_is_incomplete,
-    trim_bodies_definition_is_incomplete, trim_surface_definition_is_incomplete,
-};
 use super::pcurves::MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES;
 use super::support_uv::MAX_SUPPORT_UV_LANE_GEOMETRY_WORK;
 use super::{Counts, Scan};
@@ -28,12 +8,7 @@ use crate::loss::NxLossCode;
 use crate::parasolid::StreamKind;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::datums::DatumPlaneReference;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation, UnresolvedFamily};
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display};
 
 fn push_report_loss(losses: &mut Vec<LossNote>, code: NxLossCode, message: fmt::Arguments<'_>) {
@@ -54,38 +29,6 @@ impl Display for JoinedLabels<'_> {
             }
             formatter.write_str(label)?;
             first = false;
-        }
-        Ok(())
-    }
-}
-
-struct JoinedCountLabels<'a> {
-    counts: &'a BTreeMap<&'a str, usize>,
-}
-
-impl Display for JoinedCountLabels<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first = true;
-        for (family, count) in self.counts {
-            if !first {
-                formatter.write_str(", ")?;
-            }
-            write!(formatter, "{family} ({count})")?;
-            first = false;
-        }
-        Ok(())
-    }
-}
-
-struct ClosureDetail<'a>(Option<&'a str>);
-
-impl Display for ClosureDetail<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(reason) = self.0 {
-            write!(
-                formatter,
-                " Active-feature closure rejected with `{reason}`."
-            )?;
         }
         Ok(())
     }
@@ -228,7 +171,7 @@ pub(super) fn build_geometry_report(
     geometry_report_facts: &GeometryReportFacts<'_>,
     ir: &CadIr,
     model: &crate::native::model::NativeModel,
-) -> Result<DecodeBody, cadmpeg_core::CodecError> {
+) -> DecodeBody {
     let &GeometryReportFacts {
         counts,
         has_topology,
@@ -327,8 +270,6 @@ pub(super) fn build_geometry_report(
         );
     }
 
-    append_design_intent_losses(ir, &mut losses)?;
-
     if has_untransferred_attribute_fields {
         push_report_loss(
             &mut losses,
@@ -355,7 +296,7 @@ pub(super) fn build_geometry_report(
     for loss in dialect_losses {
         losses.push(loss.clone());
     }
-    Ok(DecodeBody {
+    DecodeBody {
         transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
@@ -364,564 +305,7 @@ pub(super) fn build_geometry_report(
         losses,
         notes: notes.to_vec(),
         transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-    })
-}
-
-pub(crate) fn append_design_intent_losses(
-    ir: &CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let mut current_body_ids = Vec::new();
-    for body in &ir.geometry.bodies {
-        current_body_ids.push(body.id.clone());
     }
-    // Require a non-BaseFeature writer before treating body-to-history as proven.
-    let (active_features, closure_rejection) =
-        match crate::native::history::active_feature_closure(ir, &current_body_ids) {
-            Ok(active) => (Some(active), None),
-            Err(rejection) => (None, Some(rejection.code())),
-        };
-    let active_features = active_features.filter(|active| {
-        active.values().any(|&index| {
-            !matches!(
-                ir.model.features[index].evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::BaseFeature { .. })
-            )
-        })
-    });
-    let suppression_scope = active_features.as_ref().map_or("", |_| "active ");
-    let feature_in_active_scope = |feature: &Feature| {
-        active_features
-            .as_ref()
-            .is_none_or(|active| active.contains_key(&feature.id))
-    };
-    let unresolved_suppression_count = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| {
-            feature.suppressed.is_none()
-                && active_features
-                    .as_ref()
-                    .is_none_or(|active| active.contains_key(&feature.id))
-        })
-        .count();
-    if unresolved_suppression_count != 0 {
-        let closure_detail = ClosureDetail(closure_rejection);
-        push_report_loss(
-            losses,
-            NxLossCode::FeatureSuppressionUnresolved,
-            format_args!(
-                "Suppression state remains unresolved for {unresolved_suppression_count} NX \
-                 {suppression_scope}feature history operation(s): no admitted \
-                 operation-to-state-object-to-typed-value relation is present. Common-frame \
-                 state lanes, saved toggles, OM registry declarations, and topology ObjectState \
-                 values remain non-suppression evidence.{closure_detail}"
-            ),
-        );
-    }
-
-    let arrangement_count = ir.model.configurations.len();
-    if arrangement_count != 0 {
-        push_report_loss(
-            losses,
-            NxLossCode::ConfigurationStateUnresolved,
-            format_args!(
-                "Arrangement-specific component suppression, its controlling expression, \
-                 and positioning constraints remain unresolved for {arrangement_count} NX arrangement(s)."
-            ),
-        );
-    }
-
-    let incomplete_expression_count = incomplete_expression_parameters(ir)?.len();
-    if incomplete_expression_count != 0 {
-        push_report_loss(
-            losses,
-            NxLossCode::ExpressionParameterIncomplete,
-            format_args!(
-                "Neutral evaluation or dependency semantics remain incomplete for \
-                 {incomplete_expression_count} NX expression parameter(s)."
-            ),
-        );
-    }
-
-    let mut native_feature_kinds = BTreeMap::<&str, usize>::new();
-    for feature in &ir.model.features {
-        if !feature_in_active_scope(feature) {
-            continue;
-        }
-        if let FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) =
-            feature.evaluation.definition()
-        {
-            match native_feature_kinds.entry(kind.as_str()) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(1);
-                }
-            }
-        }
-    }
-    if !native_feature_kinds.is_empty() {
-        let kinds = JoinedCountLabels {
-            counts: &native_feature_kinds,
-        };
-        push_report_loss(
-            losses,
-            NxLossCode::FeatureNativeKindRetained,
-            format_args!(
-            "NX feature-history operation(s) remain native-only because their complete neutral \
-                 operation semantics are not decoded: {kinds}."
-        ),
-        );
-    }
-
-    let mut unresolved_feature_families = BTreeMap::<&str, usize>::new();
-    for feature in &ir.model.features {
-        if !feature_in_active_scope(feature) {
-            continue;
-        }
-        let family = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Unresolved { family }) => match family {
-                UnresolvedFamily::Brep => "brep",
-                UnresolvedFamily::DatumPlane => "datum plane",
-                UnresolvedFamily::DatumAxis => "datum axis",
-                UnresolvedFamily::DatumPoint => "datum point",
-                UnresolvedFamily::DatumCoordinateSystem => "datum coordinate system",
-                UnresolvedFamily::BridgeCurve => "bridge curve",
-                UnresolvedFamily::Loft => "loft",
-                UnresolvedFamily::ThroughCurveMesh => "through curve mesh",
-                UnresolvedFamily::FreeformSurface => "freeform surface",
-                UnresolvedFamily::ExtractFace => "extract face",
-                UnresolvedFamily::CopyFace => "copy face",
-                UnresolvedFamily::LinkedFace => "linked face",
-                UnresolvedFamily::FillHole => "fill hole",
-                UnresolvedFamily::MoveFace => "move face",
-                UnresolvedFamily::MoveObject => "move object",
-                UnresolvedFamily::Combine => "combine",
-                UnresolvedFamily::Cylinder => "cylinder",
-                UnresolvedFamily::Cone => "cone",
-                UnresolvedFamily::Sphere => "sphere",
-                UnresolvedFamily::Thread => "thread",
-                UnresolvedFamily::DetailedThread => "detailed thread",
-                UnresolvedFamily::Draft => "draft",
-                UnresolvedFamily::DeleteFace => "delete face",
-                UnresolvedFamily::MirrorFace => "mirror face",
-                UnresolvedFamily::SubdivisionBody => "subdivision body",
-                UnresolvedFamily::TopologyOptimization => "topology optimization",
-                UnresolvedFamily::Extrude
-                | UnresolvedFamily::Revolve
-                | UnresolvedFamily::Fillet
-                | UnresolvedFamily::BoundarySurface => continue,
-            },
-            _ => continue,
-        };
-
-        match unresolved_feature_families.entry(family) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
-    if !unresolved_feature_families.is_empty() {
-        let families = JoinedCountLabels {
-            counts: &unresolved_feature_families,
-        };
-        push_report_loss(
-            losses,
-            NxLossCode::FeatureFamilyConstructionUnresolved,
-            format_args!(
-                "NX feature family identities were transferred, but their neutral construction \
-                 semantics remain unresolved: {families}."
-            ),
-        );
-    }
-
-    let mut incomplete_feature_output_families = BTreeMap::<&str, usize>::new();
-    let mut incomplete_feature_construction_families = BTreeMap::<&str, usize>::new();
-    let mut generated_body_outputs = BTreeSet::new();
-    for state in &ir.model.feature_result_topologies {
-        if !state.bodies().is_empty() {
-            generated_body_outputs.insert(&state.output_of);
-        }
-    }
-    for feature in &ir.model.features {
-        if !feature_in_active_scope(feature) {
-            continue;
-        }
-        let is_exact_empty_base = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved { bodies, native },
-            }) if bodies.is_empty() && !native.trim().is_empty() && feature.evaluation.outputs().is_empty()
-        );
-        if feature.suppressed != Some(true)
-            && !is_exact_empty_base
-            && !output_free_native_snapshot(feature)
-            && !output_free_local_body_construction(feature)
-            && !output_free_pattern_construction(feature)
-            && !output_free_trim_surface_construction(feature)
-        {
-            if let Some(family) =
-                feature
-                    .evaluation
-                    .definition()
-                    .body_output_family()
-                    .filter(|_| {
-                        let current_outputs_are_valid = !feature.evaluation.outputs().is_empty()
-                            && feature.evaluation.outputs().iter().all(|output| {
-                                ir.geometry.bodies.iter().any(|body| body.id == *output)
-                            });
-                        !(current_outputs_are_valid
-                            || feature.evaluation.outputs().is_empty()
-                                && generated_body_outputs.contains(&feature.id))
-                    })
-            {
-                match incomplete_feature_output_families.entry(family) {
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        *entry.get_mut() += 1;
-                    }
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(1);
-                    }
-                }
-                continue;
-            }
-        }
-        let family = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature { bodies })
-                if !is_exact_empty_base
-                    && !output_free_native_snapshot(feature)
-                    && body_selection_is_incomplete(bodies) =>
-            {
-                "base feature"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Block {
-                dimensions,
-                placement,
-                op,
-            }) if dimensions.is_none()
-                || placement.is_none()
-                || matches!(op, BooleanOp::Unresolved) =>
-            {
-                "block"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Sphere { .. })
-                if sphere_definition_is_incomplete(feature) =>
-            {
-                "sphere"
-            }
-            FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference, ..
-            }) if reference.as_ref().is_none_or(|reference| match reference {
-                DatumPlaneReference::Feature { feature: reference } => {
-                    ir.model
-                        .features
-                        .iter()
-                        .find(|candidate| candidate.id == *reference)
-                        .is_none_or(|source| source.ordinal >= feature.ordinal)
-                        || !feature.dependencies.contains(reference)
-                }
-                DatumPlaneReference::Face { face } => face_selection_is_incomplete(face),
-                DatumPlaneReference::ResolvedPlane { .. } => false,
-            }) =>
-            {
-                "datum plane"
-            }
-            FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem { frame })
-                if datum_coordinate_system_is_incomplete(
-                    frame.x_axis(),
-                    frame.y_axis(),
-                    frame.z_axis(),
-                ) =>
-            {
-                "datum coordinate system"
-            }
-            FeatureDefinition::Operation(FeatureOperation::ExtractBody { source })
-                if body_selection_is_incomplete(source) =>
-            {
-                "extract body"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Sketch { sketch })
-                if sketch.id().is_none_or(|sketch| {
-                    ir.model
-                        .sketches
-                        .iter()
-                        .find(|candidate| candidate.id == *sketch)
-                        .is_none_or(|sketch| {
-                            matches!(
-                                sketch.placement,
-                                cadmpeg_ir::sketches::SketchPlacement::Unresolved {}
-                            )
-                        })
-                }) =>
-            {
-                "sketch"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Loft { .. })
-                if loft_definition_is_incomplete(feature) =>
-            {
-                "loft"
-            }
-            FeatureDefinition::Operation(FeatureOperation::ProjectedCurve {
-                source,
-                target_faces,
-                direction,
-                bidirectional,
-            }) if path_ref_is_incomplete(source)
-                || face_selection_is_incomplete(target_faces)
-                || projected_curve_direction_is_incomplete(*direction)
-                || bidirectional.is_none() =>
-            {
-                "projected curve"
-            }
-            FeatureDefinition::Operation(FeatureOperation::TrimSurface { .. })
-                if trim_surface_definition_is_incomplete(feature) =>
-            {
-                "trim surface"
-            }
-            FeatureDefinition::Operation(FeatureOperation::ExtendSurface { .. })
-                if extend_surface_definition_is_incomplete(feature) =>
-            {
-                "extend surface"
-            }
-            FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
-                face,
-                diameter,
-                extent,
-                ..
-            }) if face_selection_is_incomplete(face) || diameter.is_none() || extent.is_none() => {
-                "cosmetic thread"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Hole { .. })
-                if hole_definition_is_incomplete(feature) =>
-            {
-                "hole"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Rib { .. })
-                if rib_definition_is_incomplete(feature) =>
-            {
-                "rib"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { .. })
-                if chamfer_definition_is_incomplete(feature) =>
-            {
-                "chamfer"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Fillet { .. })
-                if fillet_definition_is_incomplete(feature) =>
-            {
-                "fillet"
-            }
-            FeatureDefinition::Operation(FeatureOperation::FaceBlend { .. })
-                if face_blend_definition_is_incomplete(feature) =>
-            {
-                "face blend"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Shell { .. })
-                if shell_definition_is_incomplete(feature.evaluation.definition()) =>
-            {
-                "shell"
-            }
-            FeatureDefinition::Operation(FeatureOperation::SewBodies { .. })
-                if sew_bodies_definition_is_incomplete(feature) =>
-            {
-                "sew bodies"
-            }
-            FeatureDefinition::Operation(FeatureOperation::TrimBodies { .. })
-                if trim_bodies_definition_is_incomplete(feature) =>
-            {
-                "trim bodies"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Extrude { .. })
-                if extrude_definition_is_incomplete(feature) =>
-            {
-                "extrude"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Revolve { .. })
-                if revolve_definition_is_incomplete(feature) =>
-            {
-                "revolve"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Sweep { .. })
-                if sweep_definition_is_incomplete(feature) =>
-            {
-                "sweep"
-            }
-            FeatureDefinition::Operation(FeatureOperation::OffsetSurface { .. })
-                if offset_surface_definition_is_incomplete(feature) =>
-            {
-                "offset surface"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Thicken { .. })
-                if thicken_definition_is_incomplete(feature) =>
-            {
-                "thicken"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Draft { .. })
-                if draft_definition_is_incomplete(feature) =>
-            {
-                "draft"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern })
-                if pattern_feature_is_incomplete(seeds, pattern, &feature.dependencies) =>
-            {
-                "pattern"
-            }
-            FeatureDefinition::Operation(FeatureOperation::SectionShape {
-                operands,
-                approximate,
-            }) if body_selection_is_incomplete(operands.first())
-                || body_selection_is_incomplete(operands.second())
-                || approximate.is_none() =>
-            {
-                "section"
-            }
-            FeatureDefinition::Operation(FeatureOperation::Combine { .. })
-                if combine_definition_is_incomplete(feature) =>
-            {
-                "body combine"
-            }
-            FeatureDefinition::Operation(FeatureOperation::DeleteBody { .. })
-                if delete_body_definition_is_incomplete(feature) =>
-            {
-                "delete body"
-            }
-            FeatureDefinition::Operation(FeatureOperation::ReplaceFace { .. })
-                if replace_face_definition_is_incomplete(feature) =>
-            {
-                "replace face"
-            }
-            _ => continue,
-        };
-        match incomplete_feature_construction_families.entry(family) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
-    if !incomplete_feature_output_families.is_empty() {
-        let families = JoinedCountLabels {
-            counts: &incomplete_feature_output_families,
-        };
-        push_report_loss(
-            losses,
-            NxLossCode::FeatureOutputLineageIncomplete,
-            format_args!(
-                "NX typed feature operation output lineage is missing, duplicated, or does not \
-                 resolve to a transferred body: {families}."
-            ),
-        );
-    }
-    if !incomplete_feature_construction_families.is_empty() {
-        let families = JoinedCountLabels {
-            counts: &incomplete_feature_construction_families,
-        };
-        push_report_loss(
-            losses,
-            NxLossCode::FeatureConstructionIncomplete,
-            format_args!(
-                "NX typed feature operations have incomplete neutral construction fields: \
-                 {families}."
-            ),
-        );
-    }
-
-    let sketch_feature_count = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| feature_in_active_scope(feature))
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-            )
-        })
-        .count();
-    let unresolved_sketch_feature_count = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| feature_in_active_scope(feature))
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Unresolved
-                        | cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                    ..
-                })
-            )
-        })
-        .count();
-    if unresolved_sketch_feature_count != 0 {
-        push_report_loss(
-            losses,
-            NxLossCode::SketchGraphUnresolved,
-            format_args!(
-                "Decoded {sketch_feature_count} NX sketch history feature(s), of which \
-                 {unresolved_sketch_feature_count} have no neutral sketch graph because complete \
-                 sketch placement and entity semantics are unresolved."
-            ),
-        );
-    }
-
-    let mut active_sketch_ids = BTreeSet::<cadmpeg_ir::sketches::SketchId>::new();
-    for feature in ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| feature_in_active_scope(feature))
-    {
-        if let FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            ..
-        }) = feature.evaluation.definition()
-        {
-            active_sketch_ids.insert(sketch.clone());
-        }
-    }
-    let sketch_in_active_scope = |sketch: &cadmpeg_ir::sketches::SketchId| {
-        active_features.is_none() || active_sketch_ids.contains(sketch)
-    };
-    let native_sketch_entity_count = ir
-        .model
-        .sketch_entities
-        .iter()
-        .filter(|entity| sketch_in_active_scope(&entity.sketch))
-        .filter(|entity| {
-            matches!(
-                *entity.geometry.definition(),
-                cadmpeg_ir::sketches::SketchGeometryDefinition::Native { .. }
-            )
-        })
-        .count();
-    let native_sketch_constraint_count = ir
-        .model
-        .sketch_constraints
-        .iter()
-        .filter(|constraint| sketch_in_active_scope(&constraint.sketch))
-        .filter(|constraint| {
-            matches!(
-                constraint.definition.kind(),
-                cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native { .. }
-            )
-        })
-        .count();
-    if native_sketch_entity_count != 0 || native_sketch_constraint_count != 0 {
-        push_report_loss(
-            losses,
-            NxLossCode::SketchNativeSemantics,
-            format_args!(
-                "Neutral semantics remain unresolved for {native_sketch_entity_count} NX sketch \
-                 geometry record(s) and {native_sketch_constraint_count} sketch constraint \
-                 record(s)."
-            ),
-        );
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -944,7 +328,6 @@ mod tests {
             id: carrier.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(
@@ -953,16 +336,15 @@ mod tests {
                     ProceduralCurveId::mint("test:model:entity#report-intersection")
                         .expect("identity grammar"),
                     ProceduralCurveDefinition::Intersection {
-                        context: IntcurveSupportContext::try_new(
+                        context: IntcurveSupportContext::without_discontinuities(
                             [None, None].map(|surface| IntcurveSupportSide {
                                 surface,
                                 pcurve: None,
                             }),
                             [0.0, 1.0],
-                            [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .expect("support context"),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),

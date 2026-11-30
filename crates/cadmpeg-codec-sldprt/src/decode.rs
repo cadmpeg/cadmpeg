@@ -3476,7 +3476,6 @@ fn ensure_display_appearance(
         base_color: Some(definition.color),
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     Ok(id)
 }
@@ -3556,7 +3555,6 @@ fn retain_unresolved_appearance(
                 base_color: Some(color),
                 properties: BTreeMap::new(),
                 textures: Vec::new(),
-                native_ref: None,
             });
     }
     let binding_id = cadmpeg_ir::ids::AppearanceBindingId::compose(
@@ -4306,7 +4304,7 @@ fn build_ir(
         &ir.model.sketch_entities,
         &histories,
         &all_lanes,
-    )?;
+    );
     crate::resolved_features::holes::project_spatial_hole_position_sketches(
         &mut ir.model.features,
         &ir.model.spatial_sketches,
@@ -4567,7 +4565,6 @@ fn build_ir(
                 base_color: Some(face_color.color),
                 textures: Vec::new(),
                 properties: BTreeMap::new(),
-                native_ref: None,
             });
         }
         if let Some(target) = face_color.target {
@@ -4632,7 +4629,6 @@ fn build_ir(
             base_color: Some(definition.color),
             textures: Vec::new(),
             properties: BTreeMap::new(),
-            native_ref: None,
         });
     }
     let push = push_display_meshes(
@@ -4860,6 +4856,11 @@ fn build_ir(
                 parameter_histories: &design_history.parameter_histories,
                 configuration_samples: &design_history.configuration_samples,
                 lanes: &native.feature_input_lanes,
+                form_padding,
+                witnessed: crate::design_v11::Witnessed {
+                    patterns: &walked_patterns,
+                    planes: &plane_bindings,
+                },
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,
                 configuration_maps: &configuration_maps,
@@ -5680,7 +5681,7 @@ fn project_design_history(
         lanes,
     );
     crate::resolved_features::holes::
-        enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {})?;
+        enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
     crate::pmi::enrich_history_parameters(&mut parameter_projection, pmi_dimensions);
     ir.model.parameters =
         crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
@@ -6512,7 +6513,6 @@ mod digest_tests {
             name: Some("digest body".to_owned()),
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         ir
@@ -6531,7 +6531,6 @@ mod digest_tests {
             base_color: None,
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         }
     }
 

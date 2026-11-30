@@ -748,7 +748,6 @@ pub(super) fn try_decode_geometry(
                 id: vid.clone(),
                 point: pid.clone(),
                 tolerance: None,
-                native_ref: None,
             });
             points_by_xmt.insert(node.xmt(), pid);
             counts.points += 1;
@@ -795,7 +794,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             surfaces_by_xmt.insert(node.xmt(), id);
         }
@@ -815,7 +813,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: surf.geometry,
                 source_object: None,
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(surf.pos) {
                 surfaces_by_xmt.insert(node.xmt(), id);
@@ -870,7 +867,6 @@ pub(super) fn try_decode_geometry(
                             })?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     });
                     (surface_id, None)
                 };
@@ -882,15 +878,11 @@ pub(super) fn try_decode_geometry(
             );
             annotations.derived(&procedural_id, "definition")?;
             let admitted_payload =
-                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                     support,
                     offset.state.distance(),
-                    None,
-                    None,
-                    true,
-                    cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    None,
-                );
+                )
+                .with_linear_support_extension(true);
             let mut definition = ProceduralSurfaceDefinition::Offset(admitted_payload);
             if let Some(tolerance) = cache_fit_tolerance {
                 let cache = cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance)
@@ -942,7 +934,6 @@ pub(super) fn try_decode_geometry(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             });
             annotations.note(
                 &procedural_id,
@@ -968,7 +959,7 @@ pub(super) fn try_decode_geometry(
                                 ),
                             },
                             BlendCrossSection::Circular,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
@@ -1015,7 +1006,6 @@ pub(super) fn try_decode_geometry(
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             let procedural_index = ir.geometry.procedural_surfaces.len();
             let attached = procedural_admission.add_surface(
@@ -1031,7 +1021,7 @@ pub(super) fn try_decode_geometry(
                                 signed_radius: cadmpeg_ir::scalar::Length::ZERO,
                             },
                             BlendCrossSection::Circular,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
@@ -1097,7 +1087,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             curves_by_xmt.insert(node.xmt(), id);
         }
@@ -1118,7 +1107,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: crv.geometry,
                 source_object: None,
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(crv.pos) {
                 curves_by_xmt.insert(node.xmt(), id);
@@ -1140,7 +1128,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: pcurve.geometry,
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(pcurve.pos) {
                 pcurves_by_xmt.insert(node.xmt(), id);
@@ -1343,7 +1330,6 @@ pub(super) fn try_decode_geometry(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             });
             annotations.note(
                 &procedural_id,
@@ -1395,13 +1381,12 @@ pub(super) fn try_decode_geometry(
                         .map(|uv| (uv, parameters.as_slice())),
                 )?;
                 ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::try_new(
+                    context: IntcurveSupportContext::without_discontinuities(
                         [first, second],
                         charted.samples.parameter_range(),
-                        [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 }
             } else if let Some(construction) = uncharted {
@@ -1513,7 +1498,6 @@ pub(super) fn try_decode_geometry(
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
                 let _attached = procedural_admission.add_surface(
                     &mut ir.geometry,
@@ -1915,7 +1899,7 @@ pub(super) fn try_decode_geometry(
         },
         &ir,
         &model,
-    )?;
+    );
     let stated_faces: BTreeSet<&str> = ir
         .geometry
         .faces
@@ -2020,7 +2004,7 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
                         }
                     }
                 }
-                ProceduralCurveDefinition::SurfaceCurve { family } => {
+                ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                     for side in family.context().sides() {
                         if let Some(surface) = &side.surface {
                             used_surfaces.insert(surface.clone());
@@ -2533,7 +2517,7 @@ fn prune_inactive_geometry(ir: &mut CadIr) {
                         }
                     }
                 }
-                ProceduralCurveDefinition::SurfaceCurve { family } => {
+                ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                     for side in family.context().sides() {
                         if let Some(surface) = &side.surface {
                             surfaces.insert(surface.clone());
@@ -2628,7 +2612,6 @@ fn finalize_point_topology(
             id: vertex_id.clone(),
             point: point.id.clone(),
             tolerance: None,
-            native_ref: None,
         });
         free_vertices.push(vertex_id);
     }
@@ -2657,7 +2640,6 @@ fn finalize_point_topology(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     Ok(())

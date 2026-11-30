@@ -34,7 +34,9 @@ use crate::tessellation::Meshed;
 /// features, parameters, sketches, history bodies, meshes, point clouds,
 /// and design scope with the records of the scope, and each record that
 /// needs a record left out, such as the tessellation of a body or an
-/// annotation on a face (§3.3). A native record belongs to the output of
+/// annotation on a face (§3.3). The factory of a table-driven member, which
+/// no target stores, leaves with its own loss, so that it drops nothing.
+/// A native record belongs to the output of
 /// the definition whose key qualifies its scope, and to the root output
 /// where its scope is unqualified (§2.2). A record that no definition owns belongs to
 /// the root output; the output of another definition holds it only where a
@@ -151,6 +153,9 @@ pub(super) fn output_document(
         definition.occurrences.clear();
         definition.instance_bodies.clear();
         definition.sketches.clear();
+    }
+    for definition in &mut out.model.product_definitions {
+        definition.generated_from = None;
     }
     out.model
         .occurrences

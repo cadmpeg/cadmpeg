@@ -472,7 +472,6 @@ fn pcurve_use(
         metadata: PcurveMetadata::General {
             form: cadmpeg_ir::geometry::pcurve::PcurveGeneralForm::default(),
         },
-        native_ref: None,
     });
     Ok(PcurveUse {
         pcurve: pcurve_id,
@@ -587,7 +586,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             geometry: CurveGeometry::Solved(geometry),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         curve_ids.insert((catalog, index), curve_id);
     }
@@ -602,7 +600,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 id: surface_id.clone(),
                 geometry: SurfaceGeometry::Solved(geometry),
                 source_object: None,
-                native_ref: None,
             }),
             SurfaceShape::Constructed(definition) => {
                 out.surfaces.push(Surface {
@@ -611,7 +608,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                         record: None,
                     }),
                     source_object: None,
-                    native_ref: None,
                 });
                 out.constructions.push((
                     surface_id.clone(),
@@ -647,7 +643,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             id: id::vertex(key, *vertex),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -701,7 +696,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 id::vertex(key, end),
             )),
             tolerance,
-            native_ref: None,
         });
     }
 
@@ -722,7 +716,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                         vertex: id::vertex(key, vertex),
                         pcurves: Vec::new(),
                     },
-                    native_ref: None,
                 });
             }
             continue;
@@ -777,7 +770,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 },
                 pcurves,
                 use_curve: None,
-                native_ref: None,
             });
             coedge_ids.push(coedge_id);
         }
@@ -802,7 +794,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                         vertex: id::vertex(key, vertex),
                         pcurves,
                     },
-                    native_ref: None,
                 });
                 break;
             };
@@ -825,7 +816,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             id: loop_id,
             face: face_id,
             boundary: LoopBoundary::Ring(ring),
-            native_ref: None,
         });
     }
     for members in radial.values() {
@@ -883,7 +873,6 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         out.face_ids.insert(record.id, face_id);
     }

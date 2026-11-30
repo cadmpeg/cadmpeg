@@ -222,7 +222,6 @@ fn topology_vertex(
         id: vertex_id.clone(),
         point: point_id,
         tolerance: None,
-        native_ref: None,
     });
     Ok(Some(
         vertex_ids.entry((list, index)).or_insert(vertex_id).clone(),
@@ -332,7 +331,6 @@ fn project_pcurve_uses(
             id: id.clone(),
             geometry,
             metadata: PcurveMetadata::general(None, Some(parameter_range), checked_tolerance),
-            native_ref: None,
         });
         projected.push(PcurveUse {
             pcurve: id,
@@ -1639,7 +1637,6 @@ pub(super) fn project(
                                         .clone(),
                                 )),
                                 tolerance: None,
-                                native_ref: None,
                             });
                             edge_ids.insert(edge_key, id.clone());
                             id
@@ -1689,7 +1686,6 @@ pub(super) fn project(
                             sense: compose_sense(*sense, face_sense),
                             pcurves: projected,
                             use_curve: None,
-                            native_ref: None,
                         });
                     }
                     if !valid {
@@ -1753,7 +1749,6 @@ pub(super) fn project(
                         id: loop_id.clone(),
                         face: face_id.clone(),
                         boundary,
-                        native_ref: None,
                     });
                     consumed.insert(loop_sequence);
                 }
@@ -1787,7 +1782,6 @@ pub(super) fn project(
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 });
                 consumed.insert(face_sequence);
             }
@@ -1856,7 +1850,6 @@ pub(super) fn project(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         candidate.model_mut().finalize();

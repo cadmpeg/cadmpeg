@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
-    ParameterId,
-};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::AnnotationBuilder;
+
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::Operation;
+use crate::decode::source_carriers::SourceUnitCarriers;
 
 use super::super::dimensions::{
     feature_dimension_parameter_row_id, planned_feature_dimension_parameter_ids,
@@ -31,7 +32,29 @@ fn dimension_row_identity_appends_occurrence_suffix() {
     );
 }
 
-fn one_dimension_transfer() -> (crate::container::ContainerScan<'static>, CadIr) {
+/// The records of features with `ids`, and a document with their arena copies.
+fn features(ids: &[&str]) -> (CadIr, SourceUnitCarriers) {
+    let mut ir = CadIr::empty();
+    let mut carriers = SourceUnitCarriers::default();
+    for id in ids {
+        carriers
+            .admit_feature(FeatureRecord::new(
+                FeatureId::mint((*id).to_owned()).expect("feature ID"),
+                Operation::Native {
+                    kind: "test".to_owned(),
+                },
+            ))
+            .expect("feature");
+    }
+    carriers.fill_feature_arena(&mut ir).expect("arena copy");
+    (ir, carriers)
+}
+
+fn one_dimension_transfer() -> (
+    crate::container::ContainerScan<'static>,
+    CadIr,
+    SourceUnitCarriers,
+) {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
         .definitions
@@ -69,40 +92,20 @@ fn one_dimension_transfer() -> (crate::container::ContainerScan<'static>, CadIr)
             saved_section: None,
             offset: 8,
         });
-    let mut ir = CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint("creo:model:sketch_feature#917")
-            .expect("feature ID"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            IrFeatureDefinition::Operation(IrFeatureOperation::Native {
-                kind: "test".into(),
-                parameters: BTreeMap::new(),
-            }),
-        ),
-        native_ref: None,
-    });
-    (scan, ir)
+    let (ir, carriers) = features(&["creo:model:sketch_feature#917"]);
+    (scan, ir, carriers)
 }
 
 #[test]
 fn dimension_transfer_records_parameter_for_external_id() {
-    let (scan, mut ir) = one_dimension_transfer();
+    let (scan, mut ir, mut carriers) = one_dimension_transfer();
     let (transferred, parameters) = crate::decode::with_service_context(|ctx| {
         transfer_feature_dimensions(
             ctx,
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("transfer the feature dimensions");
@@ -229,29 +232,7 @@ fn dimension_transfer_rejects_duplicate_owner_feature_ids() {
         ])
     );
 
-    let mut ir = CadIr::empty();
-    for ordinal in 0..2 {
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("creo:model:feature#40")
-                .expect("identity grammar"),
-            ordinal,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                IrFeatureDefinition::Operation(IrFeatureOperation::Native {
-                    kind: "test".into(),
-                    parameters: BTreeMap::new(),
-                }),
-            ),
-            native_ref: None,
-        });
-    }
+    let (mut ir, mut carriers) = features(&["creo:model:feature#40"; 2]);
 
     let (transferred, _) = crate::decode::with_service_context(|ctx| {
         transfer_feature_dimensions(
@@ -259,7 +240,7 @@ fn dimension_transfer_rejects_duplicate_owner_feature_ids() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("valid test fixture");
@@ -301,7 +282,7 @@ fn relation_coverage_refuses_rows_above_declared_empty_table() {
 
 #[test]
 fn diameter_parameter_doubles_the_native_radius() {
-    let (mut scan, mut ir) = one_dimension_transfer();
+    let (mut scan, mut ir, mut carriers) = one_dimension_transfer();
     let row = &mut scan.features.definitions[0]
         .dimensions
         .as_mut()
@@ -315,7 +296,7 @@ fn diameter_parameter_doubles_the_native_radius() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("dimensions transfer");
@@ -341,7 +322,7 @@ fn diameter_parameter_doubles_the_native_radius() {
 
 #[test]
 fn diameter_overflow_retains_a_native_value_and_reports_loss() {
-    let (mut scan, mut ir) = one_dimension_transfer();
+    let (mut scan, mut ir, mut carriers) = one_dimension_transfer();
     let row = &mut scan.features.definitions[0]
         .dimensions
         .as_mut()
@@ -355,7 +336,7 @@ fn diameter_overflow_retains_a_native_value_and_reports_loss() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("dimensions transfer");

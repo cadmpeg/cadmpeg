@@ -416,11 +416,10 @@
             "kind": "offset",
             "support": "f3d:brep:procedural_surface#9:support",
             "distance": -12.5,
-            "u_sense": 3,
-            "v_sense": -4,
-            "linear_support_extension": false,
-            "extension": {
+            "asm": {
               "kind": "legacy",
+              "u_sense": 3,
+              "v_sense": -4,
               "flags": {
                 "kind": "enabled",
                 "secondary": false,
