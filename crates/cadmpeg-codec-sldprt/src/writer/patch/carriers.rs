@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::design_read::parameters::ParameterValue as HistoryValue;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
@@ -11,7 +12,6 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::parameters::ParameterValue as HistoryValue;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
@@ -129,7 +129,7 @@ impl Patcher<'_> {
     fn unbound_scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
         let ((history, at), name) = self.parameter_record(parameter)?;
         let record = &self.native.feature_histories[history].features[at].id;
-        let value = history_value(&parameter.kind, parameter.value.as_ref()?)?;
+        let value = history_value(parameter.kind.as_ref(), parameter.value.as_ref()?)?;
         let number = scalar_number(&value)?;
         let mut candidates = Vec::new();
         for (lane, records) in self.native.feature_input_lanes.iter().enumerate() {
@@ -210,7 +210,7 @@ impl Patcher<'_> {
         let value = parameter
             .value
             .as_ref()
-            .and_then(|value| history_value(&parameter.kind, value));
+            .and_then(|value| history_value(parameter.kind.as_ref(), value));
         if let Some(value) = value.as_ref().filter(|_| before.value != parameter.value) {
             self.write_value(before, value)?;
         }
@@ -225,7 +225,7 @@ impl Patcher<'_> {
             if let Some(Text::Literal(text) | Text::Source(text)) = text {
                 stated.expression = text;
             }
-            stated.value = value;
+            stated.value = value.as_ref().map(crate::arenas::parameters::value);
         }
         Ok(())
     }
@@ -256,11 +256,11 @@ impl Patcher<'_> {
     /// evaluation reads and the design's does not.
     pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
         let model = &mut self.written.model;
-        evaluate_parameters(self.ctx, &model.features, &mut model.parameters)?;
+        let mut read = crate::arenas::parameters::values_read(model);
+        evaluate_parameters(self.ctx, &model.features, &mut read.parameters)?;
+        crate::arenas::parameters::fill(model, &read);
         for parameter in driven {
-            let value = self
-                .written
-                .model
+            let value = read
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
@@ -434,14 +434,20 @@ pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     }
 }
 
-/// The decoder's form of `value`, of the kind `kind`.
-pub(super) fn history_value(kind: &ValueKind, value: &ParameterValue) -> Option<HistoryValue> {
+/// The decoder's form of `value`, of the kind `kind`. A number of no stated
+/// kind is a real.
+pub(super) fn history_value(
+    kind: Option<&ValueKind>,
+    value: &ParameterValue,
+) -> Option<HistoryValue> {
     Some(match value {
         ParameterValue::Number(number) => match kind {
-            ValueKind::Quantity(Quantity::LENGTH) => {
+            Some(ValueKind::Quantity(Quantity::LENGTH)) => {
                 HistoryValue::Length(Length::new(number.get())?)
             }
-            ValueKind::Quantity(Quantity::ANGLE) => HistoryValue::Angle(Angle::new(number.get())?),
+            Some(ValueKind::Quantity(Quantity::ANGLE)) => {
+                HistoryValue::Angle(Angle::new(number.get())?)
+            }
             _ => HistoryValue::Real(*number),
         },
         ParameterValue::Integer(integer) => HistoryValue::Integer(*integer),

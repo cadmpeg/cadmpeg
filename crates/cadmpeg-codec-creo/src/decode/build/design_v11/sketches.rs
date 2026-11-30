@@ -253,7 +253,7 @@ pub(super) fn project(
         .design
         .parameters
         .iter()
-        .map(|parameter| (parameter.id.clone(), parameter.kind.clone()))
+        .filter_map(|parameter| Some((parameter.id.clone(), parameter.kind.clone()?)))
         .collect::<BTreeMap<_, _>>();
     for section in sections {
         let Some(owner) = owners.owner(&section.id) else {

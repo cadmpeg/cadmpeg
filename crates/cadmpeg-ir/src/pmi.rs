@@ -23,13 +23,14 @@ use crate::ids::{
 };
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
-use crate::semantic_annotations::{LineDirections, NumberFormat};
 use crate::tessellation::TessellationId;
 use crate::transform::Transform;
 use crate::units::{FiniteVector, NonzeroVector};
 
+pub mod display;
 pub mod zones;
 
+use display::{LineDirections, NumberFormat};
 use zones::ToleranceZone;
 
 /// A model object qualified by an annotation.

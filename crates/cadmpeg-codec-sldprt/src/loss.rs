@@ -551,9 +551,9 @@ pub(crate) enum SldprtLossCode {
     /// own: the decoder reads one suppression per feature, from the feature
     /// tree, which every configuration shares (DI-110).
     DesignConfigurationSuppressionUnread,
-    /// Features whose definition in a configuration that is not active
-    /// differs from the active configuration's state no definition override:
-    /// a dimension alone also makes the decoded definitions differ.
+    /// Features whose definition or sketch the lane of a configuration that
+    /// is not active states otherwise state no definition override. A part
+    /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
@@ -659,9 +659,6 @@ pub(crate) enum SldprtLossCode {
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
-    /// Typed datums whose geometry decodes differently in a configuration:
-    /// the datum states the active configuration's geometry.
-    DesignDatumConfigurationDropped,
     /// Circular patterns whose angle is no full turn: it is read as the angle
     /// between neighbours.
     DesignPatternAngleAssumed,
@@ -933,7 +930,6 @@ impl SldprtLossCode {
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
-            Self::DesignDatumConfigurationDropped => "design.datum-configuration-dropped",
             Self::DesignPatternAngleAssumed => "design.pattern-angle-assumed",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
@@ -1167,7 +1163,6 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped
             | Self::DesignPatternAngleAssumed => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
@@ -1302,7 +1297,6 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped
             | Self::DesignPatternAngleAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
@@ -1848,7 +1842,6 @@ mod tests {
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
-                "design.datum-configuration-dropped",
                 "design.pattern-angle-assumed",
             ]
         );

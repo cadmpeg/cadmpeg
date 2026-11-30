@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-class, hole, plane, and profile projection tests.
 
+use crate::classification::TreeNodeRole;
 use crate::history::bind::order_model_features_for_regeneration;
 use crate::history::classify::feature_tree_node_role;
 use crate::history::classify::is_offset_plane;
@@ -698,13 +699,13 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         roster
     };
     let cases = [
-        ("1", FeatureTreeNodeRole::Annotations),
-        ("5", FeatureTreeNodeRole::ModelOrigin),
-        ("6", FeatureTreeNodeRole::LightsAndCameras),
-        ("12", FeatureTreeNodeRole::AmbientLight),
-        ("13", FeatureTreeNodeRole::DirectionalLight),
-        ("14", FeatureTreeNodeRole::DirectionalLight),
-        ("15", FeatureTreeNodeRole::DirectionalLight),
+        ("1", TreeNodeRole::Annotations),
+        ("5", TreeNodeRole::ModelOrigin),
+        ("6", TreeNodeRole::LightsAndCameras),
+        ("12", TreeNodeRole::AmbientLight),
+        ("13", TreeNodeRole::DirectionalLight),
+        ("14", TreeNodeRole::DirectionalLight),
+        ("15", TreeNodeRole::DirectionalLight),
     ];
 
     for (source_id, expected) in cases {
@@ -727,7 +728,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     directional_roster.push(first_light);
     assert_eq!(
         feature_tree_node_role(&fourth_light, &directional_roster),
-        Some(FeatureTreeNodeRole::DirectionalLight)
+        Some(TreeNodeRole::DirectionalLight)
     );
 
     let mut additional_ambient = feature("additional ambient", Some("16"), 0);
@@ -738,7 +739,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     ambient_roster.push(reserved_ambient);
     assert_eq!(
         feature_tree_node_role(&additional_ambient, &ambient_roster),
-        Some(FeatureTreeNodeRole::AmbientLight)
+        Some(TreeNodeRole::AmbientLight)
     );
 
     let legacy_roster = |node: &Feature| {
@@ -761,9 +762,9 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         roster
     };
     for (source, expected) in [
-        ("2", FeatureTreeNodeRole::LightsAndCameras),
-        ("7", FeatureTreeNodeRole::AmbientLight),
-        ("8", FeatureTreeNodeRole::DirectionalLight),
+        ("2", TreeNodeRole::LightsAndCameras),
+        ("7", TreeNodeRole::AmbientLight),
+        ("8", TreeNodeRole::DirectionalLight),
     ] {
         let node = feature("legacy", Some(source), 0);
         assert_eq!(
@@ -796,7 +797,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     }
     assert_eq!(
         feature_tree_node_role(&legacy_lights, &complete_legacy_roster),
-        Some(FeatureTreeNodeRole::LightsAndCameras)
+        Some(TreeNodeRole::LightsAndCameras)
     );
 
     let roster_from = |node: &Feature, classes: &[(&str, &str)], classless_sources: &[&str]| {
@@ -829,7 +830,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     let lights = feature("lights", Some("6"), 0);
     assert_eq!(
         feature_tree_node_role(&lights, &roster_from(&lights, &default_frame, &["7", "8"])),
-        Some(FeatureTreeNodeRole::LightsAndCameras)
+        Some(TreeNodeRole::LightsAndCameras)
     );
 
     let ambient = feature("ambient", Some("10"), 0);
@@ -840,7 +841,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
             &ambient,
             &roster_from(&ambient, &folders_at_seven, &["6", "11", "12"]),
         ),
-        Some(FeatureTreeNodeRole::AmbientLight)
+        Some(TreeNodeRole::AmbientLight)
     );
 
     let early_lights = feature("lights", Some("2"), 0);
@@ -856,7 +857,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
             &early_lights,
             &roster_from(&early_lights, &origin_at_six, &["7", "8"]),
         ),
-        Some(FeatureTreeNodeRole::LightsAndCameras)
+        Some(TreeNodeRole::LightsAndCameras)
     );
 
     let ambiguous = feature("node", Some("99"), 0);
@@ -866,7 +867,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     exploded_views.name.clear();
     assert_eq!(
         feature_tree_node_role(&exploded_views, &roster(&exploded_views)),
-        Some(FeatureTreeNodeRole::ExplodedViews)
+        Some(TreeNodeRole::ExplodedViews)
     );
 
     let mut reference_plane = feature("node", Some("5"), 0);
@@ -877,12 +878,12 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     sheet_metal.name.clear();
     assert_eq!(
         feature_tree_node_role(&sheet_metal, &roster(&sheet_metal)),
-        Some(FeatureTreeNodeRole::SheetMetal)
+        Some(TreeNodeRole::SheetMetal)
     );
     sheet_metal.name = "任意本地化鈑金根節點".into();
     assert_eq!(
         feature_tree_node_role(&sheet_metal, &roster(&sheet_metal)),
-        Some(FeatureTreeNodeRole::SheetMetal)
+        Some(TreeNodeRole::SheetMetal)
     );
     assert_eq!(feature_tree_node_role(&sheet_metal, &[]), None);
 }

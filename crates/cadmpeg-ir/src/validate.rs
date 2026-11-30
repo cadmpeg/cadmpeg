@@ -21,7 +21,7 @@ use cadmpeg_core::CodecError;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 pub mod admit;
-pub use pmi::{datum_target_contexts, general_tolerance_contexts};
+pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;
@@ -33,6 +33,7 @@ pub mod geometry_consistency;
 mod geometry_payloads;
 mod history_bodies;
 mod identity_order;
+mod native_links;
 mod physics;
 mod pmi;
 mod point_clouds;
@@ -40,7 +41,6 @@ mod presentation;
 pub(crate) mod process;
 mod products;
 mod referential_integrity;
-mod semantic_annotations;
 mod sketches;
 mod spreadsheets;
 mod topology;
@@ -176,8 +176,8 @@ fn validate_model_with_index<'ir>(
     point_clouds::check_point_clouds(ir, &mut findings);
     check_presentation(ids, &mut findings);
     appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
+    native_links::check_native_links(ir, ids, &mut findings);
     drawings::check_drawings(ir, ids, &mut findings);
-    semantic_annotations::check_semantic_annotations_with(ir, ids, &doc_records, &mut findings);
     referential_integrity::check_typed_references_with(
         ctx,
         ir,

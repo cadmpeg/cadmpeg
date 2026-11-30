@@ -380,10 +380,10 @@ pub(super) fn parameter_cut(
                 .value
                 .as_ref()
                 .or(held.evaluated)
-                .is_some_and(|stated| value_carried(value, &design.kind, stated))
+                .is_some_and(|stated| value_carried(value, design.kind.as_ref(), stated))
                 || scalar_carried(model, value, design)
                 || driven_literal(design)
-                    .is_some_and(|stated| value_carried(value, &design.kind, &stated))
+                    .is_some_and(|stated| value_carried(value, design.kind.as_ref(), &stated))
         }),
     );
     let expression = expression_carried(model, design);
@@ -410,10 +410,10 @@ fn same_number(left: f64, right: f64) -> bool {
 }
 
 /// Whether `stated`, of the kind `kind`, is the value `value` in the
-/// quantity it implies.
-fn value_carried(value: &ModelValue, kind: &ValueKind, stated: &ParameterValue) -> bool {
+/// quantity it implies. A number of no stated kind is a real.
+fn value_carried(value: &ModelValue, kind: Option<&ValueKind>, stated: &ParameterValue) -> bool {
     let quantity = |quantity: Quantity, number: f64| {
-        *kind == ValueKind::Quantity(quantity)
+        *kind.unwrap_or(&ValueKind::Quantity(Quantity::REAL)) == ValueKind::Quantity(quantity)
             && matches!(stated, ParameterValue::Number(stated) if same_number(stated.get(), number))
     };
     match value {
@@ -444,8 +444,10 @@ fn scalar_carried(model: &ModelParameter, value: &ModelValue, design: &DesignPar
         return false;
     }
     match design.kind {
-        ValueKind::Quantity(Quantity::LENGTH) => same_number(raw.get() * 1000.0, stated.get()),
-        ValueKind::Quantity(Quantity::ANGLE) => same_number(raw.get(), stated.get()),
+        Some(ValueKind::Quantity(Quantity::LENGTH)) => {
+            same_number(raw.get() * 1000.0, stated.get())
+        }
+        Some(ValueKind::Quantity(Quantity::ANGLE)) => same_number(raw.get(), stated.get()),
         _ => false,
     }
 }
@@ -469,7 +471,7 @@ fn driven_literal(design: &DesignParameter) -> Option<ParameterValue> {
             .find(|symbol| symbol.name() == suffix)?
             .canonical()
     };
-    if design.kind != ValueKind::Quantity(quantity) {
+    if design.kind != Some(ValueKind::Quantity(quantity)) {
         return None;
     }
     let number = number.trim_end().parse::<f64>().ok()?;

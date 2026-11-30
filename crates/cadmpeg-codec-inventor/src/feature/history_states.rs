@@ -19,7 +19,6 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::history_body::HistoryBody;
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
@@ -518,18 +517,6 @@ fn node_kind(node: &super::node::Node, operations: &super::operation::Operations
     }
 }
 
-/// Kind of a neutral feature: its source tag, with the native family of a
-/// feature that has no neutral construction.
-pub(crate) fn kind_of(feature: &Feature) -> String {
-    let tag = feature.source_tag.clone().unwrap_or_default();
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if tag == "native" => {
-            format!("native:{}", kind.as_str())
-        }
-        _ => tag,
-    }
-}
-
 fn target_wrapper<'a>(
     node: &super::node::Node,
     operations: &'a super::operation::Operations,
@@ -778,21 +765,6 @@ pub(crate) fn read<'a>(
             Reading::Unread(reason) => Read::Unread(UnreadChain { reason, start }),
         },
     )
-}
-
-/// Whether `records` hold the history-state record of the loft feature
-/// `feature` with a bound state after it. A loft has no body check, so its
-/// binding is `Bound` exactly when a naming tag lists its source index; that
-/// is the strongest binding a loft has. The record also has to be the record
-/// of a loft: a record of another kind under the same feature is not a loft
-/// state.
-pub(crate) fn loft_state_bound(records: &[FeatureHistoryState], feature: &str) -> bool {
-    records.iter().any(|state| {
-        state.feature == feature
-            && state.kind == LOFT_TAG
-            && state.state_after.is_some()
-            && state.binding == Binding::Bound
-    })
 }
 
 /// Records of the active carrier and the losses that the read reports.

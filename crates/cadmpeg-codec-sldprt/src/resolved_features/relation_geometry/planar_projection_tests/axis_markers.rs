@@ -1,13 +1,14 @@
 use super::{assert_owned_loci_refusal, planar_fixture, project_relation_bindings};
+use crate::design_read::relations::{
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus, SketchSameCoordinate,
+};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{
     SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks, SketchRelationKind,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntity, SketchEntityId,
-    SketchGeometry, SketchGeometryDefinition, SketchLocus, SketchSameCoordinate,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 
 fn project_nested_axis_markers_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (sketch, feature, mut lane) = planar_fixture();
@@ -86,7 +87,7 @@ fn project_nested_axis_markers_with_policy(policy: &DecodePolicy) -> Result<(), 
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[],
         &[lane],
@@ -160,7 +161,7 @@ fn a_horizontal_relation_its_points_contradict_stays_native() {
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[],
         &[lane],
@@ -175,5 +176,4 @@ fn a_horizontal_relation_its_points_contradict_stays_native() {
         SketchConstraintDefinitionInput::Native { native_kind, .. }
             if native_kind.as_str() == "sldprt:marker-relation:4"
     ));
-    assert_eq!(constraint.active, None);
 }

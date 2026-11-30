@@ -6,9 +6,12 @@ use crate::feature::{
     tests::{test_feature, test_property},
     PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
 };
-use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferGroup};
+use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferGroup, ChamferSpec};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
+use cadmpeg_ir::features::evaluation::FeatureInputTopology;
+use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
+use cadmpeg_ir::features::Feature;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -83,9 +86,13 @@ fn fixture() -> (FeatureInventory, Feature) {
         &slots,
     );
     let label = crate::feature::fillet::tests::label(true);
-    let mut feature =
-        crate::feature::native_feature(&context(), &source.identity, Some(&label), source.id())
-            .expect("feature");
+    let mut feature = crate::feature::tests::copies::native_feature(
+        &context(),
+        &source.identity,
+        Some(&label),
+        source.id(),
+    )
+    .expect("feature");
     feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
         FeatureOperation::Chamfer {
             groups: NonEmptyMembers::one(ChamferGroup {
@@ -143,21 +150,27 @@ fn fixture() -> (FeatureInventory, Feature) {
 fn run(inventory: &FeatureInventory, feature: &Feature) -> (Feature, Vec<FeatureInputTopology>) {
     let mut features = vec![feature.clone()];
     let mut operations = crate::test_support::records::records(&features);
-    let states = project(
-        &context(),
+    let states = crate::feature::tests::copies::join_inputs(
         &mut features,
         &mut operations,
-        inventory,
-        |token, reference| {
-            inventory.properties.iter().find(|property| {
-                property.identity.segment_token.as_str() == token
-                    && Some(property.identity.record_ordinal) == reference.record_ordinal()
-            })
-        },
-        |_, slot| match slot {
-            2 => Length::new(SLOT_FIRST),
-            3 => Length::new(SLOT_SECOND),
-            _ => None,
+        |nodes, operations| {
+            project(
+                &context(),
+                nodes,
+                operations,
+                inventory,
+                |token, reference| {
+                    inventory.properties.iter().find(|property| {
+                        property.identity.segment_token.as_str() == token
+                            && Some(property.identity.record_ordinal) == reference.record_ordinal()
+                    })
+                },
+                |_, slot| match slot {
+                    2 => Length::new(SLOT_FIRST),
+                    3 => Length::new(SLOT_SECOND),
+                    _ => None,
+                },
+            )
         },
     )
     .expect("projection");
@@ -434,81 +447,9 @@ fn a_chamfer_with_resolved_dimensions_is_not_rewritten() {
     assert_eq!(group(&projected), group(&feature));
 }
 
-fn operands_of(inventory: &FeatureInventory) -> Operands<'_> {
-    crate::feature::chamfer::operands(
-        &inventory.features[0],
-        |reference| {
-            inventory.properties.iter().find(|property| {
-                Some(property.identity.record_ordinal) == reference.record_ordinal()
-            })
-        },
-        |slot| match slot {
-            2 => Length::new(SLOT_FIRST),
-            3 => Length::new(SLOT_SECOND),
-            _ => None,
-        },
-        |_| None,
-    )
-    .expect("operands")
-}
-
-#[test]
-fn the_validator_accepts_the_projection_and_rejects_each_departure() {
-    let (inventory, feature) = fixture();
-    let (projected, states) = run(&inventory, &feature);
-    let expected = operands_of(&inventory);
-    let source = &inventory.features[0];
-    let flat = [group(&projected).clone()];
-    assert!(crate::feature::chamfer::matches(
-        &expected, source, &flat, true
-    ));
-    assert!(valid(&projected, source, &expected, &states));
-    // The first and second distances keep their slots.
-    let mut swapped = flat.clone();
-    swapped[0].spec = ChamferSpec::TwoDistances {
-        first: length(SLOT_SECOND),
-        second: length(SLOT_FIRST),
-    };
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &swapped, true
-    ));
-    // The edges of a resolved group belong to the slot-0 collection.
-    let mut native = flat.clone();
-    native[0].edges = EdgeSelection::Native(source.id());
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &native, true
-    ));
-    let mut other = flat.clone();
-    other[0].edges = EdgeSelection::historical(
-        historical::state_id(source).expect("state"),
-        vec![historical::edge_id(&token(&inventory), EDGE_SOURCE).expect("edge")],
-        inventory.properties[1].id(),
-    )
-    .expect("selection");
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &other, true
-    ));
-    // The state holds the support face once and nothing else.
-    let mut tampered = states.clone();
-    tampered[0].faces = DistinctMembers::default();
-    assert!(!valid(&projected, source, &expected, &tampered));
-    let mut tampered = states.clone();
-    tampered[0].edge_geometry[0].faces = DistinctMembers::default();
-    assert!(!valid(&projected, source, &expected, &tampered));
-    let mut tampered = states.clone();
-    tampered[0].faces =
-        vec![face_selection::face_id(&token(&inventory), FACE_SOURCE + 1).expect("face")]
-            .try_into()
-            .expect("faces");
-    assert!(!valid(&projected, source, &expected, &tampered));
-    assert!(!valid(&projected, source, &expected, &[]));
-    // A native group needs no state.
-    assert!(valid(&feature, source, &expected, &[]));
-}
-
 /// Projects the fixture through the whole feature projection, with the
 /// lengths of slots 2 and 3 as parameters.
-fn whole_projection(inventory: FeatureInventory) -> crate::feature::FeatureProjection {
+fn whole_projection(inventory: FeatureInventory) -> crate::feature::tests::copies::Projected {
     use crate::feature::tests::{neutral_parameter, raw_parameter};
     let raw = vec![raw_parameter(49), raw_parameter(50)];
     let neutral = [
@@ -528,7 +469,7 @@ fn whole_projection(inventory: FeatureInventory) -> crate::feature::FeatureProje
     crate::feature::fillet::tests::project_inventory_fixture(inventory, raw, &neutral)
 }
 
-fn chamfer_group(projection: &crate::feature::FeatureProjection) -> &ChamferGroup {
+fn chamfer_group(projection: &crate::feature::tests::copies::Projected) -> &ChamferGroup {
     assert_eq!(projection.features.len(), 1);
     group(&projection.features[0])
 }

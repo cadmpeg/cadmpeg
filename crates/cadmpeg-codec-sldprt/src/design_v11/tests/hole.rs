@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
@@ -7,6 +8,7 @@ use cadmpeg_ir::design::ops::dressup::{
     ThreadLength,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -214,6 +216,40 @@ fn a_hole_of_no_established_sketch_leaves_its_positions_and_shape_unread() {
         assert_eq!(bore(hole).diameter, None);
         assert_eq!(hole.extent, None);
     });
+}
+
+#[test]
+fn a_hole_follows_the_sketches_of_its_positions_and_its_profile() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part">
+            <Feature Name="Hole1" id="9" DissectableChildren="7,8"/>
+            <Sketch Name="Sketch1" id="7"><Dimension Name="D1">4</Dimension></Sketch>
+            <Sketch Name="Sketch2" id="8">
+                <Dimension Name="D1">&lt;MOD-DIAM&gt;5</Dimension>
+                <Dimension Name="D2">12</Dimension>
+            </Sketch>
+        </Keywords>"#,
+        &[
+            ("moProfileFeature_c", "Sketch1", 7),
+            ("moProfileFeature_c", "Sketch2", 8),
+            ("moHoleWzd_c", "Hole1", 9),
+        ],
+    );
+    let [Container::Ordered { members, .. }] = ir.design.containers.as_slice() else {
+        panic!("expected one timeline")
+    };
+    let position = |name: &str| {
+        let mut features = ir.design.features.iter();
+        let feature = features
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
+        members
+            .iter()
+            .position(|member| *member == Member::Feature(feature.id.clone()))
+            .unwrap()
+    };
+    assert!(position("Sketch1") < position("Sketch2"));
+    assert!(position("Sketch2") < position("Hole1"));
 }
 
 fn thread(dimensions: &[(&str, &str)], check: impl FnOnce(&Thread, &dyn Fn(&str) -> ParameterId)) {
