@@ -156,7 +156,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
     );
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let result = super::super::states::configuration_states(
         &ctx,
         &ir,
@@ -167,6 +167,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
             features: &ir.design.features,
             configurations: &ir.design.configurations,
             active: scope.active_configuration.as_ref(),
+            stored: &crate::test_support::design_read::configurations(&ir.model),
             current: &[],
             given_up: &std::collections::BTreeSet::new(),
         },

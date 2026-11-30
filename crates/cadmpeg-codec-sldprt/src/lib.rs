@@ -100,6 +100,7 @@
 mod annotations;
 mod appearance;
 mod archive;
+mod arenas;
 mod assembly;
 mod brep;
 mod carchive;
@@ -107,6 +108,7 @@ mod classification;
 mod codec_digests;
 mod container;
 mod decode;
+mod design_read;
 mod design_v11;
 mod dialect;
 pub mod exact_ledger;
@@ -564,7 +566,7 @@ impl EncoderBackend for SldprtCodec {
     const NAME: &'static str = "SLDPRT";
     /// Patches the retained source, so it plans from the design records it
     /// rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     const DEFINITION_PER_FILE: bool = true;

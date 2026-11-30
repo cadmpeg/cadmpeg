@@ -11,7 +11,6 @@ use cadmpeg_registry::Format;
 
 use crate::application::artifact_store::FileDestination;
 use crate::application::document::LoadedDocument;
-#[cfg(any(feature = "iges", feature = "rhino", feature = "step"))]
 use crate::application::refusal::ConversionRefusal;
 
 #[cfg(any(feature = "iges", feature = "rhino", feature = "step"))]
@@ -283,13 +282,20 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             label: None,
             description: None,
             part_number: None,
+            title: None,
             bom_properties: std::collections::BTreeMap::new(),
+            generated_from: None,
             bodies: Vec::new(),
             native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
+            unstated: None,
+            active: None,
         });
     let conversion = prepared(
         ir,
@@ -323,7 +329,7 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     const FORMAT: cadmpeg_ir::codec::FormatId =
         cadmpeg_ir::codec::FormatId::new("notimplementedtest");
     const NAME: &'static str = "test";
-    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Full;
+    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
@@ -338,6 +344,32 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
             "writer path is not implemented".into(),
         ))
     }
+}
+
+#[test]
+fn a_writer_failure_is_a_typed_plan_refusal_with_the_completed_reports() {
+    let conversion = prepared(
+        CadIr::empty(),
+        Format::Cadir,
+        Box::new(NotImplementedEncoder),
+        StrictnessFlags::default(),
+    );
+    let Err(error) = conversion.plan() else {
+        panic!("the writer fails");
+    };
+    let refusal = error.refusal().expect("a writer failure is a refusal");
+    let report = cadmpeg_core::serde_erase::json::to_value(refusal.report()).unwrap();
+    assert_eq!(report["code"], "encode_failed");
+    assert_eq!(report["stage"], "plan");
+    assert!(
+        report["message"]
+            .as_str()
+            .unwrap()
+            .contains("writer path is not implemented"),
+        "{report}"
+    );
+    assert!(refusal.evidence().reports.check.is_some());
+    assert_eq!(error.exit_code(), 2);
 }
 
 /// A writer implementation failure is not evidence of an export loss,
@@ -355,9 +387,12 @@ fn not_implemented_plan_failure_is_not_reclassified_as_export_loss() {
     };
     assert_eq!(
         error.to_string(),
-        "not implemented yet: writer path is not implemented"
+        "encode failed: not implemented yet: writer path is not implemented"
     );
-    assert!(error.refusal().is_none());
+    assert!(matches!(
+        error.refusal(),
+        Some(ConversionRefusal::EncodeFailed { .. })
+    ));
 }
 
 /// A failed plan returns its own refusal, whatever the check found and
@@ -389,9 +424,12 @@ fn a_failed_plan_returns_its_own_refusal_under_reject_errors() {
         };
         assert_eq!(
             error.to_string(),
-            "not implemented yet: writer path is not implemented"
+            "encode failed: not implemented yet: writer path is not implemented"
         );
-        assert!(error.refusal().is_none());
+        assert!(matches!(
+            error.refusal(),
+            Some(ConversionRefusal::EncodeFailed { .. })
+        ));
     }
 }
 
@@ -720,8 +758,10 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
         parameters,
         spreadsheets,
         sheet_metal_rules,
+        programs,
         configurations,
         arrangements,
+        publications,
         evaluations,
     );
     assert!(
@@ -1000,7 +1040,7 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
 fn empty_decode_report() -> cadmpeg_ir::report::decode::DecodeReport {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "test"},
-        "transfer": {"kind": "full", "geometry_transferred": false},
+        "transfer": {"kind": "design", "geometry_transferred": false},
         "coverage": {},
         "losses": [],
         "notes": [],
@@ -1152,6 +1192,7 @@ fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     });
     ir.finalize();

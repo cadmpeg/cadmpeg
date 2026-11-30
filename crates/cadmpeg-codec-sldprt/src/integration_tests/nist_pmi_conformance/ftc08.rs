@@ -26,8 +26,9 @@ fn ftc_08_internal_flatness_display_depicts_both_semantic_frames() {
             .clone()
     });
     assert!(ir.model.pmi.iter().any(|annotation| {
-        matches!(&annotation.definition, PmiDefinition::Presentation { semantics, .. }
-            if semantics.len() == frames.len() && frames.iter().all(|id| semantics.contains(id)))
+        matches!(&annotation.definition, PmiDefinition::Presentation(presentation)
+            if presentation.semantics.len() == frames.len()
+                && frames.iter().all(|id| presentation.semantics.contains(id)))
     }));
 }
 
@@ -108,7 +109,7 @@ fn named_tolerance<'a>(
         .unwrap_or_else(|| panic!("missing {name} PMI"));
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude: actual_magnitude,
+        magnitude: Some(actual_magnitude),
         datum_system,
         modifiers: actual_modifiers,
         ..
@@ -218,7 +219,7 @@ fn ftc_08_row_66_and_92_preserve_the_native_parallelism_modifier_subset() {
         .expect("0.030 parallelism");
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         datum_system,
         modifiers,
         ..
@@ -252,7 +253,7 @@ fn ftc_08_row_66_and_92_preserve_the_native_parallelism_modifier_subset() {
         .expect("0.015 tangent-plane parallelism");
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         datum_system,
         modifiers,
         ..
@@ -288,7 +289,7 @@ fn ftc_08_emits_surface_profile16_value_and_face_targets() {
         .expect("0.015 surface profile");
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         ..
     } = &annotation.definition
     else {
@@ -315,7 +316,7 @@ fn ftc_08_emits_flatness4_value_and_face_target() {
         .expect("0.015 flatness");
     let PmiDefinition::GeometricTolerance {
         tolerance,
-        magnitude,
+        magnitude: Some(magnitude),
         ..
     } = &annotation.definition
     else {
@@ -450,7 +451,7 @@ fn ftc_08_row_77_face_attached_display_depicts_the_profile_to_d_and_h_j() {
         };
         let PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude,
+            magnitude: Some(magnitude),
             datum_system: Some(system),
             ..
         } = &annotation.definition
@@ -467,7 +468,7 @@ fn ftc_08_row_77_face_attached_display_depicts_the_profile_to_d_and_h_j() {
         .filter(|annotation| {
             matches!(
                 &annotation.definition,
-                PmiDefinition::Presentation { semantics, .. } if depicts_row_77(semantics)
+                PmiDefinition::Presentation(presentation) if depicts_row_77(&presentation.semantics)
             )
         })
         .count();

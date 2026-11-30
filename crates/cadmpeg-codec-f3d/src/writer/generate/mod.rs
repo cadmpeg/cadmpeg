@@ -955,7 +955,6 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
         occurrences: Omitted,
         assembly_joints: Ignored,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
         history_bodies: Ignored,
@@ -994,5 +993,6 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
                 ..DesignArenaDispositions::uniform(Omitted)
             }
         },
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }

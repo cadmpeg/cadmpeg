@@ -473,7 +473,6 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
         id: curve_id.clone(),
         geometry: unit_circle(),
         source_object: None,
-        native_ref: None,
     });
     let point_id = PointId::mint("test:model:point#seam").expect("point id");
     brep.points.push(Point::new(
@@ -487,7 +486,6 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
         id: vertex_id.clone(),
         point: point_id,
         tolerance: None,
-        native_ref: None,
     });
     // A sentinel closed circle starts at its reference direction; its vertex
     // has since moved to θ = 3π/2.
@@ -503,7 +501,6 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
             vertex_id,
         )),
         tolerance: None,
-        native_ref: None,
     });
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     super::phase_full_turn_edge_ranges(&mut brep, &mut annotations).expect("phase");

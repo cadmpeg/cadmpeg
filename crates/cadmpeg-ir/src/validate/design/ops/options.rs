@@ -167,8 +167,8 @@ pub(super) fn check_sheet_output(
     }
 }
 
-/// `Assemble`, `Compound`, and `UnionTrim` occur only in `Combine`; `Sew`
-/// only in a sheet output; `Selected` targets pick bodies; a member of a
+/// `Assemble` and `Compound` occur only in `Combine`; `Sew` only in a sheet
+/// output; `Selected` targets pick bodies; a member of a
 /// `Body` container names no targets.
 pub(super) fn check_boolean(
     index: &DesignRecords<'_>,
@@ -181,7 +181,7 @@ pub(super) fn check_boolean(
         return;
     };
     match op {
-        BooleanOp::Assemble | BooleanOp::Compound | BooleanOp::UnionTrim => error(
+        BooleanOp::Assemble | BooleanOp::Compound => error(
             findings,
             site.entity,
             crate::rule!(
@@ -209,17 +209,33 @@ pub(super) fn check_boolean(
         }
         _ => {}
     }
-    if let Some(targets) = targets {
-        check_targets(index, site, targets, findings);
-    }
+    check_targets(index, site, targets.as_ref(), findings);
 }
 
 pub(super) fn check_targets(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
-    targets: &Targets,
+    targets: Option<&Targets>,
     findings: &mut Vec<Finding>,
 ) {
+    let body_member = in_body_container(index, site.feature);
+    let Some(targets) = targets else {
+        let partly_read = index
+            .features
+            .get(site.feature)
+            .is_some_and(|feature| feature.unstated.is_some());
+        if body_member == Some(false) && !site.assembly && !partly_read {
+            error(
+                findings,
+                site.entity,
+                crate::rule!(
+                    "design.targets-none-feature-no-body-member",
+                    "targets is None on a feature that is no member of a Body container and no assembly feature"
+                ),
+            );
+        }
+        return;
+    };
     if let Targets::Selected(selection) = targets {
         if let Some(class) = picks::refused(selection, picks::is_body) {
             error(
@@ -232,7 +248,7 @@ pub(super) fn check_targets(
             );
         }
     }
-    if in_body_container(index, site.feature) {
+    if body_member == Some(true) {
         error(
             findings,
             site.entity,
@@ -244,17 +260,15 @@ pub(super) fn check_targets(
     }
 }
 
-fn in_body_container(index: &DesignRecords<'_>, feature: &str) -> bool {
-    let Some(parent) = index.parents.get(&MemberKey::Feature(feature)) else {
-        return false;
-    };
-    matches!(
-        index.containers.get(parent),
-        Some(Container::Ordered {
-            kind: OrderedKind::Body,
-            ..
-        })
-    )
+/// Whether the feature is a member of a `Body` container. `None` where no
+/// container lists it, or its container does not state its kind.
+fn in_body_container(index: &DesignRecords<'_>, feature: &str) -> Option<bool> {
+    let parent = index.parents.get(&MemberKey::Feature(feature))?;
+    match index.containers.get(parent)? {
+        Container::Ordered { kind, .. } => Some(matches!(kind, OrderedKind::Body)),
+        Container::Unordered { .. } => Some(false),
+        Container::Unstated { .. } => None,
+    }
 }
 
 const fn op_name(op: &BooleanOp) -> &'static str {
@@ -265,7 +279,6 @@ const fn op_name(op: &BooleanOp) -> &'static str {
         BooleanOp::Assemble => "Assemble",
         BooleanOp::Sew => "Sew",
         BooleanOp::Compound => "Compound",
-        BooleanOp::UnionTrim => "UnionTrim",
         BooleanOp::Native(_) => "Native",
     }
 }

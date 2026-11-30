@@ -591,7 +591,8 @@ mod idless_history_binding_tests {
     use super::super::component_paths::is_profile_feature_object;
     use super::super::component_paths::profile_owns_intervening_sketch_blocks;
     use super::super::component_paths::project_adjacent_extrusion_profiles;
-    use super::super::reference_geometry::enrich_history_reference_planes;
+    use super::super::datums::PlaneFaceIdentity;
+    use super::super::reference_geometry::reference_planes;
     use super::super::terminations::is_extrusion_end_spec_owner;
     use super::{
         bind_history_classes, classless_dimension_schema_class,
@@ -665,7 +666,7 @@ mod idless_history_binding_tests {
         payload[face_offset + 107..face_offset + 115]
             .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
         let end = u64_from_index(payload.len());
-        let mut histories = vec![FeatureHistory {
+        let histories = vec![FeatureHistory {
             id: "history".into(),
             part_name: None,
             properties: BTreeMap::new(),
@@ -707,17 +708,23 @@ mod idless_history_binding_tests {
             sketch_entities: Vec::new(),
         };
 
-        enrich_history_reference_planes(
+        let planes = reference_planes(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut histories,
+            &histories,
             &[lane],
             None,
         )
         .unwrap();
 
-        let properties = &histories[0].features[0].properties;
-        assert!(!properties.contains_key("Reference"));
-        assert!(properties.contains_key("ReferenceFaceNative"));
+        let plane = &planes["feature-0"];
+        assert_eq!(plane.source, None);
+        assert_eq!(
+            plane.face.as_ref().map(|face| &face.identity),
+            Some(&PlaneFaceIdentity::Alias {
+                identity: 0x4c41_ac95,
+                owner: 175,
+            })
+        );
     }
 
     #[test]

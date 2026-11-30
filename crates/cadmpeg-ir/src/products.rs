@@ -10,11 +10,12 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
+use crate::design::refs::ConfigurationRef;
 use crate::design::selection::OccurrencePath;
 use crate::design::units::UnitSystem;
 use crate::document::SourceMeta;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::scalar::{FiniteReal, NonNegativeReal, NonZeroReal, PositiveReal};
+use crate::scalar::{FiniteReal, NonNegativeReal, NonZeroReal};
 use crate::sketches::SketchId;
 use crate::transform::Transform;
 
@@ -22,6 +23,9 @@ crate::ids::id_type!(
     /// Stable assembly-joint identity.
     JointId, compose
 );
+
+mod general_tolerance;
+pub use general_tolerance::{AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass};
 
 /// The source's kind of a product definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
@@ -84,10 +88,27 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_part_number"
     )]
     pub part_number: Option<String>,
+    /// The source's summary title, where it states one apart from the source
+    /// name and the label.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_title"
+    )]
+    pub title: Option<String>,
     /// The other BOM identity fields the source itself defines, by exact
     /// property name.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub bom_properties: BTreeMap<NonBlankString, String>,
+    /// The factory definition and configuration a table-driven member came
+    /// from. `None` means the source does not state that this definition is
+    /// such a member.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_generated_from"
+    )]
+    pub generated_from: Option<GeneratedFrom>,
     /// Where the definition is stored.
     pub storage: Storage,
     /// The bodies of `CadIr.geometry` the definition owns.
@@ -97,6 +118,24 @@ pub struct ProductDefinition {
     /// Bodies an instance below the definition shows in place of its
     /// prototype's bodies.
     pub instance_bodies: Vec<InstanceBodies>,
+    /// The named contents an occurrence can show in place of the definition's
+    /// full content. `None` means the document does not state them, and an
+    /// empty list that the source has none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_representations"
+    )]
+    pub representations: Option<Vec<Representation>>,
+    /// What an occurrence of the definition shows where it states none.
+    /// `None` is the definition's full content, or unknown on a definition
+    /// marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_default_representation"
+    )]
+    pub default_representation: Option<RepresentationRef>,
     /// The sketches of the model's sketch arena that the definition owns.
     /// The list names records of that arena and, like it, stays out of the
     /// CADIR wire.
@@ -110,6 +149,29 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_units"
     )]
     pub units: Option<UnitSystem>,
+    /// The rule for every dimension that states no tolerance of its own.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_general_tolerance"
+    )]
+    pub general_tolerance: Option<GeneralTolerance>,
+    /// Marks a definition a record or value of which the document does not
+    /// state (§8.1).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
+    /// `Some(false)` where the source deactivates the definition wherever it
+    /// is placed. `None` means the source states no activation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_active"
+    )]
+    pub active: Option<bool>,
     /// Format-native object supplying this definition.
     #[serde(
         default,
@@ -130,13 +192,20 @@ impl ProductDefinition {
             label: None,
             description: None,
             part_number: None,
+            title: None,
             bom_properties: BTreeMap::new(),
+            generated_from: None,
             storage,
             bodies: Vec::new(),
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             sketches: Vec::new(),
             units: None,
+            general_tolerance: None,
+            unstated: None,
+            active: None,
             native_ref: None,
         }
     }
@@ -171,11 +240,17 @@ impl ProductDefinition {
             && self.label.is_none()
             && self.description.is_none()
             && self.part_number.is_none()
+            && self.title.is_none()
             && self.bom_properties.is_empty()
+            && self.generated_from.is_none()
             && self.occurrences.is_empty()
             && self.instance_bodies.is_empty()
+            && self.representations.is_none()
+            && self.default_representation.is_none()
             && self.sketches.is_empty()
             && self.units.is_none()
+            && self.general_tolerance.is_none()
+            && self.active.is_none()
             && self.native_ref.is_none()
     }
 }
@@ -206,6 +281,31 @@ pub fn unplaced_definitions(
             && !matches!(definition.storage, Storage::External(_))
             && !placed.contains(&definition.id)
     })
+}
+
+/// The factory definition and configuration a table-driven member came from:
+/// at least one of them, except on a definition marked `unstated`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GeneratedFrom {
+    /// The factory definition, of `External` storage where its file was not
+    /// read. `None` where the member's own record names no factory.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_definition"
+    )]
+    pub definition: Option<ProductDefinitionId>,
+    /// The factory's configuration the definition was generated from:
+    /// `Named` where the factory states no configuration of that name.
+    /// `None` where the row is not stated.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_configuration"
+    )]
+    pub configuration: Option<ConfigurationRef>,
 }
 
 /// Where a product definition is stored.
@@ -336,6 +436,15 @@ pub struct Occurrence {
         deserialize_with = "deserialize_visible"
     )]
     pub visible: Option<bool>,
+    /// The content of the prototype the occurrence shows. `None` means the
+    /// source does not state it: the prototype's default representation,
+    /// else its full content.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_representation"
+    )]
+    pub representation: Option<RepresentationRef>,
     /// Changes to instances nested inside the prototype, for this occurrence
     /// only, in every configuration.
     pub overrides: Vec<NestedOverride>,
@@ -369,6 +478,7 @@ impl Occurrence {
             transform,
             suppressed: None,
             visible: None,
+            representation: None,
             overrides: Vec::new(),
             name: None,
             native_ref: None,
@@ -1413,13 +1523,14 @@ pub struct JointDrive {
         deserialize_with = "deserialize_damping"
     )]
     pub damping: Option<NonNegativeReal>,
-    /// Largest force or torque. Absent means unlimited.
+    /// Largest force or torque. Zero is a drive that applies none; absent
+    /// means unlimited.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_max_force"
     )]
-    pub max_force: Option<PositiveReal>,
+    pub max_force: Option<NonNegativeReal>,
 }
 
 impl AssemblyJoint {
@@ -1543,12 +1654,19 @@ mod nonblank_literal_tests {
 }
 
 // Each optional key below names itself in whatever it refuses.
+cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_kind, ProductDefinitionKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_source_name, String, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_label, String, "label");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");
 cadmpeg_core::named_optional_field!(deserialize_part_number, String, "part_number");
+cadmpeg_core::named_optional_field!(deserialize_title, String, "title");
 cadmpeg_core::named_optional_field!(deserialize_units, UnitSystem, "units");
+cadmpeg_core::named_optional_field!(
+    deserialize_general_tolerance,
+    GeneralTolerance,
+    "general_tolerance"
+);
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_file_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");
@@ -1576,7 +1694,7 @@ cadmpeg_core::named_optional_field!(deserialize_target_position, FiniteReal, "ta
 cadmpeg_core::named_optional_field!(deserialize_target_velocity, FiniteReal, "target_velocity");
 cadmpeg_core::named_optional_field!(deserialize_stiffness, NonNegativeReal, "stiffness");
 cadmpeg_core::named_optional_field!(deserialize_damping, NonNegativeReal, "damping");
-cadmpeg_core::named_optional_field!(deserialize_max_force, PositiveReal, "max_force");
+cadmpeg_core::named_optional_field!(deserialize_max_force, NonNegativeReal, "max_force");
 cadmpeg_core::named_optional_field!(
     deserialize_driving_parameter,
     crate::features::ParameterId,
@@ -1585,8 +1703,29 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_visible<T>, T, "visible");
+cadmpeg_core::named_optional_field!(deserialize_generated_from, GeneratedFrom, "generated_from");
+cadmpeg_core::named_optional_field!(deserialize_active, bool, "active");
+cadmpeg_core::named_optional_field!(deserialize_definition, ProductDefinitionId, "definition");
+cadmpeg_core::named_optional_field!(
+    deserialize_representation,
+    RepresentationRef,
+    "representation"
+);
+cadmpeg_core::named_optional_field!(deserialize_representations<T>, T, "representations");
+cadmpeg_core::named_optional_field!(
+    deserialize_default_representation,
+    RepresentationRef,
+    "default_representation"
+);
+cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef, "configuration");
 
 mod identity_rewrite;
 
 mod nested_override;
 pub use nested_override::NestedOverride;
+
+mod representation;
+pub use representation::{
+    ListedContent, MemberAction, MemberRule, Representation, RepresentationContent,
+    RepresentationDetail, RepresentationMember, RepresentationRef,
+};

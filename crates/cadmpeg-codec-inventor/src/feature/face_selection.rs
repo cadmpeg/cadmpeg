@@ -13,13 +13,12 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::features::direct_edit::FaceMotion;
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::selections::{DistinctMembers, FaceSelection};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
 
 use super::edge_selection::{generated_family, matched_qualified, source_names, values};
+use super::node::Node;
+use super::operation::operands::{FaceRead, InputFace};
+use super::operation::{Operation, Operations};
 use super::{
     PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
@@ -690,60 +689,24 @@ enum Kind {
     ThickenOffset,
 }
 
-fn selections_mut(definition: &mut FeatureDefinition) -> Option<&mut FaceSelection> {
-    match definition {
-        FeatureDefinition::Operation(
-            FeatureOperation::MoveFace { faces, .. }
-            | FeatureOperation::Thicken { faces, .. }
-            | FeatureOperation::Shell {
-                removed_faces: faces,
-                ..
-            }
-            | FeatureOperation::CosmeticThread { face: faces, .. },
-        ) => Some(faces),
-        _ => None,
-    }
-}
-
-/// The kind and face selection of a feature that takes the join. A Thicken
-/// feature in the face-offset form is a Move Face operation that carries the
-/// Thicken source tag.
-fn selection(feature: &Feature) -> Option<(Kind, &FaceSelection)> {
-    let tag = feature.source_tag.as_deref();
-    match (tag, feature.evaluation.definition()) {
-        (
-            Some("move_face"),
-            FeatureDefinition::Operation(FeatureOperation::MoveFace { faces, .. }),
-        ) => Some((Kind::MoveFace, faces)),
-        (
-            Some("shell"),
-            FeatureDefinition::Operation(FeatureOperation::Shell { removed_faces, .. }),
-        ) => Some((Kind::Shell, removed_faces)),
-        (
-            Some("thread"),
-            FeatureDefinition::Operation(FeatureOperation::CosmeticThread { face, .. }),
-        ) => Some((Kind::Thread, face)),
-        (
-            Some("thicken"),
-            FeatureDefinition::Operation(FeatureOperation::Thicken { faces, .. }),
-        ) => Some((Kind::Thicken, faces)),
-        (
-            Some("thicken"),
-            FeatureDefinition::Operation(FeatureOperation::MoveFace {
-                faces,
-                motion: FaceMotion::Offset { .. },
-            }),
-        ) => Some((Kind::ThickenOffset, faces)),
-        _ => None,
+impl Kind {
+    /// The kind of an operation record that takes the join.
+    fn of(operation: &Operation) -> Option<Self> {
+        match operation {
+            Operation::MoveFaces { .. } => Some(Self::MoveFace),
+            Operation::Shell { .. } => Some(Self::Shell),
+            Operation::Thread { .. } => Some(Self::Thread),
+            Operation::Thicken { .. } => Some(Self::Thicken),
+            Operation::OffsetFaces { .. } => Some(Self::ThickenOffset),
+            _ => None,
+        }
     }
 }
 
 /// The stated nominal diameter of a thread annotation, in millimetres.
-fn thread_diameter(feature: &Feature) -> Option<f64> {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::CosmeticThread { diameter, .. }) => {
-            diameter.map(cadmpeg_ir::scalar::PositiveLength::get)
-        }
+fn thread_diameter(operation: &Operation) -> Option<f64> {
+    match operation {
+        Operation::Thread { diameter, .. } => diameter.map(cadmpeg_ir::scalar::PositiveLength::get),
         _ => None,
     }
 }
@@ -792,11 +755,12 @@ fn thread_ratio_nonfinite(surface: Surface) -> bool {
 /// is a cone or a cylinder of the stated diameter.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
-    features: &mut [Feature],
+    nodes: &[Node],
+    operations: &mut Operations,
     inventory: &crate::feature::FeatureInventory,
-) -> Result<Vec<FeatureInputTopology>, CodecError> {
+) -> Result<(), CodecError> {
     if inventory.edge_inputs.faces.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let sources = unique_index(
         inventory
@@ -819,20 +783,24 @@ pub(crate) fn project(
             property,
         )
     }));
-    let mut states = Vec::new();
-    for feature in features {
-        let Some((kind, FaceSelection::Native(native))) = selection(feature) else {
+    for node in nodes {
+        let (Some(Some(source)), Some(operation)) = (
+            sources.get(&node.record).copied(),
+            operations.get_mut(&node.record),
+        ) else {
+            continue;
+        };
+        let Some(kind) = Kind::of(operation) else {
+            continue;
+        };
+        let diameter = thread_diameter(operation);
+        let Some(operand) = operation.faces_mut() else {
+            continue;
+        };
+        let FaceRead::Native(native) = &*operand else {
             continue;
         };
         let native = native.clone();
-        let diameter = thread_diameter(feature);
-        let Some(Some(source)) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| sources.get(native))
-        else {
-            continue;
-        };
         let token = source.identity.segment_token.as_str();
         let Some(Some(collection)) = properties.get(native.as_str()) else {
             continue;
@@ -866,7 +834,10 @@ pub(crate) fn project(
                     conflict |= !owners.insert(face.owner);
                     conflict |=
                         kind == Kind::Thread && !thread_surface_admitted(face.surface, diameter);
-                    faces.push(face_id(token, selector)?);
+                    faces.push(InputFace {
+                        id: face_id(token, selector)?,
+                        selector,
+                    });
                 }
                 None => {
                     if let Some(Some(item)) = by_ordinal.get(&(token, item)) {
@@ -886,36 +857,19 @@ pub(crate) fn project(
             continue;
         }
         let state = state_id(source)?;
-        let replacement = if unresolved.is_empty() {
-            FaceSelection::historical(state.clone(), faces.clone(), native.clone())
-        } else {
-            FaceSelection::historical_partial(state.clone(), faces.clone(), unresolved, native)
-        }
-        .map_err(CodecError::malformed)?;
         ctx.charge_entities(
             1 + cadmpeg_core::decode::u64_from_index(faces.len()),
             "project Inventor historical faces",
         )?;
-        feature.evaluation.edit(|definition, _| {
-            if let Some(selection) = selections_mut(definition) {
-                *selection = replacement;
-            }
-        });
-        states.push(FeatureInputTopology {
-            face_owners: Vec::new(),
-            face_geometry: Vec::new(),
-            body_writers: Vec::new(),
-            id: state,
-            input_of: feature.id.clone(),
-            bodies: DistinctMembers::default(),
-            faces: faces.try_into().map_err(CodecError::malformed)?,
-            edges: DistinctMembers::default(),
-            vertices: DistinctMembers::default(),
-            edge_geometry: Vec::new(),
-            native_ref: Some(source.id()),
-        });
+        *operand = FaceRead::Historical {
+            state,
+            faces,
+            unresolved,
+            native,
+        };
+        operation.definition()?;
     }
-    Ok(states)
+    Ok(())
 }
 
 /// Whether the selector state of a joined face admits the feature kind. A
@@ -936,134 +890,18 @@ fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
     }
 }
 
-/// Whether a historical face selection of a feature re-derives from its
-/// native face collection and its input state.
-pub(crate) fn valid<'a>(
-    feature: &Feature,
-    source: &PmDcFeature,
-    states: &[FeatureInputTopology],
-    carrier: &crate::native::ActiveCarrierRecord,
-    property: impl Fn(&str) -> Option<&'a PmDcFeatureProperty>,
-    property_at: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> bool {
-    let (kind, state, faces, native, unresolved) = match selection(feature) {
-        Some((
-            kind,
-            FaceSelection::Historical {
-                state,
-                faces,
-                native,
-            },
-        )) => (kind, state, faces.as_slice(), native.as_str(), None),
-        Some((
-            kind,
-            FaceSelection::HistoricalPartial {
-                state,
-                faces,
-                unresolved,
-                native,
-            },
-        )) => (
-            kind,
-            state,
-            faces.as_slice(),
-            native.as_str(),
-            Some(unresolved.as_slice()),
-        ),
-        _ => return true,
-    };
-    if !matches!(carrier, crate::native::ActiveCarrierRecord::Selected { family: crate::kernel::KernelFamily::Asm, schema, .. } if super::edge_selection::historical::supported_schema(*schema))
-    {
-        return false;
-    }
-    // Only Move Face keeps a partly joined collection, and a Thread
-    // annotation selects one face.
-    if (kind != Kind::MoveFace && unresolved.is_some())
-        || (kind == Kind::Thread && faces.len() != 1)
-    {
-        return false;
-    }
-    let token = source.identity.segment_token.as_str();
-    let Some(collection) = property(native) else {
-        return false;
-    };
-    if collection.identity.segment_token != source.identity.segment_token {
-        return false;
-    }
-    let Some(operands) = selection_sources(collection, &property_at) else {
-        return false;
-    };
-    let Ok(expected_state) = state_id(source) else {
-        return false;
-    };
-    let Ok(expected) = operands
-        .iter()
-        .map(|(_, selector)| face_id(token, *selector))
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return false;
-    };
-    let mut rows = states
-        .iter()
-        .filter(|row| row.id == *state && row.input_of == feature.id);
-    let Some(row) = rows.next() else {
-        return false;
-    };
-    let faces_match = match unresolved {
-        None => faces == expected,
-        Some(unresolved) => {
-            let mut remaining = expected.iter();
-            let in_order = faces
-                .iter()
-                .all(|face| remaining.by_ref().any(|candidate| candidate == face));
-            let items = operands
-                .iter()
-                .filter_map(|(item, _)| {
-                    by_item(&property_at, collection, *item).map(PmDcFeatureProperty::id)
-                })
-                .collect::<HashSet<_>>();
-            in_order
-                && faces.len() < expected.len()
-                && unresolved.iter().all(|name| items.contains(name))
-        }
-    };
-    *state == expected_state
-        && faces_match
-        && rows.next().is_none()
-        && row.native_ref.as_deref() == Some(source.id().as_str())
-        && row.edges.is_empty()
-        && row.edge_geometry.is_empty()
-        && faces.iter().all(|face| row.faces.contains(face))
-}
-
-fn by_item<'a>(
-    property_at: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    collection: &PmDcFeatureProperty,
-    ordinal: u32,
-) -> Option<&'a PmDcFeatureProperty> {
-    let PmDcFeaturePropertyKind::References { items, .. } = &collection.kind else {
-        return None;
-    };
-    items
-        .references()
-        .iter()
-        .filter_map(|reference| property_at(*reference))
-        .find(|item| item.identity.record_ordinal == ordinal)
-}
-
 /// One note counting Move Face features that retain an unresolved face
 /// operand.
-pub(crate) fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                selection(feature),
-                Some((
-                    Kind::MoveFace,
-                    FaceSelection::Native(_) | FaceSelection::HistoricalPartial { .. }
-                ))
-            )
+pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let count = operations
+        .values()
+        .filter(|operation| match operation {
+            Operation::MoveFaces { faces, .. } => match faces {
+                FaceRead::Native(_) => true,
+                FaceRead::Historical { unresolved, .. } => !unresolved.is_empty(),
+                FaceRead::Empty => false,
+            },
+            _ => false,
         })
         .count();
     if count == 0 {
@@ -1078,7 +916,7 @@ pub(crate) fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::los
 /// repeated matching attribute, of an unshared generated-name family, or of
 /// several owners of identical surface geometry.
 pub(crate) fn assumption_losses(
-    features: &[Feature],
+    operations: &Operations,
     inventory: &crate::feature::FeatureInventory,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let ids = |flag: fn(&SelectedFace) -> bool| {
@@ -1090,52 +928,37 @@ pub(crate) fn assumption_losses(
             .filter_map(|((token, source), _)| face_id(token, *source).ok())
             .collect::<Vec<_>>()
     };
+    let joined = operations
+        .values()
+        .filter_map(|operation| match operation.faces()? {
+            FaceRead::Historical { faces, .. } => Some((operation, faces)),
+            FaceRead::Empty | FaceRead::Native(_) => None,
+        })
+        .collect::<Vec<_>>();
     let count = |ids: &[HistoricalFaceId]| {
-        features
+        joined
             .iter()
-            .filter(|feature| {
-                let faces = match selection(feature) {
-                    Some((_, FaceSelection::Historical { faces, .. })) => faces.as_slice(),
-                    Some((_, FaceSelection::HistoricalPartial { faces, .. })) => faces.as_slice(),
-                    _ => return false,
-                };
-                faces.iter().any(|face| ids.contains(face))
-            })
+            .filter(|(_, faces)| faces.iter().any(|face| ids.contains(&face.id)))
             .count()
     };
     let repeated = count(&ids(|face| face.repeated_attribute));
     let unshared = count(&ids(|face| face.unshared_family));
-    let selecting = features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                selection(feature),
-                Some((
-                    _,
-                    FaceSelection::Historical { .. } | FaceSelection::HistoricalPartial { .. }
-                ))
-            )
-        })
-        .count();
+    let selecting = joined.len();
     let identical = count(&ids(|face| face.identical_owners));
     let thread_count = |flag: &dyn Fn(Surface, Option<f64>) -> bool| {
-        features
+        joined
             .iter()
-            .filter(|feature| {
-                let Some((Kind::Thread, FaceSelection::Historical { faces, .. })) =
-                    selection(feature)
-                else {
-                    return false;
-                };
-                inventory
-                    .edge_inputs
-                    .faces
-                    .iter()
-                    .any(|((token, source), face)| {
-                        flag(face.surface, thread_diameter(feature))
-                            && face_id(token, *source)
-                                .is_ok_and(|id| faces.as_slice().contains(&id))
-                    })
+            .filter(|(operation, faces)| {
+                matches!(operation, Operation::Thread { .. })
+                    && inventory
+                        .edge_inputs
+                        .faces
+                        .iter()
+                        .any(|((token, source), face)| {
+                            flag(face.surface, thread_diameter(operation))
+                                && face_id(token, *source)
+                                    .is_ok_and(|id| faces.iter().any(|face| face.id == id))
+                        })
             })
             .count()
     };

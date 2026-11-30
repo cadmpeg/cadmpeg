@@ -19,6 +19,7 @@ use crate::report::{loss::LossNote, Severity};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub enum Check {
     /// A whole-document check was skipped for a fragment.
     FragmentSkipped,
@@ -26,8 +27,8 @@ pub enum Check {
     /// globally unique. A native validator reports a duplicated, unowned, or
     /// uncovered source-native identity here as well.
     Identity,
-    /// A PMI target, datum reference, datum system, or semantic-annotation
-    /// reference does not resolve.
+    /// A PMI target, datum reference, datum system, or annotation that a
+    /// presentation depicts does not resolve.
     Pmi,
     /// A presentation-layer item does not resolve, or an appearance texture
     /// mapping or bump map carries a non-finite value.
@@ -90,7 +91,8 @@ pub enum Check {
     /// inputs are inconsistent: an edge curve, a coedge use-curve, or a pcurve
     /// mapped through its face surface misses the vertex positions it must
     /// meet; a procedural curve does not evaluate at its endpoints or misses
-    /// its endpoint or offset-distance contract; a sketch profile is
+    /// its endpoint or offset-distance contract; a surface curve states both
+    /// a fit tolerance and a cache-first tail; a sketch profile is
     /// disconnected, or a sketch constraint, offset pair, locus, or projected
     /// copy has no consistent solution; a feature reference does not name the
     /// kind of geometry it must name, or does not precede its consumer; a
@@ -134,6 +136,11 @@ pub enum Check {
     /// an evaluation key or base, a current state, a resolved state, or a
     /// configuration, arrangement, or override.
     Design,
+    /// A record of the process layer breaks a rule of part 10 of the CADIR
+    /// v11 specification: an operation's setup membership, a step, a
+    /// reference between process records, a toolpath or process state key,
+    /// a binding, or a setting stated off its operation's class.
+    Process,
 }
 
 impl Check {
@@ -169,6 +176,7 @@ impl Check {
             }
             Self::DeclaredMeasure => cadmpeg_core::nonblank_literal!("declared_measure"),
             Self::Design => cadmpeg_core::nonblank_literal!("design"),
+            Self::Process => cadmpeg_core::nonblank_literal!("process"),
         }
     }
 }

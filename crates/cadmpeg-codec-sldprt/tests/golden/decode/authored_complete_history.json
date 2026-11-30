@@ -44,11 +44,45 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "extrude",
               "value": {
-                "family": "extrude",
+                "direction": {
+                  "kind": "profile_normal"
+                },
                 "native_options": {},
-                "source_settings": {}
+                "origin": {
+                  "kind": "profile_plane"
+                },
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "unread"
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "sldprt:model:parameter#350:0:0"
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "at_origin"
+                  }
+                }
               }
             }
           },
@@ -58,14 +92,18 @@
           "suppressed": {
             "kind": "literal",
             "value": false
-          }
+          },
+          "unstated": "members"
         },
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "curve",
               "value": {
-                "family": "curve",
+                "definition": {
+                  "kind": "native",
+                  "value": "sldprt:equation-curve"
+                },
                 "native_options": {},
                 "source_settings": {}
               }
@@ -77,7 +115,8 @@
           "suppressed": {
             "kind": "literal",
             "value": false
-          }
+          },
+          "unstated": "members"
         }
       ],
       "names": [],
@@ -119,6 +158,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -367,7 +408,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -475,9 +515,23 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -568,13 +622,13 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "design.feature-unresolved",
-            "kind": "record_not_typed",
+            "code": "design.operand-unread",
+            "kind": "decode_diagnostic",
             "namespace": "sldprt"
           }
         },
-        "message": "0 sketch, 1 extrude and 0 revolve features state their family without operands: the extrude's profile is no whole sketch (1: sldprt:model:feature#350:0)",
-        "severity": "info"
+        "message": "operands of features that the decoder does not read: the operands of a composite or equation curve: sldprt:model:feature#350:1; the profile of an extrude: sldprt:model:feature#350:0",
+        "severity": "warning"
       },
       {
         "code": {
@@ -620,7 +674,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -632,6 +686,12 @@
         "sldprt:brep:surf#10": {
           "fields": {
             "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "sldprt:model:feature#350:0": {
+          "fields": {
+            "definition.operation.value.output.boolean": "inferred"
           },
           "kind": "fields"
         }

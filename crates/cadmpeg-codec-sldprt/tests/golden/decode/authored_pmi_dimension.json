@@ -95,6 +95,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -343,7 +345,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -443,9 +444,23 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -541,7 +556,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "1 sketch, 0 extrude and 0 revolve features state their family without operands: the sketch feature names no planar sketch (1: sldprt:model:feature#348:0)",
+        "message": "1 sketch features state their family without operands: the sketch feature names no planar sketch (1: sldprt:model:feature#348:0)",
         "severity": "info"
       },
       {
@@ -576,7 +591,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

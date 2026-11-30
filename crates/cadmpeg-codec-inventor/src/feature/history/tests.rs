@@ -283,7 +283,7 @@ fn projection_orders_history_and_marks_suppression() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    let projection = crate::feature::project(
+    let projection = crate::feature::tests::copies::project(
         &ctx,
         &inventory,
         &design,
@@ -408,7 +408,7 @@ fn history_places_browser_work_planes() {
 fn project_work_planes(
     inventory: &FeatureInventory,
     sketches: Vec<crate::sketch::PmDcSketch>,
-) -> crate::feature::FeatureProjection {
+) -> crate::feature::tests::copies::Projected {
     let sketch_inventory = crate::sketch::SketchInventory {
         sketches,
         entities: Vec::new(),
@@ -421,7 +421,7 @@ fn project_work_planes(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    crate::feature::project(
+    crate::feature::tests::copies::project(
         &ctx,
         inventory,
         &design(),
@@ -470,7 +470,7 @@ fn projection_writes_browser_work_planes_in_history_order() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    let projection = crate::feature::project(
+    let projection = crate::feature::tests::copies::project(
         &ctx,
         &inventory,
         &design,

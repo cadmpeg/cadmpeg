@@ -886,8 +886,10 @@ fn extended_ratio_products<const N: usize>(
     Some(products)
 }
 
-/// [`scaled_ratio_products`] in plain binary64 while the quotient and every
-/// product are normal; `None` leaves the case to the scaled form.
+/// [`scaled_ratio_products`] in plain binary64 while the quotient is above the
+/// least normal magnitude, which a quotient rounded to subnormal precision can
+/// reach, and every product is normal; `None` leaves the case to the scaled
+/// form.
 fn normal_ratio_products<const N: usize>(
     value: FiniteReal,
     denominator: FiniteReal,
@@ -897,7 +899,7 @@ fn normal_ratio_products<const N: usize>(
         return Some([FiniteReal::ZERO; N]);
     }
     let ratio = value.get() / denominator.get();
-    if !ratio.is_normal() {
+    if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
         return None;
     }
     let mut products = [FiniteReal::ZERO; N];

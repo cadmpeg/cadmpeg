@@ -50,8 +50,11 @@ use crate::CadIr;
 mod configuration_switch;
 mod configurations;
 mod contract;
+mod created_occurrences;
 mod held_errors;
+mod product_members;
 mod rollback;
+mod tessellations;
 
 fn id<T>(kind: &str, key: u32) -> T
 where
@@ -125,6 +128,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -160,12 +164,13 @@ fn parameter(
         owner: None,
         position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
-        kind,
+        kind: Some(kind),
         unit: None,
         definition,
         value,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -228,7 +233,6 @@ fn body(key: u32) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
     }
 }
 
@@ -282,6 +286,7 @@ fn timeline() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     document.design.features = vec![
         operation(1, FeatureOperation::Spreadsheet(id("spreadsheet", 1))),
@@ -324,9 +329,9 @@ fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
     };
     let fit = |cached: FitDeviations| Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "H".into(),
+            form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
             zone: FitZone::Hole,
-            grade: "7".into(),
+            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: None,
         },
         mate: None,
@@ -337,6 +342,7 @@ fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
         dimension.nominal = Some(nominal);
         dimension.tolerance = Some(tolerance);
         PmiAnnotation {
+            unstated: None,
             id: id("pmi", key),
             name: None,
             visible: None,
@@ -399,6 +405,7 @@ fn with_base(document: &mut CadIr) {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(9));
     for evaluation in &mut document.design.evaluations {
@@ -548,6 +555,7 @@ fn a_dimension_resolves_through_the_active_configuration() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(1));
     assert_eq!(
@@ -583,6 +591,7 @@ fn a_dimension_inherits_the_nearest_configured_cache() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     };
     let mut child = base.clone();
     child.id = configuration(2);
@@ -664,6 +673,7 @@ fn stateless_features_follow_their_configuration() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     assert_eq!(
         document.is_stateless(&feature(3), Some(&configuration(1))),
@@ -883,6 +893,66 @@ fn an_edit_clears_the_resolved_transformation_its_parameter_binds() {
 }
 
 #[test]
+fn a_value_through_a_marked_record_is_unknown_and_never_the_base_value() {
+    let mut document = configured();
+    document.design.configurations[0].parent = Some(configuration(2));
+    let bound = Dimension::<Length>::Parameter(parameter_id(2));
+    let base = Ok(Some(Length::new(20.0).unwrap()));
+    assert_eq!(document.dimension_value(&bound), base);
+    for marked in [0, 1] {
+        let mut document = document.clone();
+        let record = &mut document.design.configurations[marked];
+        record.unstated = Some(crate::topology::Unstated::Members);
+        let unknown = EditError::Unstated(record.id.as_str().to_owned());
+        assert_eq!(document.dimension_value(&bound), Err(unknown.clone()));
+        assert_eq!(
+            document.is_stateless(&feature(3), Some(&configuration(1))),
+            Err(unknown)
+        );
+    }
+    document.design.scopes[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_eq!(document.dimension_value(&bound), base);
+    document.design.scopes[0].active_configuration = None;
+    assert_eq!(
+        document.dimension_value(&bound),
+        Err(EditError::Unstated(definition().as_str().to_owned()))
+    );
+}
+
+/// The document of [`timeline`] with its container's record unread.
+fn with_an_unstated_container() -> CadIr {
+    let mut document = timeline();
+    let Container::Ordered { id, members, .. } = &document.design.containers[0] else {
+        panic!("ordered");
+    };
+    document.design.containers[0] = Container::Unstated {
+        id: id.clone(),
+        members: members.iter().cloned().collect(),
+    };
+    document
+}
+
+#[test]
+fn an_edit_that_needs_an_unstated_order_refuses() {
+    let mut document = with_an_unstated_container();
+    let before = document.clone();
+    let unknown = Err(EditError::Unstated(
+        id::<crate::design::ids::ContainerId>("container", 1)
+            .as_str()
+            .to_owned(),
+    ));
+    let mut editor = document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap();
+    assert_eq!(
+        editor.insert_member(&id("container", 1), 1, owning(4, 40)),
+        unknown
+    );
+    assert_eq!(editor.remove_member(&Member::Feature(feature(2))), unknown);
+    assert_eq!(document, before);
+}
+
+#[test]
 fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
     let mut document = timeline();
     for (key, parent) in [(1, 2), (2, 1)] {
@@ -897,6 +967,7 @@ fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     assert!(matches!(
@@ -961,6 +1032,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     with_base(&mut document);
 
@@ -1101,6 +1173,7 @@ fn arrangement(key: u32, parameters: BTreeMap<ParameterId, ParameterOverride>) -
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -1136,6 +1209,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     with_base(&mut document);
     let doubled = BTreeMap::from([(
@@ -1165,6 +1239,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     document.design.scopes[1].occurrences = BTreeMap::from([
         (
@@ -1270,18 +1345,36 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
         ParameterDefinition::Expression(source(vec![ExpressionToken::Text("{1, 2}".into())])),
         None,
     ));
+    let mut unkinded = document.design.parameters.last().unwrap().clone();
+    unkinded.id = parameter_id(6);
+    unkinded.name = Some(NonBlankString::new("p6").unwrap());
+    unkinded.kind = None;
+    document.design.parameters.push(unkinded);
     let before = document.clone();
-    for text in ["$0", "$0 + 1[mm]", "if(true, $0, 1[mm])"] {
-        let refused = document
-            .edit(&crate::report::strictness::Strictness::default())
-            .unwrap()
-            .set_parameter_expression(&parameter_id(1), neutral(text, &[reference(5)], &[]));
-        assert!(
-            matches!(refused, Err(EditError::KindMismatch { .. })),
-            "{text} is refused: {refused:?}"
-        );
-        assert_eq!(document, before, "refusing {text} changes nothing");
+    for target in [5, 6] {
+        for text in ["$0", "$0 + 1[mm]", "if(true, $0, 1[mm])"] {
+            let refused = document
+                .edit(&crate::report::strictness::Strictness::default())
+                .unwrap()
+                .set_parameter_expression(
+                    &parameter_id(1),
+                    neutral(text, &[reference(target)], &[]),
+                );
+            assert!(
+                matches!(refused, Err(EditError::KindMismatch { .. })),
+                "{text} is refused: {refused:?}"
+            );
+            assert_eq!(document, before, "refusing {text} changes nothing");
+        }
     }
+    let refused = document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_parameter_expression(&parameter_id(6), neutral("2", &[], &[]));
+    assert!(
+        matches!(refused, Err(EditError::KindMismatch { .. })),
+        "a parameter of no kind takes no neutral expression: {refused:?}"
+    );
     document
         .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
@@ -1461,6 +1554,7 @@ fn removing_a_member_rebases_and_retargets() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     document.design.scopes[0].active_configuration = Some(configuration(1));
     for evaluation in &mut document.design.evaluations {
@@ -1726,7 +1820,6 @@ fn removing_an_unordered_member_removes_its_own_result() {
         target: body_target(2),
         name: "on two".to_owned(),
         values: Vec::new(),
-        native_ref: None,
     }];
     document.model.presentation_layers = vec![crate::presentation::PresentationLayer {
         id: id("layer", 1),
@@ -1836,6 +1929,7 @@ fn configured() -> CadIr {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     let scope = &mut document.design.scopes[0];

@@ -17,6 +17,7 @@ use crate::{StepCodec, StepSchema, StepWriteOptions};
 
 fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<String>) -> PmiAnnotation {
     PmiAnnotation {
+        unstated: None,
         id: PmiId::mint(format!("test:scope:pmi#{id}")).expect("fixture identity"),
         name: Some(id.into()),
         visible: None,
@@ -25,8 +26,7 @@ fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<String>) -> PmiAnno
             tolerance: GeometricToleranceKind::SurfaceProfile,
             magnitude: PmiMagnitude::new(
                 PmiValue::new(0.5, PmiQuantity::Length).expect("finite fixture length"),
-            )
-            .expect("nonnegative fixture magnitude"),
+            ),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
@@ -34,6 +34,7 @@ fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<String>) -> PmiAnno
             modifiers,
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,
@@ -182,6 +183,7 @@ fn independent_size_dimensions_keep_disjoint_geometric_targets() {
         .into_iter()
         .enumerate()
         .map(|(index, name)| PmiAnnotation {
+            unstated: None,
             id: PmiId::mint(format!("test:dimension:pmi#{name}")).unwrap(),
             name: Some(name.into()),
             visible: None,

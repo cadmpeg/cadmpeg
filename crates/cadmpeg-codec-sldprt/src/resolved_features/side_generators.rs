@@ -11,10 +11,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
+use crate::design_read::nodes::{Profile, Role};
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+use crate::design_read::DesignRead;
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::records::{
     FeatureHistory, FeatureInputEdgeSelection, FeatureInputGeneratedSurfaceIdentity,
@@ -224,6 +225,37 @@ fn polygon_faces(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> 
     }
 }
 
+/// The sketch whose profile each record of `read` names.
+fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
+    let nodes = read
+        .nodes
+        .iter()
+        .map(|node| (&node.id, node))
+        .collect::<HashMap<_, _>>();
+    let profiles = read
+        .sketches
+        .iter()
+        .map(|sketch| (&sketch.id, sketch.profiles.len()))
+        .collect::<HashMap<_, _>>();
+    let sketch_of = |id: &FeatureId| nodes.get(id)?.sketch();
+    let mut found = HashMap::new();
+    for node in &read.nodes {
+        let sketch = match &node.role {
+            Role::Dissected(owner) => {
+                sketch_of(owner).filter(|sketch| profiles.get(sketch) == Some(&1))
+            }
+            _ => node
+                .sketch()
+                .or_else(|| sketch_of(node.repeats.as_ref()?))
+                .filter(|sketch| profiles.get(sketch).is_some_and(|count| *count > 0)),
+        };
+        if let Some(sketch) = sketch {
+            found.insert(node.native_ref.as_str(), sketch);
+        }
+    }
+    found
+}
+
 /// The sketch entity that generates each side face the join settles, by the
 /// source identifier of the extruding feature and the face's local
 /// identifier.
@@ -233,9 +265,9 @@ pub(crate) struct SideGenerators {
 }
 
 impl SideGenerators {
-    /// The generators of the extrusions of `model`.
+    /// The generators of the extrusions of the nodes of `read`.
     pub(crate) fn derive(
-        model: &Model,
+        read: &DesignRead,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
     ) -> Self {
@@ -247,29 +279,25 @@ impl SideGenerators {
             }
         }
         let mut entities = HashMap::<&SketchId, Vec<&SketchEntity>>::new();
-        for entity in &model.sketch_entities {
+        for entity in &read.sketch_entities {
             entities.entry(&entity.sketch).or_default().push(entity);
         }
         let mut out = Self::default();
-        for feature in &model.features {
-            let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
-                feature.evaluation.definition()
-            else {
+        let profiles = profile_sketches(read);
+        for node in &read.nodes {
+            let Role::Extrude(profile) = &node.role else {
                 continue;
             };
-            let ProfileRef::Planar(
-                PlanarProfileRef::Sketch(sketch)
-                | PlanarProfileRef::SketchProfiles { sketch, .. }
-                | PlanarProfileRef::SketchRegions { sketch, .. }
-                | PlanarProfileRef::SketchEntities { sketch, .. },
-            ) = profile
-            else {
+            let sketch = match profile {
+                Profile::Unread => None,
+                Profile::Sketch(sketch) => Some(sketch),
+                Profile::Record(record) => profiles.get(record.as_str()).copied(),
+            };
+            let Some(sketch) = sketch else {
                 continue;
             };
-            let Some(source) = feature
-                .native_ref
-                .as_deref()
-                .and_then(|record| history.get(record))
+            let Some(source) = history
+                .get(node.native_ref.as_str())
                 .and_then(crate::records::Feature::source_value)
             else {
                 continue;

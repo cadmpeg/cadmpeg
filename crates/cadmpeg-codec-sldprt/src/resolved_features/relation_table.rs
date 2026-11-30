@@ -29,13 +29,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::decode::View;
-use cadmpeg_core::nonblank_literal;
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchCoordinateAxis,
-    SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId, SketchLocus,
+use crate::design_read::relations::{
+    SketchConstraint, SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus,
     SketchNativeOperand, SketchSameCoordinate,
 };
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+use cadmpeg_core::decode::View;
+use cadmpeg_core::nonblank_literal;
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::markers::sketch_marker_prefix_at;
 use super::sketch_projection::is_profile_stream_sketch;
@@ -1286,7 +1287,7 @@ pub(super) fn project_relation_tables_with_cache(
                 };
                 let rank = resolution(&definition);
                 let Ok(definition) =
-                    cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition)
+                    crate::design_read::relations::SketchConstraintDefinition::try_from(definition)
                 else {
                     continue;
                 };
@@ -1297,15 +1298,7 @@ pub(super) fn project_relation_tables_with_cache(
                     id,
                     sketch: sketch_id.clone(),
                     definition,
-                    name: None,
                     driving: None,
-                    active: None,
-                    virtual_space: None,
-                    visible: None,
-                    orientation: None,
-                    label_distance: None,
-                    label_position: None,
-                    metadata: None,
                     native_ref: None,
                 };
                 match earlier {
@@ -1396,7 +1389,6 @@ fn native_definition(
                 } else {
                     nonblank_literal!("sldprt:relation-operand:{kind}:unresolved")
                 },
-                field: None,
                 object_index: Some(u32::from(operand.slot)),
                 native_ref: operand.marker.map(|marker| marker.id().to_owned()),
             }
@@ -1404,7 +1396,6 @@ fn native_definition(
         .collect::<Vec<_>>();
     SketchConstraintDefinitionInput::Native {
         native_kind: nonblank_literal!("sldprt:sketch-relation:{}", row.code),
-        native_state: None,
         native_flags: Some(u64::from(row.flag)),
         native_properties: properties,
         entities,

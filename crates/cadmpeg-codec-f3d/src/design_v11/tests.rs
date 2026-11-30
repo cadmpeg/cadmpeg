@@ -134,7 +134,6 @@ fn rollback_of(
                 records: &[],
                 tail_flags: &flags,
             },
-            &BTreeSet::new(),
             &mut losses,
         )
     })
@@ -306,65 +305,6 @@ fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
     );
 }
 
-#[test]
-fn a_base_feature_whose_bodies_are_current_is_stored_geometry() {
-    let body = BodyId::mint("f3d:brep:entity#1").unwrap();
-    let base = |bodies: Vec<BodyId>| {
-        legacy(
-            "base:10",
-            0,
-            Some(false),
-            LegacyOperation::BaseFeature {
-                bodies: cadmpeg_ir::features::selections::BodySelection::Bodies(
-                    bodies.into_iter().collect(),
-                ),
-            },
-        )
-    };
-    let project = |feature: LegacyFeature, current: &[&str]| {
-        let current = current.iter().copied().collect::<BTreeSet<_>>();
-        let timelines = [timeline(STREAM, 0, &[10])];
-        crate::test_support::with_decode_context(|ctx| {
-            super::timeline::project(
-                ctx,
-                &[feature],
-                &timelines,
-                &[],
-                &super::timeline::ScopeInputs {
-                    records: &[],
-                    tail_flags: &super::timeline::TailFlags::new(),
-                },
-                &current,
-                &mut Vec::new(),
-            )
-        })
-        .unwrap()
-        .remove("")
-        .unwrap()
-        .features
-        .remove(0)
-        .definition
-        .operation
-    };
-    assert_eq!(
-        project(base(vec![body.clone()]), &[body.as_str()]),
-        FeatureOperation::Stored {
-            bodies: Some(vec![body.clone()]),
-            tessellations: Vec::new(),
-            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
-        }
-    );
-    for (bodies, current) in [
-        (vec![body.clone()], &[][..]),
-        (Vec::new(), &[body.as_str()][..]),
-    ] {
-        assert!(matches!(
-            project(base(bodies), current),
-            FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:base_feature"
-        ));
-    }
-}
-
 pub(super) fn parameter(
     key: &str,
     owner: Option<&str>,
@@ -474,7 +414,7 @@ fn parameters_keep_declared_units_and_stored_values() {
         projected[0].value,
         Some(ParameterValue::Number(FiniteReal::new(25.4).unwrap()))
     );
-    assert_eq!(projected[1].kind, ValueKind::Quantity(Quantity::AREA));
+    assert_eq!(projected[1].kind, Some(ValueKind::Quantity(Quantity::AREA)));
     assert!(matches!(
         &projected[1].definition,
         ParameterDefinition::Expression(Expression::Neutral(_))
@@ -485,7 +425,7 @@ fn parameters_keep_declared_units_and_stored_values() {
     );
     assert_eq!(
         projected[2].kind,
-        ValueKind::Quantity(Quantity::of(0, 1, 0, 0))
+        Some(ValueKind::Quantity(Quantity::of(0, 1, 0, 0)))
     );
     assert!(matches!(
         &projected[2].definition,
@@ -495,7 +435,7 @@ fn parameters_keep_declared_units_and_stored_values() {
         projected[2].value,
         Some(ParameterValue::Number(FiniteReal::new(3.0).unwrap()))
     );
-    assert!(matches!(projected[3].kind, ValueKind::Native(_)));
+    assert!(matches!(projected[3].kind, Some(ValueKind::Native(_))));
     assert_eq!(
         projected[3].value,
         Some(ParameterValue::Number(FiniteReal::new(4.0).unwrap()))

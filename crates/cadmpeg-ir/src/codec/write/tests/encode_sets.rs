@@ -5,7 +5,7 @@ use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::write::{
     target::{Catalog, DialectFree, ResolvedWrite},
     ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeError, EncodeInput, Encoder,
-    EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput,
+    EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
 };
 use crate::codec::FormatId;
 use crate::examples::unit_cube;
@@ -41,10 +41,11 @@ fn an_encode_whose_outputs_lack_a_name_for_an_output_is_refused_before_planning(
     let error = NeutralEncoder
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("an unnamed output refuses the encode, got {error}")
     };
     assert_eq!(definition, root);
+    assert_eq!(reason, UnnamedOutput::NoName);
 }
 
 #[test]
@@ -83,7 +84,7 @@ struct PerFileEncoder;
 impl EncoderBackend for PerFileEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -143,7 +144,6 @@ fn bare_body(key: &str) -> crate::topology::Body {
         color: None,
         visible: None,
         unstated: None,
-        native_ref: None,
     }
 }
 
@@ -308,10 +308,11 @@ fn a_per_file_encode_that_names_only_the_root_is_refused_before_planning() {
     let error = PerFileEncoder
         .plan(EncodeInput::new(&ir, None))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the part's output has no name, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::NoName);
 }
 
 #[test]
@@ -326,10 +327,11 @@ fn a_plan_with_several_outputs_refuses_one_destination() {
         .unwrap();
     let mut bytes = Vec::new();
     let error = plan.write_to(&mut bytes).unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the destination names no output of the part, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::OneDestination);
     assert!(bytes.is_empty());
 }
 
@@ -343,10 +345,11 @@ fn two_outputs_with_one_name_are_refused_before_planning() {
     let error = PerFileEncoder
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the part's output takes the root's name, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::RepeatedName);
 }
 
 /// A writer of a format that stores one definition per file. Its payload
@@ -359,7 +362,7 @@ struct HeldRecordsEncoder {
 impl EncoderBackend for HeldRecordsEncoder {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -512,7 +515,7 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
     }
     .plan(input)
     .unwrap_err();
-    assert!(matches!(error, EncodeError::Backend(_)), "got {error:?}");
+    assert!(matches!(error, EncodeError::Failed(_)), "got {error:?}");
 }
 
 /// A writer of a format that stores one definition per file. It keeps the
@@ -523,7 +526,7 @@ struct PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
 impl EncoderBackend for PlannedDocuments {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
@@ -994,7 +997,7 @@ fn a_stored_state_an_output_changes_and_drops_states_no_changed_delta() {
     let ir = document_with_state();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let (_, released) = crate::codec::write::encode_set::output_document(
         &ctx,
         &ir,
@@ -1080,7 +1083,7 @@ fn an_output_holds_no_carrier_that_only_a_dropped_record_reached() {
     let documents = planned.0.into_inner().unwrap();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     for document in &documents {
         assert!(ids_of(document, "unknowns").is_empty());
         let unreached =
@@ -1096,7 +1099,7 @@ struct PerFileCatalogEncoder;
 impl EncoderBackend for PerFileCatalogEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
@@ -1489,4 +1492,37 @@ fn a_file_definition_with_a_source_that_no_occurrence_places_is_the_root() {
     let (written, report) = targets_named(&ir, &file_names(&ir), TargetRequest::Inherit);
     assert_eq!(written, ["test:new", "test:old"]);
     assert_eq!(target_losses(&report), []);
+}
+
+/// The factory of a table-driven member that no output holds with it leaves
+/// the member whole, and the report charges its own loss once.
+#[test]
+fn a_member_whose_factory_is_in_no_output_is_held_whole() {
+    use crate::products::{ExternalDocument, GeneratedFrom, ProductDefinition, Storage};
+
+    let mut ir = two_file_document();
+    ir.model.product_definitions.push(ProductDefinition::new(
+        definition_id("factory"),
+        Storage::External(ExternalDocument::path("factory.part")),
+    ));
+    ir.model.product_definitions[1].generated_from = Some(GeneratedFrom {
+        definition: Some(definition_id("factory")),
+        configuration: None,
+    });
+    let names = two_names();
+    let report = PerFileEncoder
+        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+        .unwrap()
+        .write_each(|_, _| Ok(()))
+        .unwrap();
+    let charged = |fragment: &str| {
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains(fragment))
+            .count()
+    };
+    assert_eq!(charged("the factory a table-driven member came from"), 1);
+    assert_eq!(charged("omits members of these records"), 0);
+    assert_eq!(charged("without the records of other outputs they name"), 0);
 }

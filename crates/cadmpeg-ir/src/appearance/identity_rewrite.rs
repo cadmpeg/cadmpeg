@@ -6,8 +6,8 @@ use super::{
     TextureMap2d, TextureRef,
 };
 
-rewrite_record!(Appearance, []; {id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures, native_ref});
-rewrite_record!(AppearanceBinding, []; {id, target, appearance, precedence, source_entity_id, object_type, visible, channels, native_ref});
+rewrite_record!(Appearance, []; {id, name, asset_guid, library_id, visual_guid, physical_token, schema, category, base_color, properties, textures});
+rewrite_record!(AppearanceBinding, []; {id, target, appearance, precedence, source_entity_id, visible, channels, native_ref});
 rewrite_enum!(AppearanceTarget, []; {
     Body(field0),
     Occurrence(field0),

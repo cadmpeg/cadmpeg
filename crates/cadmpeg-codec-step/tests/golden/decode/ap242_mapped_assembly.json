@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -51,7 +53,6 @@
         {
           "id": "step:product:occurrence#12",
           "name": "Mapped child",
-          "native_ref": "#12",
           "overrides": [],
           "prototype": "step:product:product#8",
           "transform": [
@@ -89,7 +90,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Root assembly",
-          "native_ref": "#6",
           "occurrences": [
             "step:product:occurrence#12"
           ],
@@ -107,7 +107,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Child part",
-          "native_ref": "#10",
           "occurrences": [],
           "part_number": "CHILD",
           "source_name": "Child part",
@@ -117,14 +116,27 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -234,7 +246,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

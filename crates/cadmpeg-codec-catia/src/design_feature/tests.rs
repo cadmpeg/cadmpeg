@@ -5,9 +5,8 @@
 
 use super::{transfer_design_features, DesignFeatureTransfer};
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use cadmpeg_ir::features::FeatureId;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use crate::native::{
@@ -18,6 +17,7 @@ use crate::native::{
 use crate::object_graph::HeadToken;
 use crate::object_graph::ObjectPayload;
 use crate::object_graph::PayloadField;
+use crate::operation::{Operation, PrincipalPlane, Record};
 use crate::test_support::test_formula::standard_catpart_with_definition_value;
 use crate::test_support::test_object_graph::{
     catalog_stream, design_object, entity_backed_object_graph, object_graph_from_records,
@@ -28,23 +28,29 @@ use crate::CatiaCodec;
 
 mod reference_planes;
 
-fn feature(id: &str, native_ref: &str) -> Feature {
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint(format!("synthetic:test:id#{id}")).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
+/// The record of a feature the design object `object` is.
+fn feature(object: &str, ordinal: u64) -> Record {
+    Record {
+        id: FeatureId::from(
+            crate::ids::neutral_history_id(object, &cadmpeg_ir::identity_component!("feature"))
+                .expect("identity grammar"),
         ),
-        native_ref: Some(native_ref.to_string()),
+        native_ref: object.to_string(),
+        ordinal,
+        class: "GSMPlaneOffset".to_string(),
+        operation: Operation::Plane,
+        owner: None,
+        parents: Vec::new(),
+    }
+}
+
+fn transfer(features: &[(&str, u64)]) -> DesignFeatureTransfer {
+    DesignFeatureTransfer {
+        operations: features
+            .iter()
+            .map(|(object, ordinal)| feature(object, *ordinal))
+            .collect(),
+        ..DesignFeatureTransfer::default()
     }
 }
 
@@ -174,19 +180,13 @@ fn compact_self_owned_operation_root_remains_an_identity_anchor() {
         }],
         ..CatiaNative::default()
     };
-    let mut ir = CadIr::empty();
 
     let transfer = crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(
-            ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
+        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
     })
     .unwrap();
 
-    assert!(ir.model.features.is_empty());
+    assert!(transfer.operations.is_empty());
     assert_eq!(transfer.consumed_records().count(), 0);
 }
 
@@ -237,19 +237,13 @@ fn malformed_compact_root_does_not_promote_an_operation() {
         }],
         ..CatiaNative::default()
     };
-    let mut ir = CadIr::empty();
 
     let transfer = crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(
-            ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
+        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
     })
     .unwrap();
 
-    assert!(ir.model.features.is_empty());
+    assert!(transfer.operations.is_empty());
     assert_eq!(transfer.consumed_records().count(), 0);
 }
 
@@ -298,73 +292,27 @@ fn assigns_only_prior_payload_feature_dependencies_in_relation_order() {
         ],
         ..CatiaNative::default()
     };
-    let mut ir = CadIr::empty();
-    for (id, native_ref, ordinal) in [
-        ("first-feature", "synthetic:test:object#first-object", 10),
-        ("second-feature", "synthetic:test:object#second-object", 15),
-        ("source-feature", "synthetic:test:object#source-object", 20),
-        (
-            "forward-feature",
-            "synthetic:test:object#forward-object",
-            30,
-        ),
-        ("storage-feature", "synthetic:test:object#storage-object", 5),
-    ] {
-        let mut item = feature(id, native_ref);
-        item.ordinal = ordinal;
-        ir.model.features.push(item);
+    let mut transfer = transfer(&[
+        ("synthetic:test:object#first-object", 10),
+        ("synthetic:test:object#second-object", 15),
+        ("synthetic:test:object#source-object", 20),
+        ("synthetic:test:object#forward-object", 30),
+        ("synthetic:test:object#storage-object", 5),
+    ]);
+
+    transfer.assign_dependencies(&native);
+
+    for record in &transfer.operations {
+        let expected = if record.native_ref == "synthetic:test:object#source-object" {
+            vec![
+                feature("synthetic:test:object#first-object", 0).id,
+                feature("synthetic:test:object#second-object", 0).id,
+            ]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(record.parents, expected);
     }
-    let transfer = DesignFeatureTransfer {
-        feature_ids: HashMap::from([
-            (
-                "synthetic:test:object#first-object".to_string(),
-                FeatureId::mint("synthetic:test:id#first-feature").expect("identity grammar"),
-            ),
-            (
-                "synthetic:test:object#second-object".to_string(),
-                FeatureId::mint("synthetic:test:id#second-feature").expect("identity grammar"),
-            ),
-            (
-                "synthetic:test:object#source-object".to_string(),
-                FeatureId::mint("synthetic:test:id#source-feature").expect("identity grammar"),
-            ),
-            (
-                "synthetic:test:object#forward-object".to_string(),
-                FeatureId::mint("synthetic:test:id#forward-feature").expect("identity grammar"),
-            ),
-            (
-                "synthetic:test:object#storage-object".to_string(),
-                FeatureId::mint("synthetic:test:id#storage-feature").expect("identity grammar"),
-            ),
-        ]),
-        ..DesignFeatureTransfer::default()
-    };
-
-    transfer.assign_feature_dependencies(&mut ir, &native);
-
-    let source = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| {
-            feature.id
-                == FeatureId::mint("synthetic:test:id#source-feature").expect("identity grammar")
-        })
-        .unwrap();
-    assert_eq!(
-        source.dependencies.as_slice(),
-        [
-            FeatureId::mint("synthetic:test:id#first-feature").expect("identity grammar"),
-            FeatureId::mint("synthetic:test:id#second-feature").expect("identity grammar")
-        ]
-    );
-    assert!(ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| feature.id
-            != FeatureId::mint("synthetic:test:id#source-feature").expect("identity grammar"))
-        .all(|feature| feature.dependencies.is_empty()));
 }
 
 fn sketch_owner_native() -> CatiaNative {
@@ -446,17 +394,12 @@ fn a_sketch_owner_whose_entity_is_another_class_is_no_sketch() {
         if duplicate {
             native.entity_records.push(entity);
         }
-        let mut ir = CadIr::empty();
         crate::test_support::with_service_context(|ctx| {
-            transfer_design_features(
-                ctx,
-                &mut ir,
-                &native,
-                &crate::decode::ModelingGraphScope::Unscoped,
-            )
+            transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
         })
-        .unwrap();
-        ir.model.sketches.len()
+        .unwrap()
+        .sketches()
+        .count()
     };
     assert_eq!(sketches("PRTSketch", true, false), 1);
     assert_eq!(sketches("Pad", true, false), 0);
@@ -467,16 +410,10 @@ fn a_sketch_owner_whose_entity_is_another_class_is_no_sketch() {
 }
 
 #[test]
-fn design_sketch_entity_limit_refuses_before_sketch_push() {
+fn design_sketch_entity_limit_refuses_the_sketch() {
     let native = sketch_owner_native();
-    let mut ir = CadIr::empty();
     let error = crate::test_support::with_entity_limit(0, |ctx| {
-        transfer_design_features(
-            ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
+        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
     });
     let Err(error) = error else {
         panic!("one sketch exceeds zero entities");
@@ -486,20 +423,13 @@ fn design_sketch_entity_limit_refuses_before_sketch_push() {
         if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
             && limit.operation == "admit CATIA design sketch")
     );
-    assert!(ir.model.sketches.is_empty());
 }
 
 #[test]
-fn design_sketch_feature_limit_refuses_before_feature_push() {
+fn design_sketch_feature_limit_refuses_its_feature() {
     let native = sketch_owner_native();
-    let mut ir = CadIr::empty();
     let error = crate::test_support::with_entity_limit(1, |ctx| {
-        transfer_design_features(
-            ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
+        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
     });
     let Err(error) = error else {
         panic!("sketch and feature exceed one entity");
@@ -509,8 +439,6 @@ fn design_sketch_feature_limit_refuses_before_feature_push() {
         if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
             && limit.operation == "admit CATIA design feature")
     );
-    assert_eq!(ir.model.sketches.len(), 1);
-    assert!(ir.model.features.is_empty());
 }
 
 #[test]
@@ -596,19 +524,13 @@ fn operation_schema_owner_declarations_do_not_establish_features() {
         }],
         ..CatiaNative::default()
     };
-    let mut ir = CadIr::empty();
 
-    crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(
-            ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
+    let transfer = crate::test_support::with_service_context(|ctx| {
+        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
     })
     .unwrap();
 
-    assert!(ir.model.features.is_empty());
+    assert!(transfer.operations.is_empty());
 }
 
 #[test]
@@ -642,19 +564,13 @@ fn does_not_promote_an_unadmitted_helper_owner_class() {
         }],
         ..CatiaNative::default()
     };
-    let mut ir = CadIr::empty();
 
     let transfer = crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(
-            ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
+        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
     })
     .unwrap();
 
-    assert!(ir.model.features.is_empty());
+    assert!(transfer.operations.is_empty());
     assert_eq!(transfer.consumed_records().count(), 0);
 }
 
@@ -680,18 +596,15 @@ fn pattern_schema_definition_does_not_create_a_feature_instance() {
             entry: None,
         });
     }
-
-    let mut ir = CadIr::empty();
     let transfer = crate::test_support::with_service_context(|ctx| {
         crate::design_feature::transfer_design_features(
             ctx,
-            &mut ir,
             &native,
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .unwrap();
-    assert!(ir.model.features.is_empty());
+    assert!(transfer.operations.is_empty());
     assert!(transfer.consumed_records().next().is_none());
 }
 
@@ -714,20 +627,17 @@ fn prt_sketch_schema_field_does_not_create_a_feature_instance() {
         native.object_graphs[0].records[1].class_name(),
         Some("PRTSketch")
     );
-
-    let mut ir = CadIr::empty();
     let transfer = crate::test_support::with_service_context(|ctx| {
         crate::design_feature::transfer_design_features(
             ctx,
-            &mut ir,
             &native,
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .unwrap();
 
-    assert!(ir.model.features.is_empty());
-    assert!(ir.model.sketches.is_empty());
+    assert!(transfer.operations.is_empty());
+    assert!(transfer.sketches().next().is_none());
     assert!(transfer.consumed_records().next().is_none());
 }
 
@@ -775,32 +685,20 @@ fn exact_sketch_owner_declaration_transfers_identity_without_geometry() {
         entry: owner_class_entry,
         name: "Sketch".to_string(),
     });
-
-    let mut ir = CadIr::empty();
     let transfer = crate::test_support::with_service_context(|ctx| {
         crate::design_feature::transfer_design_features(
             ctx,
-            &mut ir,
             &native,
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .unwrap();
 
-    assert_eq!(ir.model.sketches.len(), 1);
-    assert!(matches!(
-        ir.model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(_))
-            }
-        )
-    ));
-    assert!(ir.model.sketches[0].profiles.is_empty());
-    assert_eq!(
-        ir.model.sketches[0].placement,
-        cadmpeg_ir::sketches::SketchPlacement::Unresolved {}
-    );
+    let [sketch] = transfer.sketches().collect::<Vec<_>>()[..] else {
+        panic!("one sketch");
+    };
+    assert_eq!(sketch.feature, transfer.operations[0].id);
+    assert!(sketch.frame.is_none());
     assert_eq!(
         transfer.sketch_owner_records,
         std::collections::HashSet::from([owner_record_id])
@@ -811,54 +709,58 @@ mod feature_identity;
 mod parentage;
 
 #[test]
-fn design_object_without_records_transfers_no_feature_ids() {
+fn design_object_without_records_transfers_no_feature() {
     let native = CatiaNative {
         design_objects: vec![design_object("synthetic:test:object#one", None)],
         ..CatiaNative::default()
     };
-    let mut ir = CadIr::empty();
     let service = crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(
-            ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
+        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
     })
     .expect("transfer design features");
-    assert!(service.feature_ids.is_empty());
+    assert!(service.operations.is_empty());
 }
 
 #[test]
 fn principal_and_reference_planes_each_transfer_one_feature() {
     let object = design_object("synthetic:test:object#plane", None);
     let record = object_record("plane-record", None, None, None, None, None);
-
-    let mut ir = CadIr::empty();
     let mut transfer = DesignFeatureTransfer::default();
     let principal = super::PrincipalPlaneCandidate {
         object: &object,
         declarations: vec![&record],
-        plane: cadmpeg_ir::features::PrincipalPlane::Top,
+        plane: PrincipalPlane::Xy,
         declaration_class: "xy-plane",
     };
     crate::test_support::with_service_context(|ctx| {
-        super::transfer_principal_plane(ctx, &mut ir, &mut transfer, principal)
+        super::transfer_principal_plane(ctx, &mut transfer, &principal)
     })
     .expect("transfer principal plane");
-    assert_eq!(ir.model.features.len(), 1);
     let reference = super::ReferencePlaneCandidate {
         object: &object,
         owner_record: &record,
         kind: "GSMPlaneOffset",
     };
-    let mut reference_ir = CadIr::empty();
-    let mut reference_transfer = DesignFeatureTransfer::default();
     crate::test_support::with_service_context(|ctx| {
-        super::transfer_reference_plane(ctx, &mut reference_ir, &mut reference_transfer, &reference)
+        super::transfer_reference_plane(ctx, &mut transfer, &reference)
     })
     .expect("transfer reference plane");
-    assert_eq!(reference_ir.model.features.len(), 1);
+    assert_eq!(
+        transfer
+            .operations
+            .iter()
+            .map(|record| (record.class.as_str(), record.operation.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "xy-plane",
+                Operation::Origin {
+                    plane: PrincipalPlane::Xy
+                }
+            ),
+            ("GSMPlaneOffset", Operation::Plane),
+        ]
+    );
 }
 
 #[test]
@@ -869,20 +771,6 @@ fn plane_record_without_declaration_class_is_not_a_principal_plane() {
     let record = object_record("plane-record", None, None, None, None, None);
     let records = HashMap::from([(record.id.as_str(), &record)]);
     assert!(super::principal_plane_candidate(&object, &records).is_none());
-}
-
-#[test]
-fn object_without_relations_gets_no_feature_dependencies() {
-    let object_id = "synthetic:test:object#owner";
-    let native = CatiaNative {
-        design_objects: vec![design_object(object_id, None)],
-        ..CatiaNative::default()
-    };
-    let transfer = DesignFeatureTransfer::default();
-    let mut ir = CadIr::empty();
-    ir.model.features.push(feature("owner", object_id));
-    transfer.assign_feature_dependencies(&mut ir, &native);
-    assert!(ir.model.features[0].dependencies.is_empty());
 }
 
 #[test]

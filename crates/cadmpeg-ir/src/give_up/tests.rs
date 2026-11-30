@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
 
-use super::{give_up, Arena, References, Seed};
+mod lost_pmi;
+mod lost_product_members;
+
+use super::{give_up, release_lost, take, Arena, References, Released, Seed};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use crate::document::CadIr;
 use crate::ids::{FaceId, Identity};
@@ -17,6 +20,8 @@ use crate::source_fidelity::SourceFidelity;
 use crate::topology::{FaceLoops, RegionUnstated, Shell, Unstated};
 use crate::unknown::part::record_unreadable_kind;
 use crate::NativeUnknownRecord;
+
+mod marks;
 
 const CODEC: &str = "test";
 
@@ -58,6 +63,7 @@ fn run_annotated(
     let mut fidelity = SourceFidelity::for_root(root);
     fidelity.annotations = annotations;
     let mut outcome = Outcome::default();
+    let given_up = seed.id.clone();
     let losses = give_up(
         &ctx,
         ir,
@@ -70,24 +76,57 @@ fn run_annotated(
                 path: released.path.clone(),
                 dropped: released.dropped.clone(),
                 marked: released.marked.clone(),
-                states: released
-                    .states
-                    .values()
-                    .map(|state| {
-                        (
-                            state.path.clone(),
-                            (state.dropped.clone(), state.marked.clone()),
-                        )
-                    })
-                    .collect(),
-                tail: released.tail(&[]),
+                states: states(released),
+                tail: released.tail(&given_up),
             };
-            LossNote::new(record_unreadable_kind(), released.tail(&[]))
+            LossNote::new(record_unreadable_kind(), released.tail(&given_up))
         },
     )
     .expect("the give-up commits");
     assert_eq!(losses.len(), 1);
     (outcome, fidelity)
+}
+
+/// Takes the record `seed` out of `ir`, as a read that finds no stand-in for
+/// it leaves it out, and returns what its release did.
+fn lose(ir: &mut CadIr, seed: &Seed) -> Outcome {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("root");
+    ir.finalize();
+    let mut lost = super::GivenUp::unnamed(seed.id.clone());
+    lost.state = seed.arena.is_evaluations();
+    if lost.state {
+        let record = json::to_value(super::records(&ir.design.evaluations, &seed.id)).unwrap();
+        super::named(&record, &mut lost.named);
+    }
+    assert_eq!(take(ir, &seed.arena, &seed.id), 1);
+    let lost = [lost];
+    let mut released = Vec::new();
+    release_lost(&ctx, ir, &lost, References::default(), &mut released).expect("the release runs");
+    let (_, mut released) = released.remove(0);
+    let tail = released.tail(&seed.id);
+    released.dropped.remove(&seed.id);
+    Outcome {
+        tail,
+        states: states(&released),
+        dropped: released.dropped,
+        marked: released.marked,
+        ..Outcome::default()
+    }
+}
+
+/// The records of the delta of each stored state that `released` dropped and
+/// marked, by the state's path.
+fn states(released: &Released) -> BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> {
+    released
+        .states
+        .values()
+        .map(|state| {
+            let changed = (state.dropped.clone(), state.marked.clone());
+            (state.path.clone(), changed)
+        })
+        .collect()
 }
 
 /// Every id the give-up removed that no record of `ir` still holds.
@@ -344,6 +383,7 @@ fn feature(name: &str, operation: serde_json::Value) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -429,6 +469,42 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     assert_closed(&ir, base.id.as_str(), &outcome);
 }
 
+/// A stored feature one of whose options names a lost record states its
+/// operation unread, as a native operation does: it has no family.
+#[test]
+fn a_stored_feature_whose_option_names_a_lost_record_states_its_operation_unread() {
+    for map in ["native_options", "source_settings"] {
+        let mut ir = CadIr::empty();
+        let base = feature(
+            "base",
+            json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
+        );
+        let mut operation = json!({"kind": "stored", "value": {
+            "bodies": [], "tessellations": [], "origin": {"kind": "base"},
+            "native_options": {}, "source_settings": {}
+        }});
+        let kept = feature("kept", operation.clone());
+        operation["value"][map] = json!({"test:seed": {"kind": "ordered_selection", "value": {
+            "at": {"kind": "pinned", "value": {"kind": "after", "value": {"kind": "container", "value": "test:design:container#timeline"}}},
+            "picks": {"kind": "named", "value": [{"target": {"kind": "datum", "value": {"feature": base.id.as_str()}}}]}
+        }}});
+        let mut lost = feature("lost", operation);
+        ir.design.features = vec![base.clone(), kept.clone(), lost.clone()];
+        let (outcome, _) = run(&mut ir, seed("design", "features", base.id.as_str()));
+        assert!(outcome.dropped.is_empty());
+        assert_eq!(
+            outcome.marked,
+            BTreeSet::from([lost.id.as_str().to_owned()])
+        );
+        lost.definition.operation = FeatureOperation::Native {
+            kind: crate::codec_name!("cadir:unread"),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        };
+        assert_eq!(ir.design.features, [kept, lost]);
+    }
+}
+
 #[test]
 fn a_feature_whose_component_is_lost_keeps_its_operation() {
     let mut ir = CadIr::empty();
@@ -445,9 +521,9 @@ fn a_feature_whose_component_is_lost_keeps_its_operation() {
     );
     held.component = Some(definition.clone());
     ir.design.features.push(held.clone());
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("model", "product_definitions", definition.as_str()),
+        &seed("model", "product_definitions", definition.as_str()),
     );
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     assert_eq!(
@@ -455,12 +531,13 @@ fn a_feature_whose_component_is_lost_keeps_its_operation() {
         BTreeSet::from([held.id.as_str().to_owned()])
     );
     held.component = None;
+    held.unstated = Some(Unstated::Members);
     assert_eq!(ir.design.features, [held]);
     assert_closed(&ir, definition.as_str(), &outcome);
 }
 
 #[test]
-fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_no_tolerance() {
+fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_its_members_unstated() {
     let mut ir = CadIr::empty();
     let parameter: crate::design::parameter::DesignParameter = json::from_value(json!({
         "id": "test:design:parameter#fuzzy",
@@ -480,9 +557,13 @@ fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_no_tolerance() {
         crate::design::dimension::Dimension::Parameter(parameter.id.clone()),
     ));
     ir.design.features.push(held.clone());
-    let (outcome, _) = run(&mut ir, seed("design", "parameters", parameter.id.as_str()));
+    let outcome = lose(
+        &mut ir,
+        &seed("design", "parameters", parameter.id.as_str()),
+    );
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     held.definition.fuzzy_tolerance = None;
+    held.unstated = Some(Unstated::Members);
     assert_eq!(ir.design.features, [held]);
     assert_closed(&ir, parameter.id.as_str(), &outcome);
 }
@@ -546,8 +627,10 @@ fn a_record_that_projects_a_given_up_native_record_keeps_its_values() {
         .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records("faces", vec![record])
         .unwrap();
-    ir.geometry.faces[0].native_ref = Some(native.to_owned());
-    let face = ir.geometry.faces[0].clone();
+    let mut projecting = unresolved("kept");
+    projecting.native_ref = Some(native.to_owned());
+    let feature = projecting.clone();
+    ir.design.features.push(projecting);
     let (outcome, _) = run(
         &mut ir,
         Seed {
@@ -561,16 +644,16 @@ fn a_record_that_projects_a_given_up_native_record_keeps_its_values() {
     assert!(outcome.dropped.is_empty());
     assert_eq!(
         outcome.marked,
-        BTreeSet::from([face.id.as_str().to_owned()])
+        BTreeSet::from([feature.id.as_str().to_owned()])
     );
     let kept = ir
-        .geometry
-        .faces
+        .design
+        .features
         .iter()
-        .find(|kept| kept.id == face.id)
-        .expect("the face stays");
+        .find(|kept| kept.id == feature.id)
+        .expect("the feature stays");
     assert_eq!(kept.native_ref, None);
-    assert_eq!(kept.loops, face.loops);
+    assert_eq!(kept.definition, feature.definition);
     assert_closed(&ir, native, &outcome);
 }
 
@@ -709,7 +792,7 @@ fn an_expression_that_names_a_lost_parameter_states_it_source() {
         }}}),
     );
     ir.design.parameters = vec![a.clone(), b.clone()];
-    let (outcome, _) = run(&mut ir, seed("design", "parameters", a.id.as_str()));
+    let outcome = lose(&mut ir, &seed("design", "parameters", a.id.as_str()));
     assert!(outcome.dropped.is_empty());
     assert_eq!(outcome.marked, BTreeSet::from([b.id.as_str().to_owned()]));
     assert_eq!(
@@ -743,7 +826,7 @@ fn a_procedural_curve_on_a_lost_surface_states_its_definition_unknown() {
         cache: Some(solved),
     };
     ir.geometry.procedural_curves.push(spine.clone());
-    let (outcome, _) = run(&mut ir, seed("geometry", "surfaces", &surface));
+    let outcome = lose(&mut ir, &seed("geometry", "surfaces", &surface));
     assert!(outcome.marked.contains(spine.id.as_str()));
     assert!(!outcome.dropped.contains(spine.id.as_str()));
     let kept = ir
@@ -851,10 +934,16 @@ fn a_construction_goes_with_the_carrier_that_owns_it() {
     };
     let owner = owner.id.as_str().to_owned();
     ir.geometry.procedural_curves.push(spine.clone());
-    let (outcome, _) = run(&mut ir, seed("geometry", "curves", &owner));
-    assert!(outcome.dropped.contains(spine.id.as_str()));
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("root");
+    let seeds = vec![seed("geometry", "curves", &owner)];
+    let released =
+        crate::give_up::drop_records_needing(&ctx, &mut ir, BTreeSet::new(), seeds, Vec::new())
+            .unwrap();
+    assert!(released.dropped.contains(spine.id.as_str()));
     assert!(ir.geometry.procedural_curves.is_empty());
-    assert_closed(&ir, &owner, &outcome);
+    assert!(!json::to_value(&ir).unwrap().to_string().contains(&owner));
 }
 
 /// A carrier that names a given-up construction is stated in the form that
@@ -1148,12 +1237,13 @@ fn an_override_keyed_by_a_given_up_record_is_released() {
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     ir.design.parameters.push(length.clone());
     ir.finalize();
     assert_no_dangling_reference(&ir);
 
-    let (outcome, _) = run(&mut ir, seed("design", "parameters", length.id.as_str()));
+    let outcome = lose(&mut ir, &seed("design", "parameters", length.id.as_str()));
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     let holders: BTreeSet<String> = ir
         .design
@@ -1247,78 +1337,6 @@ fn state_path(evaluation: &str) -> String {
     format!("design.evaluations/{evaluation}")
 }
 
-/// A scope that loses roots keeps its other roots in their order.
-#[test]
-fn a_scope_that_loses_a_root_keeps_its_other_roots() {
-    use crate::design::container::{Container, UnorderedKind};
-    use crate::design::scope::DesignScope;
-    use crate::validate::design::fixture::id;
-
-    let group = |key: &str| Container::Unordered {
-        id: id("container", key),
-        kind: UnorderedKind::Group,
-        members: BTreeSet::new(),
-    };
-    let mut ir = crate::validate::design::fixture::document();
-    let part: String = id("definition", "part");
-    let timeline: String = id("container", "timeline");
-    let shown: String = id("container", "shown");
-    let features = ir.design.features.clone();
-    ir.design.containers.push(group("shown"));
-    ir.design
-        .scopes
-        .iter_mut()
-        .find(|scope| scope.definition.as_str() == part)
-        .expect("the fixture's scope")
-        .roots
-        .push(id("container", "shown"));
-    ir.finalize();
-    assert_no_dangling_reference(&ir);
-
-    let (outcome, _) = run(&mut ir, seed("design", "containers", &shown));
-    assert!(outcome.dropped.is_empty(), "{outcome:?}");
-    assert_eq!(outcome.marked, BTreeSet::from([part.clone()]));
-    let scope = ir
-        .design
-        .scopes
-        .iter()
-        .find(|scope| scope.definition.as_str() == part)
-        .expect("the scope stays");
-    let roots: Vec<&str> = scope
-        .roots
-        .iter()
-        .map(crate::design::ids::ContainerId::as_str)
-        .collect();
-    assert_eq!(roots, [timeline.as_str()]);
-    assert_eq!(ir.design.features, features);
-    assert_no_dangling_reference(&ir);
-
-    let mut ir = crate::validate::design::fixture::document();
-    let other: String = id("definition", "other");
-    ir.design.containers.push(group("other"));
-    ir.design.scopes.push(DesignScope {
-        definition: id("definition", "other"),
-        roots: vec![id("container", "other")],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-    });
-    ir.finalize();
-    let (outcome, _) = run(
-        &mut ir,
-        seed("design", "containers", &id::<String>("container", "other")),
-    );
-    assert!(outcome.dropped.is_empty(), "{outcome:?}");
-    assert_eq!(outcome.marked, BTreeSet::from([other.clone()]));
-    assert!(ir
-        .design
-        .scopes
-        .iter()
-        .any(|scope| scope.definition.as_str() == other && scope.roots.is_empty()));
-}
-
 /// The edges of the loops of `face`.
 fn edges_of(ir: &CadIr, face: &str) -> BTreeSet<String> {
     let loops: BTreeSet<&str> = ir
@@ -1363,9 +1381,9 @@ fn a_record_a_delta_drops_leaves_the_document_record_of_its_id() {
     }];
     ir.finalize();
 
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("geometry", "surfaces", neighbour.surface.as_str()),
+        &seed("geometry", "surfaces", neighbour.surface.as_str()),
     );
     let evaluation = after_extrude(&ir).id.as_str().to_owned();
     let id = face.id.as_str().to_owned();
@@ -1500,9 +1518,9 @@ fn an_owner_entry_of_a_given_up_definition_takes_its_body_out_of_the_state() {
     assert_no_dangling_reference(&ir);
     let before = resolved_findings(&ir);
 
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("model", "product_definitions", other.as_str()),
+        &seed("model", "product_definitions", other.as_str()),
     );
     let evaluation = after_extrude(&ir).id.as_str().to_owned();
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
@@ -1549,9 +1567,9 @@ fn a_member_entry_of_a_given_up_definition_drops_the_state() {
     ir.finalize();
     let evaluation = after_extrude(&ir).id.as_str().to_owned();
 
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("model", "product_definitions", other.as_str()),
+        &seed("model", "product_definitions", other.as_str()),
     );
     assert!(outcome.dropped.contains(&evaluation), "{outcome:?}");
     assert!(!ir
@@ -1592,9 +1610,25 @@ fn names_by_holder(
     names
 }
 
-/// The unit cube whose first face, edge, point, and body project native
-/// records, whose second face states the id of its third face as its
-/// `native_ref`, and whose fourth face states its own.
+/// A layer of the first body of `ir` that projects `native_ref`.
+fn projecting(
+    ir: &CadIr,
+    name: &str,
+    native_ref: Option<&str>,
+) -> crate::presentation::PresentationLayer {
+    let mut layer = cadmpeg_core::json!({
+        "id": format!("test:model:layer#{name}"),
+        "name": name,
+        "items": [{"entity": {"kind": "body", "body": ir.geometry.bodies[0].id.as_str()}}],
+    });
+    if let Some(native_ref) = native_ref {
+        layer["native_ref"] = native_ref.into();
+    }
+    cadmpeg_core::serde_erase::json::from_value(layer).unwrap()
+}
+
+/// The unit cube with layers of its body that project native records: one names
+/// a native face, one another layer, and one itself.
 fn projected_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     let records = ["face", "edge", "point", "body"]
@@ -1610,37 +1644,32 @@ fn projected_cube() -> CadIr {
         .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records("records", records)
         .unwrap();
-    ir.geometry.faces[0].native_ref = Some("test:native:face#1".to_owned());
-    ir.geometry.edges[0].native_ref = Some("test:native:edge#1".to_owned());
-    ir.geometry.points[0].native_ref = Some("test:native:point#1".to_owned());
-    ir.geometry.bodies[0].native_ref = Some("test:native:body#1".to_owned());
-    ir.geometry.faces[1].native_ref = Some(ir.geometry.faces[2].id.as_str().to_owned());
-    ir.geometry.faces[3].native_ref = Some(ir.geometry.faces[3].id.as_str().to_owned());
+    let face = projecting(&ir, "face", Some("test:native:face#1"));
+    let named = projecting(&ir, "named", None);
+    let cross = projecting(&ir, "cross", Some(named.id.as_str()));
+    let point = projecting(&ir, "point", Some("test:native:point#1"));
+    let edge = projecting(&ir, "edge", Some("test:native:edge#1"));
+    let own = projecting(&ir, "own", Some("test:model:layer#own"));
+    ir.model
+        .presentation_layers
+        .extend([face, named, cross, point, edge, own]);
     ir
 }
 
-/// The projected cube with a collider on its body and a source attribute
-/// on its first face, each also projecting a native record.
+/// The projected cube with model records on its body and first face: two
+/// layers and a point cloud that project native records, and a source
+/// attribute.
 fn cube_with_model_records() -> CadIr {
     use crate::attributes::{AttributeTarget, SourceAttribute};
-    use crate::physics::{Collider, ColliderShape, PhysicsTarget};
 
     let mut ir = projected_cube();
-    let body = ir.geometry.bodies[0].id.clone();
-    ir.model.colliders.push(Collider {
-        id: crate::ids::ColliderId::mint("test:model:collider#0").unwrap(),
-        target: PhysicsTarget::Body { body }.into(),
-        shape: ColliderShape::ConvexHull,
-        enabled: true,
-        material: None,
-        native_ref: Some("test:native:body#1".to_owned()),
-    });
+    let layer = projecting(&ir, "0", Some("test:native:body#1"));
+    ir.model.presentation_layers.push(layer);
     ir.model.attributes.push(SourceAttribute {
         id: crate::ids::AttributeId::mint("test:model:attribute#1").unwrap(),
         target: AttributeTarget::Face(ir.geometry.faces[0].id.clone()).into(),
         name: "Property".into(),
         values: Vec::new(),
-        native_ref: Some("test:native:face#1".to_owned()),
     });
     let face = ir.geometry.faces[0].id.as_str().to_owned();
     ir.model.presentation_layers.push(
@@ -1668,26 +1697,14 @@ fn cube_with_model_records() -> CadIr {
         }))
         .unwrap(),
     );
-    let drawing = |id: &str, kind: &str, views: &[&str], source: Option<&str>| {
-        let relationships = source.map_or_else(
-            || cadmpeg_core::json!({}),
-            |source| {
-                cadmpeg_core::json!({"Source": [
-                    {"target": {"kind": "drawing", "value": {"drawing": source}}}
-                ]})
-            },
-        );
+    let drawing = |id: &str, definition| {
         cadmpeg_core::serde_erase::json::from_value::<crate::drawings::Drawing>(
             cadmpeg_core::json!({
-                "assets": [],
-                "curves": [],
                 "id": id,
-                "kind": kind,
-                "object": "test:native:body#1",
-                "parameters": {},
-                "relationships": relationships,
-                "runtime_type": kind,
-                "views": views,
+                "definition": definition,
+                "assets": [],
+                "native_options": {},
+                "source_settings": {},
                 "native_ref": "test:native:body#1",
             }),
         )
@@ -1696,15 +1713,24 @@ fn cube_with_model_records() -> CadIr {
     ir.model.drawings.extend([
         drawing(
             "test:model:drawing#page",
-            "page",
-            &["test:model:drawing#view"],
-            None,
+            cadmpeg_core::json!({
+                "kind": "sheet",
+                "items": [{"drawing": "test:model:drawing#view"}]
+            }),
+        ),
+        drawing(
+            "test:model:drawing#parent",
+            cadmpeg_core::json!({"kind": "view", "shows": [], "edge_classes": {}, "curves": []}),
         ),
         drawing(
             "test:model:drawing#view",
-            "view",
-            &[],
-            Some("test:model:drawing#page"),
+            cadmpeg_core::json!({
+                "kind": "view",
+                "shows": [],
+                "edge_classes": {},
+                "curves": [],
+                "derivation": {"kind": "projected", "of": "test:model:drawing#parent"}
+            }),
         ),
     ]);
     ir
@@ -1733,6 +1759,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
 
     assert_eq!(Walk::of("geometry", "faces"), Walk::Typed);
     assert_eq!(Walk::of("model", "product_definitions"), Walk::Typed);
+    assert_eq!(Walk::of("model", "colliders"), Walk::Typed);
     assert_eq!(Walk::of("model", "pmi"), Walk::Json);
     assert_eq!(Walk::of("model", "features"), Walk::Typed);
     assert_eq!(Walk::of("model", "history_bodies"), Walk::Typed);
@@ -1794,7 +1821,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     };
     let cube = projected_cube();
     assert_eq!(
-        holder("colliders", "test:model:collider#0"),
+        holder("presentation_layers", "test:model:layer#0"),
         BTreeSet::from([
             cube.geometry.bodies[0].id.as_str().to_owned(),
             "test:native:body#1".to_owned()
@@ -1802,10 +1829,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
     );
     assert_eq!(
         holder("attributes", "test:model:attribute#1"),
-        BTreeSet::from([
-            cube.geometry.faces[0].id.as_str().to_owned(),
-            "test:native:face#1".to_owned()
-        ])
+        BTreeSet::from([cube.geometry.faces[0].id.as_str().to_owned()])
     );
     let records = cube_with_model_records();
     let names = |field: &'static str, id: &str| {
@@ -1825,7 +1849,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
         "{model:?}"
     );
     assert!(
-        names("drawings", "test:model:drawing#view").contains("test:model:drawing#page"),
+        names("drawings", "test:model:drawing#view").contains("test:model:drawing#parent"),
         "{model:?}"
     );
     assert!(
@@ -1841,25 +1865,17 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
         BTreeSet::from(["synthetic:model:feature#base".to_owned()])
     );
 
-    let typed = names_by_holder(&projected_cube(), References::new(NativeLinks::Unread));
-    let cube = projected_cube();
-    let faces = Arena::home("geometry", "faces").unwrap();
-    let face = |at: usize| {
-        (
-            faces.clone(),
-            cube.geometry.faces[at].id.as_str().to_owned(),
-        )
-    };
-    assert!(typed[&face(0)].contains("test:native:face#1"));
-    assert!(typed[&face(1)].contains(cube.geometry.faces[2].id.as_str()));
-    let point = (
-        Arena::home("geometry", "points").unwrap(),
-        cube.geometry.points[0].id.as_str().to_owned(),
-    );
-    assert_eq!(
-        typed[&point],
-        BTreeSet::from(["test:native:point#1".to_owned()])
-    );
+    let body = cube.geometry.bodies[0].id.as_str();
+    for (name, target) in [
+        ("face", "test:native:face#1"),
+        ("cross", "test:model:layer#named"),
+        ("point", "test:native:point#1"),
+    ] {
+        assert_eq!(
+            holder("presentation_layers", &format!("test:model:layer#{name}")),
+            BTreeSet::from([body.to_owned(), target.to_owned()])
+        );
+    }
 }
 
 /// A `native_ref` names a native record at any depth of a record, as a
@@ -1896,20 +1912,27 @@ fn a_native_ref_names_its_text_at_any_depth() {
 type Releases = Vec<(String, BTreeSet<String>, BTreeSet<String>, Vec<String>)>;
 
 /// Releases the cube's shell, which the stored state of [`stored_state`]
-/// removes and its own face names, and a native record that the cube's
-/// body projects, with both gone from the document, by the walk that fills
-/// `references`. Returns the document and the releases.
+/// removes and its own face names, and a native record that a layer of
+/// the cube's body projects, with both gone from the document, by the walk
+/// that fills `references`. Returns the document and the releases.
 fn release_shell(references: super::References) -> (serde_json::Value, Releases) {
     let (mut ir, shell, _, _) = stored_state();
     let native = "test:native:body#lost".to_owned();
     ir.geometry.shells.retain(|kept| kept.id.as_str() != shell);
-    ir.geometry.bodies[0].native_ref = Some(native.clone());
+    let layer = projecting(&ir, "lost", Some(&native));
+    ir.model.presentation_layers.push(layer);
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("root");
     let mut released = Vec::new();
-    super::release_lost(&ctx, &mut ir, &[shell, native], references, &mut released)
-        .expect("the release runs");
+    super::release_lost(
+        &ctx,
+        &mut ir,
+        &[shell, native].map(super::GivenUp::unnamed),
+        references,
+        &mut released,
+    )
+    .expect("the release runs");
     let releases = released
         .into_iter()
         .map(|(id, release)| {
@@ -1957,10 +1980,7 @@ fn a_release_by_the_typed_walk_drops_and_marks_what_the_schema_walk_does() {
         "{typed:?}"
     );
     assert!(!stated.is_empty(), "{typed:?}");
-    assert!(
-        marked.contains(cube.geometry.bodies[0].id.as_str()),
-        "{typed:?}"
-    );
+    assert!(marked.contains("test:model:layer#lost"), "{typed:?}");
 
     assert_eq!(typed, schema);
     assert_eq!(typed_ir, schema_ir);

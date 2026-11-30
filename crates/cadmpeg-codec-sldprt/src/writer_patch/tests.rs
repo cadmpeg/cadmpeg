@@ -878,7 +878,6 @@ fn partition_graph_comparison_includes_pcurve_geometry_and_face_colours() {
             .unwrap(),
         ),
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-        native_ref: None,
     };
     ir.geometry.pcurves.push(pcurve);
     let native = crate::brep::graph::Brep {
@@ -968,7 +967,6 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
                     .unwrap(),
                 ),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             });
     }
     let error = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap_err();
@@ -1002,7 +1000,7 @@ fn every_pass_of_a_write_patches_against_one_partition_decode() {
         let ctx = cadmpeg_core::decode::DecodeContext::new(
             &arena,
             &policy,
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
         );
         let input = records
             .iter()

@@ -923,37 +923,19 @@ fn appearance_checks(
         .collect::<Result<Vec<_>, _>>()?;
     let mut assignments = BTreeSet::new();
     for binding in &ir.model.appearance_bindings {
-        let Some(asset) = ir
+        if !ir
             .model
             .appearances
             .iter()
-            .find(|asset| asset.id == binding.appearance)
-        else {
+            .any(|asset| asset.id == binding.appearance)
+        {
             return Ok(false);
-        };
-        let (kind, target, precedence) = match &binding.target.entity {
-            AppearanceTarget::Body(id) => ("body", id.as_str(), None),
-            AppearanceTarget::Face(id) => ("face", id.as_str(), Some("face_over_object")),
-            AppearanceTarget::Edge(id) => (
-                "edge",
-                id.as_str(),
-                Some(if asset.schema.as_deref() == Some("FCStd LineColorArray") {
-                    "edge_array_over_line"
-                } else {
-                    "edge_over_object"
-                }),
-            ),
-            AppearanceTarget::Vertex(id) => (
-                "vertex",
-                id.as_str(),
-                Some(
-                    if asset.schema.as_deref() == Some("FCStd PointColorArray") {
-                        "vertex_array_over_point"
-                    } else {
-                        "vertex_over_object"
-                    },
-                ),
-            ),
+        }
+        let (kind, target) = match &binding.target.entity {
+            AppearanceTarget::Body(id) => ("body", id.as_str()),
+            AppearanceTarget::Face(id) => ("face", id.as_str()),
+            AppearanceTarget::Edge(id) => ("edge", id.as_str()),
+            AppearanceTarget::Vertex(id) => ("vertex", id.as_str()),
             _ => return Ok(false),
         };
         observed.appearance_targets.insert(kind.to_owned());
@@ -975,10 +957,7 @@ fn appearance_checks(
                     .is_some_and(|suffix| suffix.starts_with(':'))
             }
         });
-        if !owned
-            || binding.channels.get("precedence").map(String::as_str) != precedence
-            || !assignments.insert((owner, kind, target))
-        {
+        if !owned || !assignments.insert((owner, kind, target)) {
             return Ok(false);
         }
     }
@@ -1492,11 +1471,11 @@ fn gates(
                         "documents={required_document_variants:?}, constructs={required_presentation_constructs:?}, appearances"
                     ),),
                 assertion("drawing_annotation_matrix", count("drawings") > 0
-                        && count("semantic_annotations") > 0
+                        && count("pmi") > 0
                         && required_drawing_types.is_subset(&drawing_types), &format!(
-                        "drawings={}, semantic_annotations={}, types={drawing_types:?}",
+                        "drawings={}, pmi={}, types={drawing_types:?}",
                         count("drawings"),
-                        count("semantic_annotations")
+                        count("pmi")
                     ), &format!("types={required_drawing_types:?}, drawings and annotations"),),
                 assertion("application_retention", observed.native_arenas.contains("applications")
                         && required_application_types.is_subset(&application_types)

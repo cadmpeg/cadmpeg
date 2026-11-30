@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    hole_face_selection, schema_feature_definition, thicken_feature_definition,
-    unbounded_feature_plane_definition,
+    hole_face_selection, schema_operation, thicken_operation, unbounded_feature_plane_operation,
 };
+use crate::decode::operation::{Operand, Operation, PlaneFrame, Thicken};
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::UnresolvedFamily;
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
-};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -25,7 +21,6 @@ fn resolved_hole_face() -> Face {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     }
 }
 
@@ -44,7 +39,7 @@ fn hole_resolved_face_keeps_its_native_reference() {
     )
     .expect("resolved hole face");
     assert!(
-        matches!(selection, cadmpeg_ir::features::selections::FaceSelection::Resolved { faces, native }
+        matches!(selection, Operand::Current { entities: faces, native }
         if faces == vec![resolved_hole_face().id]
             && native == "creo:visibgeom:surface#11")
     );
@@ -68,10 +63,8 @@ fn hole_generated_face_keeps_its_native_reference() {
         &available_features,
     )
     .expect("generated hole face");
-    assert!(
-        matches!(selection, cadmpeg_ir::features::selections::FaceSelection::Generated { native, .. }
-        if native == "creo:visibgeom:surface#11")
-    );
+    assert!(matches!(selection, Operand::Generated { native, .. }
+        if native == "creo:visibgeom:surface#11"));
 }
 
 fn thicken_scan() -> crate::container::ContainerScan<'static> {
@@ -125,12 +118,11 @@ fn thicken_scan() -> crate::container::ContainerScan<'static> {
 #[test]
 fn thicken_fixture_generates_a_face() {
     let scan = thicken_scan();
-    let definition =
-        thicken_feature_definition(&scan, &CadIr::empty(), 17).expect("generated thicken face");
+    let definition = thicken_operation(&scan, &CadIr::empty(), 17).expect("generated thicken face");
     assert!(matches!(
         definition,
-        IrFeatureDefinition::Operation(IrFeatureOperation::Thicken {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Generated { .. },
+        Operation::Thicken(Thicken {
+            faces: Operand::Generated { .. },
             ..
         })
     ));
@@ -169,10 +161,9 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &ir,
@@ -182,7 +173,7 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
             "Datum Plane"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::DatumPlane { .. })
+        Operation::DatumPlane(Some(_))
     ));
 
     match &mut ir.geometry.surfaces[0].geometry {
@@ -199,7 +190,7 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
         _ => panic!("transferred datum plane"),
     }
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &ir,
@@ -209,9 +200,7 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
             "Datum Plane"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumPlane
-        })
+        Operation::DatumPlane(None)
     );
 }
 
@@ -241,7 +230,6 @@ fn plane_surface(origin_y: f64) -> Surface {
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -261,23 +249,18 @@ fn unbounded_plane_uses_its_placed_carrier_without_model_surface() {
     scan.planes.positional_frames.push(placed_plane());
 
     assert_eq!(
-        unbounded_feature_plane_definition(
+        unbounded_feature_plane_operation(
             &scan,
             &CadIr::empty(),
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
             5
         )
         .expect("unbounded plane admitted"),
-        Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::DatumPlane {
-                frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                    Point3::new(0.0, 1.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0)
-                )
-                .expect("valid test fixture"),
-            }
-        ))
+        Some(Operation::DatumPlane(PlaneFrame::new(
+            Point3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0)
+        )))
     );
 }
 
@@ -288,23 +271,18 @@ fn unbounded_plane_uses_its_model_carrier_without_placed_surface() {
     ir.geometry.surfaces.push(plane_surface(1.0));
 
     assert_eq!(
-        unbounded_feature_plane_definition(
+        unbounded_feature_plane_operation(
             &scan,
             &ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
             5
         )
         .expect("unbounded plane admitted"),
-        Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::DatumPlane {
-                frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                    Point3::new(0.0, 1.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0)
-                )
-                .expect("valid test fixture"),
-            }
-        ))
+        Some(Operation::DatumPlane(PlaneFrame::new(
+            Point3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0)
+        )))
     );
 }
 
@@ -315,7 +293,7 @@ fn unbounded_plane_rejects_conflicting_carriers() {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(plane_surface(2.0));
 
-    assert!(unbounded_feature_plane_definition(
+    assert!(unbounded_feature_plane_operation(
         &scan,
         &ir,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
@@ -324,7 +302,7 @@ fn unbounded_plane_rejects_conflicting_carriers() {
     .expect("unbounded plane admitted")
     .is_none());
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &ir,
@@ -334,7 +312,7 @@ fn unbounded_plane_rejects_conflicting_carriers() {
             "Unbounded Plane"
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Native { .. })
+        Operation::Native { .. }
     ));
 }
 
@@ -421,7 +399,7 @@ fn section_datum_scan() -> crate::container::ContainerScan<'static> {
 fn section_datum_frame_equals_section_placement() {
     let scan = section_datum_scan();
     let transform = &scan.features.section_transforms[0];
-    let expected = cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
+    let expected = PlaneFrame::new(
         Point3::from(transform.origin()),
         transform.normal_vector(),
         transform.u_axis_vector(),
@@ -454,7 +432,7 @@ fn section_datum_refuses_unresolved_placement() {
     scan.features.section_transforms.clear();
     assert!(super::section_datum_frame(&scan.features, 71).is_none());
     assert_eq!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -464,8 +442,6 @@ fn section_datum_refuses_unresolved_placement() {
             "Datum Plane",
         ))
         .expect("unresolved placement remains decodable"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-            family: UnresolvedFamily::DatumPlane,
-        }),
+        Operation::DatumPlane(None),
     );
 }

@@ -190,7 +190,6 @@ fn plane_pcurve(
         id,
         geometry: PcurveGeometry::Nurbs { nurbs },
         metadata: PcurveMetadata::general(None, Some(range), None),
-        native_ref: None,
     })
 }
 
@@ -625,7 +624,6 @@ fn piece_pcurves(index: &TopologyIndex<'_>, piece: &Piece<'_>) -> Option<Vec<Pcu
                 nurbs: planar_lanes(nurbs)?,
             },
             metadata: PcurveMetadata::general(None, Some(range), None),
-            native_ref: None,
         })
     };
     let mut pcurves = vec![pcurve(

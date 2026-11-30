@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-class, hole, plane, and profile projection tests.
 
+use crate::classification::TreeNodeRole;
 use crate::history::bind::order_model_features_for_regeneration;
 use crate::history::classify::feature_tree_node_role;
 use crate::history::classify::is_offset_plane;
@@ -15,7 +16,6 @@ use crate::history::project::project_definition;
 use crate::history::project::project_feature_content;
 use crate::history::project::project_features;
 use crate::history::project::projected_parameter_names;
-use crate::history::project::solid::hole_sketch_construction;
 use crate::history::project::solid::project_extrude;
 use crate::history::project::solid::project_hole;
 use crate::history::tests::feature;
@@ -24,11 +24,12 @@ use crate::records::Feature;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::ObjectId;
+use crate::resolved_features::datums::{Datums, Plane};
+use crate::resolved_features::hole_profile::{hole_sketch_construction, HoleHead, HoleTip};
+use crate::test_support::datums::{frame, history, placed};
 use cadmpeg_ir::features::extents::ExtrudeExtent;
 use cadmpeg_ir::features::extents::ExtrudeSide;
 use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::holes::HoleBottom;
-use cadmpeg_ir::features::holes::HoleKind;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::ProfileRef;
 use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
@@ -82,7 +83,11 @@ fn configuration_dependencies_participate_in_the_shared_regeneration_order() {
         ],
     };
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = project_features(&[history]).unwrap();
+    ir.model.features = project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let predecessor = ir.model.features[1].id.clone();
     let consumer = ir.model.features[0].id.clone();
     ir.model
@@ -216,7 +221,11 @@ fn legacy_history_extrusion_keeps_depth_without_guessing_a_profile() {
         features: vec![extrusion, profile],
     };
 
-    let projected = project_features(&[history]).unwrap();
+    let projected = project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let extrusion = projected
         .iter()
         .find(|feature| feature.native_ref.as_deref() == Some("sldprt:history:feature#1:1"))
@@ -283,7 +292,11 @@ fn root_history_extrusion_keeps_cut_without_guessing_a_profile() {
         features: vec![extrusion, early_profile, origin_profile, preceding_profile],
     };
 
-    let projected = project_features(&[history]).unwrap();
+    let projected = project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let extrusion = projected
         .iter()
         .find(|feature| feature.native_ref.as_deref() == Some("sldprt:history:feature#1:3"))
@@ -341,6 +354,7 @@ fn spatial_profile_class_projects_a_spatial_sketch() {
     assert_eq!(
         project_definition(
             &spatial,
+            &Datums::default(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -360,6 +374,7 @@ fn base_body_class_projects_stored_geometry_independently_of_display_name() {
     assert_eq!(
         project_definition(
             &base_body,
+            &Datums::default(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -395,9 +410,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("d", "12"),
         ("e", "<MOD-DIAM>5.5"),
     ]);
-    let construction = hole_sketch_construction(&counterbore)
-        .expect("read the hole sketch construction")
-        .expect("required invariant");
+    let construction = hole_sketch_construction(&counterbore).expect("required invariant");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(5.5).unwrap()
@@ -407,15 +420,14 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         Some(cadmpeg_ir::scalar::PositiveLength::new(12.0).unwrap())
     );
     assert!(matches!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::Form {
-            kind: HoleKind::CounterboreDrilled {
+        (construction.head, construction.tip),
+        (
+            HoleHead::Counterbore {
                 diameter: actual_diameter,
                 depth: actual_depth,
-                ..
             },
-            ..
-        } if actual_diameter.get() == 9.0 && actual_depth.get() == 5.7
+            Some(HoleTip::Point(_)),
+        ) if actual_diameter.get() == 9.0 && actual_depth.get() == 5.7
     ));
 
     let threaded = profile(&[
@@ -425,9 +437,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("d", "10"),
         ("e", "118°"),
     ]);
-    let construction = hole_sketch_construction(&threaded)
-        .expect("read the hole sketch construction")
-        .expect("required invariant");
+    let construction = hole_sketch_construction(&threaded).expect("required invariant");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(4.2).unwrap()
@@ -437,13 +447,11 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         Some(cadmpeg_ir::scalar::PositiveLength::new(12.4).unwrap())
     );
     assert!(matches!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::NativeThread {
-            major_diameter: actual_major_diameter,
-            thread_depth: actual_thread_depth,
-            pitch: None,
-            ..
-        } if actual_major_diameter.get() == 5.0 && actual_thread_depth.get() == 10.0
+        (construction.thread, construction.tip),
+        (
+            Some((actual_major_diameter, actual_thread_depth)),
+            Some(HoleTip::Point(_)),
+        ) if actual_major_diameter.get() == 5.0 && actual_thread_depth.get() == 10.0
     ));
 
     let tapered_thread = profile(&[
@@ -454,9 +462,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("e", "11.62"),
         ("f", "<MOD-DIAM>10.29"),
     ]);
-    let construction = hole_sketch_construction(&tapered_thread)
-        .expect("read the hole sketch construction")
-        .expect("tapered thread profile");
+    let construction = hole_sketch_construction(&tapered_thread).expect("tapered thread profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(8.43).unwrap()
@@ -466,24 +472,21 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         Some(cadmpeg_ir::scalar::PositiveLength::new(11.62).unwrap())
     );
     assert!(matches!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::NativeThread {
-            major_diameter: actual_major_diameter,
-            thread_depth: actual_thread_depth,
-            pitch: None,
-            drill_point_angle: angle,
-        } if ((angle.get() - 118_f64.to_radians()).abs() < 1.0e-12) && actual_major_diameter.get() == 10.29 && actual_thread_depth.get() == 6.92
+        (construction.thread, construction.tip),
+        (
+            Some((actual_major_diameter, actual_thread_depth)),
+            Some(HoleTip::Point(angle)),
+        ) if ((angle.get() - 118_f64.to_radians()).abs() < 1.0e-12) && actual_major_diameter.get() == 10.29 && actual_thread_depth.get() == 6.92
     ));
     assert_eq!(
-        construction.bottom,
-        Some(HoleBottom::Angled {
-            included_angle: cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap(),
-            depth_to_tip: false,
-        })
+        construction.tip,
+        Some(HoleTip::Point(
+            cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap()
+        ))
     );
     assert_eq!(
-        construction.taper_angle,
-        Some(cadmpeg_ir::scalar::InteriorAngle::new(3.43_f64.to_radians()).unwrap())
+        construction.taper,
+        cadmpeg_ir::scalar::SlopeAngle::new(3.43_f64.to_radians() / 2.0)
     );
 
     let counterbore_with_exit_countersink = profile(&[
@@ -494,30 +497,26 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("e", "<MOD-DIAM>4.5"),
         ("f", "<MOD-DIAM>4.55"),
     ]);
-    let construction = hole_sketch_construction(&counterbore_with_exit_countersink)
-        .expect("read the hole sketch construction")
-        .expect("dual-ended profile");
+    let construction =
+        hole_sketch_construction(&counterbore_with_exit_countersink).expect("dual-ended profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(4.5).unwrap()
     );
+    assert_eq!(construction.depth, None);
     assert_eq!(
-        construction.depth,
-        Some(cadmpeg_ir::scalar::PositiveLength::new(10.0).unwrap())
-    );
-    assert_eq!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::form(HoleKind::Counterbore {
+        construction.head,
+        HoleHead::Counterbore {
             diameter: cadmpeg_ir::scalar::PositiveLength::new(8.0).unwrap(),
             depth: cadmpeg_ir::scalar::PositiveLength::new(4.6).unwrap()
-        })
+        }
     );
     assert_eq!(
-        construction.exit_kind,
-        Some(HoleKind::Countersink {
-            diameter: cadmpeg_ir::scalar::PositiveLength::new(4.55).unwrap(),
-            angle: cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        })
+        construction.exit,
+        Some((
+            cadmpeg_ir::scalar::PositiveLength::new(4.55).unwrap(),
+            cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ))
     );
 
     let counterdrill = profile(&[
@@ -529,9 +528,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("f", "5.4"),
         ("g", "<MOD-DIAM>9.95"),
     ]);
-    let construction = hole_sketch_construction(&counterdrill)
-        .expect("read the hole sketch construction")
-        .expect("counterdrill profile");
+    let construction = hole_sketch_construction(&counterdrill).expect("counterdrill profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(5.5).unwrap()
@@ -541,23 +538,19 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         Some(cadmpeg_ir::scalar::PositiveLength::new(12.4).unwrap())
     );
     assert_eq!(
-        construction.construction,
-        cadmpeg_ir::features::holes::HoleConstruction::form(HoleKind::Counterdrill {
-            diameters: cadmpeg_ir::features::holes::CounterdrillDiameters::new(
-                cadmpeg_ir::scalar::PositiveLength::new(9.95).unwrap(),
-                Some(cadmpeg_ir::scalar::PositiveLength::new(10.05).unwrap())
-            )
-            .unwrap(),
+        construction.head,
+        HoleHead::Counterdrill {
+            diameter: cadmpeg_ir::scalar::PositiveLength::new(9.95).unwrap(),
+            entry_diameter: cadmpeg_ir::scalar::PositiveLength::new(10.05).unwrap(),
             depth: cadmpeg_ir::scalar::PositiveLength::new(5.4).unwrap(),
             angle: cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        })
+        }
     );
     assert_eq!(
-        construction.bottom,
-        Some(HoleBottom::Angled {
-            included_angle: cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap(),
-            depth_to_tip: false,
-        })
+        construction.tip,
+        Some(HoleTip::Point(
+            cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap()
+        ))
     );
 
     let placement_dimensions = profile(&[
@@ -567,9 +560,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("d", "4"),
         ("e", "6"),
     ]);
-    assert!(hole_sketch_construction(&placement_dimensions)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&placement_dimensions).is_none());
 
     let unsupported_countersink = profile(&[
         ("diameter", "<MOD-DIAM>5"),
@@ -577,9 +568,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("depth", "6"),
         ("angle", "82°"),
     ]);
-    assert!(hole_sketch_construction(&unsupported_countersink)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&unsupported_countersink).is_none());
 
     let unsupported_counterbore = profile(&[
         ("diameter", "<MOD-DIAM>5"),
@@ -587,9 +576,7 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         ("entry depth", "3"),
         ("depth", "6"),
     ]);
-    assert!(hole_sketch_construction(&unsupported_counterbore)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&unsupported_counterbore).is_none());
 
     let mut native_profile = profile(&[("diameter", "<MOD-DIAM>6.6"), ("depth", "9.4")]);
     native_profile.id = "native-profile".into();
@@ -604,7 +591,6 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         &HashMap::new(),
         &[native_owned.clone(), native_profile],
     )
-    .expect("project hole")
     .unwrap();
     assert!(matches!(
         projected, FeatureDefinition::Operation(FeatureOperation::Hole {
@@ -638,7 +624,6 @@ fn hole_profile_dimension_order_distinguishes_counterbore_and_thread() {
         &HashMap::new(),
         std::slice::from_ref(&canonical),
     )
-    .expect("project hole")
     .unwrap();
     let FeatureDefinition::Operation(FeatureOperation::Hole {
         ref shape,
@@ -714,13 +699,13 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         roster
     };
     let cases = [
-        ("1", FeatureTreeNodeRole::Annotations),
-        ("5", FeatureTreeNodeRole::ModelOrigin),
-        ("6", FeatureTreeNodeRole::LightsAndCameras),
-        ("12", FeatureTreeNodeRole::AmbientLight),
-        ("13", FeatureTreeNodeRole::DirectionalLight),
-        ("14", FeatureTreeNodeRole::DirectionalLight),
-        ("15", FeatureTreeNodeRole::DirectionalLight),
+        ("1", TreeNodeRole::Annotations),
+        ("5", TreeNodeRole::ModelOrigin),
+        ("6", TreeNodeRole::LightsAndCameras),
+        ("12", TreeNodeRole::AmbientLight),
+        ("13", TreeNodeRole::DirectionalLight),
+        ("14", TreeNodeRole::DirectionalLight),
+        ("15", TreeNodeRole::DirectionalLight),
     ];
 
     for (source_id, expected) in cases {
@@ -743,7 +728,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     directional_roster.push(first_light);
     assert_eq!(
         feature_tree_node_role(&fourth_light, &directional_roster),
-        Some(FeatureTreeNodeRole::DirectionalLight)
+        Some(TreeNodeRole::DirectionalLight)
     );
 
     let mut additional_ambient = feature("additional ambient", Some("16"), 0);
@@ -754,7 +739,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     ambient_roster.push(reserved_ambient);
     assert_eq!(
         feature_tree_node_role(&additional_ambient, &ambient_roster),
-        Some(FeatureTreeNodeRole::AmbientLight)
+        Some(TreeNodeRole::AmbientLight)
     );
 
     let legacy_roster = |node: &Feature| {
@@ -777,9 +762,9 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
         roster
     };
     for (source, expected) in [
-        ("2", FeatureTreeNodeRole::LightsAndCameras),
-        ("7", FeatureTreeNodeRole::AmbientLight),
-        ("8", FeatureTreeNodeRole::DirectionalLight),
+        ("2", TreeNodeRole::LightsAndCameras),
+        ("7", TreeNodeRole::AmbientLight),
+        ("8", TreeNodeRole::DirectionalLight),
     ] {
         let node = feature("legacy", Some(source), 0);
         assert_eq!(
@@ -812,7 +797,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     }
     assert_eq!(
         feature_tree_node_role(&legacy_lights, &complete_legacy_roster),
-        Some(FeatureTreeNodeRole::LightsAndCameras)
+        Some(TreeNodeRole::LightsAndCameras)
     );
 
     let roster_from = |node: &Feature, classes: &[(&str, &str)], classless_sources: &[&str]| {
@@ -845,7 +830,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     let lights = feature("lights", Some("6"), 0);
     assert_eq!(
         feature_tree_node_role(&lights, &roster_from(&lights, &default_frame, &["7", "8"])),
-        Some(FeatureTreeNodeRole::LightsAndCameras)
+        Some(TreeNodeRole::LightsAndCameras)
     );
 
     let ambient = feature("ambient", Some("10"), 0);
@@ -856,7 +841,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
             &ambient,
             &roster_from(&ambient, &folders_at_seven, &["6", "11", "12"]),
         ),
-        Some(FeatureTreeNodeRole::AmbientLight)
+        Some(TreeNodeRole::AmbientLight)
     );
 
     let early_lights = feature("lights", Some("2"), 0);
@@ -872,7 +857,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
             &early_lights,
             &roster_from(&early_lights, &origin_at_six, &["7", "8"]),
         ),
-        Some(FeatureTreeNodeRole::LightsAndCameras)
+        Some(TreeNodeRole::LightsAndCameras)
     );
 
     let ambiguous = feature("node", Some("99"), 0);
@@ -882,7 +867,7 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     exploded_views.name.clear();
     assert_eq!(
         feature_tree_node_role(&exploded_views, &roster(&exploded_views)),
-        Some(FeatureTreeNodeRole::ExplodedViews)
+        Some(TreeNodeRole::ExplodedViews)
     );
 
     let mut reference_plane = feature("node", Some("5"), 0);
@@ -893,12 +878,12 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     sheet_metal.name.clear();
     assert_eq!(
         feature_tree_node_role(&sheet_metal, &roster(&sheet_metal)),
-        Some(FeatureTreeNodeRole::SheetMetal)
+        Some(TreeNodeRole::SheetMetal)
     );
     sheet_metal.name = "任意本地化鈑金根節點".into();
     assert_eq!(
         feature_tree_node_role(&sheet_metal, &roster(&sheet_metal)),
-        Some(FeatureTreeNodeRole::SheetMetal)
+        Some(TreeNodeRole::SheetMetal)
     );
     assert_eq!(feature_tree_node_role(&sheet_metal, &[]), None);
 }
@@ -1062,21 +1047,22 @@ fn angular_plane_parameter_does_not_claim_offset_semantics() {
     plane
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("D1"), "0rad".into());
-    plane.properties.insert(
-        cadmpeg_core::nonblank_literal!("Origin"),
-        "0mm,70mm,0mm".into(),
+    let datums = placed(
+        &[history(vec![plane.clone()])],
+        [(
+            "plane",
+            Plane {
+                frame: Some(frame([0.0, 70.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0])),
+                ..Plane::default()
+            },
+        )],
     );
-    plane
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("Normal"), "0,1,0".into());
-    plane
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("UAxis"), "-1,0,0".into());
 
     assert!(!is_offset_plane(&plane));
     assert_eq!(
         project_definition(
             &plane,
+            &datums,
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -1106,6 +1092,7 @@ fn length_plane_parameter_claims_offset_semantics() {
     assert_eq!(
         project_definition(
             &plane,
+            &placed(&[history(vec![plane.clone()])], []),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -1127,6 +1114,7 @@ fn frameless_reference_plane_remains_typed_unresolved() {
     assert_eq!(
         project_definition(
             &plane,
+            &Datums::default(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
@@ -1231,7 +1219,11 @@ fn native_attribute_records_are_metadata_not_model_features() {
         features: vec![definition, attribute, comments, alignment, model],
     };
 
-    let projected = project_features(std::slice::from_ref(&history)).unwrap();
+    let projected = project_features(
+        std::slice::from_ref(&history),
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     assert_eq!(projected.len(), 1);
     assert_eq!(projected[0].native_ref.as_deref(), Some("model"));
     assert!(project_parameters(
@@ -1260,9 +1252,12 @@ fn native_attribute_definition_type_is_metadata_without_an_instance_name_match()
         features: vec![definition],
     };
 
-    assert!(project_features(std::slice::from_ref(&history))
-        .unwrap()
-        .is_empty());
+    assert!(project_features(
+        std::slice::from_ref(&history),
+        &crate::resolved_features::datums::Datums::default()
+    )
+    .unwrap()
+    .is_empty());
     assert!(project_parameters(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &[history]
@@ -1282,7 +1277,11 @@ fn configuration_snapshots_preserve_base_tree_node_roles() {
         configurations: Vec::new(),
         features: vec![light],
     };
-    let mut configured = project_features(std::slice::from_ref(&history)).unwrap();
+    let mut configured = project_features(
+        std::slice::from_ref(&history),
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     assert!(matches!(
         configured[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Native { .. })
@@ -1324,9 +1323,7 @@ fn hole_profile_rejects_more_than_supported_dimension_roles() {
         );
         profile.content.push(FeatureContent::Dimension(name.into()));
     }
-    assert!(hole_sketch_construction(&profile)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&profile).is_none());
 }
 
 #[test]
@@ -1339,9 +1336,7 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
     profile
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("depth"), "9".into());
-    let construction = hole_sketch_construction(&profile)
-        .expect("read the hole sketch construction")
-        .expect("fallback hole dimensions");
+    let construction = hole_sketch_construction(&profile).expect("fallback hole dimensions");
     assert_eq!(construction.diameter.get(), 5.0);
     assert_eq!(
         construction
@@ -1352,9 +1347,7 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
     profile
         .content
         .push(FeatureContent::Dimension("missing".into()));
-    assert!(hole_sketch_construction(&profile)
-        .expect("read the hole sketch construction")
-        .is_none());
+    assert!(hole_sketch_construction(&profile).is_none());
 }
 
 #[test]
@@ -1390,8 +1383,15 @@ fn extrusion_profile_does_not_follow_source_identifier_order() {
                 "true".into(),
             );
         }
-        let projected =
-            project_definition(&extrusion, &HashMap::new(), &names, &sources, &candidates).unwrap();
+        let projected = project_definition(
+            &extrusion,
+            &Datums::default(),
+            &HashMap::new(),
+            &names,
+            &sources,
+            &candidates,
+        )
+        .unwrap();
         assert!(matches!(
             projected,
             FeatureDefinition::Operation(FeatureOperation::Extrude {
@@ -1404,8 +1404,15 @@ fn extrusion_profile_does_not_follow_source_identifier_order() {
         extrusion
             .properties
             .insert(cadmpeg_core::nonblank_literal!("Profile"), "11".into());
-        let projected =
-            project_definition(&extrusion, &HashMap::new(), &names, &sources, &candidates).unwrap();
+        let projected = project_definition(
+            &extrusion,
+            &Datums::default(),
+            &HashMap::new(),
+            &names,
+            &sources,
+            &candidates,
+        )
+        .unwrap();
         assert!(
             matches!(projected, FeatureDefinition::Operation(FeatureOperation::Extrude { profile: ProfileRef::Planar(cadmpeg_ir::features::profiles::PlanarProfileRef::Native(ref native)), .. }) if native == "sketch-one")
         );

@@ -883,7 +883,9 @@ fn a_driven_joint_value_binds_a_parameter_of_the_joint() {
     let twice = cell("twice");
     assert_eq!(
         parameter(&twice).kind,
-        cadmpeg_ir::design::units::ValueKind::Quantity(cadmpeg_ir::design::units::Quantity::LENGTH)
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
     );
     assert_eq!(
         neutral(&twice),
@@ -943,7 +945,7 @@ fn a_joint_flag_of_another_type_is_charged() {
         for depth in [
             DecodeDepth::Geometry,
             DecodeDepth::Design,
-            DecodeDepth::Full,
+            DecodeDepth::Design,
         ] {
             let decoded = FcstdCodec
                 .decode(

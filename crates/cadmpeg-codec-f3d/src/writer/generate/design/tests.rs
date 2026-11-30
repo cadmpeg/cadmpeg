@@ -85,12 +85,13 @@ fn parameter(
         owner: None,
         position: None,
         name: NonBlankString::new(name.to_owned()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition,
         value: value.map(|value| ParameterValue::Number(crate::test_support::real(value))),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -116,6 +117,7 @@ fn feature(id: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -154,6 +156,7 @@ fn scoped_cube() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     let mut owned = parameter(
         "d1",
@@ -480,7 +483,7 @@ fn a_source_text_with_an_unplaced_reference_is_written_as_its_value() {
 fn a_value_with_no_finite_literal_in_its_unit_is_written_in_its_canonical_unit() {
     let mut ir = scoped_cube();
     let mut spin = parameter("spin", "Spin", ParameterDefinition::Unset, Some(1.0e307));
-    spin.kind = ValueKind::Quantity(Quantity::ANGLE);
+    spin.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     let huge = parameter(
         "huge",
         "Huge",
@@ -618,9 +621,9 @@ fn a_fit_is_written_as_no_tolerance() {
     ir.design.parameters.extend([DesignParameter {
         tolerance: Some(Tolerance::Fit {
             fit: LimitsAndFits {
-                form_variance: "H".into(),
+                form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
                 zone: FitZone::Hole,
-                grade: "7".into(),
+                grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
                 source: None,
             },
             mate: None,
@@ -1287,6 +1290,7 @@ fn place_part_scope(ir: &mut CadIr) -> (ProductDefinitionId, ContainerId) {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     let mut depth = parameter(
         "depth",
@@ -1589,7 +1593,7 @@ fn a_stale_and_a_current_evaluation_are_each_charged_once_by_name() {
 fn an_integer_parameter_is_written_as_a_real_with_a_note() {
     let mut ir = scoped_cube();
     let mut count = parameter("count", "Count", neutral(number(4.0, None)), None);
-    count.kind = ValueKind::Integer;
+    count.kind = Some(ValueKind::Integer);
     count.value = Some(ParameterValue::Integer(4));
     ir.design.parameters.push(count);
     let (report, decoded_ir) = write(&ir);

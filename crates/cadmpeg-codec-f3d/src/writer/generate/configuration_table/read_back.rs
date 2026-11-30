@@ -313,7 +313,7 @@ impl<'a> Destination<'a> {
                 };
                 let value_agrees = match (
                     value,
-                    actual.value.as_ref().and_then(|value| legacy_value(value, &actual.kind)),
+                    actual.value.as_ref().and_then(|value| legacy_value(value, actual.kind.as_ref())),
                 ) {
                     (Some(want), Some(got)) => agree(want, &got, &target.tolerances),
                     (want, got) => want.as_ref() == got.as_ref(),
@@ -324,7 +324,7 @@ impl<'a> Destination<'a> {
                             == ParameterDefinition::Expression(
                                 crate::design_v11::parameters::expression(
                                     expression,
-                                    &actual.kind,
+                                    actual.kind.as_ref(),
                                     &vocabulary,
                                 ),
                             ))
@@ -597,7 +597,7 @@ impl<'a> Destination<'a> {
                     let expression = parameters.get(id).map(|parameter| {
                         crate::design_v11::parameters::expression(
                             text,
-                            &parameter.kind,
+                            parameter.kind.as_ref(),
                             &vocabulary,
                         )
                     });

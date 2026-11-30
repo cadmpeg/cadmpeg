@@ -4,8 +4,7 @@
 use super::super::uniqueness::{unique_feature_definition_for_transform, UniqueById};
 use crate::container::ContainerScan;
 use crate::feature::schema::SchemaClass;
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::revolve::RevolveExtent;
+use cadmpeg_ir::scalar::PositiveAngle;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn feature_recipe(
@@ -402,14 +401,9 @@ pub(in super::super) fn row_feature_schema_classes(
 pub(in super::super) fn feature_revolution_extent(
     scan: &ContainerScan,
     feature_id: u32,
-) -> Option<RevolveExtent> {
-    unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id).map(|_| {
-        RevolveExtent::OneSided {
-            termination: AngularTermination::Angle {
-                angle: cadmpeg_ir::scalar::PositiveAngle::FULL_TURN,
-            },
-        }
-    })
+) -> Option<PositiveAngle> {
+    unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id)
+        .map(|_| PositiveAngle::FULL_TURN)
 }
 
 pub(in super::super) fn unique_feature_revolution_extent(

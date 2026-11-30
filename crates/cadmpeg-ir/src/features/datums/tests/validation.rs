@@ -54,7 +54,6 @@ fn datum_axis_witness_validation_uses_local_typed_arenas_and_distinct_identities
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
         });
         body.regions.push(crate::topology::Region::new(
             region.clone(),
@@ -81,7 +80,6 @@ fn datum_axis_witness_validation_uses_local_typed_arenas_and_distinct_identities
                 point
             },
             tolerance: None,
-            native_ref: None,
         });
         if case == 2 {
             body.vertices.push(body.vertices[0].clone());

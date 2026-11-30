@@ -1,6 +1,7 @@
 //! Tests for the `reference_geometry` module.
 
 use super::super::curves::SketchPlaneUAxisSource;
+use super::super::datums::Datums;
 use super::super::{CLASS_MARKER, NAME_MARKER};
 use super::{
     angled_reference_plane_frame_candidates, compact_offset_plane_source,
@@ -22,7 +23,7 @@ use crate::records::{
 };
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const REFERENCE_POINT_NAME_END: usize = NAME_MARKER.len() + 1 + 12;
 
@@ -100,23 +101,19 @@ fn reference_point_history() -> FeatureHistory {
 fn solved_reference_point_layouts_project_to_a_datum_point() {
     for (layout, form) in [(243, 4), (259, 5)] {
         let lane = reference_point_lane(layout, form, [0.125, -0.25, 0.0]);
-        let mut histories = vec![reference_point_history()];
-        super::enrich_history_reference_points(&mut histories, &[lane]);
-        assert_eq!(
-            histories[0].features[0].properties.get("Position"),
-            Some(&"125mm,-250mm,0mm".to_string())
-        );
+        let histories = vec![reference_point_history()];
+        let datums = Datums {
+            points: super::reference_points(&histories, &[lane]),
+            ..Datums::default()
+        };
+        assert_eq!(datums.points["point"], Point3::new(125.0, -250.0, 0.0));
         assert!(matches!(
-           crate::history::project::project_features(&histories).unwrap()[0].evaluation.definition(),
-           FeatureDefinition::Operation(FeatureOperation::DatumPoint {
-               position: geometry_1,
-               ..
-           })
-        if matches!(geometry_1.get(), Point3 {
-                   x: 125.0,
-                   y: -250.0,
-                   z: 0.0
-               })));
+            crate::history::project::project_features(&histories, &datums).unwrap()[0]
+                .evaluation
+                .definition(),
+            FeatureDefinition::Operation(FeatureOperation::DatumPoint { position, .. })
+                if position.get() == Point3::new(125.0, -250.0, 0.0)
+        ));
     }
 
     let mut lanes = [
@@ -125,9 +122,7 @@ fn solved_reference_point_layouts_project_to_a_datum_point() {
     ];
     lanes[1].id = "lane-2".into();
     lanes[1].names[0].parent = "lane-2".into();
-    let mut histories = vec![reference_point_history()];
-    super::enrich_history_reference_points(&mut histories, &lanes);
-    assert!(!histories[0].features[0].properties.contains_key("Position"));
+    assert!(super::reference_points(&[reference_point_history()], &lanes).is_empty());
 }
 
 #[test]
@@ -411,7 +406,7 @@ fn two_points_axis_data_frame_is_anchored_after_class_name() {
         payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
     }
 
-    let mut histories = vec![FeatureHistory {
+    let histories = vec![FeatureHistory {
         id: "history".into(),
         part_name: None,
         properties: BTreeMap::new(),
@@ -465,15 +460,11 @@ fn two_points_axis_data_frame_is_anchored_after_class_name() {
         sketch_entities: Vec::new(),
     };
 
-    super::enrich_history_reference_axes(&mut histories, &[lane]);
+    let axes = super::reference_axes(&histories, &[lane], &HashMap::new());
 
     assert_eq!(
-        histories[0].features[0].properties.get("Origin"),
-        Some(&"250mm,0mm,100mm".to_string())
-    );
-    assert_eq!(
-        histories[0].features[0].properties.get("Direction"),
-        Some(&"0,1,0".to_string())
+        axes["axis"].line,
+        Some((Point3::new(250.0, 0.0, 100.0), Vector3::new(0.0, 1.0, 0.0)))
     );
 }
 
@@ -485,12 +476,11 @@ fn line_axis_data_frame_is_anchored_after_class_name() {
     for value in [0.0_f64, 0.35, 0.055] {
         payload.extend(value.to_le_bytes());
     }
-    let axes = enriched_axes(payload, &[(class, "moLineAxisData_c")], &[(0, "Axis1")]);
+    let axes = axis_lines(payload, &[(class, "moLineAxisData_c")], &[(0, "Axis1")]);
     assert_eq!(
-        axes[0].get("Origin").map(String::as_str),
-        Some("0mm,350mm,0mm")
+        axes[0],
+        Some((Point3::new(0.0, 350.0, 0.0), Vector3::new(0.0, 0.0, -1.0)))
     );
-    assert_eq!(axes[0].get("Direction").map(String::as_str), Some("0,0,-1"));
 }
 
 fn axis_feature(id: &str, name: &str, source: u32) -> Feature {
@@ -513,15 +503,14 @@ fn axis_feature(id: &str, name: &str, source: u32) -> Feature {
     }
 }
 
-/// The axis properties that `enrich_history_reference_axes` writes for the
-/// axes named at `names` (offset, name) of a lane whose classes are `classes`
+/// The lines of the axes named at `names` (offset, name) of a lane whose classes are `classes`
 /// (offset, class name).
-fn enriched_axes(
+fn axis_lines(
     payload: Vec<u8>,
     classes: &[(usize, &str)],
     names: &[(usize, &str)],
-) -> Vec<BTreeMap<String, String>> {
-    let mut histories = vec![FeatureHistory {
+) -> Vec<Option<(Point3, Vector3)>> {
+    let histories = vec![FeatureHistory {
         id: "history".into(),
         part_name: None,
         properties: BTreeMap::new(),
@@ -569,17 +558,10 @@ fn enriched_axes(
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    super::enrich_history_reference_axes(&mut histories, &[lane]);
-    histories[0]
-        .features
+    let axes = super::reference_axes(&histories, &[lane], &HashMap::new());
+    names
         .iter()
-        .map(|feature| {
-            feature
-                .properties
-                .iter()
-                .map(|(key, value)| (key.to_string(), value.clone()))
-                .collect()
-        })
+        .map(|&(_, name)| axes.get(name)?.line)
         .collect()
 }
 
@@ -618,12 +600,11 @@ fn a_line_axis_whose_own_frame_does_not_read_keeps_the_interval_scan() {
     payload.extend(line_axis_frame(1.0));
     payload.extend([0xff; 8]);
     payload.extend(line_axis_frame(-1.0));
-    let axes = enriched_axes(payload, &[(class, "moLineAxisData_c")], &[(0, "Axis1")]);
+    let axes = axis_lines(payload, &[(class, "moLineAxisData_c")], &[(0, "Axis1")]);
     assert_eq!(
-        axes[0].get("Origin").map(String::as_str),
-        Some("0mm,350mm,0mm")
+        axes[0],
+        Some((Point3::new(0.0, 350.0, 0.0), Vector3::new(0.0, 0.0, -1.0)))
     );
-    assert_eq!(axes[0].get("Direction").map(String::as_str), Some("0,0,-1"));
 }
 
 #[test]
@@ -632,12 +613,12 @@ fn an_axis_data_frame_is_read_within_its_axis_interval() {
     let class = declare(&mut payload, "moTwoPtsAxisData_c");
     let next = payload.len() + 40;
     payload.extend(line_axis_frame(-1.0));
-    let axes = enriched_axes(
+    let axes = axis_lines(
         payload,
         &[(class, "moTwoPtsAxisData_c")],
         &[(0, "Axis1"), (next, "Axis2")],
     );
-    assert_eq!(axes[0].get("Origin"), None);
+    assert_eq!(axes[0], None);
 }
 
 #[test]
@@ -1154,7 +1135,7 @@ fn constraint_midplane_uses_its_normal_form_with_opaque_prefix() {
 }
 
 #[test]
-fn classless_reference_plane_enrichment_marks_a_constructed_midplane_axis() {
+fn a_classless_reference_plane_marks_a_constructed_midplane_axis() {
     const CLASS: &[u8] = b"moConstraintMidPlaneRefplaneData_c";
     let class_offset = 16;
     let body = class_offset + CLASS_MARKER.len() + 2 + CLASS.len();
@@ -1172,7 +1153,7 @@ fn classless_reference_plane_enrichment_marks_a_constructed_midplane_axis() {
     ] {
         payload[body + relative..body + relative + 8].copy_from_slice(&value.to_le_bytes());
     }
-    let mut histories = vec![FeatureHistory {
+    let histories = vec![FeatureHistory {
         id: "history".into(),
         part_name: None,
         properties: BTreeMap::new(),
@@ -1220,22 +1201,24 @@ fn classless_reference_plane_enrichment_marks_a_constructed_midplane_axis() {
         sketch_entities: Vec::new(),
     };
 
-    super::enrich_history_reference_planes(
+    let planes = super::reference_planes(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut histories,
+        &histories,
         &[lane],
         None,
     )
     .unwrap();
 
-    let properties = &histories[0].features[0].properties;
-    assert_eq!(properties.get("Origin"), Some(&"0mm,0mm,145mm".to_string()));
-    assert_eq!(properties.get("Normal"), Some(&"0,0,1".to_string()));
-    assert_eq!(properties.get("UAxis"), Some(&"1,0,0".to_string()));
+    let plane = &planes["plane"];
     assert_eq!(
-        properties.get("UAxisSource"),
-        Some(&"constructed-mid-plane".to_string())
+        plane.frame,
+        Some((
+            Point3::new(0.0, 0.0, 145.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        ))
     );
+    assert!(plane.constructed);
 }
 
 #[test]

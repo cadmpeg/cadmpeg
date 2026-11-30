@@ -18,11 +18,12 @@ use cadmpeg_ir::design::expr::{Expression, Node};
 use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch as DesignSketch};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Sketch as DesignSketch};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, LoopNesting};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
@@ -34,6 +35,7 @@ use cadmpeg_ir::topology::BodyKind;
 
 use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
+use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::write_prepare::GENERATED_NAME;
 
@@ -156,19 +158,18 @@ impl<'a> Plan<'a> {
                     .iter()
                     .find(|candidate| &candidate.id == sketch && candidate.owner == feature.id)
                     .ok_or_else(|| format!("the design holds no sketch {sketch} of it"))?;
-                let name = feature.name.as_deref().or(sketch.name.as_deref());
                 let written = sketch::sketch(ir, sketch, id)?;
-                self.sketch(ir, feature, sketch, &written);
+                self.sketch(ir, sketch, &written);
                 sketches.insert(
                     &sketch.id,
                     WrittenSketch {
                         feature: &feature.id,
                         feature_id: id,
                         flipped: written.flipped,
-                        closed: !written.sketch.chains.is_empty(),
+                        closed: written.closed,
                     },
                 );
-                let name = self.losses.name(&feature.id, name, id);
+                let name = self.losses.name(&feature.id, feature.name.as_deref(), id);
                 self.features.push(Feature::Sketch(super::sketch::Sketch {
                     name,
                     ..written.sketch
@@ -203,18 +204,9 @@ impl<'a> Plan<'a> {
     }
 
     /// Charge what the tree does not hold of a written sketch.
-    fn sketch(
-        &mut self,
-        ir: &'a CadIr,
-        feature: &'a DesignFeature,
-        sketch: &'a DesignSketch,
-        written: &sketch::Written<'a>,
-    ) {
+    fn sketch(&mut self, ir: &'a CadIr, sketch: &'a DesignSketch, written: &sketch::Written<'a>) {
         let losses = &mut self.losses;
         losses.written.insert(sketch.id.as_str());
-        if feature.name.is_some() && sketch.name.is_some() && feature.name != sketch.name {
-            losses.field(&sketch.id, "its name, which its feature's replaces");
-        }
         losses.native_options(&sketch.id, !sketch.native_options.is_empty());
         for entity in ir
             .design
@@ -288,12 +280,12 @@ impl<'a> Plan<'a> {
 }
 
 /// A written sketch: its feature and object identifier, whether its normal opposes its
-/// plane's, and whether its curves are closed chains.
+/// plane's, and the arrangement of its curves where they are closed chains.
 struct WrittenSketch<'a> {
     feature: &'a FeatureId,
     feature_id: u32,
     flipped: bool,
-    closed: bool,
+    closed: Option<Arrangement>,
 }
 
 /// The design scope of the root definition: the document's one scope, or the
@@ -393,6 +385,12 @@ fn steps<'a>(ir: &'a CadIr, scope: &'a DesignScope) -> Vec<Step<'a>> {
                         self.member(member, &place);
                     }
                 }
+                Container::Unstated { members, .. } => {
+                    place.barred = Some("the order of its container is not stated");
+                    for member in members {
+                        self.member(member, &place);
+                    }
+                }
             }
         }
 
@@ -475,7 +473,6 @@ fn extrudable<'s, 'a>(
     if step.unordered {
         return Err("the design does not state its place".into());
     }
-    let sketch = whole_sketch(ir, extrude, sketches)?;
     if !matches!(extrude.output.body, Some(BodyForm::Solid))
         || !matches!(extrude.output.boolean, Some(Boolean::NewBody))
     {
@@ -494,6 +491,8 @@ fn extrudable<'s, 'a>(
                 .into(),
         );
     }
+    blind(extrude)?;
+    let sketch = whole_sketch(ir, extrude, sketches)?;
     let scope = root_scope(ir).ok_or("the document holds no design scope")?;
     if let Some(other) = steps.iter().find(|other| {
         !std::ptr::eq(*other, step)
@@ -546,7 +545,8 @@ fn after(steps: &[Step<'_>], at: usize, position: &Position) -> bool {
     }
 }
 
-/// The written sketch whose every closed region `extrude` picks.
+/// The written sketch that `extrude` picks: its picks take the faces that a
+/// pick of the sketch takes.
 fn whole_sketch<'s, 'a>(
     ir: &CadIr,
     extrude: &Extrude,
@@ -555,75 +555,37 @@ fn whole_sketch<'s, 'a>(
     let Picks::Named(picks) = &extrude.profile.picks else {
         return Err("it names no profile".into());
     };
-    let picks = picks.as_slice();
-    if !matches!(extrude.profile.at, Anchor::Input)
-        || picks
-            .iter()
-            .any(|picked| picked.context.is_some() || picked.domain.is_some())
-    {
-        return Err("it picks its profile in another context or in part".into());
+    if !matches!(extrude.profile.at, Anchor::Input) {
+        return Err("it picks its profile in another context".into());
     }
-    let mut picked = None;
-    let mut uses = Some(Vec::new());
-    for pick in picks {
-        let sketch = match &pick.target {
-            PickTarget::Sketch(sketch) if picks.len() == 1 => {
-                uses = None;
-                sketch
-            }
-            PickTarget::SketchRegion { sketch, region } => {
-                let boundary = region.outer.iter().chain(region.holes.iter().flatten());
-                for usage in boundary {
-                    if usage.fragment.is_some() {
-                        return Err("it extrudes a part of its sketch's regions".into());
-                    }
-                    if let Some(uses) = &mut uses {
-                        uses.push(&usage.entity);
-                    }
-                }
-                sketch
-            }
-            _ => return Err("its profile is no sketch".into()),
-        };
-        if picked.is_some_and(|other| other != sketch) {
-            return Err("its profile is of several sketches".into());
-        }
-        picked = Some(sketch);
-    }
-    let sketch = picked.ok_or("it names no profile")?;
+    let sketch = picks
+        .as_slice()
+        .first()
+        .and_then(|picked| match &picked.target {
+            PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. } => Some(sketch),
+            PickTarget::SketchEntity(picked) => ir
+                .design
+                .sketch_entities
+                .iter()
+                .find(|entity| &entity.id == picked)
+                .map(|entity| &entity.sketch),
+            _ => None,
+        })
+        .ok_or("its profile is no sketch")?;
     let written = sketches
         .get(sketch)
         .ok_or_else(|| format!("the tree does not write sketch {sketch} before it"))?;
-    if !written.closed {
-        return Err(format!(
-            "the curves of sketch {sketch} are not closed chains that touch nothing"
-        ));
-    }
-    // Regions of disjoint closed chains are all of them, taken alternately,
-    // exactly where each chain bounds one picked region.
-    if let Some(mut uses) = uses {
-        let mut curves = ir
-            .design
-            .sketch_entities
-            .iter()
-            .filter(|entity| {
-                &entity.sketch == sketch
-                    && !matches!(
-                        entity.definition,
-                        EntityDefinition::Free(PlanarCurve::Point(_))
-                            | EntityDefinition::Defined {
-                                solved: Some(PlanarCurve::Point(_)),
-                                ..
-                            }
-                    )
-            })
-            .map(|entity| &entity.id)
-            .collect::<Vec<_>>();
-        uses.sort_unstable();
-        curves.sort_unstable();
-        if uses != curves {
-            return Err("it extrudes a part of its sketch's regions".into());
-        }
+    let closed = written.closed.as_ref().ok_or_else(|| {
+        format!("the curves of sketch {sketch} are not closed chains that touch nothing")
+    })?;
+    let mut picked = closed.taken(&extrude.profile)?;
+    let mut whole =
+        profile_check::taken(closed, std::iter::once(PickTarget::Sketch(sketch.clone())))
+            .ok_or("its sketch has no regions")?;
+    picked.sort_unstable();
+    whole.sort_unstable();
+    if picked != whole {
+        return Err("it extrudes a part of its sketch's regions".into());
     }
     Ok(written)
 }

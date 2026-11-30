@@ -32,7 +32,7 @@ fn stored_losses_name_the_records_that_differ_from_the_source() {
     let policy = DecodePolicy {
         limits: ResourceLimits::desktop(),
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let losses = stored_losses(&ctx, &edited, &SourceInput::new(&image), "the test").unwrap();
     assert!(
         losses.iter().any(|loss| loss.message.contains(&moved)),
@@ -45,7 +45,7 @@ fn stored_losses_name_the_records_that_differ_from_the_source() {
             ..ResourceLimits::desktop()
         },
     };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     assert!(matches!(
         stored_losses(&ctx, &edited, &SourceInput::new(&image), "the test"),
         Err(CodecError::ResourceLimit(_))

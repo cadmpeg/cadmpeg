@@ -10,6 +10,7 @@ mod flex_history;
 mod foreign_carriers;
 mod helix_surfaces;
 mod history_names;
+mod history_notes;
 mod homogeneous_poles;
 mod lane_members;
 mod metadata_members;

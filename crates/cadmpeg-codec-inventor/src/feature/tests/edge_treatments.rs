@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::copies::{self, project_chamfer};
 use super::{
     neutral_parameter, raw_parameter, reference, reference_list, test_feature, test_label,
     test_projection_index, test_property,
 };
 use crate::feature::{
-    project_chamfer, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectedSketches, CHAMFER_CLASS_ID,
 };
 use crate::pmdc::PmDcU32List;
@@ -322,7 +323,7 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
                 .push(test_label(101, 1, CHAMFER_CLASS_ID, &[]));
         }
         let neutral = dimensions(&raw, second, 0.5);
-        let projected = crate::feature::project(
+        let projected = copies::project(
             &ctx,
             &inventory,
             &design,

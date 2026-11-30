@@ -97,6 +97,12 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "TreeChildren",
         None,
     ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyleWire",
+        "TextStyle",
+        None,
+    ),
     // `TSplineSubtransform` writes its `Inline` form by delegating to
     // `InlineTSplineSubtransform`, which derives `Serialize`.
     (

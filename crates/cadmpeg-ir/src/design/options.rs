@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::construction::{kinds, Construction, FrameValue};
 use super::dimension::Dimension;
 use super::names::CodecName;
-use super::selection::{OrderedSelection, SetSelection};
+use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
 use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 
@@ -377,11 +377,6 @@ pub enum BooleanOp {
     /// Joins with no material interaction. It occurs only in `Combine`.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Compound,
-    /// Joins the target and the tool, then removes each piece of one operand
-    /// that lies outside the other operand's material and that the other
-    /// operand encloses in some plane.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    UnionTrim,
     /// A source combination whose meaning is not established.
     Native(NonBlankString),
 }
@@ -396,6 +391,17 @@ pub enum Targets {
     All,
     /// The selected bodies.
     Selected(SetSelection),
+}
+
+impl Targets {
+    /// Bodies of the state `at` that the decoder does not read.
+    pub const fn unread(at: Anchor) -> Self {
+        Self::Selected(Selection {
+            at,
+            picks: Picks::Unread,
+            native: None,
+        })
+    }
 }
 
 /// What an operation that builds sheets makes and how it changes existing

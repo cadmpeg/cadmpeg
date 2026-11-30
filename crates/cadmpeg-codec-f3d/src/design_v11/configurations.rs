@@ -115,6 +115,7 @@ pub(crate) fn project(
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: row.native_ref.clone(),
+            unstated: None,
         });
     }
     for (code, count, what, named) in [
@@ -257,7 +258,7 @@ fn overrides(
         overrides.parameters.insert(
             id.clone(),
             ParameterOverride {
-                expression: Some(expression(text, &parameter.kind, &vocabulary)),
+                expression: Some(expression(text, parameter.kind.as_ref(), &vocabulary)),
                 value,
             },
         );
@@ -686,6 +687,9 @@ fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
             if definition.part_number.is_some() {
                 held.part_number.clone_from(&definition.part_number);
             }
+            if definition.title.is_some() {
+                held.title.clone_from(&definition.title);
+            }
             held.bom_properties
                 .extend(definition.bom_properties.clone());
         }
@@ -757,7 +761,7 @@ fn overlay(
             continue;
         };
         let typed = |value: Option<ParameterValue>| {
-            value.and_then(|value| legacy_value(&value, &parameter.kind))
+            value.and_then(|value| legacy_value(&value, parameter.kind.as_ref()))
         };
         let evaluation = typed(values.evaluation(id));
         if projected.parameters.get(id) == Some(stated) {
@@ -773,7 +777,8 @@ fn overlay(
         let text = match (&stated.expression, own) {
             (Some(expression), _) => {
                 let text = spelled(expression, &names).filter(|text| {
-                    &super::parameters::expression(text, &parameter.kind, &vocabulary) == expression
+                    &super::parameters::expression(text, parameter.kind.as_ref(), &vocabulary)
+                        == expression
                 });
                 let Some(text) = text else {
                     charges.unstated.push(format!(
@@ -794,7 +799,7 @@ fn overlay(
         let stated_value = stated
             .value
             .as_ref()
-            .and_then(|value| legacy_value(value, &parameter.kind));
+            .and_then(|value| legacy_value(value, parameter.kind.as_ref()));
         let charged = stated.value.is_some() && stated_value.is_none();
         if charged {
             charges.unstated.push(format!(
@@ -1034,13 +1039,13 @@ impl<'a> Values<'a> {
                     else {
                         return None;
                     };
-                    let kind = &scoped.get(target)?.kind;
+                    let kind = scoped.get(target)?.kind.as_ref()?;
                     cache_value(kind, &self.value(target)?)
                 });
                 self.open.pop();
                 value
                     .ok()
-                    .and_then(|value| kind_value(&parameter.kind, value).ok())
+                    .and_then(|value| kind_value(parameter.kind.as_ref()?, value).ok())
             }
             _ => None,
         };
@@ -1111,7 +1116,11 @@ fn identities(
         None => DefinitionOverride::default(),
     };
     let field = path(&format!("overrides.definitions[{scope}]"));
-    if stated.source_name.is_some() || stated.label.is_some() || !stated.bom_properties.is_empty() {
+    if stated.source_name.is_some()
+        || stated.label.is_some()
+        || stated.title.is_some()
+        || !stated.bom_properties.is_empty()
+    {
         unstated.push(format!(
             "{field}: a row's property cells set only the part number and the description"
         ));
@@ -1191,15 +1200,9 @@ fn written_part_number(
                 .definitions
                 .iter()
                 .find(|definition| &definition.id == input.scope);
-            let title = |properties: &BTreeMap<NonBlankString, String>| {
-                properties
-                    .iter()
-                    .find(|(key, _)| key.as_str() == "Title")
-                    .map(|(_, title)| title.clone())
-            };
             let name = own
-                .and_then(|own| title(&own.bom_properties))
-                .or_else(|| definition.and_then(|definition| title(&definition.bom_properties)))
+                .and_then(|own| own.title.clone())
+                .or_else(|| definition.and_then(|definition| definition.title.clone()))
                 .or_else(|| own.and_then(|own| own.source_name.clone()))
                 .or_else(|| definition.and_then(|definition| definition.source_name.clone()))
                 .ok_or("the definition states no title and no source name")?;
@@ -1268,8 +1271,12 @@ fn number(value: f64, unit: &Unit) -> Option<String> {
 }
 
 /// The v10 value of `value`, a value of a parameter of `kind`: the inverse
-/// of [`cache`].
-pub(crate) fn legacy_value(value: &ParameterValue, kind: &ValueKind) -> Option<LegacyValue> {
+/// of [`cache`]. A value of no stated kind has none.
+pub(crate) fn legacy_value(
+    value: &ParameterValue,
+    kind: Option<&ValueKind>,
+) -> Option<LegacyValue> {
+    let kind = kind?;
     Some(match value {
         ParameterValue::Number(number) if *kind == ValueKind::Quantity(Quantity::LENGTH) => {
             LegacyValue::Length(Length::new(number.get())?)

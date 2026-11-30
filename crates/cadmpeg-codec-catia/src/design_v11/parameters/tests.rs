@@ -63,7 +63,7 @@ fn neutral(text: &str, refs: &[ParameterRef]) -> ParameterDefinition {
 fn a_literal_parameter_holds_its_stored_value() {
     let result = decode(standard_catpart_with_formula_relation(4, false));
     let thickness = parameter(&result, "Thickness");
-    assert_eq!(thickness.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(thickness.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         thickness.value,
         Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap()))
@@ -95,7 +95,7 @@ fn a_formula_of_unit_arithmetic_is_neutral() {
     let result = decode(standard_catpart_with_formula_relation(4, false));
     let thickness = parameter(&result, "Thickness");
     let output = parameter(&result, "Result");
-    assert_eq!(output.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         output.value,
         Some(ParameterValue::Number(FiniteReal::new(33.0).unwrap()))
@@ -143,7 +143,7 @@ fn a_predicate_keeps_its_source_text_with_resolved_bindings() {
     let x = reference(&parameter(&result, "X").id);
     let y = reference(&parameter(&result, "Y").id);
     let output = parameter(&result, "Result");
-    assert_eq!(output.kind, ValueKind::Boolean);
+    assert_eq!(output.kind, Some(ValueKind::Boolean));
     assert_eq!(output.value, None);
     assert_eq!(
         output.definition,
@@ -175,11 +175,11 @@ fn a_formula_of_an_integer_and_an_angle_is_neutral() {
         "#1_ /2*0.25rad",
     ));
     let input = parameter(&result, "Thickness");
-    assert_eq!(input.kind, ValueKind::Integer);
+    assert_eq!(input.kind, Some(ValueKind::Integer));
     assert_eq!(input.value, Some(ParameterValue::Integer(2)));
     assert_eq!(input.definition, neutral("2", &[]));
     let output = parameter(&result, "Result");
-    assert_eq!(output.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert_eq!(
         output.definition,
         neutral("$0 * 0.25[rad]", &[reference(&input.id)])
@@ -257,7 +257,7 @@ fn a_formula_that_is_one_text_or_integer_input_is_its_reference() {
             .iter()
             .find(|parameter| parameter.id == formula.id)
             .unwrap();
-        assert_eq!(output.kind, kind);
+        assert_eq!(output.kind.as_ref(), Some(&kind));
         assert_eq!(
             output.definition,
             ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
@@ -284,10 +284,20 @@ fn a_formula_that_is_one_input_of_another_kind_keeps_its_text() {
     let [input, _] = result.ir().model.parameters.as_slice() else {
         panic!("an input and a formula");
     };
-    let parameters = BTreeMap::from([(&input.id, input)]);
+    let input = crate::formula::record::Parameter {
+        id: input.id.clone(),
+        ordinal: input.ordinal,
+        name: input.name.clone(),
+        expression: input.expression.clone(),
+        value: None,
+        dependencies: Vec::new(),
+        properties: input.properties.clone(),
+        native_ref: input.native_ref.clone(),
+    };
+    let parameters = BTreeMap::from([(&input.id, &input)]);
     for kind in [ValueKind::Boolean, ValueKind::Quantity(Quantity::LENGTH)] {
         assert_eq!(
-            super::whole_reference(&reference(&input.id), "#1_", &kind, &parameters),
+            super::whole_reference(&reference(&input.id), "#1_", Some(&kind), &parameters),
             Expression::Source {
                 dialect: ExpressionDialect::Catia,
                 tokens: vec![ExpressionToken::Text("#1_".into())],
@@ -359,6 +369,16 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
         .iter()
         .find(|parameter| !parameter.dependencies.is_empty())
         .unwrap();
+    let formula = crate::formula::record::Parameter {
+        id: formula.id.clone(),
+        ordinal: formula.ordinal,
+        name: formula.name.clone(),
+        expression: formula.expression.clone(),
+        value: None,
+        dependencies: formula.dependencies.iter().cloned().collect(),
+        properties: BTreeMap::new(),
+        native_ref: None,
+    };
     let width_id = &parameter(&result, "Width").id;
     let width = reference(width_id);
     let source = |tokens| Expression::Source {
@@ -378,7 +398,7 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
     ];
     for expression in &held {
         assert!(
-            super::dropped_inputs(formula, expression).is_empty(),
+            super::dropped_inputs(&formula, expression).is_empty(),
             "{expression:?}"
         );
     }
@@ -388,9 +408,90 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
     ];
     for expression in &dropped {
         assert_eq!(
-            super::dropped_inputs(formula, expression),
+            super::dropped_inputs(&formula, expression),
             [width_id],
             "{expression:?}"
         );
     }
+}
+
+/// A signature that does not declare `value_type` has the kind of its value.
+#[test]
+fn a_parameter_whose_signature_declares_no_value_type_has_its_values_kind() {
+    let value = crate::formula::record::Value::Real(FiniteReal::new(1.5).unwrap());
+    let expression = crate::formula::parameter_expression(&value);
+    let admit = |name: &str, ordinal: u32, value_type: Option<&str>| {
+        let mut properties = BTreeMap::new();
+        if let Some(value_type) = value_type {
+            properties.insert(
+                cadmpeg_core::nonblank_literal!("value_type"),
+                value_type.to_owned(),
+            );
+        }
+        crate::formula::record::Parameter {
+            id: ParameterId::mint(format!("catia:model:parameter#{name}")).unwrap(),
+            ordinal,
+            name: name.to_owned(),
+            expression: expression.clone(),
+            value: Some(value.clone()),
+            dependencies: Vec::new(),
+            properties,
+            native_ref: None,
+        }
+    };
+    let records = [admit("bare", 0, None), admit("declared", 1, Some("Real"))];
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::test_support::with_service_context(|ctx| {
+        crate::design_v11::project(
+            ctx,
+            &mut ir,
+            &crate::native::CatiaNative::default(),
+            &crate::decode::ModelingGraphScope::Unscoped,
+            &crate::design_v11::Records {
+                parameters: &records,
+                constraints: &[],
+                operations: &[],
+            },
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let mut stated = cadmpeg_ir::AnnotationBuilder::new();
+    crate::design_v11::mark_parameter_exactness(&ir, &mut stated).unwrap();
+    let annotations = stated.build();
+    let stated = |name: &str| {
+        let parameter = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+                    == Some(name)
+            })
+            .unwrap();
+        assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::REAL)));
+        let fields = annotations.exactness()[parameter.id.as_str()].fields();
+        (
+            parameter.value.clone(),
+            fields["kind"],
+            fields["definition"],
+            fields["value"],
+        )
+    };
+    let (bare_value, bare_kind, bare_definition, bare_stored) = stated("bare");
+    assert_eq!(
+        bare_value,
+        Some(ParameterValue::Number(FiniteReal::new(1.5).unwrap()))
+    );
+    assert_eq!(bare_kind, cadmpeg_ir::Exactness::Derived);
+    assert_eq!(bare_definition, cadmpeg_ir::Exactness::Derived);
+    assert_eq!(bare_stored, cadmpeg_ir::Exactness::Derived);
+    let (_, declared_kind, declared_definition, declared_stored) = stated("declared");
+    assert_eq!(declared_kind, cadmpeg_ir::Exactness::Derived);
+    assert_eq!(declared_definition, cadmpeg_ir::Exactness::Derived);
+    assert_eq!(declared_stored, cadmpeg_ir::Exactness::Derived);
 }

@@ -136,8 +136,10 @@ fn unstated(before: &Design, after: &Design, derived: &Design) -> Result<Vec<Dro
         parameters: _,
         spreadsheets: _,
         sheet_metal_rules: _,
+        programs: _,
         configurations: _,
         arrangements: _,
+        publications: _,
         evaluations: _,
         names: _,
     } = after;
@@ -190,7 +192,9 @@ fn unstated(before: &Design, after: &Design, derived: &Design) -> Result<Vec<Dro
     }
     compare!(spreadsheets, |_| {});
     compare!(sheet_metal_rules, |_| {});
+    compare!(programs, |_| {});
     compare!(arrangements, |_| {});
+    compare!(publications, |_| {});
     compare!(evaluations, |evaluation| evaluation.status =
         EvaluationStatus::Current);
     if after.names != before.names && after.names != derived.names {

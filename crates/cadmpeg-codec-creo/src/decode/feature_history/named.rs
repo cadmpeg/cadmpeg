@@ -2,51 +2,36 @@
 //! Named and referenced feature definitions.
 
 use super::super::uniqueness::unique_feature_profile_ref;
-use super::axes::{feature_revolution_axis_for_transfer, unresolved_feature_profile_ref};
+use super::axes::feature_revolution_axis_for_transfer;
 use super::draft::{
     linear_extrusion_extent_and_direction, numbered_feature_name_has_family,
-    preceding_features_establish_body, schema_feature_definition, section_sweep_boolean_operation,
-    thicken_feature_definition,
+    preceding_features_establish_body, schema_operation, section_sweep_boolean_operation,
+    thicken_operation,
 };
-use super::knit::{filled_surface_feature_definition, knit_surface_feature_definition};
-use super::outputs::{
-    feature_reference_name, insert_feature_source_property, sweep_output_kind, sweep_solid,
-};
+use super::knit::{fill_operation, merge_operation};
+use super::outputs::{feature_reference_name, sweep_output_kind, sweep_solid};
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
+use crate::decode::operation::{
+    Effect, Extrude, Faces, Operation, Revolve, Thicken, Travel, TreeNode,
+};
 use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, feature_recipe, feature_recipe_effect, feature_revolution_extent,
     feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
 };
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, LinearTermination,
-};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::patterns::PatternKind;
-use cadmpeg_ir::features::profiles::ProfileRef;
-use cadmpeg_ir::features::revolve::{PartialRevolveConstruction, RevolveConstruction};
-use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
-    UnresolvedFamily,
-};
-use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::topology::BodyKind;
-use std::collections::BTreeMap;
 
-pub(in super::super) fn named_feature_definition(
+pub(in super::super) fn named_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
     kind: &str,
-) -> Result<Option<IrFeatureDefinition>, CodecError> {
-    named_feature_definition_with(
+) -> Result<Option<Operation>, CodecError> {
+    named_operation_with(
         ctx,
         scan,
         ir,
@@ -57,7 +42,7 @@ pub(in super::super) fn named_feature_definition(
     )
 }
 
-pub(in super::super) fn named_feature_definition_with(
+pub(in super::super) fn named_operation_with(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
@@ -65,8 +50,8 @@ pub(in super::super) fn named_feature_definition_with(
     feature_id: u32,
     kind: &str,
     schema_classes: &FeatureSchemaClasses,
-) -> Result<Option<IrFeatureDefinition>, CodecError> {
-    if let Some(definition) = name_only_feature_definition(
+) -> Result<Option<Operation>, CodecError> {
+    if let Some(definition) = name_only_operation(
         ctx,
         scan,
         ir,
@@ -85,7 +70,7 @@ pub(in super::super) fn named_feature_definition_with(
         "Draft" | "Schräge" => SchemaClass::Draft,
         _ => return Ok(None),
     };
-    schema_feature_definition(
+    schema_operation(
         ctx,
         scan,
         ir,
@@ -102,7 +87,7 @@ pub(in super::super) fn named_feature_definition_with(
 ///
 /// Every answer here comes from the name and the scan, so the function has no
 /// failure of its own; `None` means the name establishes nothing.
-fn name_only_feature_definition(
+fn name_only_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
@@ -110,7 +95,7 @@ fn name_only_feature_definition(
     feature_id: u32,
     kind: &str,
     schema_classes: &FeatureSchemaClasses,
-) -> Result<Option<IrFeatureDefinition>, CodecError> {
+) -> Result<Option<Operation>, CodecError> {
     if feature_section_sweep_semantics_conflict(scan, feature_id)
         && (matches!(kind, "Protrusion" | "Cut" | "Extrude" | "Revolve")
             || numbered_feature_name_has_family(kind, "Extrude")
@@ -119,129 +104,108 @@ fn name_only_feature_definition(
         return Ok(None);
     }
     if numbered_feature_name_has_family(kind, "Fill") {
-        return Ok(Some(filled_surface_feature_definition(
-            scan, ir, feature_id,
-        )));
+        return Ok(Some(fill_operation(scan, source_carriers, feature_id)));
     }
     if numbered_feature_name_has_family(kind, "Thicken") {
-        return Ok(Some(thicken_feature_definition(scan, ir, feature_id)?));
+        return Ok(Some(thicken_operation(scan, ir, feature_id)?));
     }
     if numbered_feature_name_has_family(kind, "Merge") {
-        return Ok(Some(knit_surface_feature_definition(scan, feature_id)?));
+        return Ok(Some(merge_operation(scan, feature_id)?));
     }
-    if let Some(definition) = surface_intersect_feature_definition(scan, feature_id, kind)? {
-        return Ok(Some(definition));
+    if let Some(operation) = surface_intersect_operation(scan, feature_id, kind) {
+        return Ok(Some(operation));
     }
-    if let Some(definition) = reference_named_feature_definition(kind) {
-        return Ok(Some(definition));
+    if let Some(operation) = reference_named_operation(kind) {
+        return Ok(Some(operation));
     }
     if matches!(kind, "Protrusion" | "Cut") {
         let Some(recipe) = feature_recipe(scan, feature_id) else {
             return Ok(None);
         };
-        let op = section_sweep_boolean_operation(
+        let effect = section_sweep_boolean_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             false,
-            preceding_features_establish_body(ir),
+            preceding_features_establish_body(source_carriers.features()),
         );
         return match recipe {
             crate::feature::operations::FeatureRecipeKind::Extrude => {
-                extrude_feature_definition_with_profile(scan, ir, source_carriers, feature_id, op)
+                extrude_operation(scan, ir, source_carriers, feature_id, effect)
             }
             crate::feature::operations::FeatureRecipeKind::Revolve => {
-                revolve_feature_definition_with_profile(
-                    ctx,
-                    scan,
-                    ir,
-                    source_carriers,
-                    feature_id,
-                    op,
-                )
+                revolve_operation(ctx, scan, ir, source_carriers, feature_id, effect)
             }
         }
         .map(Some);
     }
     let tree_node_role = match kind {
-        "Annotation Feature" => Some(FeatureTreeNodeRole::Annotations),
-        "Cross Section" | "Querschnitt" => Some(FeatureTreeNodeRole::CrossSections),
+        "Annotation Feature" => Some(TreeNode::Annotations),
+        "Cross Section" | "Querschnitt" => Some(TreeNode::CrossSections),
         "Body" | "Körper"
             if feature_reference_name(scan, feature_id).is_none()
                 && schema_classes.get(feature_id).is_none() =>
         {
-            Some(FeatureTreeNodeRole::SolidBodies)
+            Some(TreeNode::SolidBodies)
         }
         "Surface"
             if feature_reference_name(scan, feature_id).is_none()
                 && schema_classes.get(feature_id).is_none() =>
         {
-            Some(FeatureTreeNodeRole::SurfaceBodies)
+            Some(TreeNode::SurfaceBodies)
         }
         _ => None,
     };
     if let Some(role) = tree_node_role {
-        return Ok(Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::TreeNode {
-                role,
-                children: cadmpeg_ir::features::tree::TreeChildren::default(),
-            },
-        )));
+        return Ok(Some(Operation::TreeNode(role)));
     }
     if kind == "Mirror" {
-        return Ok(Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: PatternKind::UNRESOLVED_MIRROR,
-            },
-        )));
+        return Ok(Some(Operation::Mirror));
     }
     if kind == "Extrude" || numbered_feature_name_has_family(kind, "Extrude") {
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-        let op = section_sweep_boolean_operation(
+        let effect = section_sweep_boolean_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(ir),
+            preceding_features_establish_body(source_carriers.features()),
         );
-        return Ok(Some(extrude_feature_definition_with_profile(
+        return Ok(Some(extrude_operation(
             scan,
             ir,
             source_carriers,
             feature_id,
-            op,
+            effect,
         )?));
     }
     if kind == "Revolve" || numbered_feature_name_has_family(kind, "Revolve") {
         let output_kind = sweep_output_kind(scan, ir, "revolution", feature_id);
-        let op = section_sweep_boolean_operation(
+        let effect = section_sweep_boolean_operation(
             feature_recipe_effect(scan, feature_id),
             kind,
             output_kind.is_some(),
-            preceding_features_establish_body(ir),
+            preceding_features_establish_body(source_carriers.features()),
         );
-        return Ok(Some(revolve_feature_definition_with_profile(
+        return Ok(Some(revolve_operation(
             ctx,
             scan,
             ir,
             source_carriers,
             feature_id,
-            op,
+            effect,
         )?));
     }
     Ok(None)
 }
 
-pub(in super::super) fn named_or_referenced_feature_definition(
+pub(in super::super) fn named_or_referenced_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
     kind: &str,
-) -> Result<Option<IrFeatureDefinition>, CodecError> {
-    if let Some(definition) =
-        named_feature_definition(ctx, scan, ir, source_carriers, feature_id, kind)?
-    {
+) -> Result<Option<Operation>, CodecError> {
+    if let Some(definition) = named_operation(ctx, scan, ir, source_carriers, feature_id, kind)? {
         return Ok(Some(definition));
     }
     if kind == "Native Feature"
@@ -257,236 +221,98 @@ pub(in super::super) fn named_or_referenced_feature_definition(
     if reference_name == kind {
         return Ok(None);
     }
-    named_feature_definition(ctx, scan, ir, source_carriers, feature_id, &reference_name)
+    named_operation(ctx, scan, ir, source_carriers, feature_id, &reference_name)
 }
 
-pub(super) fn extrude_feature_definition_with_profile(
+pub(super) fn extrude_operation(
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-    op: BooleanOp,
-) -> Result<IrFeatureDefinition, CodecError> {
-    let profile = match unique_feature_profile_ref(scan, ir, feature_id) {
-        Some(profile) => profile,
-        None => unresolved_feature_profile_ref(feature_id),
-    };
+    effect: Effect,
+) -> Result<Operation, CodecError> {
     let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-    let op = if op == BooleanOp::Unresolved && output_kind == Some(BodyKind::Sheet) {
-        BooleanOp::NewBody
-    } else {
-        op
-    };
-    let (direction, extent) =
-        linear_extrusion_extent_and_direction(scan, ir, source_carriers, feature_id)?.map_or(
-            (
-                ExtrudeDirection::ProfileNormal {},
-                unresolved_extrude_extent(),
-            ),
-            |(extent, direction)| {
-                (
-                    cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::from(
-                        direction,
-                    ))
-                    .map_or(ExtrudeDirection::Unresolved {}, |vector| {
-                        ExtrudeDirection::Explicit {
-                            vector,
-                            source: None,
-                        }
-                    }),
-                    extent,
-                )
-            },
-        );
-    Ok(IrFeatureDefinition::Operation(
-        IrFeatureOperation::Extrude {
-            profile,
-            direction,
-            start: cadmpeg_ir::features::extents::ExtrudeStart::default(),
-            extent,
-            op,
-            solid: sweep_solid(output_kind),
-            face_maker: None,
-            inner_wire_taper: None,
-            length_along_profile_normal: None,
-            allow_multi_profile_faces: None,
-        },
-    ))
+    let (travel, extent) =
+        linear_extrusion_extent_and_direction(scan, ir, source_carriers, feature_id)?
+            .map_or((Travel::Unread, None), |(extent, direction)| {
+                (Travel::new(direction), Some(extent))
+            });
+    Ok(Operation::Extrude(Extrude {
+        profile: unique_feature_profile_ref(scan, source_carriers, feature_id),
+        travel,
+        extent,
+        effect,
+        solid: sweep_solid(output_kind),
+    }))
 }
 
-fn revolve_feature_definition_with_profile(
+pub(super) fn revolve_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-    op: BooleanOp,
-) -> Result<IrFeatureDefinition, CodecError> {
-    let extent = feature_revolution_extent(scan, feature_id);
-    let output_kind = sweep_output_kind(scan, ir, "revolution", feature_id);
-    let profile =
-        unique_feature_profile_ref(scan, ir, feature_id).and_then(|profile| match profile {
-            ProfileRef::Planar(planar) => Some(planar),
-            _ => None,
-        });
-    let axis = feature_revolution_axis_for_transfer(
-        ctx,
-        scan,
-        ir,
-        source_carriers,
-        feature_id,
-        extent.as_ref(),
-    )?;
-    let solid = sweep_solid(output_kind);
-    Ok(IrFeatureDefinition::Operation(
-        IrFeatureOperation::Revolve {
-            construction: match (profile, axis, extent) {
-                (None, axis, extent) => {
-                    RevolveConstruction::Unresolved(PartialRevolveConstruction::Profile {
-                        axis,
-                        extent,
-                        solid,
-                        face_maker: None,
-                        fuse_order: None,
-                        allow_multi_profile_faces: None,
-                    })
-                }
-                (Some(profile), None, extent) => {
-                    RevolveConstruction::Unresolved(PartialRevolveConstruction::Axis {
-                        profile,
-                        extent,
-                        solid,
-                        face_maker: None,
-                        fuse_order: None,
-                        allow_multi_profile_faces: None,
-                    })
-                }
-                (Some(profile), Some(axis), None) => {
-                    RevolveConstruction::Unresolved(PartialRevolveConstruction::Extent {
-                        profile,
-                        axis,
-                        solid,
-                        face_maker: None,
-                        fuse_order: None,
-                        allow_multi_profile_faces: None,
-                    })
-                }
-                (Some(profile), Some(axis), Some(extent)) => RevolveConstruction::Resolved {
-                    profile,
-                    axis,
-                    extent,
-                    solid,
-                    face_maker: None,
-                    fuse_order: None,
-                    allow_multi_profile_faces: None,
-                },
-            },
-            op,
-        },
-    ))
-}
-pub(super) fn unresolved_extrude_extent() -> ExtrudeExtent {
-    ExtrudeExtent::OneSided {
-        side: ExtrudeSide {
-            termination: LinearTermination::Unresolved {},
-            draft: None,
-        },
-    }
+    effect: Effect,
+) -> Result<Operation, CodecError> {
+    let angle = feature_revolution_extent(scan, feature_id);
+    Ok(Operation::Revolve(Revolve {
+        profile: unique_feature_profile_ref(scan, source_carriers, feature_id),
+        axis: feature_revolution_axis_for_transfer(
+            ctx,
+            scan,
+            ir,
+            source_carriers,
+            feature_id,
+            angle,
+        )?,
+        angle,
+        effect,
+        solid: sweep_solid(sweep_output_kind(scan, ir, "revolution", feature_id)),
+    }))
 }
 
-fn surface_intersect_feature_definition(
+fn surface_intersect_operation(
     scan: &ContainerScan,
     feature_id: u32,
     kind: &str,
-) -> Result<Option<IrFeatureDefinition>, CodecError> {
-    let eligible = (|| {
-        numbered_feature_name_has_family(kind, "Intersect").then_some(())?;
-        let mut surface_tables = scan.features.entity_tables.iter().filter(|table| {
-            table.feature_id == feature_id
-                && table.table_class_id == 29
-                && table.surface_ids_iter().next().is_some()
-                && table.unique_surface_ids().len() == table.surface_ids_iter().count()
-                && table.surface_ids_iter().all(|surface_id| {
-                    crate::surface::unique_surface_row(&scan.surfaces.rows, surface_id)
-                        .is_some_and(|surface| surface.feature_id == feature_id)
-                })
-        });
-        surface_tables.next()?;
-        surface_tables.next().is_none().then_some(())?;
-        Some(())
-    })();
-    if eligible.is_none() {
-        return Ok(None);
-    }
-    Ok(Some(IrFeatureDefinition::Operation(
-        IrFeatureOperation::SectionShape {
-            operands: cadmpeg_ir::features::SectionOperands::new(
-                BodySelection::Unresolved,
-                BodySelection::Unresolved,
-            )
-            .map_err(CodecError::malformed)?,
-
-            approximate: None,
-        },
-    )))
+) -> Option<Operation> {
+    numbered_feature_name_has_family(kind, "Intersect").then_some(())?;
+    let mut surface_tables = scan.features.entity_tables.iter().filter(|table| {
+        table.feature_id == feature_id
+            && table.table_class_id == 29
+            && table.surface_ids_iter().next().is_some()
+            && table.unique_surface_ids().len() == table.surface_ids_iter().count()
+            && table.surface_ids_iter().all(|surface_id| {
+                crate::surface::unique_surface_row(&scan.surfaces.rows, surface_id)
+                    .is_some_and(|surface| surface.feature_id == feature_id)
+            })
+    });
+    surface_tables.next()?;
+    surface_tables.next().is_none().then_some(())?;
+    Some(Operation::Intersect)
 }
 
-pub(in super::super) fn reference_named_feature_definition(
-    kind: &str,
-) -> Option<IrFeatureDefinition> {
+pub(in super::super) fn reference_named_operation(kind: &str) -> Option<Operation> {
     if numbered_feature_name_has_family(kind, "Boundary Blend") {
-        return Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::Unresolved {
-                family: UnresolvedFamily::BoundarySurface,
-            },
-        ));
+        return Some(Operation::BoundaryBlend);
     }
     if numbered_feature_name_has_family(kind, "Thicken") {
-        return Some(IrFeatureDefinition::Operation(IrFeatureOperation::thicken(
-            FaceSelection::Unresolved,
-            None,
-            None,
-        )));
+        return Some(Operation::Thicken(Thicken {
+            faces: Faces::Unread,
+            offset: None,
+        }));
     }
     if numbered_feature_name_has_family(kind, "Merge") {
-        return Some(IrFeatureDefinition::Operation(
-            IrFeatureOperation::KnitSurface {
-                faces: FaceSelection::Unresolved,
-                merge_entities: Some(true),
-                create_solid: Some(false),
-                gap_tolerance: None,
-            },
-        ));
+        return Some(Operation::Merge {
+            faces: Faces::Unread,
+        });
     }
     None
 }
 
-pub(in super::super) fn retain_native_feature_parameters(
-    source_properties: &mut BTreeMap<String, String>,
-    definition: &IrFeatureDefinition,
-    parameters: &BTreeMap<String, String>,
-) {
-    if matches!(
-        definition,
-        IrFeatureDefinition::Operation(IrFeatureOperation::Native { .. })
-    ) {
-        return;
-    }
-    for (name, value) in parameters {
-        insert_feature_source_property(
-            source_properties,
-            format_args!("native_parameter.{name}"),
-            value,
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        surface_intersect_feature_definition, BodySelection, IrFeatureDefinition,
-        IrFeatureOperation,
-    };
+    use super::{surface_intersect_operation, Operation};
 
     #[test]
     fn numbered_intersect_name_identifies_section_shape_feature() {
@@ -522,47 +348,26 @@ mod tests {
         };
 
         let mut scan = crate::test_support::empty_container_scan();
-        assert_eq!(
-            surface_intersect_feature_definition(&scan, 50, "Intersect 1")
-                .expect("section projection admission"),
-            None
-        );
+        assert_eq!(surface_intersect_operation(&scan, 50, "Intersect 1"), None);
         scan = valid_scan();
         assert_eq!(
-            surface_intersect_feature_definition(&scan, 50, "Intersect 1")
-                .expect("section projection admission"),
-            Some(IrFeatureDefinition::Operation(
-                IrFeatureOperation::SectionShape {
-                    operands: cadmpeg_ir::features::SectionOperands::new(
-                        BodySelection::Unresolved,
-                        BodySelection::Unresolved,
-                    )
-                    .expect("valid test fixture"),
-
-                    approximate: None,
-                }
-            ))
+            surface_intersect_operation(&scan, 50, "Intersect 1"),
+            Some(Operation::Intersect)
         );
         scan.surfaces.rows.pop();
-        assert_eq!(
-            surface_intersect_feature_definition(&scan, 50, "Intersect 1")
-                .expect("section projection admission"),
-            None
-        );
+        assert_eq!(surface_intersect_operation(&scan, 50, "Intersect 1"), None);
 
         let mut duplicate_surface_row = valid_scan();
         duplicate_surface_row.surfaces.rows.push(surface(61, 50));
         assert_eq!(
-            surface_intersect_feature_definition(&duplicate_surface_row, 50, "Intersect 1")
-                .expect("section projection admission"),
+            surface_intersect_operation(&duplicate_surface_row, 50, "Intersect 1"),
             None
         );
 
         let mut foreign_surface = valid_scan();
         foreign_surface.surfaces.rows[1].feature_id = 51;
         assert_eq!(
-            surface_intersect_feature_definition(&foreign_surface, 50, "Intersect 1")
-                .expect("section projection admission"),
+            surface_intersect_operation(&foreign_surface, 50, "Intersect 1"),
             None
         );
 
@@ -571,8 +376,7 @@ mod tests {
             .entries
             .push(crate::feature::entity::dummy_table_entry(61));
         assert_eq!(
-            surface_intersect_feature_definition(&duplicate_surface_id, 50, "Intersect 1")
-                .expect("section projection admission"),
+            surface_intersect_operation(&duplicate_surface_id, 50, "Intersect 1"),
             None
         );
 
@@ -582,19 +386,13 @@ mod tests {
             .entity_tables
             .push(table());
         assert_eq!(
-            surface_intersect_feature_definition(&multiple_materialized_tables, 50, "Intersect 1")
-                .expect("section projection admission"),
+            surface_intersect_operation(&multiple_materialized_tables, 50, "Intersect 1"),
             None
         );
 
+        assert_eq!(surface_intersect_operation(&scan, 50, "Intersect"), None);
         assert_eq!(
-            surface_intersect_feature_definition(&scan, 50, "Intersect")
-                .expect("section projection admission"),
-            None
-        );
-        assert_eq!(
-            surface_intersect_feature_definition(&scan, 50, "Intersect copy")
-                .expect("section projection admission"),
+            surface_intersect_operation(&scan, 50, "Intersect copy"),
             None
         );
     }

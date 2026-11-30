@@ -2182,11 +2182,11 @@ fn refresh_parameter_unit_loss(
         .filter(|parameter| {
             matches!(
                 parameter.kind,
-                cadmpeg_ir::design::units::ValueKind::Integer
+                Some(cadmpeg_ir::design::units::ValueKind::Integer)
             ) || (parameter.unit.is_some()
                 && matches!(
                     parameter.kind,
-                    cadmpeg_ir::design::units::ValueKind::Quantity(_)
+                    Some(cadmpeg_ir::design::units::ValueKind::Quantity(_))
                 ))
         })
         .filter_map(|parameter| parameter.native_ref.as_deref())
@@ -3363,7 +3363,7 @@ fn store_bodyless_design(
 pub(crate) fn attach_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
-    native: &F3dNative,
+    native: &mut F3dNative,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
@@ -4266,7 +4266,7 @@ impl<'a> F3dDecodeSession<'a> {
                     attach_design(
                         ctx,
                         scan,
-                        &self.native,
+                        &mut self.native,
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
@@ -4411,6 +4411,7 @@ impl<'a> F3dDecodeSession<'a> {
                         source_attributes: self.source_attributes,
                         scope_histories: self.scope_histories,
                         history_owners: self.history_owners,
+                        records: self.native.into(),
                     },
                     &mut admitted_entities,
                 );
@@ -4470,6 +4471,7 @@ impl<'a> F3dDecodeSession<'a> {
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
                 history_owners: self.history_owners,
+                records: self.native.into(),
             },
             &mut admitted_entities,
         )
@@ -4558,8 +4560,9 @@ pub(crate) fn decode_scanned(
             decoded.body.losses.extend(root_identity);
             crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
             let depth = decoded.body.transfer.depth();
-            let mut carried = Vec::new();
-            let sources = crate::design_v11::StoredStates {
+            let mut projected = crate::design_v11::Projected::default();
+            let sources = crate::design_v11::Sources {
+                records: &decoded.records,
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -4571,7 +4574,7 @@ pub(crate) fn decode_scanned(
                 &mut decoded.ir,
                 &mut decoded.body.losses,
                 |ir, losses| {
-                    carried = crate::design_v11::project(
+                    projected = crate::design_v11::project(
                         ctx,
                         ir,
                         depth,
@@ -4586,8 +4589,12 @@ pub(crate) fn decode_scanned(
             decoded.source_fidelity.attach_native_unknown_records(
                 &mut decoded.ir,
                 "f3d",
-                carried,
+                projected.carried,
                 ctx,
+            )?;
+            crate::design_v11::exactness::annotate(
+                &mut decoded.source_fidelity.annotations,
+                projected.marks,
             )?;
             decoded.ir.finalize();
             Ok(decoded.into_decoded())
@@ -4606,6 +4613,7 @@ pub(crate) fn decode_archive_member<'a>(
         scan,
         crate::report::ReportScope::ArchiveMember(dialects.clone()),
     )?;
+    decoded.records = crate::design_v11::records::Records::default();
     decoded.operation_poses =
         crate::xref::operation_pose::collect(ctx, scan, &decoded.ir, &mut decoded.body.losses)?;
     decoded.scene_sources = crate::scene::sources(ctx, scan, &decoded.ir)?;
@@ -4679,6 +4687,7 @@ fn decode_scanned_document<'a>(
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                records: crate::design_v11::records::Records::default(),
             },
             &mut admitted_entities,
         );
@@ -5885,6 +5894,8 @@ pub(crate) struct AuthoredDecoded {
     /// body-map pair, by pair id.
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The stored records that the design reads.
+    pub(crate) records: crate::design_v11::records::Records,
 }
 
 impl AuthoredDecoded {
@@ -5911,6 +5922,8 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The stored records that the design reads.
+    records: crate::design_v11::records::Records,
 }
 
 fn decode_result(
@@ -5975,6 +5988,7 @@ fn decode_result(
         source_fidelity,
         scope_histories: retained.scope_histories,
         history_owners: retained.history_owners,
+        records: retained.records,
     })
 }
 
@@ -6372,6 +6386,7 @@ fn populate_annotations(
                 0,
                 Some(appearance.schema.as_deref().unwrap_or("appearance")),
             );
+            cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
         }
     }
     for binding in &ir.model.appearance_bindings {
@@ -7130,7 +7145,6 @@ pub(crate) fn resolve_face_appearance_bindings(
                 appearance: appearance_id,
                 precedence: None,
                 source_entity_id: None,
-                object_type: None,
                 visible: None,
                 channels: std::collections::BTreeMap::new(),
                 native_ref: None,

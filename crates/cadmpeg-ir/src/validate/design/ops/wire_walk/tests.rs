@@ -22,7 +22,7 @@ use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{
     BinaryOp, Expression, Measure, MeasureKind, MeasureTarget, Neutral, Node,
 };
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, Link, StoredOrigin};
 use crate::design::ids::{ArrangementId, ContainerId, SheetMetalRuleId, SpatialSketchConstraintId};
 use crate::design::names::{CodecId, CodecName, NativeNameValue};
 use crate::design::ops::shared::Span;
@@ -305,6 +305,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
             resolved_in: BTreeMap::new(),
         })),
         component: None,
+        driven_by: None,
         native_ref: None,
     });
 
@@ -325,6 +326,44 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         },
         placement: None,
         component: None,
+        driven_by: None,
+        native_ref: None,
+    });
+
+    ir.design.features.push(Feature {
+        unstated: None,
+        id: id("f_stored"),
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::Stored {
+                bodies: Some(Vec::new()),
+                tessellations: Vec::new(),
+                origin: StoredOrigin::Linked(Box::new(Link {
+                    source: Some(Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(
+                            Members::new(vec![region_pick("sk_link", "bad_link")]).unwrap(),
+                        ),
+                        native: None,
+                    }),
+                    document: None,
+                    transform: None,
+                    scale: None,
+                    associative: None,
+                    state: None,
+                    native_ref: None,
+                })),
+                native_options: opt_map(&["sel", "st_dup"], Some(("sk_st_nat", "bad_st_nat"))),
+                source_settings: opt_map(&["sel", "st_dup"], Some(("sk_st_set", "bad_st_set"))),
+            },
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
         native_ref: None,
     });
 
@@ -360,7 +399,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         owner: None,
         position: None,
         name: None,
-        kind: ValueKind::Integer,
+        kind: Some(ValueKind::Integer),
         unit: None,
         definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Binary {
             op: BinaryOp::Equal,
@@ -370,6 +409,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: opt_map(&["p_dup"], None),
         source_settings: opt_map(&["p_dup"], None),
@@ -422,6 +462,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
             material: MaterialRef::Named(NonBlankString::new("Steel").unwrap()),
         }],
         native_ref: None,
+        unstated: None,
     });
 
     ir.design.arrangements.push(Arrangement {
@@ -455,6 +496,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
 
     ir.design.sheet_metal_rules.push(SheetMetalRule {

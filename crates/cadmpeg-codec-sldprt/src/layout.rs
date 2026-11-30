@@ -3178,6 +3178,30 @@ pub(crate) mod identity_reference_header {
     pub(crate) const ZERO_TAIL_VALUE: u16 = 0x0000;
 }
 
+/// Byte offsets for the `identity_hop_body` record.
+///
+/// Spec §2.3. Record length 14 B.
+///
+/// ```text
+/// Head of an identity-representation object whose `moFR_c` object is tagged and refers to a document already written.
+/// ```
+pub(crate) mod identity_hop_body {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 14;
+    /// Offset of `zero` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const ZERO: usize = 0;
+    /// Stated value of `zero` (`u16`). Spec §2.3.
+    pub(crate) const ZERO_VALUE: u16 = 0x0000;
+    /// Offset of `record_tag` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const RECORD_TAG: usize = 2;
+    /// Offset of `document` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const DOCUMENT: usize = 4;
+    /// Offset of `producer` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const PRODUCER: usize = 6;
+    /// Offset of `timestamp` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const TIMESTAMP: usize = 10;
+}
+
 /// Byte offsets for the `three_int_identity_own` record.
 ///
 /// Spec §2.3. Record length 12 B.
@@ -3372,22 +3396,12 @@ pub(crate) mod attribute_short_references {
 /// Offsets begin at the exact sixth-descriptor payload end M. The complete interval ends before the next table header.
 /// ```
 pub(crate) mod display_lists_extended_metadata {
-    /// Record length in bytes. Spec §8.
-    pub(crate) const LEN: usize = 128;
-    /// Offset of `a` (`u32`, little-endian). Spec §8.
-    pub(crate) const A: usize = 92;
     /// Offset of `one` (`u32`, little-endian). Spec §8.
     pub(crate) const ONE: usize = 96;
     /// Stated value of `one` (`u32`). Spec §8.
     pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
     /// Offset of `face_key` (`u32`, little-endian). Spec §8.
     pub(crate) const FACE_KEY: usize = 100;
-    /// Offset of `b` (`u32`, little-endian). Spec §8.
-    pub(crate) const B: usize = 104;
-    /// Offset of `c` (`u32`, little-endian). Spec §8.
-    pub(crate) const C: usize = 108;
-    /// Offset of `tuple` (`bytes[16]`). Spec §8.
-    pub(crate) const TUPLE: usize = 112;
 }
 
 /// Byte offsets for the `parasolid_b_curve_short` record.
