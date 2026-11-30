@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::annotations::FieldName;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, HeldState, StateBase, StateContent, StateDelta,
@@ -66,7 +67,7 @@ fn picks(locals: &[u32]) -> Value {
 fn operation(kind: &str, mut value: Value) -> FeatureOperation {
     value["native_options"] = json!({});
     value["source_settings"] = json!({});
-    serde_json::from_value(json!({"kind": kind, "value": value})).unwrap()
+    json::from_value(json!({"kind": kind, "value": value})).unwrap()
 }
 
 fn controls() -> Value {
@@ -88,7 +89,7 @@ fn dome(locals: &[u32]) -> FeatureOperation {
 /// their kind and key, and the fields that are derived.
 fn one(operation: &FeatureOperation, state: &HeldState) -> Option<(String, Vec<String>)> {
     let (operation, derived) = resolved(operation, state)?;
-    let value = serde_json::to_value(operation).unwrap();
+    let value = json::to_value(operation).unwrap();
     let value = &value["value"];
     let selection = value.get("faces").unwrap_or(&value["sets"][0]["edges"]);
     let entities = &selection["picks"]["value"][0]["resolved"];
@@ -227,7 +228,7 @@ fn every_operand_resolves_and_its_path_names_it() {
         let read = operation(kind, value);
         let (stated, derived) = resolved(&read, &cube(&FACES)).unwrap();
         assert_eq!(derived.len(), operands, "{kind}");
-        let stated = json!({"definition": {"operation": serde_json::to_value(stated).unwrap()}});
+        let stated = json!({"definition": {"operation": json::to_value(stated).unwrap()}});
         for path in derived {
             let pointer = format!("/{}", path.as_str().replace('.', "/"));
             assert_eq!(
@@ -359,7 +360,7 @@ fn the_edges_of_the_fillets_of_a_nist_part_resolve() {
             .iter()
             .find(|feature| feature.name.as_deref() == Some(name))
             .unwrap();
-        let operation = serde_json::to_value(&feature.definition.operation).unwrap();
+        let operation = json::to_value(&feature.definition.operation).unwrap();
         let fields = exactness[feature.id.as_str()].fields();
         let sets = operation["value"]["sets"].as_array().unwrap();
         for (set, edges) in sets
