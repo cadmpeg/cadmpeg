@@ -34,7 +34,7 @@ use crate::design::feature_project::sweep_loft::project_fixed_loft;
 use crate::design::feature_project::sweep_loft::project_fixed_sweep;
 
 use crate::design::dimensions::expression_identifiers;
-use crate::design::edge_resolve::resolved_edge_group;
+use crate::design::edge_resolve::arena::resolved_edge_group;
 use crate::design::face_resolve::design_angle;
 use crate::design::face_resolve::resolved_face_group;
 use crate::design::face_resolve::resolved_historical_face_group;

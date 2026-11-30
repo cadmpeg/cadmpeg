@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal edge flange and hem projection.
 
-use crate::design::edge_resolve::resolved_edge_flange_group;
+use crate::design::edge_resolve::arena::resolved_edge_flange_group;
 use crate::design::face_resolve::design_angle;
 use crate::design::feature_project::design_length;
 use crate::design::feature_project::design_positive_length;
@@ -473,7 +473,7 @@ pub(super) fn project_hem(
         return Ok(None);
     };
 
-    let edges = crate::design::edge_resolve::resolved_hem_edge_group(
+    let edges = crate::design::edge_resolve::arena::resolved_hem_edge_group(
         edge_group,
         groups,
         edge_operands,

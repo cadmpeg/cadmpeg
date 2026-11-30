@@ -33,6 +33,7 @@ pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 mod text;
+pub(crate) mod treatment_sets;
 
 use crate::records::recipes::ConstructionRecipeKind;
 

@@ -452,6 +452,7 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
         state_id: 4,
         member_slots: vec![None],
         slots: vec![7],
+        inferred: false,
     });
     let stated = document.groups([body]).stated();
     let (faces, _) = target(limits(&stated).1);

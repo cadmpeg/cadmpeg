@@ -2,7 +2,7 @@
 //! The surface patches of a Design as the features of the model arena.
 
 use super::{loft_path_from_edge_selection, resolved_loft_path};
-use crate::design::edge_resolve::{resolved_surface_patch_edge_group, EdgeGroupTransition};
+use crate::design::edge_resolve::arena::{resolved_surface_patch_edge_group, EdgeGroupTransition};
 use crate::design::patch::{self, Bounds, Condition};
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;

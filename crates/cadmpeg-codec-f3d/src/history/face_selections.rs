@@ -357,22 +357,14 @@ pub(super) struct FaceSelectionState<'a> {
     pub(super) previous: usize,
 }
 
-/// The state pairs of every history that holds an unbound fillet scope's
-/// state pair, when more than one does. A scope bound to a history has its
-/// state from `face_selection_state` instead.
-pub(super) fn unbound_face_selection_candidates<'a>(
-    feature: &cadmpeg_ir::features::Feature,
-    scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+/// The state pairs of every history that holds the state pair of an unbound
+/// scope, when more than one does. A scope bound to a history has its state
+/// from `scope_selection_state` instead.
+pub(super) fn unbound_selection_candidates<'a>(
+    scope: &'a crate::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
 ) -> Vec<FaceSelectionState<'a>> {
-    let Some(native_ref) = feature.native_ref.as_deref() else {
-        return Vec::new();
-    };
-    let mut matching_scopes = scopes.iter().filter(|scope| scope.id == native_ref);
-    let (Some(scope), None) = (matching_scopes.next(), matching_scopes.next()) else {
-        return Vec::new();
-    };
     if scope_histories.contains_key(&scope.id) {
         return Vec::new();
     }
@@ -422,6 +414,28 @@ pub(super) fn face_selection_state<'a>(
     if matching_scopes.next().is_some() {
         return None;
     }
+    let spans_transitions = matches!(
+        feature.evaluation.definition(),
+        cadmpeg_ir::features::FeatureDefinition::Operation(
+            cadmpeg_ir::features::FeatureOperation::MoveFace { .. }
+                | cadmpeg_ir::features::FeatureOperation::DeleteFace { heal: true, .. }
+        )
+    );
+    scope_selection_state(scope, scope_histories, histories, |history, states| {
+        let [state_id, previous_state_id] = states;
+        spans_transitions
+            || extrude_spans_state_chain(feature, histories, history, state_id, previous_state_id)
+    })
+}
+
+/// The state pair of a scope. `spans` accepts a state that does not follow
+/// its preceding state in one transition.
+pub(super) fn scope_selection_state<'a>(
+    scope: &'a crate::records::feature::scope::DesignParameterScope,
+    scope_histories: &HashMap<String, String>,
+    histories: &[AsmHistory],
+    spans: impl Fn(&AsmHistory, [i64; 2]) -> bool,
+) -> Option<FaceSelectionState<'a>> {
     let state_id = scope.history_state_id()?;
     let previous_state_id = effective_scope_previous_history_state_id(scope, histories)?;
     // A scope bound to a history reads that history; other scopes need a
@@ -437,16 +451,11 @@ pub(super) fn face_selection_state<'a>(
     } else {
         unique_history_state_pair(histories, state_id, previous_state_id)
     }?;
-    let spans_transitions = matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::MoveFace { .. }
-                | cadmpeg_ir::features::FeatureOperation::DeleteFace { heal: true, .. }
-        )
-    );
-    if !spans_transitions
-        && state.transition.as_ref()?.previous_state_id != Some(previous_state_id)
-        && !extrude_spans_state_chain(feature, histories, history, state_id, previous_state_id)
+    if state
+        .transition
+        .as_ref()
+        .is_none_or(|transition| transition.previous_state_id != Some(previous_state_id))
+        && !spans(history, [state_id, previous_state_id])
     {
         return None;
     }

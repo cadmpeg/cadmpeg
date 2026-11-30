@@ -943,31 +943,43 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
         &mut scope_histories,
     );
-    let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
-        &mut model.features,
-        crate::history::fillet_blends::TreatmentBlendInputs {
+    let mut edge_groups = crate::design::edge_resolve::group_edges::resolve(
+        ctx,
+        crate::design::edge_resolve::group_edges::Sources {
             scopes: &design.design_parameter_scopes,
             groups: &design.design_construction_operand_groups,
-            histories: &mut design.asm_histories,
-            scope_histories: &scope_histories,
+            radius_groups: &design.design_fillet_radius_groups,
+            operands: &design.design_edge_operands,
+            identities: &design.design_edge_identity_operands,
+            vertices: &design.design_edge_treatment_vertex_operands,
+            owners: &prereqs.design_parameter_owners,
+            parameters: &prereqs.design_parameters,
+            boundaries: &design.asm_face_boundaries,
         },
+        &design.asm_histories,
+        &mut losses,
+    )?;
+    let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
+        &mut edge_groups.treatments,
+        &mut design.asm_histories,
+        &scope_histories,
     );
     losses.extend(fillet_bindings.notes);
     // A fillet or chamfer that took the one history in which its edges
     // resolve reads its input topology and outputs from that history.
     scope_histories.extend(fillet_bindings.inferred_scope_histories);
-    crate::design::edge_resolve::fragment_fallback::apply_features(
-        &mut model.features,
-        &design.design_construction_operand_groups,
+    crate::design::edge_resolve::fragment_fallback::apply(
+        &mut edge_groups.treatments,
         &design.design_edge_operands,
         &design.design_edge_identity_operands,
         &design.asm_face_boundaries,
         &mut losses,
     );
+    let edge_groups = edge_groups.into_groups();
+    crate::design::edge_resolve::arena::copy_treatments(&mut model.features, &edge_groups);
     crate::design::edge_resolve::group_edges::bind(
         &mut design.design_construction_operand_groups,
-        &model.features,
-        &design.design_parameter_scopes,
+        &edge_groups,
         &design.design_edge_operands,
         &design.design_edge_identity_operands,
     );

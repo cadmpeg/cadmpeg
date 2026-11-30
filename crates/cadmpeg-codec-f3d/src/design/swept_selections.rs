@@ -106,6 +106,7 @@ pub(crate) fn bind(
                 state_id,
                 member_slots: member_slots(group, sources.operands),
                 slots,
+                inferred: false,
             });
         }
     }

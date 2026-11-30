@@ -76,6 +76,10 @@ pub(crate) struct DesignGroupSelection {
     /// out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) slots: Vec<i64>,
+    /// Whether the entities are a reading that assumes what the records do
+    /// not show.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) inferred: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

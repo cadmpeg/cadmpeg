@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::dressup::{
     FilletSection, FilletSet, FilletSize, RoundSide, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection, SelectionRule};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{
@@ -17,35 +17,15 @@ use cadmpeg_ir::scalar::{
 };
 
 use super::body::{chained, ruled, Source, MM_PER_CM};
-use crate::design::decode::operands::fillets::fillet_edge_and_face_groups;
-use crate::design::decode::scopes::chamfer_set::{ANGLE_KINDS, DISTANCE_KINDS};
-use crate::records::feature::chamfer_set::{
-    DesignChamferCornerType, DesignChamferScope, DesignChamferSet, DesignChamferSetSpec,
-};
-use crate::records::feature::fillet_set::{
-    DesignFilletScope, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetListForm,
-};
-use crate::records::feature::fixed_parameters::{
-    DesignFixedChamferDistance, DesignFixedChamferParameters, DesignFixedFilletGroup,
-    DesignFixedFilletLaw, DesignFixedFilletScalar,
-};
+use crate::design::treatment_sets::{self, Bevel, BevelSet, Law, Round, Scalar};
+use crate::records::feature::chamfer_set::{DesignChamferCornerType, DesignChamferScope};
+use crate::records::feature::fillet_set::{DesignFilletScope, DesignFilletSetListForm};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadiusLaw};
+use crate::records::topology::fillet::DesignFilletRadiusGroup;
 
 type Group = DesignConstructionOperandGroup;
-
-/// One stored scalar of a set.
-#[derive(Clone, Copy)]
-enum Scalar<'a> {
-    /// The value of the owner record.
-    Owner(u32),
-    /// The value of the lane record, in its own unit.
-    Lane { record: u32, value: f64 },
-    /// The parameter.
-    Parameter(&'a DesignParameter),
-}
 
 impl Scalar<'_> {
     fn dimension<T>(
@@ -88,28 +68,6 @@ impl Scalar<'_> {
     }
 }
 
-enum Law<'a> {
-    Radius(Scalar<'a>),
-    Chord(Scalar<'a>),
-    Offsets([Scalar<'a>; 2]),
-    /// The radii at the two ends, and the radius and the position of each
-    /// station between them.
-    Variable {
-        ends: [Scalar<'a>; 2],
-        middle: Vec<[Scalar<'a>; 2]>,
-    },
-    Unread,
-}
-
-/// One set of a fillet, as its records store it.
-struct Round<'a> {
-    group: Option<&'a Group>,
-    law: Law<'a>,
-    weight: Option<Scalar<'a>>,
-    /// The set record, where the scope names one.
-    stored: Option<&'a DesignFilletSet>,
-}
-
 fn blend_controls(corner_style: Option<CornerStyle>) -> BlendControls {
     BlendControls {
         corner_style,
@@ -123,15 +81,34 @@ fn blend_controls(corner_style: Option<CornerStyle>) -> BlendControls {
     }
 }
 
-/// The operand groups of the scope that have members.
-fn groups<'a>(source: &Source<'a>) -> Vec<&'a Group> {
-    source
-        .read
-        .groups(source.scope)
-        .iter()
-        .copied()
-        .filter(|group| !group.members().is_empty())
-        .collect()
+impl<'a> treatment_sets::Records<'a> for Source<'a> {
+    fn groups(&self) -> Vec<&'a Group> {
+        self.read
+            .groups(self.scope)
+            .iter()
+            .copied()
+            .filter(|group| !group.members().is_empty())
+            .collect()
+    }
+
+    fn radius_groups(&self) -> Vec<&'a DesignFilletRadiusGroup> {
+        self.read.fillet_radius_groups(self.scope).to_vec()
+    }
+
+    fn owner(&self, parameter: u32) -> Option<u32> {
+        self.read.parameter_owner(self.scope, parameter)
+    }
+
+    fn is_edge(&self, record: u32) -> bool {
+        self.read.is_edge(self.scope, record)
+    }
+
+    fn ordered(&self, roles: &[&str], quantity: Quantity) -> Vec<Scalar<'a>> {
+        Source::ordered(self, roles, quantity)
+            .into_iter()
+            .map(Scalar::Parameter)
+            .collect()
+    }
 }
 
 /// The edges that `group` selects: the edges of its faces, where its role is
@@ -163,7 +140,7 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
     let sets = match full_round(source) {
         Some(set) => vec![set],
         None => {
-            let rounds = rounds(stored, source);
+            let rounds = treatment_sets::rounds(stored, source);
             let count = rounds.len();
             let mut sets = Vec::new();
             for (index, round) in rounds.into_iter().enumerate() {
@@ -226,275 +203,6 @@ fn full_round(source: &mut Source<'_>) -> Option<FilletSet> {
         center: source.members(Some(group), "the center face"),
         second: RoundSide::Automatic {},
     })
-}
-
-/// The sets of a fillet: the sets that its scope names, then the groups whose
-/// law the order of the owners gives, else the groups of its scalar lanes.
-fn rounds<'a>(stored: &'a DesignFilletScope, source: &Source<'a>) -> Vec<Round<'a>> {
-    let groups = groups(source);
-    let mut rounds = stored
-        .sets
-        .iter()
-        .flat_map(|list| &list.sets)
-        .map(|set| Round {
-            group: groups
-                .iter()
-                .copied()
-                .find(|group| group.record_index == set.group_record_index),
-            law: set_law(set),
-            weight: set.tangency_weight_owner_record_index.map(Scalar::Owner),
-            stored: Some(set),
-        })
-        .collect::<Vec<_>>();
-    // A short set names no weight: the weights of the scope follow the groups.
-    if rounds
-        .iter()
-        .all(|round| round.stored.is_some_and(DesignFilletSet::is_short_constant))
-    {
-        let weights = source.ordered(&["TangencyWeight"], Quantity::REAL);
-        if weights.len() == rounds.len() {
-            let mut order = (0..rounds.len()).collect::<Vec<_>>();
-            order.sort_by_key(|index| {
-                rounds[*index]
-                    .group
-                    .map(|group| group.scope_reference_ordinal)
-            });
-            for (index, weight) in order.into_iter().zip(weights) {
-                rounds[index].weight = Some(Scalar::Parameter(weight));
-            }
-        }
-    }
-    for assignment in source.read.fillet_radius_groups(source.scope) {
-        let group = groups
-            .iter()
-            .copied()
-            .find(|group| group.record_index == assignment.group_record_index);
-        if !held(&rounds, group) {
-            rounds.extend(assigned(assignment, group, source));
-        }
-    }
-    if rounds.is_empty() {
-        let lanes = stored.fixed.as_ref().map(|fixed| fixed.groups.as_slice());
-        rounds = match (lanes, groups.as_slice()) {
-            (Some(lanes), _) => lane_rounds(lanes, &groups, source),
-            (None, []) => vec![by_role(None, source)],
-            (None, [group]) => vec![by_role(Some(group), source)],
-            (None, _) => Vec::new(),
-        };
-    }
-    for group in groups {
-        if !held(&rounds, Some(group)) {
-            rounds.push(Round {
-                group: Some(group),
-                law: Law::Unread,
-                weight: None,
-                stored: None,
-            });
-        }
-    }
-    rounds
-}
-
-fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {
-    group.is_some_and(|group| {
-        rounds.iter().any(|round| {
-            round
-                .group
-                .is_some_and(|other| other.record_index == group.record_index)
-        })
-    })
-}
-
-fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
-    match set.law {
-        DesignFilletSetLaw::Constant {
-            radius_owner_record_index,
-        } => Law::Radius(Scalar::Owner(radius_owner_record_index)),
-        DesignFilletSetLaw::Chordal {
-            chord_length_owner_record_index,
-        } => Law::Chord(Scalar::Owner(chord_length_owner_record_index)),
-        DesignFilletSetLaw::Asymmetric {
-            offset_one_owner_record_index,
-            offset_two_owner_record_index,
-        } => Law::Offsets(
-            [offset_one_owner_record_index, offset_two_owner_record_index].map(Scalar::Owner),
-        ),
-        DesignFilletSetLaw::Variable {
-            start_radius_owner_record_index,
-            end_radius_owner_record_index,
-            middle,
-        } => Law::Variable {
-            ends: [
-                start_radius_owner_record_index,
-                end_radius_owner_record_index,
-            ]
-            .map(Scalar::Owner),
-            middle: middle
-                .map(|station| {
-                    [
-                        station.radius_owner_record_index,
-                        station.position_owner_record_index,
-                    ]
-                    .map(Scalar::Owner)
-                })
-                .to_vec(),
-        },
-    }
-}
-
-fn assigned<'a>(
-    assignment: &DesignFilletRadiusGroup,
-    group: Option<&'a Group>,
-    source: &Source<'a>,
-) -> Option<Round<'a>> {
-    let owner = |parameter: u32| {
-        source
-            .read
-            .parameter_owner(source.scope, parameter)
-            .map(Scalar::Owner)
-    };
-    let law = match &assignment.law {
-        DesignFilletRadiusLaw::Constant {
-            radius_parameter_record_index,
-        } => Law::Radius(owner(*radius_parameter_record_index)?),
-        DesignFilletRadiusLaw::Chordal {
-            chord_length_parameter_record_index,
-        } => Law::Chord(owner(*chord_length_parameter_record_index)?),
-        DesignFilletRadiusLaw::Asymmetric {
-            offset_one_parameter_record_index,
-            offset_two_parameter_record_index,
-        } => Law::Offsets([
-            owner(*offset_one_parameter_record_index)?,
-            owner(*offset_two_parameter_record_index)?,
-        ]),
-        DesignFilletRadiusLaw::Variable {
-            start_radius_parameter_record_index,
-            end_radius_parameter_record_index,
-            middle,
-        } => Law::Variable {
-            ends: [
-                owner(*start_radius_parameter_record_index)?,
-                owner(*end_radius_parameter_record_index)?,
-            ],
-            middle: middle
-                .iter()
-                .map(|station| {
-                    Some([
-                        owner(station.radius_parameter_record_index)?,
-                        owner(station.parameter_record_index)?,
-                    ])
-                })
-                .collect::<Option<_>>()?,
-        },
-    };
-    Some(Round {
-        group,
-        law,
-        weight: assignment
-            .tangency_weight_parameter_record_index
-            .and_then(owner),
-        stored: None,
-    })
-}
-
-/// The sets of the scalar lanes: one law for an edge group and its face group,
-/// else one law per edge group in reference order. Lanes that no group is known
-/// to take keep their laws.
-fn lane_rounds<'a>(
-    lanes: &'a [DesignFixedFilletGroup],
-    groups: &[&'a Group],
-    source: &Source<'a>,
-) -> Vec<Round<'a>> {
-    let edges = groups
-        .iter()
-        .copied()
-        .filter(|group| {
-            group
-                .members()
-                .iter()
-                .all(|member| source.read.is_edge(source.scope, member.value))
-        })
-        .collect::<Vec<_>>();
-    let pairs: Vec<(&DesignFixedFilletGroup, Option<&Group>)> =
-        match (lanes, fillet_edge_and_face_groups(groups)) {
-            ([lane], Some(pair)) => pair.map(|group| (lane, Some(group))).to_vec(),
-            _ if edges.len() == lanes.len() => {
-                lanes.iter().zip(edges.into_iter().map(Some)).collect()
-            }
-            _ => lanes.iter().map(|lane| (lane, None)).collect(),
-        };
-    let lane = |scalar: &DesignFixedFilletScalar| Scalar::Lane {
-        record: scalar.record_index,
-        value: scalar.value.get(),
-    };
-    pairs
-        .into_iter()
-        .map(|(stored, group)| Round {
-            group,
-            law: match stored.law() {
-                DesignFixedFilletLaw::Constant(radius) => Law::Radius(lane(radius)),
-                DesignFixedFilletLaw::Variable {
-                    start,
-                    end,
-                    intermediate,
-                } => Law::Variable {
-                    ends: [lane(start), lane(end)],
-                    middle: intermediate
-                        .iter()
-                        .map(|station| [lane(&station.radius), lane(&station.parameter)])
-                        .collect(),
-                },
-            },
-            weight: stored.tangency_weight().map(lane),
-            stored: None,
-        })
-        .collect()
-}
-
-/// The one set of a fillet, from the roles of the parameters it owns.
-fn by_role<'a>(group: Option<&'a Group>, source: &Source<'a>) -> Round<'a> {
-    let ordered = |roles: &[&str], quantity| {
-        source
-            .ordered(roles, quantity)
-            .into_iter()
-            .map(Scalar::Parameter)
-            .collect::<Vec<_>>()
-    };
-    let radius = ordered(&["Radius", "radius"], Quantity::LENGTH);
-    let chord = ordered(&["ChordLen"], Quantity::LENGTH);
-    let offsets = ["EdgeOffset1", "EdgeOffset2"].map(|role| ordered(&[role], Quantity::LENGTH));
-    let ends = ["StartRadius", "EndRadius"].map(|role| ordered(&[role], Quantity::LENGTH));
-    let radii = ordered(&["MidRadius"], Quantity::LENGTH);
-    let positions = ordered(&["MidParams"], Quantity::REAL);
-    let law = match (
-        radius.as_slice(),
-        chord.as_slice(),
-        [offsets[0].as_slice(), offsets[1].as_slice()],
-        [ends[0].as_slice(), ends[1].as_slice()],
-    ) {
-        (&[radius], [], [[], []], [[], []]) => Law::Radius(radius),
-        ([], &[chord], [[], []], [[], []]) => Law::Chord(chord),
-        ([], [], [&[first], &[second]], [[], []]) => Law::Offsets([first, second]),
-        ([], [], [[], []], [&[start], &[end]]) if radii.len() == positions.len() => Law::Variable {
-            ends: [start, end],
-            middle: radii
-                .into_iter()
-                .zip(positions)
-                .map(|(radius, position)| [radius, position])
-                .collect(),
-        },
-        _ => Law::Unread,
-    };
-    let weight = ordered(&["TangencyWeight"], Quantity::REAL);
-    Round {
-        group,
-        law,
-        weight: match weight.as_slice() {
-            [weight] => Some(*weight),
-            _ => None,
-        },
-        stored: None,
-    }
 }
 
 fn edge_set(
@@ -595,39 +303,11 @@ fn stations(
     }))
 }
 
-/// The scalars of a chamfer set by the form that the set stores.
-#[derive(Clone, Copy)]
-enum Bevel<'a> {
-    Distance(Scalar<'a>),
-    Distances([Scalar<'a>; 2]),
-    DistanceAngle([Scalar<'a>; 2]),
-    Unread,
-}
-
 pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> FeatureOperation {
-    let groups = groups(source)
+    let sets = treatment_sets::bevels(stored, source)
         .into_iter()
-        .filter(|group| group.extrude_role().is_none())
-        .collect::<Vec<_>>();
-    let sets = match (&stored.sets, &stored.fixed) {
-        (Some(list), _) => listed(&list.sets, &groups, source),
-        (None, Some(fixed)) => {
-            let lane = |distance: &DesignFixedChamferDistance| Scalar::Lane {
-                record: distance.record_index,
-                value: distance.value.get(),
-            };
-            let bevel = match fixed {
-                DesignFixedChamferParameters::EqualDistance { distance } => {
-                    Bevel::Distance(lane(distance))
-                }
-                DesignFixedChamferParameters::TwoDistances { first, second } => {
-                    Bevel::Distances([lane(first), lane(second)])
-                }
-            };
-            paired(&[bevel], &groups, source)
-        }
-        (None, None) => paired(&by_order(source), &groups, source),
-    };
+        .map(|set| bevel_set(set, source))
+        .collect();
     let corner_style = stored.sets.as_ref().map(|list| {
         CornerStyle::Native(match list.corner_type {
             DesignChamferCornerType::Chamfer => cadmpeg_core::nonblank_literal!("f3d:chamfer"),
@@ -643,136 +323,13 @@ pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> F
     }))
 }
 
-/// The sets that the scope names. The face groups beside the edge group of one
-/// set take its size.
-fn listed(
-    stored: &[DesignChamferSet],
-    groups: &[&Group],
-    source: &mut Source<'_>,
-) -> Vec<ChamferSet> {
-    let mut sets = Vec::new();
-    for set in stored {
-        let bevel = match set.spec {
-            DesignChamferSetSpec::EqualDistance {
-                distance_owner_record_index,
-            } => Bevel::Distance(Scalar::Owner(distance_owner_record_index)),
-            DesignChamferSetSpec::TwoDistances {
-                first_owner_record_index,
-                second_owner_record_index,
-            } => Bevel::Distances(
-                [first_owner_record_index, second_owner_record_index].map(Scalar::Owner),
-            ),
-            DesignChamferSetSpec::DistanceAngle {
-                distance_owner_record_index,
-                angle_owner_record_index,
-            } => Bevel::DistanceAngle(
-                [distance_owner_record_index, angle_owner_record_index].map(Scalar::Owner),
-            ),
-        };
-        // The chain byte of the other forms is a flag of unread meaning.
-        let equal = matches!(bevel, Bevel::Distance(_))
-            && usize::try_from(set.frame_length) == Ok(crate::layout::chamfer_set_equal::LEN);
-        let named = groups
-            .iter()
-            .copied()
-            .find(|group| group.record_index == set.group_record_index);
-        let chain = equal.then_some(set.tangent_chain);
-        let reversed = Some(set.distance_reversed);
-        sets.push(bevel_set(named, bevel, chain, reversed, source));
-        if let [_] = stored {
-            for group in groups.iter().filter(|group| {
-                group.role() == DesignOperandRole::ROLE_0X10
-                    && group.record_index != set.group_record_index
-            }) {
-                sets.push(bevel_set(Some(group), bevel, chain, reversed, source));
-            }
-        }
-    }
-    for group in groups.iter().filter(|group| {
-        !stored
-            .iter()
-            .any(|set| set.group_record_index == group.record_index)
-            && (stored.len() != 1 || group.role() != DesignOperandRole::ROLE_0X10)
-    }) {
-        sets.push(bevel_set(Some(group), Bevel::Unread, None, None, source));
-    }
-    sets
-}
-
-/// The sets of a scope that names none: one size for the one edge group and
-/// its face groups, else one size per group in reference order.
-fn paired(bevels: &[Bevel<'_>], groups: &[&Group], source: &mut Source<'_>) -> Vec<ChamferSet> {
-    let faces = groups
-        .iter()
-        .filter(|group| group.role() == DesignOperandRole::ROLE_0X10)
-        .count();
-    let shared = match bevels {
-        [bevel] if groups.len() <= 1 || (faces != 0 && groups.len() - faces == 1) => Some(*bevel),
-        _ => None,
-    };
-    if groups.is_empty() {
-        let bevel = shared.unwrap_or(Bevel::Unread);
-        return vec![bevel_set(None, bevel, None, None, source)];
-    }
-    let matched = bevels.len() == groups.len();
-    let mut sets = Vec::new();
-    for (index, group) in groups.iter().enumerate() {
-        let bevel = match shared {
-            Some(bevel) => bevel,
-            None if matched => bevels[index],
-            None => Bevel::Unread,
-        };
-        sets.push(bevel_set(Some(group), bevel, None, None, source));
-    }
-    sets
-}
-
-/// The sizes that the parameters of the scope give in the order of their
-/// owners.
-fn by_order<'a>(source: &Source<'a>) -> Vec<Bevel<'a>> {
-    let ordered = |roles: &[&str], quantity| {
-        source
-            .ordered(roles, quantity)
-            .into_iter()
-            .map(Scalar::Parameter)
-            .collect::<Vec<_>>()
-    };
-    let [first, second] = [
-        ["Distance 1", "Distance 2"],
-        ["leftDistance", "rightDistance"],
-    ]
-    .map(|roles| roles.map(|role| ordered(&[role], Quantity::LENGTH)))
-    .into_iter()
-    .find(|[_, second]| !second.is_empty())
-    .unwrap_or_default();
-    let angles = ordered(ANGLE_KINDS, Quantity::ANGLE);
-    let distances = ordered(DISTANCE_KINDS, Quantity::LENGTH);
-    let pairs = |left: Vec<Scalar<'a>>, right: Vec<Scalar<'a>>, form: fn([Scalar<'a>; 2]) -> _| {
-        if left.len() == right.len() {
-            left.into_iter()
-                .zip(right)
-                .map(|(left, right)| form([left, right]))
-                .collect()
-        } else {
-            Vec::new()
-        }
-    };
-    if !second.is_empty() {
-        pairs(first, second, Bevel::Distances)
-    } else if !angles.is_empty() {
-        pairs(distances, angles, Bevel::DistanceAngle)
-    } else {
-        distances.into_iter().map(Bevel::Distance).collect()
-    }
-}
-
-fn bevel_set(
-    group: Option<&Group>,
-    bevel: Bevel<'_>,
-    chain: Option<bool>,
-    reversed: Option<bool>,
-    source: &mut Source<'_>,
-) -> ChamferSet {
+fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
+    let BevelSet {
+        group,
+        bevel,
+        chain,
+        reversed,
+    } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {
         Bevel::Distance(distance) => distance.length(source).map(ChamferSize::Distance),

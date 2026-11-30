@@ -4,10 +4,14 @@ use super::*;
 use crate::design_v11::body::tests::{
     group, names, picks, referring, scope, state, Document, Stated, STREAM,
 };
+use crate::records::feature::fixed_parameters::{
+    DesignFixedChamferDistance, DesignFixedChamferParameters,
+};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
+use crate::records::topology::fillet::DesignFilletRadiusLaw;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
@@ -389,6 +393,7 @@ fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together
             state_id: 4,
             member_slots: vec![Some(7)],
             slots,
+            inferred: false,
         });
         let mut document = Document::new([scope.clone()]).groups([edges]);
         document.ir.model.feature_input_topologies.push(state(
@@ -705,4 +710,20 @@ fn a_chamfer_without_sets_pairs_its_parameters_with_its_groups_in_owner_order() 
         .stated();
     assert!(unpaired.marked);
     assert!(chamfer(&unpaired).sets.iter().all(|set| set.size.is_none()));
+}
+
+#[test]
+fn the_only_lane_of_a_fixed_fillet_belongs_to_its_only_group() {
+    let stated = Document::new([fixed_fillet(cadmpeg_core::json!({"groups": [{
+        "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]
+    }]}))])
+    .groups([group(0, 100, &[101], EDGES)])
+    .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let [set] = fillet(&stated).sets.as_slice() else {
+        panic!("expected one set")
+    };
+    let (edges, section) = section(set);
+    assert_eq!(names(edges), [101]);
+    assert_eq!(section.size, Some(radius(5.0)));
 }

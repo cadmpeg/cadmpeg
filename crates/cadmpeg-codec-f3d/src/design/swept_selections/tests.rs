@@ -200,6 +200,7 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
             state_id: 4,
             member_slots: vec![None],
             slots: vec![7, 9],
+            inferred: false,
         })
     );
     assert_eq!(bound.profile, Some(DesignSelectedProfile::Sketch(id)));
