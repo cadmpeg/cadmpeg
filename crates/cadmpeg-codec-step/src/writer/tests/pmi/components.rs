@@ -9,15 +9,15 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 
-const PART: &str = "test:model:product-definition#part";
-const ROOT: &str = "test:model:product-definition#root";
+pub(super) const PART: &str = "test:model:product-definition#part";
+pub(super) const ROOT: &str = "test:model:product-definition#root";
 
-fn occurrence_id(name: &str) -> OccurrenceId {
+pub(super) fn occurrence_id(name: &str) -> OccurrenceId {
     OccurrenceId::mint(format!("test:model:occurrence#{name}")).expect("identity")
 }
 
 /// An assembly of two instances of the cube.
-fn assembly(annotations: Vec<PmiAnnotation>) -> CadIr {
+pub(super) fn assembly(annotations: Vec<PmiAnnotation>) -> CadIr {
     let mut ir = cube(annotations);
     let part_id = ProductDefinitionId::mint(PART).expect("identity");
     let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
@@ -45,7 +45,7 @@ fn assembly(annotations: Vec<PmiAnnotation>) -> CadIr {
     ir
 }
 
-fn within(occurrence: &str, name: &str) -> Value {
+pub(super) fn within(occurrence: &str, name: &str) -> Value {
     let mut target = face(name);
     target["path"] = cadmpeg_core::json!([{
         "occurrence": {"kind": "occurrence", "value": occurrence_id(occurrence).to_string()}
@@ -53,7 +53,7 @@ fn within(occurrence: &str, name: &str) -> Value {
     target
 }
 
-fn flatness(key: &str, targets: &Value) -> PmiAnnotation {
+pub(super) fn flatness(key: &str, targets: &Value) -> PmiAnnotation {
     annotation(
         key,
         targets,
@@ -67,7 +67,7 @@ fn flatness(key: &str, targets: &Value) -> PmiAnnotation {
     )
 }
 
-fn location(key: &str, targets: &Value) -> PmiAnnotation {
+pub(super) fn location(key: &str, targets: &Value) -> PmiAnnotation {
     annotation(
         key,
         targets,
@@ -142,20 +142,23 @@ fn a_tolerance_and_a_note_of_a_product_read_back() {
     ]));
 }
 
+/// A path of several instances has no item, and no other annotation is on the
+/// aspect that would stand for it.
 #[test]
-fn a_path_of_several_instances_is_charged() {
+fn a_path_of_several_instances_is_not_written() {
     let mut deep = within("one", "top");
     let step = deep["path"][0].clone();
     deep["path"].as_array_mut().expect("path").push(step);
     let ir = assembly(vec![flatness("deep", &cadmpeg_core::json!([deep]))]);
-    let (_, report) = write(&ir, StepSchema::Ap242Edition3);
+    let (text, report) = write(&ir, StepSchema::Ap242Edition3);
     assert!(
         matches!(
             charged(&report)[..],
-            [(StepLossCode::PmiAnnotationReduced, message)]
-                if message.contains("a target that has no item")
+            [(StepLossCode::PmiAnnotationNotWritten, message)]
+                if message.contains("none of the targets") && message.contains("deep")
         ),
         "{:#?}",
         charged(&report)
     );
+    assert!(!text.contains("SHAPE_ASPECT"), "{text}");
 }

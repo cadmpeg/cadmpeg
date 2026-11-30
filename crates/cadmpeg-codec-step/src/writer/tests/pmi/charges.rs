@@ -140,11 +140,6 @@ fn a_part_that_is_not_written_is_charged() {
             "no item stands for it",
         ),
         (
-            &mesh,
-            dimension(r#""dimension":{"kind":"size"}"#),
-            "no item in the file",
-        ),
-        (
             &top,
             dimension(r#""dimension":{"kind":"size"},"decimals":3"#),
             "number of decimals",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentations: text, strokes, meshes and the callouts that hold them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
@@ -14,6 +14,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
+use super::dimensions::shows;
 use super::Writer;
 use crate::geometry;
 use crate::loss::StepLossCode;
@@ -72,10 +73,11 @@ fn refusal(presentation: &Presentation) -> Option<&'static str> {
     }
 }
 
-/// A presentation as it is written, and what it depicts.
-struct Unit {
-    item: Ref,
-    definitions: Vec<Ref>,
+/// The presentations in the coordinates of one shape, and what each depicts.
+#[derive(Default)]
+struct Space {
+    items: Vec<Ref>,
+    links: Vec<(Ref, Vec<Ref>)>,
 }
 
 /// One draughting model and its associations.
@@ -95,8 +97,7 @@ impl<'a> Writer<'_, 'a> {
                 }
             }
         }
-        let mut first = Model::default();
-        let mut units = Vec::new();
+        let mut spaces = BTreeMap::<Option<u64>, Space>::new();
         let mut hidden = Vec::new();
         for annotation in annotations {
             let PmiDefinition::Presentation(presentation) = &annotation.definition else {
@@ -107,21 +108,45 @@ impl<'a> Writer<'_, 'a> {
                 continue;
             }
             let meshes = meshes.remove(annotation.id.as_str()).unwrap_or_default();
-            let Some(item) = self.drawn(annotation, presentation, &meshes, &mut first) else {
+            let shape = self.space(annotation, presentation);
+            let space = spaces.entry(shape.map(|shape| shape.0)).or_default();
+            let Some(item) = self.drawn(annotation, presentation, &meshes, space) else {
                 let why = "a presentation draws nothing that has a place in the file";
                 self.charges.not_written(annotation, why);
                 continue;
             };
-            first.items.push(item);
+            space.items.push(item);
             if annotation.visible == Some(false) {
-                hidden.push(item);
+                hidden.push((annotation.id.as_str(), item));
             }
             self.records.insert(annotation.id.as_str(), item);
-            let definitions = self.definitions(annotation, presentation);
-            units.push(Unit { item, definitions });
+            let definitions = self.definitions(annotation, presentation, shape);
+            space.links.push((item, definitions));
+            if shape.is_none() {
+                self.charges
+                    .reduced(annotation, "the product definition whose space it is in");
+            }
         }
-        self.models(first, &units);
+        let mut count = 0;
+        for (shape, space) in spaces {
+            self.models(space, shape.map(Ref), &mut count);
+        }
         self.hide(&hidden);
+    }
+
+    /// The shape of the one definition that the targets of a presentation are
+    /// of, or else that of what it depicts.
+    fn space(&self, annotation: &PmiAnnotation, presentation: &Presentation) -> Option<Ref> {
+        let targets = &annotation.targets;
+        let named = targets
+            .iter()
+            .any(|target| self.definition(target).is_some());
+        let depicted = presentation.semantics.iter();
+        let mut depicted = depicted.filter_map(|id| self.shapes.get(id.as_str()).copied());
+        match depicted.next() {
+            Some(shape) if !named => depicted.all(|other| other == shape).then_some(shape),
+            _ => self.named_owner(targets).ok().flatten(),
+        }
     }
 
     /// Draws `presentation` and returns its callout or its one occurrence.
@@ -130,7 +155,7 @@ impl<'a> Writer<'_, 'a> {
         annotation: &'a PmiAnnotation,
         presentation: &'a Presentation,
         meshes: &[Ref],
-        model: &mut Model,
+        space: &mut Space,
     ) -> Option<Ref> {
         let plane = match &presentation.placement {
             Some(Placement::Plane { plane, at }) => Some((plane, *at)),
@@ -199,7 +224,7 @@ impl<'a> Writer<'_, 'a> {
                 self.occurrence(entity, name, item)
             }
         };
-        self.place(annotation, presentation, literal.is_some(), item, model);
+        self.place(annotation, presentation, literal.is_some(), item, space);
         Some(item)
     }
 
@@ -211,7 +236,7 @@ impl<'a> Writer<'_, 'a> {
         presentation: &Presentation,
         text: bool,
         item: Ref,
-        model: &mut Model,
+        space: &mut Space,
     ) {
         let Some(placement) = &presentation.placement else {
             return;
@@ -239,7 +264,7 @@ impl<'a> Writer<'_, 'a> {
                     "ANNOTATION_PLANE",
                     &format!("'',({style}),{plane},({item})"),
                 );
-                model.items.push(plane);
+                space.items.push(plane);
             }
             None => self
                 .charges
@@ -298,11 +323,12 @@ impl<'a> Writer<'_, 'a> {
 
     fn strokes(&mut self, annotation: &'a PmiAnnotation, presentation: &Presentation) -> Vec<Ref> {
         let mut curves = Vec::new();
+        let mut distinct = HashSet::new();
         for curve in &presentation.curves {
             let id = curve.as_str();
             let drawn = self.b.drawn_curve_refs.get(id);
             match drawn.or_else(|| self.b.curve_refs.get(id)).copied() {
-                Some(curve) if curves.contains(&curve) => {}
+                Some(curve) if !distinct.insert(curve) => {}
                 Some(curve) => curves.push(curve),
                 None => self
                     .charges
@@ -374,10 +400,10 @@ impl<'a> Writer<'_, 'a> {
                         && format.suffix.is_none()
                         && format.round_to.is_none()
                         && format.unit_shown.is_none()
-                        && presentation
-                            .semantics
-                            .iter()
-                            .any(|semantic| self.formatted.contains(semantic.as_str()))
+                        && presentation.semantics.iter().any(|semantic| {
+                            let text = self.formatted.get(semantic.as_str());
+                            text.is_some_and(|text| shows(text, format))
+                        })
                 });
                 if !shown {
                     self.charges
@@ -415,6 +441,7 @@ impl<'a> Writer<'_, 'a> {
         &mut self,
         annotation: &'a PmiAnnotation,
         presentation: &Presentation,
+        shape: Option<Ref>,
     ) -> Vec<Ref> {
         let mut definitions = Vec::new();
         for semantic in &presentation.semantics {
@@ -439,58 +466,67 @@ impl<'a> Writer<'_, 'a> {
                 None => targets.push(target.clone()),
             }
         }
-        if !targets.is_empty() {
-            let side = self.side(&targets);
-            if !side.complete {
-                self.charges
-                    .reduced(annotation, "a target that has no item in the file");
-            }
-            if !side.parts.is_empty() {
-                definitions.push(self.plain_aspect(&side));
-            }
+        if targets.is_empty() {
+            return definitions;
+        }
+        if self.named_owner(&annotation.targets).is_err() {
+            let what = "its targets, which are of several product definitions";
+            self.charges.reduced(annotation, what);
+            return definitions;
+        }
+        let side = self.side_of_shape(&targets, shape.unwrap_or(self.aspects.default_shape));
+        self.charge_lost(annotation, &side);
+        if !side.parts.is_empty() {
+            definitions.push(self.plain_aspect(&side));
         }
         definitions
     }
 
-    /// Writes the draughting models. ISO 10303-43
-    /// `item_identified_representation_usage` UR1 and UR2 admit an item and a
-    /// definition once in a model, so a repeat is in a further model.
-    fn models(&mut self, first: Model, units: &[Unit]) {
-        if first.items.is_empty() {
-            return;
-        }
-        let mut models = vec![first];
-        for unit in units {
-            for definition in &unit.definitions {
-                let free = models.iter_mut().find(|model| {
-                    let mut links = model.links.iter();
-                    !links.any(|(item, held)| *item == unit.item || held == definition)
-                });
-                if let Some(model) = free {
-                    model.links.push((unit.item, *definition));
-                } else {
-                    models.push(Model {
-                        items: Vec::new(),
-                        links: vec![(unit.item, *definition)],
-                    });
+    /// Writes the draughting models of the presentations in the coordinates of
+    /// `shape`. ISO 10303-43 `item_identified_representation_usage` UR1 and
+    /// UR2 admit an item and a definition once in a model, so a repeat is in a
+    /// further model. `draughting_model` UR1 makes the name unique in the file.
+    fn models(&mut self, space: Space, shape: Option<Ref>, count: &mut usize) {
+        let mut models = vec![Model {
+            items: space.items,
+            links: Vec::new(),
+        }];
+        let mut by_item = HashMap::<Ref, usize>::new();
+        let mut by_definition = HashMap::<Ref, usize>::new();
+        for (item, definitions) in space.links {
+            for definition in definitions {
+                let next = by_item.entry(item).or_default();
+                let of_definition = by_definition.entry(definition).or_default();
+                let index = (*next).max(*of_definition);
+                (*next, *of_definition) = (index + 1, index + 1);
+                if index == models.len() {
+                    models.push(Model::default());
+                }
+                if let Some(model) = models.get_mut(index) {
+                    model.links.push((item, definition));
+                    if index > 0 {
+                        model.items.push(item);
+                    }
                 }
             }
         }
-        for (index, model) in models.into_iter().enumerate() {
-            let name = match index {
-                0 => String::new(),
-                index => (index + 1).to_string(),
+        let shape = shape.and_then(|shape| self.b.shape_representations.get(&shape).copied());
+        for model in models.into_iter().filter(|model| !model.items.is_empty()) {
+            *count += 1;
+            let name = match *count {
+                1 => String::new(),
+                count => count.to_string(),
             };
-            let mut items = model.items;
-            for (item, _) in &model.links {
-                if !items.contains(item) {
-                    items.push(*item);
-                }
-            }
             let representation = self.b.emitter.emit(
                 "DRAUGHTING_MODEL",
-                &format!("{},{},{}", string(&name), refs(&items), self.context),
+                &format!("{},{},{}", string(&name), refs(&model.items), self.context),
             );
+            if let Some(shape) = shape {
+                self.b.emitter.emit(
+                    "MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP",
+                    &format!("'','',{shape},{representation}"),
+                );
+            }
             for (item, definition) in model.links {
                 self.b.emitter.emit(
                     "DRAUGHTING_MODEL_ITEM_ASSOCIATION",
@@ -500,19 +536,21 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    fn hide(&mut self, items: &[Ref]) {
-        if items.is_empty() {
+    fn hide(&mut self, hidden: &[(&str, Ref)]) {
+        if hidden.is_empty() {
             return;
         }
         if self.b.schema.supports_visibility() {
-            self.b.emitter.emit("INVISIBILITY", &refs(items));
+            let items = hidden.iter().map(|(_, item)| *item).collect::<Vec<_>>();
+            self.b.emitter.emit("INVISIBILITY", &refs(&items));
         } else {
             let schema = self.b.schema.file_schema();
             self.b.loss(
                 StepLossCode::HiddenPmiVisibilityUnsupported,
                 format!(
-                    "{} hidden PMI annotation visibility assignment(s) are unsupported by {schema}; this write target does not emit INVISIBILITY",
-                    items.len()
+                    "{} hidden PMI annotation visibility assignment(s) are unsupported by {schema}; this write target does not emit INVISIBILITY: {}",
+                    hidden.len(),
+                    super::listed(hidden.iter().map(|(id, _)| *id))
                 ),
             );
         }

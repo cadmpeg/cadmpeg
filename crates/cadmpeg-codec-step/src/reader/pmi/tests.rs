@@ -158,8 +158,10 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     assert!(
         matches!(
             reduced[..],
-            [loss] if loss.code == StepLossCode::PmiAnnotationReduced.kind()
-                && loss.message.contains("the name of a size states its category")
+            [category, named] if category.code == StepLossCode::PmiAnnotationReduced.kind()
+                && category.message.contains("the name of a size states its category")
+                && named.code == StepLossCode::PmiAnnotationReduced.kind()
+                && named.message.contains("that only its name states")
         ),
         "{reduced:#?}"
     );
@@ -731,9 +733,17 @@ fn supported_geometric_tolerance_kinds_emit_matching_leaf_entities() {
         ),
     ];
 
+    let mut systems = base.model.pmi.iter();
+    let system = systems.find(|row| matches!(row.definition, PmiDefinition::DatumSystem { .. }));
+    let system = system.expect("datum system").id.clone();
     for (ordinal, (kind, entity)) in kinds.into_iter().enumerate() {
         let mut ir = base.clone();
-        ir.model.pmi.clear();
+        ir.model.pmi.retain(|row| {
+            matches!(
+                row.definition,
+                PmiDefinition::Datum { .. } | PmiDefinition::DatumSystem { .. }
+            )
+        });
         let mut annotation = template.clone();
         annotation.id =
             PmiId::mint(format!("test:pmi:tolerance#{ordinal}")).expect("identity grammar");
@@ -749,8 +759,21 @@ fn supported_geometric_tolerance_kinds_emit_matching_leaf_entities() {
         else {
             panic!("geometric tolerance template has the wrong definition")
         };
+        if matches!(
+            kind,
+            GeometricToleranceKind::Straightness
+                | GeometricToleranceKind::Flatness
+                | GeometricToleranceKind::Roundness
+                | GeometricToleranceKind::Cylindricity
+                | GeometricToleranceKind::LineProfile
+                | GeometricToleranceKind::SurfaceProfile
+                | GeometricToleranceKind::Position
+        ) {
+            *datum_system = None;
+        } else {
+            *datum_system = Some(system.clone());
+        }
         *tolerance = kind;
-        *datum_system = None;
         *defined_unit = None;
         *defined_area_unit = None;
         *defined_area_second_unit = None;

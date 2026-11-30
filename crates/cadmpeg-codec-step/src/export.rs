@@ -405,6 +405,8 @@ pub(crate) struct Builder<'a> {
     body_step_refs: HashMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
     definition_shapes: HashMap<String, Ref>,
+    /// The representation of each product definition shape.
+    shape_representations: HashMap<Ref, Ref>,
     body_shape_refs: HashMap<String, Ref>,
     /// Bodies of definitions that only split instances placed and that no
     /// written definition shows: charged once, and written nowhere.
@@ -416,6 +418,9 @@ pub(crate) struct Builder<'a> {
     body_step_item_refs: HashMap<String, Vec<Ref>>,
     product_step_refs: HashMap<String, Ref>,
     occurrence_step_refs: HashMap<String, Ref>,
+    /// The definition of the document that each occurrence places, and the
+    /// shape that its usage states for it.
+    occurrence_prototypes: HashMap<String, (String, Ref)>,
     tessellation_step_refs: HashMap<String, Ref>,
     /// The record of each mesh that the reader identifies it by.
     mesh_step_refs: HashMap<String, Ref>,
@@ -672,6 +677,7 @@ impl<'a> Builder<'a> {
             body_step_refs: HashMap::new(),
             default_product_definition_shape: None,
             definition_shapes: HashMap::new(),
+            shape_representations: HashMap::new(),
             body_shape_refs: HashMap::new(),
             omitted_prototype_bodies: HashSet::new(),
             body_item_refs: HashMap::new(),
@@ -680,6 +686,7 @@ impl<'a> Builder<'a> {
             body_step_item_refs: HashMap::new(),
             product_step_refs: HashMap::new(),
             occurrence_step_refs: HashMap::new(),
+            occurrence_prototypes: HashMap::new(),
             tessellation_step_refs: HashMap::new(),
             mesh_step_refs: HashMap::new(),
             drawn_curve_refs: HashMap::new(),
@@ -798,6 +805,8 @@ impl<'a> Builder<'a> {
                 "SHAPE_DEFINITION_REPRESENTATION",
                 &format!("{product_def_shape},{representation}"),
             );
+            self.shape_representations
+                .insert(product_def_shape, representation);
         }
 
         // Every instance emitted from here on writes a record of the
@@ -1812,6 +1821,7 @@ impl<'a> Builder<'a> {
             );
             definitions.insert(product.id.clone(), definition);
             representations.insert(product.id.clone(), representation);
+            self.shape_representations.insert(shape, representation);
         }
 
         let root_representation = root_product
@@ -1901,6 +1911,16 @@ impl<'a> Builder<'a> {
             );
             self.occurrence_step_refs
                 .insert(occurrence.id.as_str().to_owned(), usage);
+            if let Some(&shape) = self.definition_shapes.get(child_product.as_str()) {
+                let prototype = graph
+                    .shared_products
+                    .get(child_product)
+                    .unwrap_or(child_product);
+                self.occurrence_prototypes.insert(
+                    occurrence.id.as_str().to_owned(),
+                    (prototype.as_str().to_owned(), shape),
+                );
+            }
             let usage_shape = self
                 .emitter
                 .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{usage}"));

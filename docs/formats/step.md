@@ -3030,8 +3030,35 @@ value that STEP requires and the document does not state, reports
 `pmi.annotation-reduced`: `angle_selection`, the name of a size that states a
 category, a target with no item in the file, a direction that a movable datum
 target does not state, the `unstated` mark, and the visibility of a semantic
-annotation are examples. A dimension whose characteristic is only the nearest
-one reports `pmi.dimension-kind-assumed`.
+annotation are examples, and any `native_options` entry that the writer has no
+attribute for. A dimension whose characteristic is only the nearest one reports
+`pmi.dimension-kind-assumed`. Each report names the annotations.
+
+An annotation is written to one product definition: the one that its targets
+name, which for a surface is that of its faces. A datum whose targets name none
+is of the definition of the datum targets that name it, and the zone of a
+tolerance is of that of its aspect. An annotation whose targets name several
+definitions is not written. In a document with several definitions, an
+annotation whose targets name none is written to the only one with bodies, or
+else to the root, and is reported; a datum target that names none is of the
+definition of its datum. A target with a
+path is an item only where the occurrence places the definition that holds the
+element. An annotation with targets is not written where none of them has an
+item, or a side of a dimension or its path has none. An annotation that states
+no target is on an aspect of its own.
+
+The records satisfy these rules of the long form. The entities of angularity,
+circular and total runout, coaxiality, concentricity, parallelism,
+perpendicularity and symmetry require a datum system, and a tolerance of those
+kinds that states none is not written. A unit area is written with the sizes of
+`geometric_tolerance_with_defined_area_unit` WR1 to WR4. A modifier of a datum
+reference is a typed `SIMPLE_DATUM_REFERENCE_MODIFIER`. A
+`PLACED_DATUM_TARGET_FEATURE` has an orientation and each size of its form
+(`valid_datum_target_parameters`); any other datum target is a `DATUM_TARGET`,
+whose parameters are written and reported. A measure item is also a
+`LENGTH_MEASURE_WITH_UNIT` or a `PLANE_ANGLE_MEASURE_WITH_UNIT`. A datum system
+has at most three compartments, and its name is unique in a definition. The
+lower bound of a `TOLERANCE_VALUE` is the lower deviation.
 
 One shape aspect identifies all the targets of a side, in one item usage. Items
 of one instance of a component are in a `COMPONENT_PATH_SHAPE_ASPECT`, and an
@@ -3045,15 +3072,27 @@ the nominal.
 
 `ITEM_IDENTIFIED_REPRESENTATION_USAGE` UR1 and UR2 admit an item and a
 definition once in a representation, so a repeated item is in a further
-`SHAPE_REPRESENTATION` or `DRAUGHTING_MODEL`. The first draughting model has an
-empty name and lists every presentation and plane.
+`SHAPE_REPRESENTATION` or `DRAUGHTING_MODEL`. The items of one representation
+are in one space (ISO 10303-43). The presentations of each product definition
+are in draughting models of their own, which a
+`MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP` ties to the representation of
+the definition: that of the targets, or else that of the annotations that a
+presentation depicts. The first of these models lists every presentation and
+plane of the definition. A presentation with no one definition is in a model
+with no relationship and is reported.
+
+A value format is the one that the source states, or `NR2 x.y` with the digits
+of the written nominal as `x` and the decimals of the one presentation that
+depicts the dimension as `y`. The text of the source is not written where a
+presentation states other decimals.
 
 A presentation with one part is an annotation occurrence, and any other is a
 `DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a
 dimension form is a `DIMENSION_CALLOUT`, which admits any contents. A text is a
 `TEXT_LITERAL` at its point of the plane, and its font is the stated family in
 an `EXTERNALLY_DEFINED_TEXT_FONT` or a `PRE_DEFINED_TEXT_FONT` with no name. An
-occurrence has a `NULL_STYLE`. A curve or a mesh that only presentations draw is
+occurrence has a `NULL_STYLE`. A leader curve has no terminator; it begins at
+its tip. A curve or a mesh that only presentations draw is
 in no representation of the shape.
 
 `PLUS_MINUS_TOLERANCE` carries

@@ -9,14 +9,15 @@ use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, LimitSide, Tolera
 use cadmpeg_ir::pmi::{
     AngleSelection, DimensionModifier, FitStandard, FitZone, LimitsAndFits, MeasuredAlong,
     MeasuredIn, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
-    PmiTarget, PmiValue, PresentationForm,
+    PmiValue, PresentationForm,
 };
-use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::semantic_annotations::NumberFormat;
 use cadmpeg_ir::units::NonzeroVector;
-use cadmpeg_ir::CadIr;
 
-use super::{Writer, SHAPE_ASPECT};
+use super::{ValueFormat, Writer, SHAPE_ASPECT};
 use crate::geometry;
+use crate::reader::pmi::dimensions::number_format;
+use crate::reader::pmi::named_zone;
 use crate::writer::{refs, string, Ref};
 
 /// The aspects that a dimension names.
@@ -25,29 +26,8 @@ enum Ends {
     Location(Ref, Ref),
 }
 
-/// The definition whose general tolerance each dimension takes.
-pub(super) fn general_definitions(ir: &CadIr) -> HashMap<&str, &str> {
-    let general = ir.model.pmi.iter().any(|annotation| {
-        matches!(
-            &annotation.definition,
-            PmiDefinition::Dimension(dimension)
-                if matches!(dimension.tolerance, Some(Tolerance::General))
-        )
-    });
-    if general {
-        cadmpeg_ir::validate::general_tolerance_contexts(ir)
-    } else {
-        HashMap::new()
-    }
-}
-
 impl<'a> Writer<'_, 'a> {
-    pub(super) fn dimension(
-        &mut self,
-        annotation: &'a PmiAnnotation,
-        dimension: &'a PmiDimension,
-        general: &HashMap<&str, &str>,
-    ) {
+    pub(super) fn dimension(&mut self, annotation: &'a PmiAnnotation, dimension: &'a PmiDimension) {
         let kind = &dimension.dimension;
         let quantity = dimension.quantity().unwrap_or(PmiQuantity::Length);
         if quantity == PmiQuantity::Area || matches!(kind, PmiDimensionKind::Area { .. }) {
@@ -62,22 +42,36 @@ impl<'a> Writer<'_, 'a> {
             let why = "a dimension measures a view of a drawing";
             return self.charges.not_written(annotation, why);
         }
-        let path = match kind {
-            PmiDimensionKind::CurveLength { path } if !path.is_empty() => {
-                self.path(annotation, path)
-            }
-            _ => None,
+        let follows = match kind {
+            PmiDimensionKind::CurveLength { path } => path.as_slice(),
+            _ => &[],
         };
-        let ends = match self.ends(annotation, dimension, path) {
+        let shape = self.owner(annotation, annotation.targets.iter().chain(follows));
+        let ends = shape.and_then(|shape| {
+            let path = (!follows.is_empty()).then(|| self.side_of_shape(follows, shape));
+            if path.as_ref().is_some_and(|path| path.parts.is_empty()) {
+                return Err("the path that a length follows has no item in the file");
+            }
+            let ends = self.ends(annotation, dimension, shape, path.is_some())?;
+            let path = path.map(|path| {
+                if !path.complete {
+                    self.charges
+                        .reduced(annotation, "a part of the path that a length follows");
+                }
+                self.semantic_aspect(&path)
+            });
+            Ok((shape, path, ends))
+        });
+        let (shape, path, ends) = match ends {
             Ok(ends) => ends,
             Err(why) => return self.charges.not_written(annotation, why),
         };
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
-        self.records.insert(annotation.id.as_str(), characteristic);
+        self.record(annotation, characteristic, shape);
         self.represent(annotation, dimension, characteristic, quantity);
         self.plus_minus(annotation, dimension, characteristic, quantity);
         if matches!(dimension.tolerance, Some(Tolerance::General)) {
-            let definition = general.get(annotation.id.as_str()).copied();
+            let definition = self.contexts.of_dimension(annotation, dimension);
             let loss = cadmpeg_ir::codec::write::general_tolerance_dropped(
                 "STEP",
                 annotation.id.as_str(),
@@ -109,26 +103,14 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    fn path(
-        &mut self,
-        annotation: &'a PmiAnnotation,
-        path: &[InstanceTarget<PmiTarget>],
-    ) -> Option<Ref> {
-        let side = self.side_of_shape(path, self.shape_of(&annotation.targets));
-        if !side.complete {
-            self.charges
-                .reduced(annotation, "a part of the path that a length follows");
-        }
-        (!side.parts.is_empty()).then(|| self.semantic_aspect(&side))
-    }
-
     /// The aspects of the targets. A location is between two sides that the
     /// document states, and no distance of a feature to itself is written.
     fn ends(
         &mut self,
         annotation: &'a PmiAnnotation,
         dimension: &PmiDimension,
-        path: Option<Ref>,
+        shape: Ref,
+        follows: bool,
     ) -> Result<Ends, &'static str> {
         let targets = &annotation.targets;
         let locates = matches!(
@@ -142,39 +124,39 @@ impl<'a> Writer<'_, 'a> {
                 dimension.dimension,
                 PmiDimensionKind::Linear | PmiDimensionKind::Angular
             )
-            || path.is_some();
+            || follows;
         let divided = dimension
             .first_side
             .and_then(|side| usize::try_from(side.get()).ok())
             .and_then(|side| targets.split_at_checked(side));
         if let Some((first, second)) = divided.filter(|_| located) {
-            let shape = self.shape_of(targets);
             let first = self.side_of_shape(first, shape);
             let second = self.side_of_shape(second, shape);
-            if !first.parts.is_empty() && !second.parts.is_empty() {
-                for side in [&first, &second] {
-                    self.charge_side(annotation, side);
-                }
-                let first = self.semantic_aspect(&first);
-                let mut other = self.semantic_aspect(&second);
-                if other == first {
-                    other = self.new_aspect(SHAPE_ASPECT, &second);
-                }
-                return Ok(Ends::Location(first, other));
+            if first.parts.is_empty() || second.parts.is_empty() {
+                return Err("a side of a dimension has no item in the file");
             }
+            for side in [&first, &second] {
+                self.charge_side(annotation, side);
+            }
+            let first = self.semantic_aspect(&first);
+            let mut other = self.semantic_aspect(&second);
+            if other == first {
+                other = self.new_aspect(SHAPE_ASPECT, &second);
+            }
+            return Ok(Ends::Location(first, other));
         }
         if locates {
-            return Err(if divided.is_some() {
-                "a side of a location has no item in the file"
-            } else {
-                "a location does not state its sides"
-            });
+            return Err("a location does not state its sides");
+        }
+        let side = self.side_of_shape(targets, shape);
+        if side.parts.is_empty() && !targets.is_empty() {
+            return Err("none of the targets of an annotation has an item in the file");
         }
         if divided.is_some() {
             self.charges
                 .reduced(annotation, "the division of its targets into sides");
         }
-        Ok(Ends::Size(self.target_aspect(annotation)))
+        Ok(Ends::Size(self.target_aspect(annotation, &side)))
     }
 
     fn characteristic(
@@ -186,7 +168,8 @@ impl<'a> Writer<'_, 'a> {
     ) -> Ref {
         let kind = &dimension.dimension;
         let angular = kind.is_angular()
-            || matches!(kind, PmiDimensionKind::Other(name) if name.as_str() == "angular_size");
+            || matches!(kind, PmiDimensionKind::Other(name) if name.as_str() == "angular_size"
+                || dimension.quantity() == Some(PmiQuantity::Angle));
         let own = Self::name(annotation);
         // The name of a size states its category.
         let name = match (kind, ends) {
@@ -231,7 +214,9 @@ impl<'a> Writer<'_, 'a> {
             }
             _ => false,
         };
-        self.charges.assumed_kinds += usize::from(assumed);
+        if assumed {
+            self.charges.assumed_kinds.insert(annotation.id.as_str());
+        }
         let name = string(name);
         let path = path.map(|path| format!(",{path}")).unwrap_or_default();
         match ends {
@@ -353,13 +338,21 @@ impl<'a> Writer<'_, 'a> {
                     .reduced(annotation, "the single limit of a value not stated");
             }
         }
-        if let (Some(format), Some(_)) = (format, nominal) {
+        if let (Some(format), Some(nominal)) = (format, nominal) {
+            let text = match format {
+                ValueFormat::Text(text) => text.to_owned(),
+                ValueFormat::Number { decimals, trimmed } => {
+                    let mark = if trimmed { ".." } else { " " };
+                    let digits = whole_digits(nominal.value.get(), decimals);
+                    format!("NR2{mark}{digits}.{decimals}")
+                }
+            };
             let qualifier = self
                 .b
                 .emitter
-                .emit("VALUE_FORMAT_TYPE_QUALIFIER", &string(&format));
+                .emit("VALUE_FORMAT_TYPE_QUALIFIER", &string(&text));
             qualifiers.push(qualifier);
-            self.formatted.insert(id);
+            self.formatted.insert(id, text);
         }
         let mut items = nominal
             .map(|value| {
@@ -375,8 +368,14 @@ impl<'a> Writer<'_, 'a> {
                 };
                 limit(deviations.lower).zip(limit(deviations.upper))
             }),
-            None => native_limit(annotation, "step:lower_limit")
-                .zip(native_limit(annotation, "step:upper_limit")),
+            None => {
+                let (lower, upper) = ("step:lower_limit", "step:upper_limit");
+                let limits = native_limit(annotation, lower).zip(native_limit(annotation, upper));
+                if limits.is_some() {
+                    self.options.extend([(id, lower), (id, upper)]);
+                }
+                limits
+            }
         };
         if let Some((lower, upper)) = limits {
             for (value, name) in [(lower, "lower limit"), (upper, "upper limit")] {
@@ -420,10 +419,7 @@ impl<'a> Writer<'_, 'a> {
                 if shown && dimension.literal_nominal().is_some() {
                     return;
                 }
-                let mut values = [deviations.lower, deviations.upper];
-                if setting(annotation, "step:tol_order") == Some("upper_lower") {
-                    values.reverse();
-                }
+                let values = [deviations.lower, deviations.upper];
                 let values = values.map(|value| {
                     self.b
                         .emit_pmi_measure(PmiValue::from_parts(value, quantity))
@@ -439,8 +435,10 @@ impl<'a> Writer<'_, 'a> {
                 deviations,
             }) => {
                 if mate.is_some() {
-                    self.charges
-                        .reduced(annotation, "the fit of the mating feature");
+                    self.charges.fit_restated(
+                        annotation,
+                        "leaves out the fit of the mating feature of these dimensions",
+                    );
                 }
                 if deviations.is_some() && dimension.literal_nominal().is_none() {
                     self.charges.reduced(
@@ -451,8 +449,10 @@ impl<'a> Writer<'_, 'a> {
                     deviations,
                     Some(FitDeviations::Cell(_) | FitDeviations::Own(_))
                 ) {
-                    self.charges
-                        .reduced(annotation, "the origin of the deviations of a fit");
+                    self.charges.fit_restated(
+                        annotation,
+                        "leaves out the origin of the deviations of these fits",
+                    );
                 }
                 self.fit(annotation, fit)
             }
@@ -463,15 +463,21 @@ impl<'a> Writer<'_, 'a> {
             .emit("PLUS_MINUS_TOLERANCE", &format!("{range},{characteristic}"));
     }
 
-    fn fit(&mut self, annotation: &PmiAnnotation, fit: &LimitsAndFits) -> Ref {
+    fn fit(&mut self, annotation: &'a PmiAnnotation, fit: &LimitsAndFits) -> Ref {
         let form_variance = match fit.zone {
             FitZone::Hole => fit.form_variance.as_str().to_ascii_uppercase(),
             FitZone::Shaft => fit.form_variance.as_str().to_ascii_lowercase(),
         };
-        let zone_variance = match annotation.native_options.get("step:zone_variance") {
-            Some(NativeOption::Text(Dimension::Literal(text))) => text.as_str(),
-            _ => "",
+        let option = "step:zone_variance";
+        let stated = match annotation.native_options.get(option) {
+            Some(NativeOption::Text(Dimension::Literal(text))) => Some(text.as_str()),
+            _ => None,
         };
+        let stated = stated.filter(|text| named_zone(text).is_none_or(|zone| zone == fit.zone));
+        if stated.is_some() {
+            self.options.insert((annotation.id.as_str(), option));
+        }
+        let zone_variance = stated.unwrap_or("");
         let source = match &fit.source {
             Some(FitStandard::Iso286) => "ISO 286",
             Some(FitStandard::AnsiB41) => "ANSI B4.1",
@@ -491,37 +497,57 @@ impl<'a> Writer<'_, 'a> {
     }
 
     /// Takes the value format of each dimension from the one dimension
-    /// presentation that depicts it, or from the setting that the reader kept.
+    /// presentation that depicts it, or from the setting that the reader kept
+    /// where no presentation states another.
     pub(super) fn plan_formats(&mut self, annotations: &'a [PmiAnnotation]) {
-        let mut depicting = HashMap::<&str, Vec<Option<String>>>::new();
+        let mut depicting = HashMap::<&str, Vec<Option<&NumberFormat>>>::new();
         for annotation in annotations {
-            if let PmiDefinition::Dimension(_) = &annotation.definition {
-                if let Some(text) = setting(annotation, "step:value_format") {
-                    self.formats.insert(annotation.id.as_str(), text.to_owned());
-                }
-            }
             let PmiDefinition::Presentation(presentation) = &annotation.definition else {
                 continue;
             };
-            let Some(PresentationForm::Dimension(display)) = &presentation.form else {
-                continue;
-            };
-            let text = display.number_format.as_ref().and_then(|format| {
-                let (decimals, trimmed) = (format.decimals?, format.trim_zeros?);
-                let mark = if trimmed { ".." } else { " " };
-                Some(format!("NR2{mark}1.{decimals}"))
-            });
-            for semantic in &presentation.semantics {
-                let rows = depicting.entry(semantic.as_str()).or_default();
-                rows.push(text.clone());
+            if let Some(PresentationForm::Dimension(display)) = &presentation.form {
+                for semantic in &presentation.semantics {
+                    let rows = depicting.entry(semantic.as_str()).or_default();
+                    rows.push(display.number_format.as_ref());
+                }
             }
         }
-        for (dimension, texts) in depicting {
-            if let [Some(text)] = &texts[..] {
-                self.formats.insert(dimension, text.clone());
+        for annotation in annotations {
+            if !matches!(annotation.definition, PmiDefinition::Dimension(_)) {
+                continue;
+            }
+            let id = annotation.id.as_str();
+            let shown = depicting.get(id).map_or(&[][..], Vec::as_slice);
+            let text = setting(annotation, "step:value_format");
+            let text = text.filter(|text| shown.iter().flatten().all(|format| shows(text, format)));
+            let format = match (text, shown) {
+                (Some(text), _) => Some(ValueFormat::Text(text)),
+                (None, [Some(format)]) => format
+                    .decimals
+                    .zip(format.trim_zeros)
+                    .map(|(decimals, trimmed)| ValueFormat::Number { decimals, trimmed }),
+                (None, _) => None,
+            };
+            if let Some(format) = format {
+                self.formats.insert(id, format);
             }
         }
     }
+}
+
+/// Whether the value format `text` states what `format` states of the digits.
+pub(super) fn shows(text: &str, format: &NumberFormat) -> bool {
+    let stated = number_format(text);
+    let decimals = stated.as_ref().and_then(|stated| stated.decimals);
+    let trimmed = stated.as_ref().and_then(|stated| stated.trim_zeros);
+    (format.decimals.is_none() || format.decimals == decimals)
+        && (format.trim_zeros.is_none() || format.trim_zeros == trimmed)
+}
+
+/// The number of digits before the mark of `value` with `decimals` after it.
+fn whole_digits(value: f64, decimals: u8) -> usize {
+    let text = format!("{:.*}", usize::from(decimals), value.abs());
+    text.split('.').next().map_or(1, str::len)
 }
 
 /// The deviations that are written as limits about the nominal. Those of a

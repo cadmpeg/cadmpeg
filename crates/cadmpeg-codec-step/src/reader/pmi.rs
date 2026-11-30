@@ -36,7 +36,7 @@ use super::StageOutcome;
 mod annotations;
 mod aspects;
 mod datum_targets;
-mod dimensions;
+pub(crate) mod dimensions;
 mod frames;
 mod presentations;
 mod zones;
@@ -565,8 +565,7 @@ pub(super) fn decode(
                 .transpose()?
                 .flatten();
             if let (Some(lower), Some(upper)) = (lower, upper) {
-                let upper_first = lower.value.get() > upper.value.get();
-                let (lower, upper) = if upper_first {
+                let (lower, upper) = if lower.value.get() > upper.value.get() {
                     (upper, lower)
                 } else {
                     (lower, upper)
@@ -578,19 +577,6 @@ pub(super) fn decode(
                 .map_err(|error| {
                     CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
                 })? {
-                    let joined = matches!(
-                        &ir.model.pmi[index.get()].definition,
-                        PmiDefinition::Dimension(dimension)
-                            if matches!(dimension.tolerance, Some(Tolerance::Fit { .. }))
-                    );
-                    if upper_first && !joined {
-                        ir.model.pmi[index.get()].source_settings.insert(
-                            cadmpeg_ir::codec_name!("step:tol_order"),
-                            NativeOption::Text(Dimension::Literal(
-                                cadmpeg_core::nonblank_literal!("upper_lower"),
-                            )),
-                        );
-                    }
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -626,12 +612,9 @@ pub(super) fn decode(
                 CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
             })? {
                 let annotation = &mut ir.model.pmi[index.get()];
-                for name in [
-                    cadmpeg_ir::codec_name!("step:tolerance_display"),
-                    cadmpeg_ir::codec_name!("step:tol_order"),
-                ] {
-                    annotation.source_settings.remove(&name);
-                }
+                annotation
+                    .source_settings
+                    .remove(&cadmpeg_ir::codec_name!("step:tolerance_display"));
                 if let Some(zone_variance) = NonBlankString::new(zone_variance) {
                     annotation.native_options.insert(
                         cadmpeg_ir::codec_name!("step:zone_variance"),
@@ -938,7 +921,7 @@ fn unchecked_deviations(deviations: Deviations) -> Option<FitDeviations> {
 }
 
 /// The zone a `LIMITS_AND_FITS` zone variance names, where it names one.
-fn named_zone(zone_variance: &str) -> Option<FitZone> {
+pub(crate) fn named_zone(zone_variance: &str) -> Option<FitZone> {
     let zone = zone_variance.trim();
     if zone.eq_ignore_ascii_case("hole") {
         Some(FitZone::Hole)

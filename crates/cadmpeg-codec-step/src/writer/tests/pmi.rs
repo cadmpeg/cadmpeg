@@ -22,6 +22,8 @@ use crate::{StepCodec, StepSchema, StepWriteOptions};
 mod charges;
 mod components;
 mod presentations;
+mod records;
+mod rules;
 mod semantics;
 
 const EDITIONS: [StepSchema; 3] = [
@@ -275,9 +277,10 @@ fn references(value: &Parameter) -> Vec<u64> {
     }
 }
 
-/// Asserts the uniqueness rules that the PMI entities of a file state.
+/// Asserts the rules of the schema that the PMI entities of a file state.
 fn unique(text: &str) {
     let exchange = parse(text);
+    rules::hold(&exchange, text);
     let mut seen = BTreeSet::new();
     let mut once = |rule: &str, key: String| {
         assert!(seen.insert(format!("{rule} {key}")), "{rule} {key}\n{text}");

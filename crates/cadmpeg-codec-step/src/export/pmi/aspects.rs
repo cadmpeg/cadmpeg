@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The shape aspects that stand for the targets of annotations.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
-use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_ir::pmi::{PmiAnnotation, PmiTarget};
 use cadmpeg_ir::references::InstanceTarget;
 
 use super::{Writer, DATUM_FEATURE, SHAPE_ASPECT};
@@ -26,6 +26,15 @@ pub(super) enum Part {
     Named(String),
 }
 
+impl Part {
+    fn items_mut(&mut self) -> Option<&mut Vec<Ref>> {
+        match self {
+            Part::Items(items) | Part::Component { items, .. } => Some(items),
+            Part::Named(_) => None,
+        }
+    }
+}
+
 /// The targets that one aspect of the shape `shape` stands for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Side {
@@ -42,6 +51,11 @@ impl Side {
             Part::Items(items) => Some(items.clone()),
             Part::Component { .. } | Part::Named(_) => None,
         })
+    }
+
+    /// Whether a target is known by its name only.
+    pub(super) fn named(&self) -> bool {
+        self.parts.iter().any(|part| matches!(part, Part::Named(_)))
     }
 
     /// Each item in a part of its own.
@@ -74,7 +88,8 @@ pub(super) struct Aspects {
     pub(super) default_shape: Ref,
     written: HashMap<(&'static str, Ref, Vec<Part>), Ref>,
     components: HashMap<(Ref, Vec<Ref>), Ref>,
-    usages: Vec<(Ref, Vec<Ref>)>,
+    /// The items of each aspect, with the shape that the aspect is of.
+    usages: Vec<(Ref, Ref, Vec<Ref>)>,
 }
 
 impl Aspects {
@@ -87,9 +102,9 @@ impl Aspects {
         }
     }
 
-    /// States that `aspect` identifies `items`.
-    pub(super) fn usage(&mut self, aspect: Ref, items: Vec<Ref>) {
-        self.usages.push((aspect, items));
+    /// States that `aspect`, which is one of `shape`, identifies `items`.
+    pub(super) fn usage(&mut self, shape: Ref, aspect: Ref, items: Vec<Ref>) {
+        self.usages.push((shape, aspect, items));
     }
 }
 
@@ -104,11 +119,10 @@ impl Builder<'_> {
                     .cloned()
                     .unwrap_or_default();
             }
-            PmiTarget::Body { body } => self
-                .body_step_item_refs
-                .get(body.as_str())
-                .and_then(|items| items.first())
-                .or_else(|| self.body_shape_refs.get(body.as_str())),
+            PmiTarget::Body { body } => match self.body_step_item_refs.get(body.as_str()) {
+                Some(items) => return items.clone(),
+                None => self.body_shape_refs.get(body.as_str()),
+            },
             PmiTarget::Face { face } => self.face_step_refs.get(face.as_str()),
             PmiTarget::Vertex { vertex } => self.vertex_refs.get(vertex.as_str()),
             PmiTarget::Point { point } => self.point_refs.get(point.as_str()),
@@ -133,53 +147,113 @@ impl Builder<'_> {
     }
 }
 
-impl Writer<'_, '_> {
-    fn shape(&self, target: &InstanceTarget<PmiTarget>) -> Option<Ref> {
-        let definition = self.contexts.of_target(target)?;
-        self.b.definition_shapes.get(definition).copied()
+impl<'a> Writer<'_, 'a> {
+    /// The definition that `target` is of. A surface is of the definition of
+    /// its faces.
+    pub(super) fn definition(&self, target: &InstanceTarget<PmiTarget>) -> Option<&'a str> {
+        let (PmiTarget::Surface { surface }, None) = (&target.entity, &target.path) else {
+            return self.contexts.of_target(target);
+        };
+        let mut definitions = self.surfaces.get(surface.as_str())?.iter().map(|face| {
+            let face = PmiTarget::Face { face: face.clone() };
+            self.contexts.of_target(&InstanceTarget::new(face))
+        });
+        let first = definitions.next()??;
+        definitions
+            .all(|definition| definition == Some(first))
+            .then_some(first)
     }
 
-    /// The shape that the aspects of `targets` are aspects of.
-    pub(super) fn shape_of(&self, targets: &[InstanceTarget<PmiTarget>]) -> Ref {
-        let shape = targets.iter().find_map(|target| self.shape(target));
-        shape.unwrap_or(self.aspects.default_shape)
+    /// The shape of the one definition that `targets` are of, where they name
+    /// one.
+    pub(super) fn named_owner<'t>(
+        &self,
+        targets: impl IntoIterator<Item = &'t InstanceTarget<PmiTarget>>,
+    ) -> Result<Option<Ref>, &'static str> {
+        let shapes = &self.b.definition_shapes;
+        if shapes.is_empty() {
+            return Ok(Some(self.aspects.default_shape));
+        }
+        let mut found = None;
+        for target in targets {
+            match (self.definition(target), found) {
+                (Some(definition), Some(held)) if definition != held => {
+                    return Err("an annotation is of several product definitions");
+                }
+                (Some(definition), _) => found = Some(definition),
+                (None, _) => {}
+            }
+        }
+        match found {
+            Some(definition) => shapes
+                .get(definition)
+                .copied()
+                .map(Some)
+                .ok_or("the product definition of an annotation was not written"),
+            None => Ok((shapes.len() == 1).then_some(self.aspects.default_shape)),
+        }
     }
 
-    pub(super) fn side(&self, targets: &[InstanceTarget<PmiTarget>]) -> Side {
-        self.side_of_shape(targets, self.shape_of(targets))
+    /// The shape that `annotation` is of by `targets`, or else the one that is
+    /// assumed, which is charged where the annotation is written.
+    pub(super) fn owner<'t>(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        targets: impl IntoIterator<Item = &'t InstanceTarget<PmiTarget>>,
+    ) -> Result<Ref, &'static str> {
+        Ok(match self.named_owner(targets)? {
+            Some(shape) => shape,
+            None => {
+                self.assumed.insert(annotation.id.as_str());
+                self.aspects.default_shape
+            }
+        })
+    }
+
+    /// The targets of `annotation`, where the file has an item for one of them
+    /// or it has none.
+    pub(super) fn target_side(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+    ) -> Result<Side, &'static str> {
+        let targets = &annotation.targets;
+        let shape = self.owner(annotation, targets)?;
+        let side = self.side_of_shape(targets, shape);
+        if side.parts.is_empty() && !targets.is_empty() {
+            return Err("none of the targets of an annotation has an item in the file");
+        }
+        Ok(side)
     }
 
     pub(super) fn side_of_shape(&self, targets: &[InstanceTarget<PmiTarget>], shape: Ref) -> Side {
-        let mut parts = Vec::new();
+        let mut parts = Vec::<Part>::new();
         let mut complete = true;
+        let mut names = HashSet::new();
+        let mut held = HashMap::new();
+        let mut distinct = HashSet::new();
         for target in targets {
-            let part = self.part(target);
-            complete &= part.is_some();
-            let Some(part) = part else {
+            let Some(mut part) = self.part(target, shape) else {
+                complete = false;
                 continue;
             };
-            let joined = parts.iter_mut().find_map(|held| match (held, &part) {
-                (Part::Items(held), Part::Items(items)) => Some((held, items)),
-                (
-                    Part::Component {
-                        usage, items: held, ..
-                    },
-                    Part::Component {
-                        usage: other,
-                        items,
-                        ..
-                    },
-                ) if usage == other => Some((held, items)),
-                _ => None,
-            });
-            if let Some((held, items)) = joined {
-                for item in items {
-                    if !held.contains(item) {
-                        held.push(*item);
+            let usage = match &part {
+                Part::Items(_) => None,
+                Part::Component { usage, .. } => Some(*usage),
+                Part::Named(name) => {
+                    if names.insert(name.clone()) {
+                        parts.push(part);
                     }
+                    continue;
                 }
-            } else if !parts.contains(&part) {
+            };
+            let items = part.items_mut().map(std::mem::take).unwrap_or_default();
+            let index = *held.entry(usage).or_insert_with(|| {
                 parts.push(part);
+                parts.len() - 1
+            });
+            if let Some(held) = parts.get_mut(index).and_then(Part::items_mut) {
+                let items = items.into_iter();
+                held.extend(items.filter(|item| distinct.insert((usage, *item))));
             }
         }
         Side {
@@ -189,15 +263,22 @@ impl Writer<'_, '_> {
         }
     }
 
-    fn part(&self, target: &InstanceTarget<PmiTarget>) -> Option<Part> {
+    /// The part of an aspect of `shape` that `target` is. An element that no
+    /// definition owns is of the definition of its annotation.
+    fn part(&self, target: &InstanceTarget<PmiTarget>, shape: Ref) -> Option<Part> {
         if target.state.is_some() {
             return None;
         }
         if let (Some(text), None) = (target.entity.unresolved_text(), &target.path) {
             return Some(Part::Named(text.to_owned()));
         }
+        let shapes = &self.b.definition_shapes;
+        let of = match self.definition(target) {
+            Some(definition) if !shapes.is_empty() => *shapes.get(definition)?,
+            Some(_) | None => shape,
+        };
         let items = self.b.pmi_items(&target.entity);
-        if items.is_empty() {
+        if items.is_empty() || of != shape {
             return None;
         }
         let Some(OccurrencePath(steps)) = &target.path else {
@@ -213,11 +294,11 @@ impl Writer<'_, '_> {
             return None;
         }
         let usage = *self.b.occurrence_step_refs.get(occurrence.as_str())?;
-        let prototype = InstanceTarget::new(target.entity.clone());
-        let shape = self.shape(&prototype).unwrap_or(self.aspects.default_shape);
-        Some(Part::Component {
+        let (prototype, shape) = self.b.occurrence_prototypes.get(occurrence.as_str())?;
+        let definition = self.definition(&InstanceTarget::new(target.entity.clone()));
+        (definition == Some(prototype.as_str())).then_some(Part::Component {
             usage,
-            shape,
+            shape: *shape,
             items,
         })
     }
@@ -242,16 +323,19 @@ impl Writer<'_, '_> {
         }
     }
 
-    /// An aspect of `side` that is no other aspect.
+    /// An aspect of `side` that is no other aspect. Where `side` has no part,
+    /// no other annotation can be of it.
     pub(super) fn new_aspect(&mut self, entity: &'static str, side: &Side) -> Ref {
         let shape = side.shape;
+        if side.parts.is_empty() {
+            return self.emit_aspect(entity, "", shape);
+        }
         let key = (entity, shape, side.parts.clone());
         let again = self.aspects.written.contains_key(&key);
         let aspect = match &side.parts[..] {
-            [] => self.emit_aspect(entity, "", shape),
             [Part::Items(items)] => {
                 let aspect = self.emit_aspect(entity, "", shape);
-                self.aspects.usage(aspect, items.clone());
+                self.aspects.usage(shape, aspect, items.clone());
                 aspect
             }
             [Part::Named(name)] => self.emit_aspect(entity, name, shape),
@@ -353,25 +437,22 @@ impl Writer<'_, '_> {
     /// Writes the item usages. ISO 10303-43
     /// `item_identified_representation_usage` UR1 and UR2 admit an item and an
     /// aspect once in a representation, so an item that several aspects
-    /// identify is in further representations.
+    /// identify is in further representations. The items of one representation are
+    /// in one space, which is that of one shape.
     pub(super) fn usages(&mut self) {
         let usages = std::mem::take(&mut self.aspects.usages);
-        let mut representations = Vec::<(Vec<Ref>, Vec<(Ref, Vec<Ref>)>)>::new();
+        let mut representations = BTreeMap::<(usize, u64), (Vec<Ref>, Vec<(Ref, Vec<Ref>)>)>::new();
         let mut uses = HashMap::<Vec<Ref>, usize>::new();
-        for (aspect, items) in usages {
+        for (shape, aspect, items) in usages {
             let mut key = items.clone();
             key.sort_by_key(|item| item.0);
             let index = uses.entry(key).or_default();
-            if *index == representations.len() {
-                representations.push((Vec::new(), Vec::new()));
-            }
-            if let Some((held, rows)) = representations.get_mut(*index) {
-                held.extend(&items);
-                rows.push((aspect, items));
-            }
+            let (held, rows) = representations.entry((*index, shape.0)).or_default();
+            held.extend(&items);
+            rows.push((aspect, items));
             *index += 1;
         }
-        for (items, rows) in representations {
+        for (items, rows) in representations.into_values() {
             let mut distinct = HashSet::new();
             let items = items.into_iter().filter(|item| distinct.insert(*item));
             let representation = self.b.emitter.emit(

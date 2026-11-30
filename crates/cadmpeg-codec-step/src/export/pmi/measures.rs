@@ -105,7 +105,9 @@ impl DatumModifier {
                 .then_some(Self::Simple(text));
         };
         let value = PmiValue::new(value.parse::<f64>().ok()?, PmiQuantity::Length)?;
-        WITH_VALUE.contains(&kind).then(|| Self::WithValue {
+        // ISO 10303-47 `datum_reference_modifier_with_value` WR1.
+        let stated = WITH_VALUE.contains(&kind) && value.value.get() > 0.0;
+        stated.then(|| Self::WithValue {
             kind: kind.to_owned(),
             value,
         })
@@ -131,14 +133,55 @@ pub(super) fn is_all_around(modifier: &str) -> bool {
     modifier.eq_ignore_ascii_case("all_around")
 }
 
-/// The enumerator of a defined area unit.
-pub(super) fn area_unit(unit: &str) -> Option<String> {
-    let unit = unit.to_ascii_uppercase();
-    matches!(
-        unit.as_str(),
-        "CIRCULAR" | "SQUARE" | "RECTANGULAR" | "CYLINDRICAL" | "SPHERICAL"
-    )
-    .then(|| format!(".{unit}."))
+/// The unit area of a tolerance.
+#[derive(Clone, Copy)]
+pub(super) enum AreaUnit {
+    Circular,
+    Square,
+    Rectangular,
+    Cylindrical,
+    Spherical,
+}
+
+impl AreaUnit {
+    pub(super) fn named(unit: &str) -> Option<Self> {
+        Some(match unit.to_ascii_uppercase().as_str() {
+            "CIRCULAR" => Self::Circular,
+            "SQUARE" => Self::Square,
+            "RECTANGULAR" => Self::Rectangular,
+            "CYLINDRICAL" => Self::Cylindrical,
+            "SPHERICAL" => Self::Spherical,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn enumerator(self) -> &'static str {
+        match self {
+            Self::Circular => ".CIRCULAR.",
+            Self::Square => ".SQUARE.",
+            Self::Rectangular => ".RECTANGULAR.",
+            Self::Cylindrical => ".CYLINDRICAL.",
+            Self::Spherical => ".SPHERICAL.",
+        }
+    }
+
+    /// Whether ISO 10303-47 `geometric_tolerance_with_defined_area_unit` WR1
+    /// to WR4 admit the sizes.
+    pub(super) fn admits(self, size: PmiValue, second: Option<PmiValue>) -> bool {
+        let second = second.map(|second| second.quantity);
+        match self {
+            Self::Circular | Self::Square => second.is_none(),
+            Self::Rectangular => {
+                size.quantity == PmiQuantity::Length && second == Some(PmiQuantity::Length)
+            }
+            Self::Cylindrical => {
+                size.quantity == PmiQuantity::Length && second == Some(PmiQuantity::Angle)
+            }
+            Self::Spherical => {
+                size.quantity == PmiQuantity::Angle && second == Some(PmiQuantity::Angle)
+            }
+        }
+    }
 }
 
 impl Builder<'_> {
@@ -148,7 +191,10 @@ impl Builder<'_> {
             return "$".to_owned();
         }
         let modifiers = modifiers.iter().map(|modifier| match modifier {
-            DatumModifier::Simple(modifier) => format!(".{}.", modifier.to_ascii_uppercase()),
+            DatumModifier::Simple(modifier) => format!(
+                "SIMPLE_DATUM_REFERENCE_MODIFIER(.{}.)",
+                modifier.to_ascii_uppercase()
+            ),
             DatumModifier::WithValue { kind, value } => {
                 let measure = self.emit_pmi_measure(*value);
                 let modifier = self.emitter.emit(
@@ -194,27 +240,34 @@ impl Builder<'_> {
         )
     }
 
-    /// A named measure item with its qualifiers.
+    /// A named measure item with its qualifiers, which is the measure that a
+    /// rule of ISO 10303-47 looks for also.
     pub(super) fn emit_pmi_measure_item(
         &mut self,
         value: PmiValue,
         name: &str,
         qualifiers: &[Ref],
     ) -> Ref {
-        let (_, typed, unit) = self.pmi_measure_type(value.quantity);
+        let (entity, typed, unit) = self.pmi_measure_type(value.quantity);
         let measure = format!("{typed}({}),{unit}", Emitter::real(value.value.get()));
-        let name = string(name);
-        if qualifiers.is_empty() {
-            return self
-                .emitter
-                .emit("MEASURE_REPRESENTATION_ITEM", &format!("{name},{measure}"));
+        let mut parts = vec![
+            "MEASURE_REPRESENTATION_ITEM()".to_owned(),
+            format!("MEASURE_WITH_UNIT({measure})"),
+            format!("REPRESENTATION_ITEM({})", string(name)),
+        ];
+        if entity != "MEASURE_WITH_UNIT" {
+            parts.push(format!("{entity}()"));
         }
+        if !qualifiers.is_empty() {
+            parts.push(format!(
+                "QUALIFIED_REPRESENTATION_ITEM({})",
+                refs(qualifiers)
+            ));
+        }
+        parts.sort();
         self.emitter.emit_raw(
             "MEASURE_REPRESENTATION_ITEM",
-            &format!(
-                "(MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT({measure}) QUALIFIED_REPRESENTATION_ITEM({}) REPRESENTATION_ITEM({name}))",
-                refs(qualifiers)
-            ),
+            &format!("({})", parts.join(" ")),
         )
     }
 }

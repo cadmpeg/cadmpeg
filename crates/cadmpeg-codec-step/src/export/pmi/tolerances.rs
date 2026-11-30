@@ -36,7 +36,7 @@ impl<'a> Writer<'_, 'a> {
             let why = "STEP has no name for a modifier of a tolerance";
             return self.charges.not_written(annotation, why);
         };
-        let area = match defined_area_unit.as_deref().map(measures::area_unit) {
+        let area = match defined_area_unit.as_deref().map(measures::AreaUnit::named) {
             Some(None) => {
                 let why = "STEP has no name for the unit area of a tolerance";
                 return self.charges.not_written(annotation, why);
@@ -44,10 +44,6 @@ impl<'a> Writer<'_, 'a> {
             Some(area) => area,
             None => None,
         };
-        if area.is_none() && defined_area_second_unit.is_some() {
-            let why = "a tolerance has a second unit and no unit area";
-            return self.charges.not_written(annotation, why);
-        }
         let system = datum_system
             .as_ref()
             .map(|system| self.records.get(system.as_str()).copied());
@@ -55,24 +51,48 @@ impl<'a> Writer<'_, 'a> {
             let why = "a tolerance names a datum system that was not written";
             return self.charges.not_written(annotation, why);
         }
-        let Some(target) = self.tolerance_target(annotation, modifiers) else {
-            return;
+        let system = system.flatten();
+        if needs_datums(tolerance) && system.is_none() {
+            let why = "STEP requires a datum system, which a tolerance does not state";
+            return self.charges.not_written(annotation, why);
+        }
+        let (target, shape) = match self.tolerance_target(annotation, modifiers) {
+            Ok(target) => target,
+            Err(why) => return self.charges.not_written(annotation, why),
         };
         let measure = self.b.emit_pmi_measure(magnitude.get());
         let name = string(Self::name(annotation));
         let stated = format!("{name},'',{measure},{target}");
         let mut parts = Vec::new();
-        if area.is_some() || defined_unit.is_some() {
-            let unit = self.optional_measure(*defined_unit);
+        if defined_unit.is_some_and(|unit| unit.value.get() <= 0.0) {
+            self.charges
+                .reduced(annotation, "its defined unit, which is not positive");
+        }
+        let defined_unit = defined_unit.filter(|unit| unit.value.get() > 0.0);
+        let area = area.zip(defined_unit).filter(|(area, unit)| {
+            let second = *defined_area_second_unit;
+            area.admits(*unit, second) && second.is_none_or(|second| second.value.get() > 0.0)
+        });
+        if let Some(unit) = defined_unit {
+            let unit = self.b.emit_pmi_measure(unit);
             parts.push(format!("GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT({unit})"));
         }
-        if let Some(area) = area {
-            let second = self.optional_measure(*defined_area_second_unit);
+        if let Some((area, _)) = area {
+            let second = match defined_area_second_unit {
+                Some(second) => self.b.emit_pmi_measure(*second).to_string(),
+                None => "$".to_owned(),
+            };
+            let area = area.enumerator();
             parts.push(format!(
                 "GEOMETRIC_TOLERANCE_WITH_DEFINED_AREA_UNIT({area},{second})"
             ));
+        } else if defined_area_unit.is_some() || defined_area_second_unit.is_some() {
+            self.charges.reduced(
+                annotation,
+                "its unit area, whose sizes are not those that STEP requires",
+            );
         }
-        if let Some(Some(system)) = system {
+        if let Some(system) = system {
             parts.push(format!(
                 "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE(({system}))"
             ));
@@ -111,65 +131,57 @@ impl<'a> Writer<'_, 'a> {
                 .emitter
                 .emit_raw("GEOMETRIC_TOLERANCE", &format!("({})", parts.join(" ")))
         };
-        self.records.insert(annotation.id.as_str(), reference);
-        let shape = self.shape_of(&annotation.targets);
+        self.record(annotation, reference, shape);
         for zone in zones {
             self.zone(annotation, zone, reference, shape);
         }
     }
 
-    fn optional_measure(&mut self, value: Option<PmiValue>) -> String {
-        match value {
-            Some(value) => self.b.emit_pmi_measure(value).to_string(),
-            None => "$".to_owned(),
-        }
-    }
-
-    /// `toleranced_shape_aspect`, or `None` where nothing in the file can
+    /// `toleranced_shape_aspect` and its shape, or why nothing in the file can
     /// stand for it.
     fn tolerance_target(
         &mut self,
         annotation: &'a PmiAnnotation,
         modifiers: &[String],
-    ) -> Option<Ref> {
-        if modifiers
+    ) -> Result<(Ref, Ref), &'static str> {
+        let around = modifiers
             .iter()
-            .any(|modifier| measures::is_all_around(modifier))
-        {
-            let side = self.side(&annotation.targets).apart();
-            if side.parts.len() < 2 {
-                self.b.loss(
-                    StepLossCode::PmiAllAroundComponentsUnresolved,
-                    format!(
-                        "all-around tolerance '{}' has fewer than two distinct writable geometric components",
-                        annotation.id
-                    ),
-                );
-                let why = "an all-around tolerance needs two items";
-                self.charges.not_written(annotation, why);
-                return None;
+            .any(|modifier| measures::is_all_around(modifier));
+        if let ([target], false) = (&annotation.targets[..], around) {
+            match &target.entity {
+                PmiTarget::Annotation { annotation } => {
+                    let id = annotation.as_str();
+                    let whole = self.records.get(id).copied();
+                    return whole
+                        .zip(self.shapes.get(id).copied())
+                        .ok_or("a tolerance is of a dimension that was not written");
+                }
+                PmiTarget::Product { product } if target.path.is_none() => {
+                    let whole = self.b.definition_shapes.get(product.as_str()).copied();
+                    return whole
+                        .map(|shape| (shape, shape))
+                        .ok_or("a tolerance is of a product that was not written");
+                }
+                _ => {}
             }
-            self.charge_side(annotation, &side);
-            return Some(self.all_around(&side));
         }
-        if let [target] = &annotation.targets[..] {
-            let (whole, why) = match &target.entity {
-                PmiTarget::Annotation { annotation } => (
-                    self.records.get(annotation.as_str()).copied(),
-                    "a tolerance is of a dimension that was not written",
-                ),
-                PmiTarget::Product { product } if target.path.is_none() => (
-                    self.b.definition_shapes.get(product.as_str()).copied(),
-                    "a tolerance is of a product that was not written",
-                ),
-                _ => return Some(self.target_aspect(annotation)),
-            };
-            if whole.is_none() {
-                self.charges.not_written(annotation, why);
-            }
-            return whole;
+        let side = self.target_side(annotation)?;
+        if !around {
+            return Ok((self.target_aspect(annotation, &side), side.shape));
         }
-        Some(self.target_aspect(annotation))
+        let side = side.apart();
+        if side.named() || side.parts.len() < 2 {
+            self.b.loss(
+                StepLossCode::PmiAllAroundComponentsUnresolved,
+                format!(
+                    "all-around tolerance '{}' has fewer than two distinct writable geometric components",
+                    annotation.id
+                ),
+            );
+            return Err("an all-around tolerance needs two items");
+        }
+        self.charge_side(annotation, &side);
+        Ok((self.all_around(&side), side.shape))
     }
 
     fn zone(
@@ -195,7 +207,7 @@ impl<'a> Writer<'_, 'a> {
             &format!("'','',{shape},.F.,({tolerance}),{form}"),
         );
         for projection in &zone.projections {
-            if !self.projection(projection, zone_ref) {
+            if !self.projection(projection, zone_ref, shape) {
                 self.charges.reduced(
                     annotation,
                     "a projected zone whose boundary or end has no item in the file",
@@ -205,13 +217,13 @@ impl<'a> Writer<'_, 'a> {
     }
 
     /// Writes a projection whose boundaries and end all have items.
-    fn projection(&mut self, projection: &'a ToleranceProjection, zone: Ref) -> bool {
+    fn projection(&mut self, projection: &'a ToleranceProjection, zone: Ref, shape: Ref) -> bool {
         let boundaries = projection
             .boundaries
             .chunks(1)
-            .map(|boundary| self.side(boundary))
+            .map(|boundary| self.side_of_shape(boundary, shape))
             .collect::<Vec<_>>();
-        let end = self.side(&projection.end);
+        let end = self.side_of_shape(&projection.end, shape);
         let mut sides = boundaries.iter().chain([&end]);
         if sides.any(|side| side.parts.is_empty() || !side.complete) {
             return false;
@@ -268,6 +280,30 @@ impl<'a> Writer<'_, 'a> {
                 .charges
                 .reduced(annotation, "the upper segment that it belongs to"),
         }
+    }
+}
+
+/// Whether the entity of `kind` is a subtype of
+/// `geometric_tolerance_with_datum_reference`, whose `datum_system` is a set of
+/// one or more.
+fn needs_datums(kind: &GeometricToleranceKind) -> bool {
+    match kind {
+        GeometricToleranceKind::Coaxiality
+        | GeometricToleranceKind::Angularity
+        | GeometricToleranceKind::Perpendicularity
+        | GeometricToleranceKind::Parallelism
+        | GeometricToleranceKind::Concentricity
+        | GeometricToleranceKind::Symmetry
+        | GeometricToleranceKind::CircularRunout
+        | GeometricToleranceKind::TotalRunout => true,
+        GeometricToleranceKind::Straightness
+        | GeometricToleranceKind::Flatness
+        | GeometricToleranceKind::Roundness
+        | GeometricToleranceKind::Cylindricity
+        | GeometricToleranceKind::LineProfile
+        | GeometricToleranceKind::SurfaceProfile
+        | GeometricToleranceKind::Position
+        | GeometricToleranceKind::Other(_) => false,
     }
 }
 

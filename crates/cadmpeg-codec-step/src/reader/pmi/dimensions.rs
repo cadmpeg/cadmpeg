@@ -406,6 +406,11 @@ impl ValueFormat {
     }
 }
 
+/// The number format that a value format states.
+pub(crate) fn number_format(text: &str) -> Option<NumberFormat> {
+    ValueFormat::parse(text).map(|format| format.number)
+}
+
 /// The kind that the name of a `DIMENSIONAL_SIZE` states.
 pub(super) fn named_size(category: &str) -> Option<PmiDimensionKind> {
     Some(match category.trim().to_ascii_lowercase().as_str() {
