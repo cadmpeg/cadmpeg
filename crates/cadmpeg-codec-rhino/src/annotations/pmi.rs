@@ -57,9 +57,14 @@ impl Source<'_> {
         if frame.is_none() {
             unstated.push("its placement");
         }
+        // Only a text record of archive version 6 and later stores a rotation
+        // that turns what it shows.
+        let modern = record.legacy_text_display_mode.is_none() && record.v2_default_text.is_none();
+        let rotation = (modern && matches!(record.kind, AnnotationKind::Text))
+            .then_some(record.text_rotation_radians);
         let placement = frame
             .as_ref()
-            .map(|frame| frame.placement(Some([0.0, 0.0])));
+            .map(|frame| frame.placement(Some([0.0, 0.0]), rotation));
         let mut presentation = Presentation::new(text, placement, Vec::new());
         presentation.form = match record.kind {
             AnnotationKind::Text => Some(PresentationForm::Note),

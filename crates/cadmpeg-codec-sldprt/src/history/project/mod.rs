@@ -6,7 +6,6 @@ use crate::records::{Feature, FeatureContent, FeatureHistory};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::features::direct_edit::SplitFaceTool;
-use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
@@ -37,7 +36,7 @@ pub(crate) mod modify;
 pub(crate) mod pattern;
 #[cfg(test)]
 mod regeneration_tests;
-pub(super) mod sketch;
+pub(crate) mod sketch;
 pub(crate) mod solid;
 mod spin;
 #[cfg(test)]
@@ -517,7 +516,7 @@ pub(crate) fn custom_property_attributes(
 
 pub(crate) struct SourceBinding<'a> {
     pub(crate) native: &'a str,
-    neutral: FeatureId,
+    pub(crate) neutral: FeatureId,
 }
 
 pub(crate) fn unique_source_bindings(
@@ -721,37 +720,6 @@ pub(crate) fn neutral_configuration_id(native_id: &str) -> Result<ConfigurationI
     .map_err(|_| CodecError::malformed("invalid SLDPRT configuration ID"))
 }
 
-/// Project decoded native configurations into neutral design configurations.
-pub(crate) fn project_configurations(
-    histories: &[FeatureHistory],
-) -> Result<Vec<DesignConfiguration>, CodecError> {
-    let mut projected = Vec::new();
-    for history in histories {
-        for configuration in &history.configurations {
-            let id = neutral_configuration_id(&configuration.id)?;
-            let properties = configuration.properties.clone();
-            let material = configuration.material.clone();
-            let native_ref = configuration.id.clone();
-            let name = configuration.name.clone();
-            projected.push(DesignConfiguration {
-                id,
-                ordinal: configuration.ordinal,
-                active: false,
-                source_index: configuration.partition_index(),
-                name: Some(name),
-                material,
-                properties,
-                bodies: None,
-                parameter_values: BTreeMap::new(),
-                feature_states: BTreeMap::new(),
-                parameter_overrides: BTreeMap::new(),
-                native_ref: Some(native_ref),
-            });
-        }
-    }
-    Ok(projected)
-}
-
 /// Project every native feature dimension into the neutral parameter arena.
 fn project_definition(
     feature: &Feature,
@@ -773,7 +741,7 @@ fn project_definition(
     }
     if let Some(role) = feature_tree_node_role(feature, history_features) {
         return Ok(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role,
+            role: crate::arenas::nodes::tree_node_role(role),
             children: cadmpeg_ir::features::tree::TreeChildren::default(),
         }));
     }

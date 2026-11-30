@@ -440,7 +440,7 @@ impl<'a> Geometry<'a> {
             .iter()
             .map(|(id, curve)| (*id, curve.as_ref()))
             .collect();
-        profile_check::whole_chains(&curves)
+        profile_check::whole_chains(&sketch.id, &curves)
             .and_then(|chains| {
                 chains
                     .into_iter()

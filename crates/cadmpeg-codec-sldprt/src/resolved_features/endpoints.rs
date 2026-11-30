@@ -21,6 +21,7 @@ use super::{
     CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE,
     SKETCH_MARKER,
 };
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
@@ -29,7 +30,6 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use std::collections::{HashMap, HashSet};
 
 use crate::layout::compact_legacy_140_relation_display_curve as legacy_140_relation;
