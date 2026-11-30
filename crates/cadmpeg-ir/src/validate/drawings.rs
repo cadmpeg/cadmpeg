@@ -167,6 +167,12 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
                         "view derivation names no view"
                     ));
                 }
+                if view.has_parallel_axes() {
+                    error(crate::rule!(
+                        "drawings.view-axes-parallel",
+                        "view direction and x direction are parallel"
+                    ));
+                }
                 if view.curves.iter().any(|curve| !curve.is_valid()) {
                     error(crate::rule!(
                         "drawings.curve-invalid",
@@ -231,7 +237,7 @@ mod tests {
         TemplateGeometry, View, ViewDerivation,
     };
     use crate::scalar::PositiveLength;
-    use crate::units::{FiniteVector, UnitVector2};
+    use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
 
     fn drawing_id(name: &str) -> DrawingId {
         DrawingId::mint(format!("test:model:drawing#{name}")).unwrap()
@@ -418,6 +424,19 @@ mod tests {
         assert_eq!(flagged(&ir).len(), 2);
         ir.model.drawings = vec![drawing("a", clip(&["b"])), drawing("b", clip(&[]))];
         assert!(flagged(&ir).is_empty());
+    }
+
+    #[test]
+    fn the_directions_of_a_view_are_not_parallel() {
+        let facing = |x: [f64; 3]| {
+            DrawingDefinition::View(Box::new(View {
+                direction: NonzeroVector::new([0.0, 0.0, 2.0e200]),
+                x_direction: NonzeroVector::new(x),
+                ..View::default()
+            }))
+        };
+        assert!(flagged_beside(facing([1.0, 0.0, 5.0])).is_empty());
+        assert_eq!(flagged_beside(facing([0.0, 0.0, -3.0])), ["first"]);
     }
 
     #[test]
