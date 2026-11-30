@@ -145,6 +145,21 @@ impl<'a> Source<'a> {
         })
     }
 
+    /// The scalar whose owner record is `record`: its parameter, else the
+    /// value that the owner record stores.
+    pub(super) fn scalar<T>(
+        &self,
+        record: u32,
+        quantity: Quantity,
+        literal: impl Fn(f64) -> Option<T>,
+    ) -> Option<Dimension<T>> {
+        if let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) {
+            return Some(Dimension::Parameter(parameter.id.clone()));
+        }
+        let owner = self.read.scalar_owner(self.scope, record)?;
+        literal(owner.evaluated_value().get()).map(Dimension::Literal)
+    }
+
     /// The parameter of `kind` with the stored role `role`.
     pub(super) fn role(&self, role: &str, kind: &ValueKind) -> Option<&'a DesignParameter> {
         self.parameters(kind, |parameter| pattern::has_role(parameter, role))

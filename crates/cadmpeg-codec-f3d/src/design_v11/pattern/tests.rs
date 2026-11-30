@@ -160,7 +160,12 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     );
     let mut document = document(scope);
     let feature = pattern_feature(feature);
-    type_counts(&[feature], &document.scopes, &mut parameters, &places);
+    type_counts(
+        &[feature],
+        &document.records.design_parameter_scopes,
+        &mut parameters,
+        &places,
+    );
     assert_eq!(parameters[0].kind, ValueKind::Integer);
     assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
     document.parameters.clone_from(&parameters);
