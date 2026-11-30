@@ -377,7 +377,7 @@ pub(crate) fn body_operand(selection: &BodySelection) -> BodyOperand {
 }
 
 /// The history nodes of the features.
-fn nodes(features: &[Feature]) -> Vec<Node> {
+pub(crate) fn nodes(features: &[Feature]) -> Vec<Node> {
     let held = |feature: &Feature, key: &str, value: &str| {
         feature
             .source_properties
@@ -412,9 +412,11 @@ fn nodes(features: &[Feature]) -> Vec<Node> {
                     .unwrap_or_else(|| feature.id.to_string()),
                 ordinal: feature.ordinal,
                 name: feature.name.clone(),
-                suppressed: feature
-                    .suppressed
-                    .map(|_| held(feature, "suppressed", "true")),
+                placed: feature.suppressed.is_some(),
+                suppressed: feature.suppressed.map(|suppressed| {
+                    held(feature, "suppressed", "true")
+                        || (suppressed && !held(feature, "end_of_part", "below"))
+                }),
                 below_end: held(feature, "end_of_part", "below"),
                 flat_pattern: kind == NodeKind::FlatPattern
                     || feature.source_tag.as_deref() == Some("flat_pattern")

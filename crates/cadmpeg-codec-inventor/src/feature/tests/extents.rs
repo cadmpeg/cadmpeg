@@ -520,12 +520,8 @@ fn build_extent_extrusion(
     configure(&mut index);
     let mut losses = Vec::new();
     let projected = match output {
-        Output::Solid => {
-            crate::feature::extrusion::project(&ctx, &feature, &label, &index, &mut losses)
-        }
-        Output::Surface => {
-            crate::feature::extrusion::project_surface(&ctx, &feature, &label, &index, &mut losses)
-        }
+        Output::Solid => copies::extrusion(&ctx, &feature, &label, &index, &mut losses),
+        Output::Surface => copies::surface_extrusion(&ctx, &feature, &label, &index, &mut losses),
     }
     .map(|projected| projected.expect("extrusion projection"))
     .map(|(feature, result)| {
@@ -1344,10 +1340,7 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
                 .expect("projection context");
             let mut losses = Vec::new();
-            assert!(
-                crate::feature::extrusion::project(&ctx, source, label, index, &mut losses)
-                    .is_none()
-            );
+            assert!(copies::extrusion(&ctx, source, label, index, &mut losses).is_none());
             assert_eq!(losses.len(), 1);
             assert_eq!(losses[0].code.namespace(), "inventor");
             assert_eq!(

@@ -28,6 +28,13 @@ fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Result<FeatureDefinition, split::NativeReason> {
+    read(source, properties).map(|operation| operation.definition().expect("definition"))
+}
+
+fn read(
+    source: &PmDcFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Result<crate::feature::operation::Operation, split::NativeReason> {
     split::noted(
         source,
         |index| {
@@ -37,7 +44,6 @@ fn admit(
         },
         |ordinal| (ordinal == PLANE).then(plane_id),
     )
-    .map(|(definition, _)| definition)
 }
 
 #[test]
@@ -59,7 +65,8 @@ fn plane_trim_keeps_the_side_the_slot_6_control_selects() {
             }),
             "side {side} version {version}"
         );
-        assert_eq!(split::output_slot(&definition), 7);
+        let operation = read(&source, &properties).expect("plane trim");
+        assert_eq!(split::output_slot(&operation), 7);
     }
 }
 

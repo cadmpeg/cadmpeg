@@ -3,9 +3,10 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::{admission, native_losses, NativeReason, CLASS_ID};
+use crate::feature::tests::copies::native_feature;
 use crate::feature::tests::{test_feature, test_label, test_property};
 use crate::feature::{
-    native_feature, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};

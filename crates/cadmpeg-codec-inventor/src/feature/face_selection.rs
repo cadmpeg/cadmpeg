@@ -13,12 +13,10 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
 
 use super::edge_selection::{generated_family, matched_qualified, source_names, values};
+use super::node::Node;
 use super::operation::operands::{FaceRead, InputFace};
 use super::operation::{Operation, Operations};
 use super::{
@@ -757,12 +755,12 @@ fn thread_ratio_nonfinite(surface: Surface) -> bool {
 /// is a cone or a cylinder of the stated diameter.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
-    features: &mut [Feature],
+    nodes: &[Node],
     operations: &mut Operations,
     inventory: &crate::feature::FeatureInventory,
-) -> Result<Vec<FeatureInputTopology>, CodecError> {
+) -> Result<(), CodecError> {
     if inventory.edge_inputs.faces.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let sources = unique_index(
         inventory
@@ -785,13 +783,11 @@ pub(crate) fn project(
             property,
         )
     }));
-    let mut states = Vec::new();
-    for feature in features {
-        let Some((source, operation)) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| Some(((*sources.get(native)?)?, operations.get_mut(native)?)))
-        else {
+    for node in nodes {
+        let (Some(Some(source)), Some(operation)) = (
+            sources.get(&node.record).copied(),
+            operations.get_mut(&node.record),
+        ) else {
             continue;
         };
         let Some(kind) = Kind::of(operation) else {
@@ -861,33 +857,19 @@ pub(crate) fn project(
             continue;
         }
         let state = state_id(source)?;
-        let ids = faces.iter().map(|face| face.id.clone()).collect::<Vec<_>>();
         ctx.charge_entities(
-            1 + cadmpeg_core::decode::u64_from_index(ids.len()),
+            1 + cadmpeg_core::decode::u64_from_index(faces.len()),
             "project Inventor historical faces",
         )?;
         *operand = FaceRead::Historical {
-            state: state.clone(),
+            state,
             faces,
             unresolved,
             native,
         };
-        operation.copy_to(feature)?;
-        states.push(FeatureInputTopology {
-            face_owners: Vec::new(),
-            face_geometry: Vec::new(),
-            body_writers: Vec::new(),
-            id: state,
-            input_of: feature.id.clone(),
-            bodies: DistinctMembers::default(),
-            faces: ids.try_into().map_err(CodecError::malformed)?,
-            edges: DistinctMembers::default(),
-            vertices: DistinctMembers::default(),
-            edge_geometry: Vec::new(),
-            native_ref: Some(source.id()),
-        });
+        operation.definition()?;
     }
-    Ok(states)
+    Ok(())
 }
 
 /// Whether the selector state of a joined face admits the feature kind. A

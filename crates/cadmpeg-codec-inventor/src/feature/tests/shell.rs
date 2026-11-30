@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shell operand admission and resource limits.
 
+use super::copies::project_shell;
 use super::*;
 use crate::feature::{
-    feature_property_parser, native_kind, project_shell, FeatureFamily, FACE_COLLECTION_TYPE,
-    SELECTION_LIST_TYPE, SHELL_CLASS_ID,
+    feature_property_parser, native_kind, FeatureFamily, FACE_COLLECTION_TYPE, SELECTION_LIST_TYPE,
+    SHELL_CLASS_ID,
 };
 
 #[test]

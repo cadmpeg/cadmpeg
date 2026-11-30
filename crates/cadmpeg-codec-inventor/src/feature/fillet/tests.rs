@@ -479,7 +479,7 @@ pub(crate) fn project_native_fixture(
     source: PmDcFeature,
     properties: Vec<PmDcFeatureProperty>,
     chamfer: bool,
-) -> crate::feature::FeatureProjection {
+) -> crate::feature::tests::copies::Projected {
     let inventory = crate::feature::FeatureInventory {
         features: vec![source],
         properties,
@@ -495,7 +495,7 @@ pub(crate) fn project_inventory_fixture(
     mut inventory: crate::feature::FeatureInventory,
     raw_parameters: Vec<crate::design::PmDcParameter>,
     parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
-) -> crate::feature::FeatureProjection {
+) -> crate::feature::tests::copies::Projected {
     let source = inventory.features[0].clone();
     let root = crate::record_identity::Located::new(
         crate::design::scope::PmDcModelRootPayload {
@@ -553,7 +553,7 @@ pub(crate) fn project_inventory_fixture(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("projection context");
-    crate::feature::project(
+    crate::feature::tests::copies::project(
         &ctx,
         &inventory,
         &design,

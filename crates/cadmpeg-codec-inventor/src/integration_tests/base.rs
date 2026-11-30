@@ -31,6 +31,8 @@ fn base_inputs<'a>(
         inventory: features,
         design,
         transforms: &[],
+        bodies: &[],
+        nodes: &[],
         keys,
         states: None,
     }
@@ -213,14 +215,14 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
     let (bounded, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
-    let projection = crate::feature::base::project(
+    let projection = crate::feature::tests::copies::project_base(
         &bounded,
         &base_inputs(&document, &inventory, &design_inventory, &[]),
         &mut crate::feature::operation::Operations::new(),
         &mut ir,
     )
     .expect("Base sources can be bounded independently");
-    assert_eq!(projection.transferred, 0);
+    assert_eq!(projection.results.len(), 0);
     assert_eq!(projection.losses.len(), ir.model.features.len());
     for feature in &ir.model.features {
         assert!(
@@ -313,14 +315,15 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
     }
     let mut valid_ir = ir.clone();
     assert_eq!(
-        crate::feature::base::project(
+        crate::feature::tests::copies::project_base(
             &ctx,
             &base_inputs(&document, &features, &design, &keys),
             &mut crate::feature::operation::Operations::new(),
             &mut valid_ir
         )
         .expect("valid Base projection")
-        .transferred,
+        .results
+        .len(),
         2
     );
     let target_id = document
@@ -339,14 +342,15 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
         }
     }
     assert_eq!(
-        crate::feature::base::project(
+        crate::feature::tests::copies::project_base(
             &ctx,
             &base_inputs(&document, &features, &design, &keys),
             &mut crate::feature::operation::Operations::new(),
             &mut ir
         )
         .expect("ambiguous Base projection")
-        .transferred,
+        .results
+        .len(),
         0
     );
     assert!(ir.model.feature_result_topologies.is_empty());

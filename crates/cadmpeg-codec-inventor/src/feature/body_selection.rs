@@ -7,10 +7,12 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
 
+use super::node::{Node, Nodes};
+use super::operation::Operations;
+use super::result::FeatureResult;
 use super::{base, FeatureInventory, PmDcFeatureProperty, PmDcKernelEntityLink};
 use crate::design::DesignInventory;
 use crate::kernel::ActiveCarrierState;
@@ -276,18 +278,20 @@ impl<'a> ProducerRecords<'a> {
     }
 }
 
+/// The wrappers that the active nodes before `node` produce.
 pub(crate) fn produced_before(
-    features: &[cadmpeg_ir::features::Feature],
-    results: &[cadmpeg_ir::features::evaluation::FeatureResultTopology],
-    feature: &cadmpeg_ir::features::Feature,
+    nodes: Nodes<'_>,
+    results: &[FeatureResult],
+    node: &Node,
     records: &ProducerRecords<'_>,
 ) -> HashSet<String> {
-    if feature.suppressed.is_none() {
+    if !node.placed {
         return HashSet::new();
     }
-    let producers = features
+    let producers = nodes
+        .nodes
         .iter()
-        .filter(|other| other.ordinal < feature.ordinal && other.suppressed == Some(false))
+        .filter(|other| other.ordinal < node.ordinal && other.active())
         .collect::<Vec<_>>();
     let ids = producers
         .iter()
@@ -296,20 +300,16 @@ pub(crate) fn produced_before(
     let mut wrappers = results
         .iter()
         .filter(|result| ids.contains(&result.output_of))
-        .flat_map(cadmpeg_ir::features::evaluation::FeatureResultTopology::bodies)
+        .flat_map(|result| &result.bodies)
         .map(|wrapper| wrapper.as_str().to_owned())
         .collect::<HashSet<_>>();
     for producer in producers {
-        if !matches!(
-            producer.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
+        if producer.native(nodes.operations).is_none() {
             continue;
         }
-        let Some(source) = producer
-            .native_ref
-            .as_deref()
-            .and_then(|id| records.sources.get(id))
+        let Some(source) = records
+            .sources
+            .get(&producer.record)
             .and_then(Option::as_ref)
         else {
             continue;
@@ -397,7 +397,7 @@ pub(crate) fn tools_group(
 
 pub(crate) fn outputs(
     feature: &cadmpeg_ir::features::FeatureId,
-    results: &[cadmpeg_ir::features::evaluation::FeatureResultTopology],
+    results: &[FeatureResult],
     bodies: &HashMap<String, BodyId>,
 ) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
     let mut matches = results.iter().filter(|result| &result.output_of == feature);
@@ -407,67 +407,53 @@ pub(crate) fn outputs(
     }
     Some(
         result
-            .bodies()
+            .bodies
             .iter()
             .filter_map(|wrapper| bodies.get(wrapper.as_str()).cloned())
             .collect(),
     )
 }
 
+/// Resolves the body operands of the operations, and names the bodies of
+/// `geometry`.
 pub(crate) fn project(
-    ir: &mut cadmpeg_ir::CadIr,
+    geometry: &mut Topology,
+    nodes: &[Node],
+    results: &[FeatureResult],
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
-    operations: &mut std::collections::BTreeMap<String, super::operation::Operation>,
+    operations: &mut Operations,
 ) {
     let records = ProducerRecords::new(
         &inventory.features,
         &inventory.labels,
         &inventory.properties,
     );
-    let features = ir.model.features.clone();
-    for feature in &mut ir.model.features {
-        let source = feature.native_ref.as_deref().and_then(|native| {
-            records
-                .sources
-                .get(native)
-                .and_then(Option::as_ref)
-                .copied()
-        });
-        if let Some(operation) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| operations.get_mut(id))
-        {
-            let group = operation
-                .is_combine()
-                .then(|| source.and_then(|source| tools_group(source, &inventory.properties)))
-                .flatten();
-            let earlier = if operation.needs_produced_before() {
-                produced_before(
-                    &features,
-                    &ir.model.feature_result_topologies,
-                    feature,
-                    &records,
-                )
-            } else {
-                HashSet::new()
-            };
-            let qualified_target = operation.is_split_body()
-                && source
-                    .is_some_and(|source| qualified_split_target(source, &inventory.properties));
-            operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
-            if let Some(copied) = operation.arena() {
-                feature
-                    .evaluation
-                    .set_definition(FeatureDefinition::Operation(copied));
+    for node in nodes {
+        let source = records.sources.get(&node.record).copied().flatten();
+        let earlier = match operations.get(&node.record) {
+            Some(operation) if operation.needs_produced_before() => {
+                let read = Nodes {
+                    nodes,
+                    operations: &*operations,
+                };
+                produced_before(read, results, node, &records)
             }
-        }
-        if let Some(outputs) = outputs(&feature.id, &ir.model.feature_result_topologies, bodies) {
-            feature.evaluation.set_outputs(outputs);
-        }
+            Some(_) => HashSet::new(),
+            None => continue,
+        };
+        let Some(operation) = operations.get_mut(&node.record) else {
+            continue;
+        };
+        let group = operation
+            .is_combine()
+            .then(|| source.and_then(|source| tools_group(source, &inventory.properties)))
+            .flatten();
+        let qualified_target = operation.is_split_body()
+            && source.is_some_and(|source| qualified_split_target(source, &inventory.properties));
+        operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
     }
-    name_bodies(&mut ir.geometry, bodies, inventory);
+    name_bodies(geometry, bodies, inventory);
 }
 
 /// Names the bodies of each decoded history state as [`name_bodies`] names the
@@ -540,13 +526,13 @@ pub(crate) fn name_bodies(
 }
 
 pub(crate) fn native_losses(
-    results: &[cadmpeg_ir::features::evaluation::FeatureResultTopology],
+    results: &[FeatureResult],
     operations: &super::operation::Operations,
     bodies: &HashMap<String, BodyId>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let result_count = results
         .iter()
-        .flat_map(cadmpeg_ir::features::evaluation::FeatureResultTopology::bodies)
+        .flat_map(|result| &result.bodies)
         .filter(|wrapper| !bodies.contains_key(wrapper.as_str()))
         .count();
     let selection_count = operations

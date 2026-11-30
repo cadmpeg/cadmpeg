@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::tests::copies;
 use crate::feature::tests::{
     neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
     test_projection_index, test_property,
@@ -9,7 +10,7 @@ use crate::test_support::test_fixtures::{content_at, parse as with_bytes};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::features::patterns::PatternSeed;
-use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::scalar::Length;
 
 fn suppression(version: u8, pairs: &[[u32; 2]]) -> Vec<u8> {
@@ -410,11 +411,11 @@ fn project_fixture_with_spacings(
     let transforms = [transform];
     let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &transforms, &[]);
     let projected = with_bytes(&[], |ctx, _| {
-        project(ctx, source, None, &index, &operands, &history)
+        copies::pattern(ctx, source, None, &index, &operands, &history)
     });
     let Some(projected) = projected else {
         let native = with_bytes(&[], |ctx, _| {
-            native_feature(ctx, &source.identity, None, source.id())
+            copies::native_feature(ctx, &source.identity, None, source.id())
         })
         .expect("native feature");
         let losses = native_losses(
@@ -431,7 +432,7 @@ fn project_fixture_with_spacings(
     let (feature, result) = projected.expect("synthetic pattern projection succeeds");
     let reads = |source: &PmDcPatternFeature, index: &ProjectionIndex<'_>, operands: &Operands| {
         with_bytes(&[], |ctx, _| {
-            project(ctx, source, None, index, operands, &history)
+            copies::pattern(ctx, source, None, index, operands, &history)
         })
         .and_then(Result::ok)
         .is_some_and(|(read, read_result)| {
@@ -696,7 +697,7 @@ fn project_fixture_with_spacings(
     let shifted_index =
         test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &shifted, &[]);
     assert!(!reads(source, &shifted_index, &operands));
-    assert!(with_bytes(&[], |ctx, _| project(
+    assert!(with_bytes(&[], |ctx, _| copies::pattern(
         ctx,
         source,
         None,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::selections::EdgeSelection;
+use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 mod ambiguity;
@@ -12,7 +14,9 @@ fn project(
     inventory: &crate::feature::FeatureInventory,
 ) -> Result<Vec<FeatureInputTopology>, CodecError> {
     let mut operations = crate::test_support::records::records(features);
-    super::project(ctx, features, &mut operations, inventory)
+    crate::feature::tests::copies::join_inputs(features, &mut operations, |nodes, operations| {
+        super::project(ctx, nodes, operations, inventory)
+    })
 }
 
 fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -524,9 +528,13 @@ pub(crate) fn fixture(
         &slots,
     );
     let label = crate::feature::fillet::tests::label(chamfer);
-    let mut feature =
-        crate::feature::native_feature(ctx, &source.identity, Some(&label), source.id())
-            .expect("feature");
+    let mut feature = crate::feature::tests::copies::native_feature(
+        ctx,
+        &source.identity,
+        Some(&label),
+        source.id(),
+    )
+    .expect("feature");
     let native = properties[if chamfer { 0 } else { 3 }].id();
     let distance = PositiveLength::new(2.0).expect("distance");
     let operation = if chamfer {
@@ -918,8 +926,9 @@ fn attachment_features(ctx: &DecodeContext<'_>) -> [Feature; 3] {
     let fixture = crate::test_support::sheet_metal::Fixture::new();
     let values = fixture.values();
     let make = |source: &crate::feature::PmDcFeature, operation| {
-        let mut feature = crate::feature::native_feature(ctx, &source.identity, None, source.id())
-            .expect("feature");
+        let mut feature =
+            crate::feature::tests::copies::native_feature(ctx, &source.identity, None, source.id())
+                .expect("feature");
         feature.evaluation =
             FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation));
         feature

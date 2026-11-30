@@ -4,9 +4,11 @@ use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKin
 use crate::test_support::sheet_metal::{feature, reference, ContourFixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
+use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::sheet_metal::SheetMetalContourFlangeConstruction;
-use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchId, SketchPlacement, SketchProfiles};
 
@@ -505,13 +507,16 @@ fn the_contour_result_is_the_new_body_collection_of_the_plate() {
         &[],
     );
     context_run(|ctx| {
-        let (id, result) = crate::feature::plate_result(ctx, &fixture.plate, &index)
+        let result = crate::feature::plate_result(ctx, &fixture.plate, &index)
             .expect("new body")
             .expect("charge");
-        assert_eq!(result.output_of, id);
+        assert_eq!(
+            result.output_of,
+            crate::feature::history_feature_id(&fixture.plate.identity).expect("id")
+        );
         assert_eq!(
             result.native_ref,
-            Some(fixture.property(reference(13)).expect("collection").id())
+            fixture.property(reference(13)).expect("collection").id()
         );
     });
 }

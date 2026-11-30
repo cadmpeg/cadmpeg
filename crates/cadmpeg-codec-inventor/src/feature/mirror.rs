@@ -6,18 +6,16 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::patterns::{PatternKind, PatternTransform};
-use cadmpeg_ir::features::{Feature, FeatureId};
-use cadmpeg_ir::ids::FeatureResultTopologyId;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::operation::{Operation, Seed};
+use super::result::FeatureResult;
 use super::{
-    history_feature_id, native_feature, ClassId, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily, PmDcPatternFeature,
-    PmDcWorkPlane,
+    history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily, PmDcPatternFamily, PmDcPatternFeature, PmDcWorkPlane,
 };
 use crate::pmdc::PmDcReference;
 use crate::sketch::PmDcTransform;
@@ -126,7 +124,7 @@ pub(crate) struct MirrorIndex<'a> {
 struct ResolvedMirror {
     operation: Operation,
     result_native: String,
-    members: FeatureResultMembers,
+    bodies: Vec<NonBlankString>,
 }
 
 #[derive(Clone, Copy)]
@@ -454,13 +452,7 @@ impl<'a> MirrorIndex<'a> {
             return None;
         }
         if let Some(output) = replacement {
-            let members = FeatureResultMembers::new(
-                vec![NonBlankString::new(output.id())?],
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            )
-            .ok()?;
+            let bodies = vec![NonBlankString::new(output.id())?];
             return Some(ResolvedMirror {
                 operation: mirror_bodies(self.body_operand(
                     token,
@@ -468,7 +460,7 @@ impl<'a> MirrorIndex<'a> {
                     items.references(),
                 )?),
                 result_native: collection.id(),
-                members,
+                bodies,
             });
         }
         if new_body {
@@ -483,13 +475,7 @@ impl<'a> MirrorIndex<'a> {
                 refused(Refusal::InstanceMap);
                 return None;
             };
-            let members = FeatureResultMembers::new(
-                vec![NonBlankString::new(output.id())?],
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            )
-            .ok()?;
+            let bodies = vec![NonBlankString::new(output.id())?];
             return Some(ResolvedMirror {
                 operation: mirror_bodies(self.body_operand(
                     token,
@@ -497,7 +483,7 @@ impl<'a> MirrorIndex<'a> {
                     items.references(),
                 )?),
                 result_native: map.id(),
-                members,
+                bodies,
             });
         }
         let mut bodies = Vec::new();
@@ -508,11 +494,10 @@ impl<'a> MirrorIndex<'a> {
             }
             bodies.push(NonBlankString::new(body.id())?);
         }
-        if bodies.is_empty() {
+        if bodies.is_empty() || bodies.iter().collect::<HashSet<_>>().len() != bodies.len() {
             return None;
         }
         let result_native = collection.id();
-        let members = FeatureResultMembers::new(bodies, Vec::new(), Vec::new(), Vec::new()).ok()?;
         let seeds = if bodies_mode {
             if !source.participants.references().is_empty() {
                 return None;
@@ -545,7 +530,7 @@ impl<'a> MirrorIndex<'a> {
         Some(ResolvedMirror {
             operation,
             result_native,
-            members,
+            bodies,
         })
     }
 
@@ -586,25 +571,20 @@ impl<'a> MirrorIndex<'a> {
         seed_feature: impl FnMut(u32) -> Option<FeatureId>,
         refused: impl FnMut(Refusal),
         note: impl FnOnce(Operation),
-    ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
-        self.resolve_with_refusal(source, label, seed_feature, refused)
-            .map(|resolved| {
-                let mut feature = native_feature(ctx, &source.identity, Some(label), source.id())?;
-                feature.source_tag = Some("mirror".into());
-                resolved.operation.copy_to(&mut feature)?;
-                note(resolved.operation);
-                ctx.charge_entities(1, "project Inventor mirror result topology")?;
-                let result = FeatureResultTopology::new(
-                    FeatureResultTopologyId::compose(
-                        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-                        source.identity.key()?,
-                    ),
-                    history_feature_id(&source.identity)?,
-                    resolved.members,
-                    Some(resolved.result_native),
-                );
-                Ok((feature, result))
-            })
+    ) -> Option<Result<FeatureResult, CodecError>> {
+        let resolved = self.resolve_with_refusal(source, label, seed_feature, refused)?;
+        let result = FeatureResult::new(&source.identity, resolved.bodies, resolved.result_native)
+            .transpose()?;
+        if let Err(error) = resolved
+            .operation
+            .definition()
+            .and_then(|_| super::charge_history_feature(ctx))
+            .and_then(|()| ctx.charge_entities(1, "project Inventor mirror result topology"))
+        {
+            return Some(Err(error));
+        }
+        note(resolved.operation);
+        Some(result)
     }
 }
 

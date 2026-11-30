@@ -823,7 +823,7 @@ fn each_body_motion_class_resolves_the_same_wrapper_join() {
     .expect("decode context");
     for class in [MOVE_CLASS_ID, MOVE_BODY_CLASS_ID, ROTATE_CLASS_ID] {
         let label = crate::feature::tests::test_label(0, 1, class, &[]);
-        let (_, result) = project(&ctx, &source, &label, &index)
+        let (_, result) = crate::feature::tests::copies::motion(&ctx, &source, &label, &index)
             .expect("admitted body motion")
             .expect("project body motion");
         let mut operation = decode_fixture(&source, &props, &transforms)

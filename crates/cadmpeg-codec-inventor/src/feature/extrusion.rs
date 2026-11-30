@@ -23,15 +23,7 @@ pub(super) fn project(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Option<
-    Result<
-        (
-            cadmpeg_ir::features::Feature,
-            cadmpeg_ir::features::evaluation::FeatureResultTopology,
-        ),
-        cadmpeg_core::CodecError,
-    >,
-> {
+) -> Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>> {
     let projected = super::project_extrusion(ctx, source, label, index);
     if projected.is_none() {
         losses.push(operand_loss());
@@ -61,15 +53,7 @@ pub(super) fn project_surface(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Option<
-    Result<
-        (
-            cadmpeg_ir::features::Feature,
-            cadmpeg_ir::features::evaluation::FeatureResultTopology,
-        ),
-        cadmpeg_core::CodecError,
-    >,
-> {
+) -> Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>> {
     let projected = super::project_surface_extrusion(ctx, source, label, index);
     let operations = index.operations.borrow();
     if let (Some(Ok(_)), Some(operation)) = (&projected, operations.get(&source.id())) {

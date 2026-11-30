@@ -14,11 +14,16 @@ fn mirror_new_body_uses_the_source_collection_and_generated_result() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = fixture
-        .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
-        .expect("new body")
-        .expect("projection");
+    let (feature, result) = crate::feature::tests::copies::mirror(
+        &fixture.index(),
+        &ctx,
+        &source,
+        &fixture.label,
+        |_| None,
+        |_| {},
+    )
+    .expect("new body")
+    .expect("projection");
     let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
         source: selected, ..
     }) = feature.evaluation.definition()
@@ -202,11 +207,16 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = fixture
-        .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
-        .expect("replacement")
-        .expect("projection");
+    let (feature, result) = crate::feature::tests::copies::mirror(
+        &fixture.index(),
+        &ctx,
+        &source,
+        &fixture.label,
+        |_| None,
+        |_| {},
+    )
+    .expect("replacement")
+    .expect("projection");
     let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
         source: selected,
         plane_origin,

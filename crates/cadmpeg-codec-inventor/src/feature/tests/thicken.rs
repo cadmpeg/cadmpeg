@@ -206,7 +206,7 @@ impl Fixture {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("projection context");
-        owner::project_thicken(&ctx, &self.source, &label, &index, &self.inventory)
+        copies::project_thicken(&ctx, &self.source, &label, &index, &self.inventory)
     }
 
     fn set_slot(&mut self, slot: usize, value: u32) {

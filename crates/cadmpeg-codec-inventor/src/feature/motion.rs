@@ -5,10 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
-use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::transform::Transform;
@@ -16,6 +13,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::maps::BodyOperand;
 use super::operation::{operands::FaceRead, Operation, Turn};
+use super::result::FeatureResult;
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
@@ -331,52 +329,26 @@ pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<FeatureResult, CodecError>> {
     if !class_admits(label.class_id(), source.properties.references().len()) {
         return None;
     }
     let motion = decode(source, &index.properties, &index.transforms)?;
-    let copied = motion.operation.arena()?;
-    let members = FeatureResultMembers::new(
-        motion
-            .bodies
-            .into_iter()
-            .map(cadmpeg_core::text::NonBlankString::new)
-            .collect::<Option<Vec<_>>>()?,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-    .ok()?;
-    Some((|| {
-        ctx.charge_entities(1, "project Inventor motion result topology")?;
-        let id = super::history_feature_id(&source.identity)?;
-        let result = FeatureResultTopology::new(
-            FeatureResultTopologyId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-                source.identity.key()?,
-            ),
-            id.clone(),
-            members,
-            Some(motion.selection.id()),
-        );
-        let mut feature = super::native_feature(ctx, &source.identity, Some(label), source.id())?;
-        feature.id = id;
-        feature.source_properties = super::boolean_properties(source, &[11], index);
-        feature.source_tag = Some(
-            if matches!(motion.operation, Operation::MoveFaces { .. }) {
-                "move_face"
-            } else {
-                "move_body"
-            }
-            .into(),
-        );
-        feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(copied),
-        );
-        index.note_operation(&source.id(), motion.operation);
-        Ok((feature, result))
-    })())
+    motion.operation.arena()?;
+    let bodies = motion
+        .bodies
+        .into_iter()
+        .map(cadmpeg_core::text::NonBlankString::new)
+        .collect::<Option<Vec<_>>>()?;
+    let result = FeatureResult::new(&source.identity, bodies, motion.selection.id()).transpose()?;
+    if let Err(error) = ctx
+        .charge_entities(1, "project Inventor motion result topology")
+        .and_then(|()| super::charge_history_feature(ctx))
+    {
+        return Some(Err(error));
+    }
+    index.note_operation(&source.id(), motion.operation);
+    Some(result)
 }
 
 #[cfg(test)]

@@ -575,8 +575,9 @@ fn neutral(
     let ctx_arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &ctx_arena, &policy).expect("context");
-    let mut model = crate::feature::native_feature(&ctx, &feature.identity, None, feature.id())
-        .expect("feature");
+    let mut model =
+        crate::feature::tests::copies::native_feature(&ctx, &feature.identity, None, feature.id())
+            .expect("feature");
     model.source_tag = Some(tag.to_owned());
     model.evaluation =
         cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(definition);

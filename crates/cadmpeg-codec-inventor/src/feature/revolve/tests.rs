@@ -113,7 +113,7 @@ mod axis_side {
 
     /// A square loop in the plane whose u axis is -X and whose v axis is +Z,
     /// with u in `[left, 4]` and v in `[0, 5]`.
-    fn square(left: f64) -> (Sketch, Vec<SketchEntity>) {
+    fn square(left: f64) -> (&'static ReadSketch, &'static [ReadEntity]) {
         let corners = [[left, 0.0], [4.0, 0.0], [4.0, 5.0], [left, 5.0]];
         let entities = (0..4)
             .map(|index| {
@@ -130,7 +130,7 @@ mod axis_side {
                 }))
                 .expect("line entity")
             })
-            .collect();
+            .collect::<Vec<_>>();
         let chain = (0..4)
             .map(|index| json!({"entity": format!("inventor:test:entity#{index}"), "reversed": false}))
             .collect::<Vec<_>>();
@@ -144,7 +144,10 @@ mod axis_side {
             "profiles": [chain],
         }))
         .expect("sketch");
-        (sketch, entities)
+        (
+            crate::test_support::sketches::sketch(&sketch),
+            crate::test_support::sketches::entities(&entities),
+        )
     }
 
     fn axis(origin: [f64; 3], direction: [f64; 3]) -> RevolutionAxis {
@@ -157,12 +160,12 @@ mod axis_side {
 
     /// The whole-loop region over the curves of `entities`. The arena index
     /// names no loop of the sketch, as for a loop that the read appends.
-    fn profile(entities: &[SketchEntity]) -> ProfileRead {
+    fn profile(entities: &[ReadEntity]) -> ProfileRead {
         ProfileRead::Regions {
             sketch: cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1")
                 .expect("sketch id"),
             regions: vec![RegionRead::Loops {
-                outer: entities.iter().map(|entity| entity.id().clone()).collect(),
+                outer: entities.iter().map(|entity| entity.id.clone()).collect(),
                 holes: Vec::new(),
                 table_outer: 1,
                 table_holes: Vec::new(),
@@ -173,10 +176,10 @@ mod axis_side {
     fn verdict(left: f64, axis: &RevolutionAxis) -> Option<bool> {
         let (sketch, entities) = square(left);
         profile_crosses_axis(
-            &profile(&entities),
+            &profile(entities),
             axis,
-            |_| Some(&sketch),
-            |id| entities.iter().find(|entity| entity.id() == id),
+            |_| Some(sketch),
+            |id| entities.iter().find(|entity| entity.id == *id),
         )
     }
 
@@ -207,17 +210,17 @@ mod axis_side {
     fn an_unevaluated_profile_has_no_verdict() {
         let (sketch, entities) = square(-1.0);
         let z = axis([0.0; 3], [0.0, 0.0, 1.0]);
-        let missing = profile_crosses_axis(&profile(&entities), &z, |_| Some(&sketch), |_| None);
+        let missing = profile_crosses_axis(&profile(entities), &z, |_| Some(sketch), |_| None);
         assert_eq!(missing, None);
         let native = ProfileRead::Native("native".into());
         assert_eq!(
-            profile_crosses_axis(&native, &z, |_| Some(&sketch), |_| None),
+            profile_crosses_axis(&native, &z, |_| Some(sketch), |_| None),
             None
         );
     }
 
     /// One curve in the same plane as [`square`], as a one-entity profile loop.
-    fn single(geometry: &serde_json::Value) -> (Sketch, Vec<SketchEntity>) {
+    fn single(geometry: &serde_json::Value) -> (&'static ReadSketch, &'static [ReadEntity]) {
         let entity = json::from_value(json!({
             "id": "inventor:test:entity#0",
             "sketch": "inventor:test:sketch#1",
@@ -235,16 +238,19 @@ mod axis_side {
             "profiles": [[{"entity": "inventor:test:entity#0", "reversed": false}]],
         }))
         .expect("sketch");
-        (sketch, vec![entity])
+        (
+            crate::test_support::sketches::sketch(&sketch),
+            crate::test_support::sketches::entities(&[entity]),
+        )
     }
 
     fn single_verdict(geometry: &serde_json::Value, axis: &RevolutionAxis) -> Option<bool> {
         let (sketch, entities) = single(geometry);
         profile_crosses_axis(
-            &profile(&entities),
+            &profile(entities),
             axis,
-            |_| Some(&sketch),
-            |id| entities.iter().find(|entity| entity.id() == id),
+            |_| Some(sketch),
+            |id| entities.iter().find(|entity| entity.id == *id),
         )
     }
 

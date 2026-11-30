@@ -4,7 +4,9 @@ use crate::feature::tests::{test_feature, test_property};
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
+use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::selections::FaceSelection;
+use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 fn thicken_losses(feature: &Feature) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -20,7 +22,9 @@ fn project(
     inventory: &crate::feature::FeatureInventory,
 ) -> Result<Vec<FeatureInputTopology>, CodecError> {
     let mut operations = crate::test_support::records::records(features);
-    super::project(ctx, features, &mut operations, inventory)
+    crate::feature::tests::copies::join_inputs(features, &mut operations, |nodes, operations| {
+        super::project(ctx, nodes, operations, inventory)
+    })
 }
 
 fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -576,7 +580,8 @@ fn fixture(
         face_item(22, sources[1]),
     ];
     let mut feature =
-        crate::feature::native_feature(ctx, &source.identity, None, source.id()).expect("feature");
+        crate::feature::tests::copies::native_feature(ctx, &source.identity, None, source.id())
+            .expect("feature");
     feature.source_tag = Some("move_face".into());
     feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
         FeatureOperation::MoveFace {
@@ -806,16 +811,16 @@ fn an_empty_face_item_selects_no_face_and_an_all_empty_collection_stays_native()
 #[test]
 fn a_feature_without_a_record_takes_no_face_join() {
     let ctx = context();
-    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let (inventory, feature) = fixture(&ctx, [&[41], &[43]]);
     let mut operations = Operations::new();
-    assert!(super::project(
+    super::project(
         &ctx,
-        std::slice::from_mut(&mut feature),
+        &crate::test_support::records::nodes(&[feature]),
         &mut operations,
-        &inventory
+        &inventory,
     )
-    .expect("project")
-    .is_empty());
+    .expect("project");
+    assert!(operations.is_empty());
     assert!(super::native_losses(&operations).is_empty());
 }
 
@@ -1072,7 +1077,8 @@ fn thicken_fixture(ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventory
         face_item(37, &[43]),
     ];
     let mut feature =
-        crate::feature::native_feature(ctx, &source.identity, None, source.id()).expect("feature");
+        crate::feature::tests::copies::native_feature(ctx, &source.identity, None, source.id())
+            .expect("feature");
     retarget(
         &mut feature,
         "thicken",

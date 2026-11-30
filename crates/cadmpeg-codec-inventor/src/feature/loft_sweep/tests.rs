@@ -22,6 +22,7 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
                     ordinal: 0,
                     name: None,
                     suppressed: None,
+                    placed: false,
                     below_end: false,
                     flat_pattern: false,
                     kind: NodeKind::Feature((*kind).to_owned()),

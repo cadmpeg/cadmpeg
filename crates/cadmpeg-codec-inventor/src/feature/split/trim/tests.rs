@@ -30,7 +30,7 @@ fn admit(
         },
         |_| None,
     )
-    .map(|(definition, _)| definition)
+    .map(|operation| operation.definition().expect("definition"))
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn surface_trim_keeps_its_side_native_and_uses_the_input_body_as_result() {
         ..ProjectionIndex::default()
     };
     let mut losses = Vec::new();
-    let (feature, result) = split::project(
+    let (feature, result) = crate::feature::tests::copies::split(
         &ctx,
         &source,
         &test_label(30, 4, split::CLASS_ID, &[]),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::feature::operation::{CombineOp, Operation, PatternLaw, Seed, SplitTool, TrimSide};
+use crate::feature::tests::copies::{resolve_bodies, results};
 use crate::test_support::records::body_operand;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::features::direct_edit::SplitBodyTool;
@@ -9,7 +10,9 @@ use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::features::patterns::{PatternSeed, PatternTransform};
 use cadmpeg_ir::features::selections::{BodySelection, FaceSelection, NativeSelections};
-use cadmpeg_ir::features::{CombineOperands, FeatureId, TrimBodyOperands};
+use cadmpeg_ir::features::{
+    CombineOperands, FeatureDefinition, FeatureId, FeatureOperation, TrimBodyOperands,
+};
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::CadIr;
 
@@ -246,7 +249,7 @@ pub(crate) fn losses_of(
     bodies: &HashMap<String, BodyId>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     native_losses(
-        &model.feature_result_topologies,
+        &results(&model.feature_result_topologies),
         &crate::test_support::records::records(&model.features),
         bodies,
     )
@@ -281,20 +284,30 @@ fn unresolved_result_wrappers_emit_the_pinned_loss() {
     let feature = ir.model.feature_result_topologies[0].output_of.clone();
     assert!(outputs(
         &feature,
-        &ir.model.feature_result_topologies,
+        &results(&ir.model.feature_result_topologies),
         &HashMap::new()
     )
     .expect("one result")
     .is_empty());
     assert_eq!(
-        &*outputs(&feature, &ir.model.feature_result_topologies, &joins()).expect("one result"),
+        &*outputs(
+            &feature,
+            &results(&ir.model.feature_result_topologies),
+            &joins()
+        )
+        .expect("one result"),
         &[body("body:target")]
     );
     assert!(outputs(&feature, &[], &joins()).is_none());
     ir.model
         .feature_result_topologies
         .push(ir.model.feature_result_topologies[0].clone());
-    assert!(outputs(&feature, &ir.model.feature_result_topologies, &joins()).is_none());
+    assert!(outputs(
+        &feature,
+        &results(&ir.model.feature_result_topologies),
+        &joins()
+    )
+    .is_none());
     assert_eq!(losses_of(&ir.model, &joins()).len(), 1);
 }
 
@@ -697,7 +710,7 @@ fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() 
             keep_tools: false,
         },
     );
-    project(
+    resolve_bodies(
         &mut ir,
         &joins(),
         &FeatureInventory::default(),
@@ -720,7 +733,8 @@ fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() 
     );
     assert_eq!(
         feature.evaluation.outputs().as_slice(),
-        &*outputs(&id, &ir.model.feature_result_topologies, &joins()).expect("one result")
+        &*outputs(&id, &results(&ir.model.feature_result_topologies), &joins())
+            .expect("one result")
     );
     assert_ne!(
         feature.evaluation.outputs().as_slice(),
@@ -765,7 +779,12 @@ fn producing_outputs_keep_exact_joins_in_member_order_and_report_missing_wrapper
             Some("result".into()),
         ));
     assert_eq!(
-        &*outputs(&feature, &ir.model.feature_result_topologies, &joins()).expect("one result"),
+        &*outputs(
+            &feature,
+            &results(&ir.model.feature_result_topologies),
+            &joins()
+        )
+        .expect("one result"),
         &[body("body:other"), body("body:target")]
     );
     assert_eq!(
@@ -891,7 +910,7 @@ fn named(
         labels,
         ..FeatureInventory::default()
     };
-    project(
+    resolve_bodies(
         ir,
         &joins,
         &inventory,
@@ -1047,7 +1066,7 @@ fn a_composite_member_link_join_does_not_count_as_a_second_wrapper() {
         labels: vec![name_label(7, 3)],
         ..FeatureInventory::default()
     };
-    project(
+    resolve_bodies(
         &mut ir,
         &joins,
         &inventory,
@@ -1189,12 +1208,12 @@ fn produced_wrappers_come_from_earlier_unsuppressed_features_only() {
     let later = plain_feature("later", 9, Some(false));
     let consumer = plain_feature("consumer", 6, Some(false));
     let features = [earlier, suppressed, later, consumer];
-    let results = [
+    let made = [
         result_of(&features[0], &["made"]),
         result_of(&features[1], &["skipped"]),
         result_of(&features[2], &["future"]),
     ];
-    let produced = produced_before(&features, &results, &features[3], &empty_producer_records());
+    let produced = before(&features, &made, 3, &empty_producer_records());
     assert_eq!(produced, HashSet::from(["made".to_owned()]));
 }
 
@@ -1203,10 +1222,8 @@ fn unplaced_producer_is_not_an_earlier_producer() {
     let unplaced = plain_feature("unplaced", 1, None);
     let consumer = plain_feature("consumer", 6, Some(false));
     let features = [unplaced, consumer];
-    let results = [result_of(&features[0], &["made"])];
-    assert!(
-        produced_before(&features, &results, &features[1], &empty_producer_records()).is_empty()
-    );
+    let made = [result_of(&features[0], &["made"])];
+    assert!(before(&features, &made, 1, &empty_producer_records()).is_empty());
 }
 
 #[test]
@@ -1214,10 +1231,8 @@ fn unplaced_combine_has_no_earlier_producers() {
     let producer = plain_feature("producer", 1, Some(false));
     let consumer = plain_feature("consumer", 6, None);
     let features = [producer, consumer];
-    let results = [result_of(&features[0], &["made"])];
-    assert!(
-        produced_before(&features, &results, &features[1], &empty_producer_records()).is_empty()
-    );
+    let made = [result_of(&features[0], &["made"])];
+    assert!(before(&features, &made, 1, &empty_producer_records()).is_empty());
     let mut actual = combine(BodySelection::Native("tool".into()));
     combine_local(&mut actual, &HashSet::new(), None);
     assert_eq!(actual, combine(BodySelection::Native("tool".into())));
@@ -1356,6 +1371,16 @@ fn local_plane_trim_target_counts_in_the_unjoined_body_loss() {
     assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
 }
 
+fn before(
+    features: &[cadmpeg_ir::features::Feature],
+    made: &[FeatureResultTopology],
+    consumer: usize,
+    records: &ProducerRecords<'_>,
+) -> HashSet<String> {
+    let nodes = crate::test_support::records::read(features);
+    produced_before(nodes, &results(made), &nodes.nodes[consumer], records)
+}
+
 fn empty_producer_records() -> ProducerRecords<'static> {
     ProducerRecords::new(&[], &[], &[])
 }
@@ -1439,7 +1464,7 @@ fn check_derived_selection(trim: bool, ordinal: u64, suppressed: Option<bool>, j
             }
         },
     );
-    project(&mut ir, &bodies, &inventory, &mut operations);
+    resolve_bodies(&mut ir, &bodies, &inventory, &mut operations);
     assert!(ir.model.feature_result_topologies.is_empty());
     let actual = ir.model.features[1].evaluation.definition();
     let expected = if joined {
@@ -1694,7 +1719,7 @@ fn split_body_projection_applies_the_producer_and_qualification_rules() {
             ir.model.features[1].native_ref.clone().expect("record"),
             split_record(&wrapper),
         );
-        project(&mut ir, &HashMap::new(), &inventory, &mut operations);
+        resolve_bodies(&mut ir, &HashMap::new(), &inventory, &mut operations);
         let expected = if qualified {
             BodySelection::local(vec![wrapper.clone()], wrapper.clone()).expect("local")
         } else {
@@ -1741,7 +1766,7 @@ fn native_derived_result_makes_split_body_target_local() {
         ir.model.features[1].native_ref.clone().expect("record"),
         split_record(&wrapper),
     );
-    project(&mut ir, &HashMap::new(), &inventory, &mut operations);
+    resolve_bodies(&mut ir, &HashMap::new(), &inventory, &mut operations);
     let actual = ir.model.features[1].evaluation.definition();
     assert_eq!(
         split_targets(actual),
@@ -1807,10 +1832,10 @@ fn check_native_base_split(
     } else {
         HashMap::new()
     };
-    let earlier = produced_before(
+    let earlier = before(
         &ir.model.features,
         &ir.model.feature_result_topologies,
-        &ir.model.features[1],
+        1,
         &ProducerRecords::new(
             &inventory.features,
             &inventory.labels,
@@ -1831,7 +1856,7 @@ fn check_native_base_split(
         ir.model.features[1].native_ref.clone().expect("record"),
         split_record(&wrapper),
     );
-    project(&mut ir, &bodies, &inventory, &mut operations);
+    resolve_bodies(&mut ir, &bodies, &inventory, &mut operations);
     let expected = if joined {
         BodySelection::Resolved {
             bodies: vec![body("base")].try_into().expect("body"),

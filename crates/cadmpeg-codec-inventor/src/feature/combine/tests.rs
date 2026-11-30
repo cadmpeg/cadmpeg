@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::feature::tests::copies::combine as project;
 use crate::feature::tests::{
     reference, test_feature, test_label, test_projection_index, test_property,
 };
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
-use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 fn packed_reference_list(values: &[u32]) -> crate::pmdc::PmDcReferenceList {
     crate::pmdc::PmDcReferenceList::new(

@@ -2,7 +2,6 @@
 //! Circular sweep operands and first-refusal losses.
 
 use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::FeatureOperation;
 
 use crate::design::PmDcParameter;
 use crate::feature::{
@@ -194,7 +193,7 @@ pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<FeatureOperation, NativeReason> {
+) -> Result<(), NativeReason> {
     let token = source.identity.segment_token.as_str();
     let links = operands(
         source,
@@ -204,12 +203,7 @@ pub(super) fn project(
                 .parameters
                 .get(&(token, r.record_ordinal()?))?
                 .as_ref()?;
-            let value = index
-                .parameter_values
-                .get(raw.id().as_str())?
-                .as_ref()?
-                .value
-                .as_ref()?;
+            let value = index.parameter_values.get(raw.id().as_str())?;
             Some((*raw, value))
         },
         |r| {
@@ -261,9 +255,9 @@ pub(super) fn project(
         profile,
         path: path_read,
     };
-    let arena = operation.arena().ok_or(NativeReason::Path)?;
+    operation.arena().ok_or(NativeReason::Path)?;
     index.note_operation(&source.id(), operation);
-    Ok(arena)
+    Ok(())
 }
 
 #[cfg(test)]

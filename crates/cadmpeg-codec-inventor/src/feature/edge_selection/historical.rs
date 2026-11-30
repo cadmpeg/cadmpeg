@@ -8,12 +8,10 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
 
 use super::{geometry::EdgeGeometry, PmDcFeaturePropertyKind};
+use crate::feature::node::Node;
 use crate::feature::operation::operands::{EdgeRead, InputEdge};
 use crate::feature::operation::{Operation, Operations};
 use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcReference};
@@ -341,12 +339,12 @@ fn sources<'a>(
 
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
-    features: &mut [Feature],
+    nodes: &[Node],
     operations: &mut Operations,
     inventory: &crate::feature::FeatureInventory,
-) -> Result<Vec<FeatureInputTopology>, CodecError> {
+) -> Result<(), CodecError> {
     if inventory.edge_inputs.historical.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let sources = unique_index(
         inventory
@@ -369,13 +367,11 @@ pub(crate) fn project(
             property,
         )
     }));
-    let mut states = Vec::new();
-    for feature in features {
-        let Some((source, operation)) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| Some(((*sources.get(native)?)?, operations.get_mut(native)?)))
-        else {
+    for node in nodes {
+        let (Some(Some(source)), Some(operation)) = (
+            sources.get(&node.record).copied(),
+            operations.get_mut(&node.record),
+        ) else {
             continue;
         };
         let treatment = match operation {
@@ -404,7 +400,6 @@ pub(crate) fn project(
             continue;
         }
         let state = state_id(source)?;
-        let mut geometry = Vec::new();
         let mut owners = HashSet::new();
         let mut revision_sources = HashMap::new();
         for operand in operation.edges_mut() {
@@ -448,18 +443,7 @@ pub(crate) fn project(
             for (selected_source, edge) in samples {
                 revision_sources.insert(edge.owner, selected_source);
                 let id = edge_id(token, selected_source)?;
-                if owners.insert(id.clone()) {
-                    geometry.push(HistoricalEdgeGeometry {
-                        edge: id.clone(),
-                        start: Some(edge.geometry.start),
-                        end: Some(edge.geometry.end),
-                        interior: edge.geometry.interior,
-                        tangent: Some(edge.geometry.tangent),
-                        faces: DistinctMembers::default(),
-                        carrier: None,
-                        supports: Vec::new(),
-                    });
-                }
+                owners.insert(id.clone());
                 edges.push(InputEdge {
                     id,
                     selector: selected_source,
@@ -472,34 +456,16 @@ pub(crate) fn project(
                 native: std::mem::take(native),
             };
         }
-        if geometry.is_empty() {
+        if owners.is_empty() {
             continue;
         }
-        operation.copy_to(feature)?;
+        operation.definition()?;
         ctx.charge_entities(
-            1 + cadmpeg_core::decode::u64_from_index(geometry.len()),
+            1 + cadmpeg_core::decode::u64_from_index(owners.len()),
             "project Inventor historical treatment edges",
         )?;
-        states.push(FeatureInputTopology {
-            face_owners: Vec::new(),
-            face_geometry: Vec::new(),
-            body_writers: Vec::new(),
-            id: state,
-            input_of: feature.id.clone(),
-            bodies: DistinctMembers::default(),
-            faces: DistinctMembers::default(),
-            edges: geometry
-                .iter()
-                .map(|sample| sample.edge.clone())
-                .collect::<Vec<_>>()
-                .try_into()
-                .map_err(CodecError::malformed)?,
-            vertices: DistinctMembers::default(),
-            edge_geometry: geometry,
-            native_ref: Some(source.id()),
-        });
     }
-    Ok(states)
+    Ok(())
 }
 
 /// One note counting the features that use a selected input

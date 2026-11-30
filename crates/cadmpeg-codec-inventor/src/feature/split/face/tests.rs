@@ -62,7 +62,7 @@ fn face_split_preserves_both_controls_and_uses_the_input_body_as_result() {
             ..History::default()
         };
         let mut losses = Vec::new();
-        let (feature, result) = split::project(
+        let (feature, result) = crate::feature::tests::copies::split(
             &ctx,
             &source,
             &test_label(30, 4, split::CLASS_ID, &[]),
@@ -137,7 +137,7 @@ fn face_split_refuses_empty_multi_index_and_untyped_face_items_with_the_pinned_l
             ..ProjectionIndex::default()
         };
         let mut losses = Vec::new();
-        assert!(split::project(
+        assert!(crate::feature::tests::copies::split(
             &ctx,
             &source,
             &test_label(30, 4, split::CLASS_ID, &[]),
@@ -169,7 +169,7 @@ fn admit(
         },
         |_| Some(crate::feature::history_feature_id(&source.identity).expect("synthetic plane")),
     )
-    .map(|(definition, _)| definition)
+    .map(|operation| operation.definition().expect("definition"))
 }
 
 #[test]

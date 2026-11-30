@@ -52,14 +52,8 @@ fn mirrors_keep_ordered_feature_seeds_and_reflect_about_the_offset_plane() {
         assert_eq!(plane_origin.get(), Point3::new(20.0, 0.0, 0.0));
         assert_eq!(plane_normal.get(), Vector3::new(1.0, 0.0, 0.0));
         assert_eq!(
-            resolved.members,
-            FeatureResultMembers::new(
-                vec![NonBlankString::new(fixture.properties[3].id()).expect("body id")],
-                Vec::new(),
-                Vec::new(),
-                Vec::new()
-            )
-            .expect("members")
+            resolved.bodies,
+            vec![NonBlankString::new(fixture.properties[3].id()).expect("body id")]
         );
     }
 }
@@ -495,20 +489,18 @@ fn mirror_boolean_losses_report_the_first_failed_control() {
         let (fixture, source) =
             crate::test_support::mirror::body_boolean_form(version, false, Some(false));
         let mut refusal = None;
-        let (feature, _) = fixture
-            .index()
-            .project(
-                &ctx,
-                &source,
-                &fixture.label,
-                seed,
-                |value| {
-                    refusal = Some(value);
-                },
-                |_| {},
-            )
-            .expect("false controls")
-            .expect("body projection");
+        let (feature, _) = crate::feature::tests::copies::mirror(
+            &fixture.index(),
+            &ctx,
+            &source,
+            &fixture.label,
+            seed,
+            |value| {
+                refusal = Some(value);
+            },
+        )
+        .expect("false controls")
+        .expect("body projection");
         assert!(refusal.is_none());
         assert!(native_losses(
             &[source],
@@ -653,11 +645,16 @@ fn a_neutral_mirror_has_no_native_operand_loss() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, _) = fixture
-        .index()
-        .project(&ctx, &source, &fixture.label, seed, |_| {}, |_| {})
-        .expect("mirror")
-        .expect("projection");
+    let (feature, _) = crate::feature::tests::copies::mirror(
+        &fixture.index(),
+        &ctx,
+        &source,
+        &fixture.label,
+        seed,
+        |_| {},
+    )
+    .expect("mirror")
+    .expect("projection");
     assert!(native_losses(
         &[source],
         crate::test_support::records::read(&[feature]),

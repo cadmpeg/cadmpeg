@@ -5,11 +5,10 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::sheet_metal::SheetMetalContourThicknessSide;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureId};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -19,6 +18,7 @@ use super::projection::{self, Members};
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::style::Style;
 use super::SheetMetalProperty;
+use crate::feature::result::FeatureResult;
 use crate::feature::{
     length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily,
     PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
@@ -628,8 +628,9 @@ pub(crate) fn children<'a>(
 
 /// One projected contour flange.
 pub(in crate::feature) struct Projected<'a> {
-    pub(in crate::feature) feature: Feature,
-    pub(in crate::feature) result: FeatureResultTopology,
+    pub(in crate::feature) result: FeatureResult,
+    /// The property copies of the arena feature.
+    pub(in crate::feature) properties: BTreeMap<NonBlankString, String>,
     /// The parent label: its name and participants describe the operation.
     pub(in crate::feature) label: &'a PmDcFeatureLabel,
     pub(in crate::feature) members: Members,
@@ -721,10 +722,13 @@ impl<'a> Outcomes<'a> {
                 let projected = outcome.as_ref().ok()?;
                 let members = projected.members;
                 Some([
-                    ((token.clone(), members.bend), projected.feature.id.clone()),
+                    (
+                        (token.clone(), members.bend),
+                        projected.result.output_of.clone(),
+                    ),
                     (
                         (token.clone(), members.corner),
-                        projected.feature.id.clone(),
+                        projected.result.output_of.clone(),
                     ),
                 ])
             })
@@ -753,10 +757,8 @@ fn project<'a>(
         .and_then(|sketch| index.sketch_ids.get(sketch.id().as_str()))
         .and_then(|id| index.sketches_by_id.get(id.as_str()))
         .refuse(ContourRefusal::ProfileSketch)?;
-    let (_, normal, _) = sketch
-        .resolved_placement()
+    let normal = UnitVector3::normalized(*sketch.axes.normal.as_raw())
         .refuse(ContourRefusal::ProfileSketch)?;
-    let normal = UnitVector3::normalized(*normal.as_raw()).refuse(ContourRefusal::ProfileSketch)?;
     let direction = |reference: PmDcReference| {
         index
             .directions
@@ -775,12 +777,7 @@ fn project<'a>(
                     .parameters
                     .get(&(token, reference.record_ordinal()?))?
                     .as_ref()?;
-                index
-                    .parameter_values
-                    .get(parameter.id().as_str())?
-                    .as_ref()?
-                    .value
-                    .as_ref()
+                index.parameter_values.get(parameter.id().as_str())
             },
             |reference| length_reference(token, reference.index(), index),
         ),
@@ -836,42 +833,26 @@ fn project<'a>(
         side,
         neutral: None,
     };
-    let stated = operation.arena().refuse(ContourRefusal::Distance)?;
-    let (id, result) = crate::feature::plate_result(ctx, children.plate, index)
+    operation.arena().refuse(ContourRefusal::Distance)?;
+    let result = crate::feature::plate_result(ctx, children.plate, index)
         .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
     index.note_operation(&children.plate.id(), operation);
-    let mut source_properties = BTreeMap::new();
+    let mut properties = BTreeMap::new();
     for (name, value) in [
         ("owning_flange", flange.id()),
         ("bend", children.bend.id()),
         ("corner", children.corner.id()),
     ] {
-        source_properties.insert(
-            cadmpeg_core::text::NonBlankString::new(name.to_owned())
+        properties.insert(
+            NonBlankString::new(name.to_owned())
                 .ok_or_else(|| CodecError::malformed("Inventor contour property key is blank"))?,
             value,
         );
     }
-    let name = label
-        .name()
-        .or_else(|| label_of(token, members.plate).and_then(|plate| plate.name()));
     Ok(Projected {
-        feature: Feature {
-            product_definition: None,
-            id,
-            ordinal: u64::from(label.index),
-            name: name.map(str::to_owned),
-            suppressed: None,
-            dependencies: DistinctMembers::default(),
-            source_properties,
-            source_tag: Some("sheet_metal_contour_flange".into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(stated)),
-            native_ref: Some(children.plate.id()),
-        },
         result,
+        properties,
         label,
         members,
     })

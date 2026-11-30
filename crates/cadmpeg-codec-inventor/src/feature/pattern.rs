@@ -2,9 +2,10 @@
 //! Rectangular-pattern operands and bounded neutral projection.
 
 use super::{
-    f64_triple, history, history_feature_id, length_reference, native_feature, resolve_property,
-    result_from_collection, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex, WORK_AXIS_TYPE,
+    charge_history_feature, f64_triple, history, history_feature_id, length_reference,
+    resolve_property, result::FeatureResult, result_from_collection, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
+    WORK_AXIS_TYPE,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
@@ -18,10 +19,8 @@ use crate::pmdc::{content_header, state_content_header, Cursor};
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureResultTopology;
 use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::features::patterns::{LinearPatternDirection, PatternKind, PatternTransform};
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
 use serde::Serialize;
@@ -944,11 +943,10 @@ fn body_seed(
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     source: &PmDcPatternFeature,
-    label: Option<&PmDcFeatureLabel>,
     index: &ProjectionIndex<'_>,
     operands: &Operands,
     history: &history::History,
-) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
+) -> Option<Result<FeatureResult, CodecError>> {
     let construction = construction(source, index, operands)?;
     let placement = history.placement(source.identity.record_ordinal)?;
     if !placement.model_history {
@@ -987,7 +985,7 @@ pub(super) fn project(
         return None;
     }
     let collection = property_at(source, if bodies_mode { 10 } else { 9 }, index)?;
-    let (id, result) = match result_from_collection(ctx, &source.identity, collection, index)? {
+    let result = match result_from_collection(ctx, &source.identity, collection, index)? {
         Ok(result) => result,
         Err(error) => return Some(Err(error)),
     };
@@ -996,19 +994,13 @@ pub(super) fn project(
         Ok(None) => return None,
         Err(error) => return Some(Err(error)),
     };
-    let mut feature = match native_feature(ctx, &source.identity, label, source.id()) {
-        Ok(feature) => feature,
-        Err(error) => return Some(Err(error)),
-    };
-    feature.id = id;
-    feature.source_tag = Some("rectangular_pattern".into());
+    if let Err(error) = charge_history_feature(ctx) {
+        return Some(Err(error));
+    }
     let operation = super::operation::Operation::pattern(seeds, &pattern)?;
-    let arena = operation.arena()?;
+    operation.arena()?;
     index.note_operation(&source.id(), operation);
-    feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(arena),
-    );
-    Some(Ok((feature, result)))
+    Some(Ok(result))
 }
 
 pub(crate) fn native_losses<'a>(
