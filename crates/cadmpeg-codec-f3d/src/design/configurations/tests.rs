@@ -689,3 +689,34 @@ fn unreadable_configuration_document_keeps_its_sibling_document() {
         unreadable.message
     );
 }
+
+#[test]
+fn each_document_of_an_archive_states_the_rows_of_its_own_table() {
+    let mut documents = Vec::new();
+    for key in [None, Some("part-7")] {
+        let mut native = table(&document());
+        native.set_active_row(active("1", "tall")).unwrap();
+        let mut wire = serde_json::to_value(&native).unwrap();
+        if let Some(key) = key {
+            wire["id"] = crate::ids::qualify(wire["id"].as_str().unwrap(), key)
+                .unwrap()
+                .into();
+        }
+        documents.push(serde_json::from_value(wire).unwrap());
+    }
+    let native = crate::native::F3dNative {
+        design_configurations: documents,
+        ..Default::default()
+    };
+    let rows = crate::design_v11::configurations::rows(&native.into(), &[], &[]);
+    let tall = crate::ids::neutral_configuration_id(ENTRY, "tall");
+    let member = crate::ids::qualify(tall.as_str(), "part-7").unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.active)
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        [tall.as_str(), member.as_str()]
+    );
+}

@@ -266,7 +266,7 @@ fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::features::Paramet
         &mut Vec::new(),
     );
     ir.design.configurations = crate::design_v11::configurations::project(
-        &ir.model.configurations,
+        &crate::design_v11::configurations::rows(&native.into(), &stated, &[]),
         &scopes,
         &BTreeSet::new(),
         &BTreeSet::new(),

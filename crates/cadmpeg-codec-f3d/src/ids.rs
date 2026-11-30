@@ -506,6 +506,19 @@ pub(crate) fn neutral_configuration_id(
     entry_name: &str,
     row_id: &str,
 ) -> cadmpeg_ir::features::ConfigurationId {
+    configuration_id(
+        &cadmpeg_ir::identity_namespace!("f3d", "configuration", "variant"),
+        entry_name,
+        row_id,
+    )
+}
+
+/// The id of [`neutral_configuration_id`] in `namespace`.
+pub(crate) fn configuration_id(
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
+    entry_name: &str,
+    row_id: &str,
+) -> cadmpeg_ir::features::ConfigurationId {
     let entry_name = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(entry_name);
     let row_id = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(row_id);
     let key = cadmpeg_ir::ids::IdentityKey::from(entry_name.as_str().len())
@@ -514,10 +527,7 @@ pub(crate) fn neutral_configuration_id(
         .then(row_id.as_str().len())
         .then(cadmpeg_ir::identity_key!(":"))
         .with_tail(&row_id);
-    cadmpeg_ir::features::ConfigurationId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "configuration", "variant"),
-        key,
-    )
+    cadmpeg_ir::features::ConfigurationId::compose(namespace, key)
 }
 
 /// The equation container for document parameters in a merged member.

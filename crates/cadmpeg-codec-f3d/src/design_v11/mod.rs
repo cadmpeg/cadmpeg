@@ -302,7 +302,7 @@ pub(crate) fn project(
             .map(|feature| feature.id.as_str())
             .collect::<BTreeSet<_>>();
         scoped_configurations = configurations::project(
-            &ir.model.configurations,
+            &configurations::rows(records, &stated, &stored),
             &definitions,
             &hosted_prefixes,
             &features,

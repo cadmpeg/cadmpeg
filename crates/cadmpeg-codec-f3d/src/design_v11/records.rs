@@ -11,6 +11,7 @@ use crate::design::sketches::{Sketches, Sources};
 use crate::native::F3dNative;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::canvas::DesignCanvasImage;
+use crate::records::configuration::DesignConfiguration;
 use crate::records::decal::DesignDecalImage;
 use crate::records::dimension_locus_arenas::{
     DesignDimensionLocusPairs, DesignDimensionNullLocusPairs,
@@ -54,6 +55,7 @@ macro_rules! declare_records {
             $(pub(super) $field: Vec<$record>,)*
             pub(super) design_dimension_locus_pairs: DesignDimensionLocusPairs,
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
+            pub(super) design_configurations: Vec<DesignConfiguration>,
             /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
         }
@@ -76,6 +78,8 @@ macro_rules! declare_records {
                     design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs::from_entries(
                         namespace.arena_as_for_decode(ctx, "design_dimension_null_locus_pairs")?,
                     )?,
+                    design_configurations: namespace
+                        .arena_as_for_decode(ctx, "design_configurations")?,
                     stored_histories: namespace
                         .arenas()
                         .iter()
@@ -94,6 +98,7 @@ macro_rules! declare_records {
                     $($field: native.$field,)*
                     design_dimension_locus_pairs: native.design_dimension_locus_pairs,
                     design_dimension_null_locus_pairs: native.design_dimension_null_locus_pairs,
+                    design_configurations: native.design_configurations,
                     stored_histories: !native.asm_histories.is_empty(),
                 }
             }

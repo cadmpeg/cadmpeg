@@ -9,15 +9,13 @@ use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, N
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::features::{
-    FeatureDefinition as LegacyDefinition, FeatureId, FeatureOperation as LegacyOperation,
-    UnresolvedFamily,
-};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::scalar::FiniteReal;
 
+use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
 use crate::records::entity_header::{
     BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, SegmentType, SegmentTypeData,
@@ -777,14 +775,39 @@ fn each_class_of_parameter_the_design_omits_charges_one_loss_naming_them() {
     }
 }
 
+/// The row `key` of the configuration table of the document with `prefix`.
+fn configuration(
+    prefix: &str,
+    key: &str,
+    active: bool,
+    properties: &[(&str, &str)],
+) -> Configuration {
+    Configuration {
+        id: cadmpeg_ir::features::ConfigurationId::mint(format!(
+            "f3d:{prefix}configuration:variant#{key}"
+        ))
+        .unwrap(),
+        document: format!("f3d:{prefix}configuration:entry#table"),
+        ordinal: 0,
+        active,
+        name: key.to_owned(),
+        properties: properties
+            .iter()
+            .map(|(key, value)| {
+                (
+                    cadmpeg_core::text::NonBlankString::new((*key).to_owned()).unwrap(),
+                    (*value).to_owned(),
+                )
+            })
+            .collect(),
+        parameters: BTreeMap::new(),
+        features: BTreeMap::new(),
+    }
+}
+
 #[test]
 fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
-    use cadmpeg_ir::features::parameters::{
-        ConfigurationEvaluation, ConfigurationFeatureState,
-        DesignConfiguration as LegacyConfiguration, ParameterValue as V10,
-    };
-    use cadmpeg_ir::features::ConfigurationId;
-    use cadmpeg_ir::scalar::Length;
+    use cadmpeg_ir::design::units::Quantity;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
@@ -798,34 +821,22 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
         &mut Vec::new(),
     );
     let d1 = parameters[0].id.clone();
-    let row = |key: &str, active: bool| LegacyConfiguration {
-        id: ConfigurationId::mint(format!("f3d:configuration:variant#{key}")).unwrap(),
-        ordinal: 0,
-        active,
-        source_index: None,
-        name: Some(key.to_owned()),
-        material: None,
-        properties: BTreeMap::new(),
-        parameter_overrides: BTreeMap::from([(d1.clone(), "12 mm".to_owned())]),
-        bodies: None,
-        parameter_values: BTreeMap::from([(d1.clone(), V10::Length(Length::new(12.0).unwrap()))]),
-        feature_states: BTreeMap::from([(
-            FeatureId::mint(OWNER).unwrap(),
-            ConfigurationFeatureState {
-                evaluation: ConfigurationEvaluation::Suppressed {},
-                dependencies: DistinctMembers::default(),
-                definition: LegacyDefinition::Operation(LegacyOperation::Unresolved {
-                    family: UnresolvedFamily::Extrude,
-                }),
+    let row = |key: &str, active: bool| Configuration {
+        parameters: BTreeMap::from([(
+            d1.clone(),
+            ParameterCell {
+                expression: "12 mm".to_owned(),
+                value: Some((Quantity::LENGTH, FiniteReal::new(12.0).unwrap())),
             },
         )]),
-        native_ref: Some("f3d:configuration:entry#FusionAssetName[Active]/table".to_owned()),
+        features: BTreeMap::from([(FeatureId::mint(OWNER).unwrap(), false)]),
+        ..configuration("", key, active, &[])
     };
     let mut losses = Vec::new();
     let projected = super::configurations::project(
         &[
             row("wide", true),
-            LegacyConfiguration {
+            Configuration {
                 ordinal: 1,
                 ..row("narrow", false)
             },
@@ -871,11 +882,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
 #[test]
 fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
     use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::parameters::{
-        ConfigurationEvaluation, ConfigurationFeatureState,
-        DesignConfiguration as LegacyConfiguration,
-    };
-    use cadmpeg_ir::features::{ConfigurationId, ParameterId};
+    use cadmpeg_ir::features::ParameterId;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const UNLISTED: &str = "f3d:model:feature#unlisted:9";
     const HOSTED: &str = "role-1/reference-0/occurrence-0@";
@@ -902,34 +909,16 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
     );
     let d1 = parameters[0].id.clone();
     let ghost = ParameterId::mint("f3d:model:parameter#ghost").unwrap();
-    let suppressed = |id: &str| {
-        (
-            FeatureId::mint(id).unwrap(),
-            ConfigurationFeatureState {
-                evaluation: ConfigurationEvaluation::Suppressed {},
-                dependencies: DistinctMembers::default(),
-                definition: LegacyDefinition::Operation(LegacyOperation::Unresolved {
-                    family: UnresolvedFamily::Extrude,
-                }),
-            },
-        )
+    let cell = |expression: &str| ParameterCell {
+        expression: expression.to_owned(),
+        value: None,
     };
-    let row = |prefix: &str, key: &str, active: bool| LegacyConfiguration {
-        id: ConfigurationId::mint(format!("f3d:{prefix}configuration:variant#{key}")).unwrap(),
-        ordinal: 0,
-        active,
-        source_index: None,
-        name: Some(key.to_owned()),
-        material: None,
-        properties: BTreeMap::new(),
-        parameter_overrides: BTreeMap::from([
-            (d1.clone(), "12 mm".to_owned()),
-            (ghost.clone(), "3 mm".to_owned()),
-        ]),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::from([suppressed(OWNER), suppressed(UNLISTED)]),
-        native_ref: Some(format!("f3d:{prefix}configuration:entry#table")),
+    let row = |prefix: &str, key: &str, active: bool| Configuration {
+        parameters: BTreeMap::from([(d1.clone(), cell("12 mm")), (ghost.clone(), cell("3 mm"))]),
+        features: [OWNER, UNLISTED]
+            .map(|id| (FeatureId::mint(id).unwrap(), false))
+            .into(),
+        ..configuration(prefix, key, active, &[])
     };
     let legacy = [
         row("", "base", true),
@@ -1016,31 +1005,10 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
 #[test]
 fn configuration_properties_are_named_by_a_loss() {
     use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::parameters::DesignConfiguration as LegacyConfiguration;
-    use cadmpeg_ir::features::ConfigurationId;
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root)]);
-    let row = |key: &str, active: bool, properties: &[(&str, &str)]| LegacyConfiguration {
-        id: ConfigurationId::mint(format!("f3d:configuration:variant#{key}")).unwrap(),
-        ordinal: 0,
-        active,
-        source_index: None,
-        name: Some(key.to_owned()),
-        material: None,
-        properties: properties
-            .iter()
-            .map(|(key, value)| {
-                (
-                    cadmpeg_core::text::NonBlankString::new((*key).to_owned()).unwrap(),
-                    (*value).to_owned(),
-                )
-            })
-            .collect(),
-        parameter_overrides: BTreeMap::new(),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: Some("f3d:configuration:entry#table".to_owned()),
+    let row = |key: &str, active: bool, properties: &[(&str, &str)]| {
+        configuration("", key, active, properties)
     };
     let legacy = [
         row("wide", true, &[("property:Part Number", "W-1")]),
@@ -1105,31 +1073,10 @@ fn configuration_properties_are_named_by_a_loss() {
 fn part_number_and_description_cells_of_other_rows_override_the_scope_definition() {
     use crate::loss::F3dLossCode;
     use cadmpeg_ir::design::configuration::{DefinitionOverride, PartNumber};
-    use cadmpeg_ir::features::parameters::DesignConfiguration as LegacyConfiguration;
-    use cadmpeg_ir::features::ConfigurationId;
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
-    let row = |key: &str, active: bool, properties: &[(&str, &str)]| LegacyConfiguration {
-        id: ConfigurationId::mint(format!("f3d:configuration:variant#{key}")).unwrap(),
-        ordinal: 0,
-        active,
-        source_index: None,
-        name: Some(key.to_owned()),
-        material: None,
-        properties: properties
-            .iter()
-            .map(|(key, value)| {
-                (
-                    cadmpeg_core::text::NonBlankString::new((*key).to_owned()).unwrap(),
-                    (*value).to_owned(),
-                )
-            })
-            .collect(),
-        parameter_overrides: BTreeMap::new(),
-        bodies: None,
-        parameter_values: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: Some("f3d:configuration:entry#table".to_owned()),
+    let row = |key: &str, active: bool, properties: &[(&str, &str)]| {
+        configuration("", key, active, properties)
     };
     let legacy = [
         row(

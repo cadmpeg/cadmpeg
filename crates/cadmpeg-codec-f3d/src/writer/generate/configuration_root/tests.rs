@@ -73,6 +73,7 @@ fn columns() -> Columns<'static> {
             parameters: &[],
             owners: &[],
             scopes: &[],
+            document: None,
         },
         Vec::new(),
         Vec::new(),

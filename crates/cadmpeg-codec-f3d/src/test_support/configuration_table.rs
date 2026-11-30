@@ -287,6 +287,7 @@ pub(crate) fn project(
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
                 scopes: &native.design_parameter_scopes,
+                document: None,
             },
             parameters: &ir.model.parameters,
             features: &ir.model.features,
@@ -459,6 +460,7 @@ impl Natives {
             parameters: &self.parameters,
             owners: &self.owners,
             scopes: &self.scopes,
+            document: None,
         }
     }
 
