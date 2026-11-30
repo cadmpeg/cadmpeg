@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relation that a relation record of a planar sketch states.
 
+use std::collections::{HashMap, HashSet};
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -17,13 +19,13 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::points::Points;
+use super::records::Records;
 use super::Context;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{
     Named, SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchCoordinateAxis,
     SketchLocus, SketchNativeOperand,
 };
-use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition as Geometry};
 
 /// A parameter a dimension binds, its quantity, and the parameter minted
 /// for it where no tree node lists it.
@@ -70,13 +72,32 @@ impl Value<'_> {
     }
 }
 
+/// The parameters minted for the reference dimensions of one sketch.
+#[derive(Default)]
+pub(super) struct Minted {
+    pub(super) parameters: Vec<DesignParameter>,
+    ids: HashSet<ParameterId>,
+    names: HashSet<NonBlankString>,
+}
+
+impl Minted {
+    pub(super) fn push(&mut self, parameter: DesignParameter) {
+        self.ids.insert(parameter.id.clone());
+        self.names.extend(parameter.name.clone());
+        self.parameters.push(parameter);
+    }
+}
+
 /// The relations of one sketch, and the anchor of a native operand that
 /// names no entity of it.
 pub(super) struct Relations<'a> {
     pub(super) context: &'a Context<'a>,
     pub(super) owner: &'a FeatureId,
     pub(super) points: &'a Points,
-    pub(super) entities: &'a [&'a SketchEntity],
+    /// The position of each point entity.
+    pub(super) positions: HashMap<&'a SketchEntityId, [f64; 2]>,
+    /// The entity of each record that only one entity carries.
+    pub(super) records: HashMap<&'a str, &'a SketchEntityId>,
     pub(super) at: &'a Anchor,
 }
 
@@ -88,15 +109,15 @@ impl Relations<'_> {
     pub(super) fn relation(
         &self,
         constraint: &SketchConstraint,
-        minted: &[DesignParameter],
+        minted: &Minted,
     ) -> (SketchRelation<Planar>, Option<Binding>, bool) {
         let kind = constraint.definition.kind();
         if let Some(relation) = self.shared_point(kind).or_else(|| self.geometric(kind)) {
             return (relation, None, false);
         }
-        let parameters = &self.context.stated.parameters;
+        let records = self.context.records;
         let measured = parameter(kind)
-            .and_then(|parameter| Some((parameter, quantity(kind, parameter, parameters)?)));
+            .and_then(|parameter| Some((parameter, quantity(kind, parameter, records)?)));
         let Some((parameter, quantity)) = measured else {
             let dimension = parameter(kind).is_some() || class_quantity(kind).is_some();
             return (self.native(kind, None), None, dimension);
@@ -104,7 +125,8 @@ impl Relations<'_> {
         let binding = self.binding(parameter, quantity, constraint.driving, minted);
         let value = match &binding {
             Some((bound, _, _)) => Some(Value::Bound(bound)),
-            None => stated(parameters, parameter)
+            None => records
+                .parameter(parameter)
                 .and_then(|source| source.stored(quantity))
                 .map(Value::Stored),
         };
@@ -322,17 +344,15 @@ impl Relations<'_> {
         parameter: &ParameterId,
         quantity: Quantity,
         driving: Option<bool>,
-        minted: &[DesignParameter],
+        minted: &Minted,
     ) -> Option<Binding> {
-        if self.context.entries.contains(parameter)
-            || minted.iter().any(|known| &known.id == parameter)
-        {
+        if self.context.entries.contains(parameter) || minted.ids.contains(parameter) {
             return Some((parameter.clone(), quantity, None));
         }
         if driving != Some(false) {
             return None;
         }
-        let source = stated(&self.context.stated.parameters, parameter);
+        let source = self.context.records.parameter(parameter);
         let name = source
             .and_then(|source| NonBlankString::new(source.name.clone()))
             .filter(|name| {
@@ -340,7 +360,7 @@ impl Relations<'_> {
                     .entries
                     .owned(self.owner, name.as_str())
                     .is_none()
-                    && minted.iter().all(|known| known.name.as_ref() != Some(name))
+                    && !minted.names.contains(name)
             });
         Some((
             parameter.clone(),
@@ -370,11 +390,7 @@ impl Relations<'_> {
         let SketchLocus::Entity(id) = locus else {
             return self.points.position(locus);
         };
-        let entity = self.entities.iter().find(|entity| entity.id() == id)?;
-        match entity.geometry.definition() {
-            Geometry::Point { position } => Some([position.u, position.v]),
-            _ => None,
-        }
+        self.positions.get(id).copied()
     }
 
     /// The one entity that holds the marker a resolved operand names.
@@ -382,15 +398,8 @@ impl Relations<'_> {
         if operand.native_kind.as_str().ends_with(":unresolved") {
             return None;
         }
-        let native = operand.native_ref.as_ref()?;
-        let mut named = self
-            .entities
-            .iter()
-            .filter(|entity| entity.native_ref.as_ref() == Some(native));
-        match (named.next(), named.next()) {
-            (Some(entity), None) => Some(entity.id().clone()),
-            _ => None,
-        }
+        let native = operand.native_ref.as_deref()?;
+        self.records.get(native).map(|id| (*id).clone())
     }
 }
 
@@ -441,18 +450,13 @@ fn parameter(kind: &Kind) -> Option<&ParameterId> {
 /// The quantity that the dimension `kind` measures: an angle between
 /// entities, a distance or the size of a circle, the quantity that a native
 /// class states, else that of the value the record of `parameter` stores.
-fn quantity(kind: &Kind, parameter: &ParameterId, parameters: &[Parameter]) -> Option<Quantity> {
+fn quantity(kind: &Kind, parameter: &ParameterId, records: &Records<'_>) -> Option<Quantity> {
     match kind {
         Kind::Angle { .. } => Some(Quantity::ANGLE),
         Kind::Native { .. } => class_quantity(kind)
-            .or_else(|| stated(parameters, parameter).and_then(Parameter::quantity)),
+            .or_else(|| records.parameter(parameter).and_then(Parameter::quantity)),
         _ => Some(Quantity::LENGTH),
     }
-}
-
-/// The parameter `id` of `parameters`.
-pub(super) fn stated<'a>(parameters: &'a [Parameter], id: &ParameterId) -> Option<&'a Parameter> {
-    parameters.iter().find(|parameter| parameter.id == *id)
 }
 
 /// The operands of a native relation, in the order of its record: the entity
