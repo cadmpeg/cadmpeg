@@ -625,6 +625,7 @@ pub(crate) fn project(
     ir: &mut cadmpeg_ir::CadIr,
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
+    operations: &mut std::collections::BTreeMap<String, super::operation::Operation>,
 ) {
     let records = ProducerRecords::new(
         &inventory.features,
@@ -633,51 +634,81 @@ pub(crate) fn project(
     );
     let features = ir.model.features.clone();
     for feature in &mut ir.model.features {
-        let group = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Combine { .. })
-        )
-        .then(|| {
-            feature
-                .native_ref
-                .as_deref()
-                .and_then(|native| records.sources.get(native))
+        let source = feature.native_ref.as_deref().and_then(|native| {
+            records
+                .sources
+                .get(native)
                 .and_then(Option::as_ref)
-                .and_then(|source| tools_group(source, &inventory.properties))
-        })
-        .flatten();
-        let earlier = if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(
-                FeatureOperation::Combine { .. }
-                    | FeatureOperation::TrimBodies { .. }
-                    | FeatureOperation::TrimBodiesAtPlane { .. }
-                    | FeatureOperation::SplitBody { .. }
-            )
-        ) {
-            produced_before(
-                &features,
-                &ir.model.feature_result_topologies,
-                feature,
-                &records,
-            )
-        } else {
-            HashSet::new()
+                .copied()
+        });
+        let migrated = match feature.evaluation.definition() {
+            FeatureDefinition::Operation(operation) => super::operation::migrated(operation),
+            FeatureDefinition::PostProcess { .. } => false,
         };
-        let qualified_target = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::SplitBody { .. })
-        ) && feature
+        if let Some(operation) = feature
             .native_ref
             .as_deref()
-            .and_then(|native| records.sources.get(native))
-            .and_then(Option::as_ref)
-            .is_some_and(|source| qualified_split_target(source, &inventory.properties));
-        feature.evaluation.edit(|value, _| {
-            definition(value, bodies, group.as_deref());
-            combine_local(value, &earlier, group.as_deref());
-            split_local(value, &earlier, qualified_target);
-        });
+            .and_then(|id| operations.get_mut(id))
+        {
+            let group = operation
+                .is_combine()
+                .then(|| source.and_then(|source| tools_group(source, &inventory.properties)))
+                .flatten();
+            let earlier = if operation.needs_produced_before() {
+                produced_before(
+                    &features,
+                    &ir.model.feature_result_topologies,
+                    feature,
+                    &records,
+                )
+            } else {
+                HashSet::new()
+            };
+            let qualified_target = operation.is_split_body()
+                && source
+                    .is_some_and(|source| qualified_split_target(source, &inventory.properties));
+            operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
+            if let Some(copied) = operation.arena() {
+                feature
+                    .evaluation
+                    .set_definition(FeatureDefinition::Operation(copied));
+            }
+        } else if !migrated {
+            let group = matches!(
+                feature.evaluation.definition(),
+                FeatureDefinition::Operation(FeatureOperation::Combine { .. })
+            )
+            .then(|| source.and_then(|source| tools_group(source, &inventory.properties)))
+            .flatten();
+            let earlier = if matches!(
+                feature.evaluation.definition(),
+                FeatureDefinition::Operation(
+                    FeatureOperation::Combine { .. }
+                        | FeatureOperation::TrimBodies { .. }
+                        | FeatureOperation::TrimBodiesAtPlane { .. }
+                        | FeatureOperation::SplitBody { .. }
+                )
+            ) {
+                produced_before(
+                    &features,
+                    &ir.model.feature_result_topologies,
+                    feature,
+                    &records,
+                )
+            } else {
+                HashSet::new()
+            };
+            let qualified_target = matches!(
+                feature.evaluation.definition(),
+                FeatureDefinition::Operation(FeatureOperation::SplitBody { .. })
+            ) && source
+                .is_some_and(|source| qualified_split_target(source, &inventory.properties));
+            feature.evaluation.edit(|value, _| {
+                definition(value, bodies, group.as_deref());
+                combine_local(value, &earlier, group.as_deref());
+                split_local(value, &earlier, qualified_target);
+            });
+        }
         if let Some(outputs) = outputs(&feature.id, &ir.model.feature_result_topologies, bodies) {
             feature.evaluation.set_outputs(outputs);
         }

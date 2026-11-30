@@ -546,7 +546,7 @@ fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() 
         evaluation: FeatureEvaluation::from_definition(combine(BodySelection::Native(
             "tool".into(),
         ))),
-        native_ref: None,
+        native_ref: Some("test:pmdc:feature#combine".into()),
         product_definition: None,
     });
     ir.model
@@ -564,7 +564,22 @@ fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() 
             .expect("members"),
             Some("selector".into()),
         ));
-    project(&mut ir, &joins(), &FeatureInventory::default());
+    let mut operations = std::collections::BTreeMap::new();
+    operations.insert(
+        "test:pmdc:feature#combine".to_owned(),
+        crate::feature::operation::Operation::Combine {
+            target: crate::feature::maps::BodyOperand::one("target".to_owned()),
+            tools: crate::feature::maps::BodyOperand::one("tool".to_owned()),
+            op: crate::feature::operation::CombineOp::Cut,
+            keep_tools: false,
+        },
+    );
+    project(
+        &mut ir,
+        &joins(),
+        &FeatureInventory::default(),
+        &mut operations,
+    );
     let feature = &ir.model.features[0];
     assert_eq!(feature.evaluation.outputs(), &[body("body:target")]);
     assert!(outputs_match(
@@ -785,7 +800,12 @@ fn named(
         labels,
         ..FeatureInventory::default()
     };
-    project(ir, &joins, &inventory);
+    project(
+        ir,
+        &joins,
+        &inventory,
+        &mut std::collections::BTreeMap::new(),
+    );
 }
 
 #[test]
@@ -936,7 +956,12 @@ fn a_composite_member_link_join_does_not_count_as_a_second_wrapper() {
         labels: vec![name_label(7, 3)],
         ..FeatureInventory::default()
     };
-    project(&mut ir, &joins, &inventory);
+    project(
+        &mut ir,
+        &joins,
+        &inventory,
+        &mut std::collections::BTreeMap::new(),
+    );
     assert_eq!(names(&ir), [Some("Feature 3")]);
 }
 
@@ -1162,6 +1187,16 @@ fn unjoined_combine_operands_stay_local_only_when_every_wrapper_is_produced_earl
     ));
 }
 
+fn split_record(wrapper: &str) -> crate::feature::operation::Operation {
+    crate::feature::operation::Operation::SplitBody {
+        targets: crate::feature::maps::BodyOperand::one(wrapper.to_owned()),
+        tool: crate::feature::operation::SplitTool::Plane {
+            plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
+        },
+        extend: None,
+    }
+}
+
 fn plane_trim(targets: BodySelection) -> FeatureDefinition {
     FeatureDefinition::Operation(FeatureOperation::TrimBodiesAtPlane {
         targets,
@@ -1308,6 +1343,7 @@ fn check_derived_selection(trim: bool, ordinal: u64, suppressed: Option<bool>, j
         combine(BodySelection::Native(wrapper.clone()))
     };
     let mut consumer = plain_feature("consumer", 6, Some(false));
+    consumer.native_ref = Some("test:pmdc:feature#consumer".to_owned());
     consumer.evaluation =
         cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(original.clone());
     let mut ir = CadIr::empty();
@@ -1317,7 +1353,25 @@ fn check_derived_selection(trim: bool, ordinal: u64, suppressed: Option<bool>, j
     } else {
         HashMap::new()
     };
-    project(&mut ir, &bodies, &inventory);
+    let mut operations = std::collections::BTreeMap::new();
+    operations.insert(
+        "test:pmdc:feature#consumer".to_owned(),
+        if trim {
+            crate::feature::operation::Operation::TrimAtPlane {
+                targets: crate::feature::maps::BodyOperand::one(wrapper.clone()),
+                plane: FeatureId::mint("test:model:feature#plane").expect("plane"),
+                keep: crate::feature::operation::TrimSide::Forward,
+            }
+        } else {
+            crate::feature::operation::Operation::Combine {
+                target: crate::feature::maps::BodyOperand::one("target".to_owned()),
+                tools: crate::feature::maps::BodyOperand::one(wrapper.clone()),
+                op: crate::feature::operation::CombineOp::Cut,
+                keep_tools: false,
+            }
+        },
+    );
+    project(&mut ir, &bodies, &inventory, &mut operations);
     assert!(ir.model.feature_result_topologies.is_empty());
     let actual = ir.model.features[1].evaluation.definition();
     let expected = if joined {
@@ -1598,7 +1652,12 @@ fn split_body_projection_and_validator_share_producer_and_qualification_rules() 
             properties,
             ..FeatureInventory::default()
         };
-        project(&mut ir, &HashMap::new(), &inventory);
+        let mut operations = std::collections::BTreeMap::new();
+        operations.insert(
+            ir.model.features[1].native_ref.clone().expect("record"),
+            split_record(&wrapper),
+        );
+        project(&mut ir, &HashMap::new(), &inventory, &mut operations);
         let expected = if qualified {
             BodySelection::local(vec![wrapper.clone()], wrapper.clone()).expect("local")
         } else {
@@ -1647,7 +1706,12 @@ fn native_derived_result_makes_split_body_target_local() {
     inventory.properties.extend(properties);
     let mut ir = CadIr::empty();
     ir.model.features = vec![producer, consumer];
-    project(&mut ir, &HashMap::new(), &inventory);
+    let mut operations = std::collections::BTreeMap::new();
+    operations.insert(
+        ir.model.features[1].native_ref.clone().expect("record"),
+        split_record(&wrapper),
+    );
+    project(&mut ir, &HashMap::new(), &inventory, &mut operations);
     let actual = ir.model.features[1].evaluation.definition();
     assert_eq!(
         split_targets(actual),
@@ -1739,7 +1803,12 @@ fn check_native_base_split(
             HashSet::new()
         }
     );
-    project(&mut ir, &bodies, &inventory);
+    let mut operations = std::collections::BTreeMap::new();
+    operations.insert(
+        ir.model.features[1].native_ref.clone().expect("record"),
+        split_record(&wrapper),
+    );
+    project(&mut ir, &bodies, &inventory, &mut operations);
     let expected = if joined {
         BodySelection::Resolved {
             bodies: vec![body("base")].try_into().expect("body"),

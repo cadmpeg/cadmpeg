@@ -9,6 +9,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
 
 mod lost_pmi;
+mod lost_product_members;
 
 use super::{give_up, release_lost, take, Arena, References, Released, Seed};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -93,8 +94,14 @@ fn lose(ir: &mut CadIr, seed: &Seed) -> Outcome {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("root");
     ir.finalize();
+    let mut lost = super::GivenUp::unnamed(seed.id.clone());
+    lost.state = seed.arena.is_evaluations();
+    if lost.state {
+        let record = json::to_value(super::records(&ir.design.evaluations, &seed.id)).unwrap();
+        super::named(&record, &mut lost.named);
+    }
     assert_eq!(take(ir, &seed.arena, &seed.id), 1);
-    let lost = [(seed.id.clone(), BTreeSet::new())];
+    let lost = [lost];
     let mut released = Vec::new();
     release_lost(&ctx, ir, &lost, References::default(), &mut released).expect("the release runs");
     let (_, mut released) = released.remove(0);
@@ -376,6 +383,7 @@ fn feature(name: &str, operation: serde_json::Value) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -1883,7 +1891,7 @@ fn release_shell(references: super::References) -> (serde_json::Value, Releases)
     super::release_lost(
         &ctx,
         &mut ir,
-        &[shell, native].map(|id| (id, BTreeSet::new())),
+        &[shell, native].map(super::GivenUp::unnamed),
         references,
         &mut released,
     )

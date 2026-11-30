@@ -41,6 +41,11 @@ pub(crate) struct ParameterRecords<'a> {
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
     pub(crate) sketches: &'a crate::sketch::read::SketchReads,
+    /// Stored bodies read from the feature records.
+    pub(crate) maps: &'a crate::feature::maps::Maps,
+    /// Operation records, keyed by the feature record id.
+    pub(crate) operations:
+        &'a std::collections::BTreeMap<String, crate::feature::operation::Operation>,
 }
 
 impl Reads<'static> {
@@ -48,6 +53,8 @@ impl Reads<'static> {
     pub(crate) const EMPTY: Self = Self {
         parameters: &[],
         sketches: &crate::sketch::read::SketchReads::EMPTY,
+        maps: &crate::feature::maps::Maps::EMPTY,
+        operations: &crate::feature::operation::NO_OPERATIONS,
     };
 }
 
@@ -65,7 +72,7 @@ pub(crate) fn project(
     project_history(ctx, ir, &flags, !features.sheet_metal_styles.is_empty())?;
     parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(sketches::project(ctx, ir, reads.sketches)?);
-    finish(ctx, ir, features, parameters, losses)
+    finish(ctx, ir, features, parameters, reads, losses)
 }
 
 fn record_flags(
@@ -102,11 +109,12 @@ fn finish(
     ir: &mut CadIr,
     features: &crate::feature::FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
+    reads: Reads<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     datums::project(ctx, ir)?;
     sheet_metal::project(ctx, ir, features, parameters, losses)?;
-    operations::project(ctx, ir, &features.features, parameters, losses)?;
+    operations::project(ctx, ir, &features.features, parameters, reads, losses)?;
     sheet_metal::attachments::project(ir, features)?;
     losses.extend(sheet_metal::feature_reliefs(ir, features, parameters));
     place_current_bodies(ir)?;
@@ -312,8 +320,14 @@ pub(crate) fn validate_operations(
         &mut expected,
         features,
         records.parameters,
+        Reads::EMPTY,
         &mut Vec::new(),
     )?;
+    // A migrated kind is stated from its operation record, which the wire
+    // does not carry, so the projection above cannot rebuild it. The mirror
+    // keeps the decoded statement. U13d removes the comparison. A kind the
+    // record does not own stays as that projection wrote it.
+    copy_stated_operations(ir, &mut expected);
     // The evaluations and the current states' native records come from the
     // decoded history states, which this check does not rebuild; the state
     // check resolves each one.
@@ -347,6 +361,29 @@ pub(crate) fn validate_operations(
         entity: None,
         related: Vec::new(),
     }])
+}
+
+fn copy_stated_operations(ir: &CadIr, expected: &mut CadIr) {
+    for source in &ir.model.features {
+        if crate::feature::operation::family_of(source.evaluation.definition().operation())
+            .is_none()
+        {
+            continue;
+        }
+        let Some(decoded) = ir.design.features.iter().find(|item| item.id == source.id) else {
+            continue;
+        };
+        let Some(target) = expected
+            .design
+            .features
+            .iter_mut()
+            .find(|item| item.id == source.id)
+        else {
+            continue;
+        };
+        target.definition.operation = decoded.definition.operation.clone();
+        target.unstated = decoded.unstated;
+    }
 }
 
 fn project_history(
@@ -460,6 +497,7 @@ fn project_history(
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: feature.native_ref.clone(),
         });
     }

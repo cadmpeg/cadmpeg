@@ -687,6 +687,7 @@ mod tests {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         }];
         (features, model)
@@ -835,6 +836,7 @@ mod tests {
             value: Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap())),
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
@@ -1034,6 +1036,7 @@ mod tests {
             value: Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap())),
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),

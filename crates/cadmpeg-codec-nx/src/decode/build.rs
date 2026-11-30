@@ -33,6 +33,7 @@ use crate::framing::node_kind::NodeKind;
 use crate::geometry::SurfaceRefusal;
 use crate::grouping::group_pairs;
 use crate::loss::NxLossCode;
+use crate::native::operation::History;
 use crate::parasolid::StreamKind;
 use crate::topology::{Graph, Node};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, WorkBudget};
@@ -465,6 +466,7 @@ type GeometryDecode = (
     DecodeBody,
     cadmpeg_ir::Annotations,
     Vec<UnknownRecord>,
+    History,
     Vec<GivenUpPart>,
 );
 
@@ -1855,7 +1857,7 @@ pub(super) fn try_decode_geometry(
     }
     let resolution_losses = state_held_body_tolerances(&mut ir, &stored_resolutions);
     classify_body_kinds(&mut ir)?;
-    given_up.extend(crate::native::attach_annotations(
+    let (history, refused) = crate::native::attach_annotations(
         ctx,
         &mut ir,
         &model,
@@ -1863,7 +1865,8 @@ pub(super) fn try_decode_geometry(
         &mut annotations,
         &mut unknowns,
         &mut native_losses,
-    )?);
+    )?;
+    given_up.extend(refused);
     for (si, unknown_index) in stream_unknowns {
         retain_unknown_stream_data(ctx, &scan.streams[si], &mut unknowns[unknown_index])?;
     }
@@ -1912,7 +1915,7 @@ pub(super) fn try_decode_geometry(
         },
         &ir,
         &model,
-    )?;
+    );
     let stated_faces: BTreeSet<&str> = ir
         .geometry
         .faces
@@ -1936,7 +1939,7 @@ pub(super) fn try_decode_geometry(
         report.losses.extend(losses);
     }
     report_untransferred_streams(scan, &mut report, crate::native::TypedNative::Available);
-    Ok(Ok((ir, report, annotations, unknowns, given_up)))
+    Ok(Ok((ir, report, annotations, unknowns, history, given_up)))
 }
 
 fn extend_endpoint_witnesses(target: &mut EndpointWitnesses, source: EndpointWitnesses) {

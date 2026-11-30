@@ -123,7 +123,7 @@ fn payload_names(payload: &[u8]) -> impl Iterator<Item = (usize, Option<ObjectId
     })
 }
 
-fn payload_classes(payload: &[u8]) -> impl Iterator<Item = (usize, &str)> {
+pub(crate) fn payload_classes(payload: &[u8]) -> impl Iterator<Item = (usize, &str)> {
     memchr::memmem::find_iter(payload, &CLASS_MARKER).filter_map(|offset| {
         let length = usize::from(View::u16_le_at(payload, offset + 4)?);
         if !(1..=128).contains(&length) {

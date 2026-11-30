@@ -94,6 +94,7 @@ pub(in crate::reader) fn project(
             },
             placement: None,
             component: stated.component.clone(),
+            driven_by: None,
             native_ref: None,
         });
     }

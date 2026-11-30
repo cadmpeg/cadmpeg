@@ -8,8 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
-use cadmpeg_ir::design::projection::fields::{FeatureField, ModelFeatureField};
-use cadmpeg_ir::design::projection::Restatement;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
@@ -17,8 +15,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::decode::ModelingGraphScope;
+use crate::formula::record::Parameter;
 use crate::loss::CatiaLossCode;
 use crate::native::CatiaNative;
+use crate::sketch::record::{ConstraintRecord, SketchRecord};
 
 pub(crate) mod classes;
 mod datums;
@@ -26,6 +26,13 @@ mod history;
 mod parameters;
 mod sketches;
 mod tree;
+
+/// The codec records a part's design layer is built from.
+pub(crate) struct Records<'a> {
+    pub(crate) parameters: &'a [Parameter],
+    pub(crate) sketches: &'a [SketchRecord],
+    pub(crate) constraints: &'a [ConstraintRecord],
+}
 
 /// Project the decoded design records of `ir` into its v11 design layer, and
 /// add to `losses` what the projection drops.
@@ -38,6 +45,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     native: &CatiaNative,
     scope: &ModelingGraphScope,
+    records: &Records<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let tree = tree::read(native, scope).unwrap_or_else(|reason| {
@@ -46,12 +54,19 @@ pub(crate) fn project(
         )));
         None
     });
-    if tree.is_none() && ir.model.features.is_empty() && ir.model.parameters.is_empty() {
+    if tree.is_none() && ir.model.features.is_empty() && records.parameters.is_empty() {
         return Ok(());
     }
     let definition = root_definition(ctx, ir)?;
-    parameters::project(ctx, ir, &definition, losses)?;
-    let roots = history::project(ctx, ir, tree.as_ref(), losses)?;
+    parameters::project(ctx, ir, records.parameters, &definition, losses)?;
+    let roots = history::project(
+        ctx,
+        ir,
+        tree.as_ref(),
+        records.sketches,
+        records.constraints,
+        losses,
+    )?;
     if roots.is_empty() && ir.design.parameters.is_empty() {
         return Ok(());
     }
@@ -69,44 +84,43 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Restate onto the projected parameters the exactness of the model
-/// parameters they are built from. A kind the signature does not declare is
-/// the default `REAL`, and is inferred.
+/// Mark each stated parameter's definition and stored value derived. Its
+/// kind is derived where the record declares `value_type`, and inferred
+/// where it does not: that kind is the default real, and the file does not
+/// state it.
 ///
 /// # Errors
 ///
 /// A resource refusal while the overrides are stated.
-pub(crate) fn restate_exactness(
+pub(crate) fn mark_parameter_exactness(
     ir: &CadIr,
+    parameters: &[Parameter],
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
-    for id in parameters::defaulted_kinds(ir) {
-        annotations.field_exactness(id, "kind", cadmpeg_ir::Exactness::Inferred)?;
+    for parameter in &ir.design.parameters {
+        let key = &parameter.id;
+        let declared = parameters.iter().any(|record| {
+            record.id == parameter.id
+                && record
+                    .properties
+                    .keys()
+                    .any(|name| name.as_str() == "value_type")
+        });
+        annotations.field_exactness(
+            key,
+            "kind",
+            if declared {
+                cadmpeg_ir::Exactness::Derived
+            } else {
+                cadmpeg_ir::Exactness::Inferred
+            },
+        )?;
+        annotations.field_exactness(key, "definition", cadmpeg_ir::Exactness::Derived)?;
+        if parameter.value.is_some() {
+            annotations.field_exactness(key, "value", cadmpeg_ir::Exactness::Derived)?;
+        }
     }
-    cadmpeg_ir::design::projection::restate_exactness(
-        ir,
-        annotations,
-        Restatement {
-            feature: feature_inputs,
-            parameter: parameters::inputs,
-            arrangement: |_| &[],
-            active_arrangements: &[],
-        },
-    )
-}
-
-/// The model fields a restated feature's fields are built from.
-#[deny(clippy::wildcard_enum_match_arm)]
-fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
-    match field {
-        FeatureField::Definition => &[ModelFeatureField::Definition],
-        FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Name
-        | FeatureField::Suppressed
-        | FeatureField::Placement
-        | FeatureField::Component
-        | FeatureField::Unstated => &[],
-    }
+    Ok(())
 }
 
 /// List as unproduced each body of a definition the scope spans that no

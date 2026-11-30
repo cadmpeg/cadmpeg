@@ -193,6 +193,7 @@ fn project_one<'a>(
             .map(ParameterValue::Number),
         display: None,
         tolerance: None,
+        decimals: None,
         comment,
         native_options: role
             .and_then(option)
