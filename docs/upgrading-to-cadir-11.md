@@ -78,6 +78,6 @@ Every value follows one spelling rule (`cadir-v11.md` §2.5):
 - `convert` writes the output when the check finds errors, and its report lists the findings. `--allow-errors` is removed. `--reject-errors` refuses the write (exit 1) with `strict_export_rejected` when the check finds an error in what the output writes, and `--reject-lossy` refusal codes are `strict_decode_rejected` and `strict_export_rejected`.
 - `measure` on a document with no model class exits 0 with `measure:output.empty` unless `--reject-empty` is passed.
 - A writer produces a file and reports losses for many documents it refused before. A script that used a refusal as its signal reads the losses, or passes `--reject-lossy=export`.
-- CLI commands read hand-edited or out-of-order CADIR JSON through `CadIr::read` and report repairs as warnings; `CadIr::from_json` and `Deserialize` for `CadIr` refuse non-canonical arena order or repeated IDs.
+- CLI commands read every CADIR document through `CadIr::read` and report repairs as warnings. Read documents with `CadIr::read` in Rust also; `CadIr::from_json` and `Deserialize` for `CadIr` refuse non-canonical arena order or repeated IDs.
 
 Reproduction bundles carry CADIR in `document` and their metadata in `metadata`. A CADIR reader ignores and reports an older root `repro` member.
