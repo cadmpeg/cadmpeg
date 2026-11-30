@@ -166,7 +166,7 @@ fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
         .find_map(|values| role_number(&values.chars("values")?))
 }
 
-/// The body identifier: the first value of the REAL_VALUES node of the role
+/// The body identifier: the first value of the `REAL_VALUES` node of the role
 /// attribute on `body` (`docs/formats/solidedge.md` §12.1).
 fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
     role_values(nodes, body)

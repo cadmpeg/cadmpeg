@@ -360,7 +360,7 @@ pub(crate) mod parts_lite_body_entry {
     /// Stated value of `magic` (`bytes[4]`). Spec §12.2.
     pub(crate) const MAGIC_VALUE: [u8; 4] = *b"QQQQ";
     /// Stated value of `marker_word` (`u32`). Spec §12.2.
-    pub(crate) const MARKER_WORD_VALUE: u32 = 8;
+    pub(crate) const MARKER_WORD_VALUE: u32 = 0x0000_0008;
     /// Offset of `flags` (`u32`, little-endian). Spec §12.2.
     pub(crate) const FLAGS: usize = 8;
     /// Offset of `kind` (`u32`, little-endian). Spec §12.2.
