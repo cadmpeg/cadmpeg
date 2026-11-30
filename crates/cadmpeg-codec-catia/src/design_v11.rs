@@ -126,6 +126,23 @@ pub(crate) fn mark_parameter_exactness(
     Ok(())
 }
 
+/// Marks the Boolean the projection infers for a body's first solid feature.
+///
+/// # Errors
+///
+/// A resource refusal while the overrides are stated.
+pub(crate) fn mark_inferred_booleans(
+    ir: &CadIr,
+    annotations: &mut AnnotationBuilder,
+) -> Result<(), CodecError> {
+    for feature in &ir.design.features {
+        if let Some(field) = operations::inferred_boolean(&feature.definition.operation) {
+            annotations.field_exactness(&feature.id, field, cadmpeg_ir::Exactness::Inferred)?;
+        }
+    }
+    Ok(())
+}
+
 /// List as unproduced each body of a definition the scope spans that no
 /// current state holds (§5.5): the decoder reads no feature result. Returns
 /// the loss that names the unread results where it lists any.

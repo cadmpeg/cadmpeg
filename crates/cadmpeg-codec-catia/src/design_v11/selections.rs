@@ -119,10 +119,10 @@ pub(super) fn unread_construction<K: ConstructionKind>(at: Anchor) -> Constructi
     })
 }
 
-/// The features `record` builds on that are no operand of its operation, as
-/// options. A pick names a feature where the place orders it before the
-/// record's, and that feature's design object elsewhere.
-pub(super) fn dependencies<'a>(
+/// The features that `record`'s payload relations select, as an option. A
+/// pick names a feature where the place orders it before the record's, and
+/// that feature's design object elsewhere.
+pub(super) fn parents<'a>(
     record: &Record,
     place: Place<'_>,
     lookup: impl Fn(&FeatureId) -> Option<&'a Record>,
@@ -142,18 +142,13 @@ pub(super) fn dependencies<'a>(
             .transpose()
     };
     let mut options = NativeOptions::new();
-    for (key, features) in [
-        ("owner", record.owner.as_slice()),
-        ("parents", record.parents.as_slice()),
-    ] {
-        let picks = features
-            .iter()
-            .filter_map(|feature| pick(feature).transpose())
-            .collect::<Result<Vec<_>, CodecError>>()?;
-        if picks.is_empty() {
-            continue;
-        }
-        let key = CodecName::new(&cadmpeg_ir::codec_id!("catia"), key)
+    let picks = record
+        .parents
+        .iter()
+        .filter_map(|feature| pick(feature).transpose())
+        .collect::<Result<Vec<_>, CodecError>>()?;
+    if !picks.is_empty() {
+        let key = CodecName::new(&cadmpeg_ir::codec_id!("catia"), "parents")
             .ok_or_else(|| CodecError::malformed("CATIA option key is blank"))?;
         options.insert(
             key,

@@ -261,10 +261,10 @@ fn a_class_with_no_family_is_native_and_an_unread_member_is_a_marked_placeholder
     }
 }
 
-/// A feature's owner and parents are options. A pick names a feature that
-/// the container orders before it, and a design object elsewhere.
+/// A feature's parents are an option and its owner is not. A pick names a
+/// feature that the container orders before it, and a design object elsewhere.
 #[test]
-fn dependencies_name_the_features_that_precede_and_the_objects_that_do_not() {
+fn parents_name_the_features_that_precede_and_the_objects_that_do_not() {
     let earlier = record("earlier", Operation::Plane);
     let outside = record("outside", Operation::Plane);
     let child = Record {
@@ -274,50 +274,46 @@ fn dependencies_name_the_features_that_precede_and_the_objects_that_do_not() {
     };
     let before = [Member::Feature(earlier.id.clone())];
     let body = body();
-    let options = |place| {
-        let options = selections::dependencies(&child, place, |id| {
+    let parents = |place| {
+        let options = selections::parents(&child, place, |id| {
             [&earlier, &outside]
                 .into_iter()
                 .find(|record| record.id == *id)
         })
         .unwrap();
-        ["catia:owner", "catia:parents"].map(|key| {
-            let Some((_, NativeOption::OrderedSelection(selection))) =
-                options.iter().find(|(name, _)| name.as_str() == key)
-            else {
-                panic!("{key} is an ordered selection");
-            };
-            let Picks::Named(picks) = &selection.picks else {
-                panic!("{key} names its picks");
-            };
-            (
-                selection.at.clone(),
-                picks
-                    .as_slice()
-                    .iter()
-                    .map(|pick| pick.target.clone())
-                    .collect::<Vec<_>>(),
-            )
-        })
+        assert_eq!(
+            options.keys().map(CodecName::as_str).collect::<Vec<_>>(),
+            ["catia:parents"]
+        );
+        let Some(NativeOption::OrderedSelection(selection)) = options.values().next() else {
+            panic!("an ordered selection");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("named picks");
+        };
+        (
+            selection.at.clone(),
+            picks
+                .as_slice()
+                .iter()
+                .map(|pick| pick.target.clone())
+                .collect::<Vec<_>>(),
+        )
     };
     let feature = |record: &Record| PickTarget::Feature(record.id.clone());
-    let object = || PickTarget::Native { within: None };
     assert_eq!(
-        options(Place::Body {
+        parents(Place::Body {
             container: &body,
             before: &before,
             first: false,
         }),
-        [
-            (Anchor::Input, vec![object()]),
-            (Anchor::Input, vec![feature(&earlier), object()]),
-        ]
+        (
+            Anchor::Input,
+            vec![feature(&earlier), PickTarget::Native { within: None }]
+        )
     );
     assert_eq!(
-        options(Place::Unordered),
-        [
-            (Anchor::Current, vec![feature(&outside)]),
-            (Anchor::Current, vec![feature(&earlier), feature(&outside)]),
-        ]
+        parents(Place::Unordered),
+        (Anchor::Current, vec![feature(&earlier), feature(&outside)])
     );
 }

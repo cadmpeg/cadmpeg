@@ -369,7 +369,7 @@ impl Statements<'_, '_> {
     /// constraints a sketch feature owns.
     fn record(&mut self, record: &OperationRecord, place: Place<'_>) -> Result<Member, CodecError> {
         let options =
-            selections::dependencies(record, place, |id| self.operation_records.get(id).copied())?;
+            selections::parents(record, place, |id| self.operation_records.get(id).copied())?;
         let stated = match &record.operation {
             Operation::Sketch(sketch) => {
                 self.sketch(sketch, options, &place.anchor())?;

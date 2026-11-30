@@ -3740,6 +3740,7 @@ fn finish_decode(
                 &formula_transfer.parameters,
                 &mut stated,
             )?;
+            crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
             annotations = stated.build();
         }
     }

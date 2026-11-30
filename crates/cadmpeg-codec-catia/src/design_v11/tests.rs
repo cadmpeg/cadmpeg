@@ -23,8 +23,8 @@ use crate::loss::CatiaLossCode;
 use crate::operation::{Operation, Record};
 use crate::test_support::test_container::outer_container_catpart;
 use crate::test_support::test_feature_tree::{
-    compact, escaped, part, stream, stream_with_catalog, stream_with_sketches, FTR_LIST, GSM_PLANE,
-    HYBRID_BODY, PAD, SKETCH,
+    compact, escaped, part, stream, stream_with_catalog, stream_with_sketches, CATALOG, FTR_LIST,
+    GSM_PLANE, HYBRID_BODY, PAD, SKETCH,
 };
 use crate::test_support::test_formula::standard_catpart_with_formula_relation;
 use crate::test_support::test_object_graph::{
@@ -333,6 +333,110 @@ fn a_part_root_states_its_group_and_its_bodies_in_list_order() {
     );
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
+}
+
+/// The decode of a part whose main body lists one member of each class of
+/// `classes`, as the entities 8 and up.
+fn part_listing(classes: &[&'static str]) -> EditableDecodeResult {
+    let mut catalog = CATALOG.to_vec();
+    let mut records = part();
+    records[0].2[19] = 0x88;
+    let count = u8::try_from(classes.len()).unwrap();
+    let mut list = vec![FTR_LIST, 0x81 + count, 0x81];
+    for (entity_id, class) in (8..).zip(classes) {
+        let tag = 0x34 + u8::try_from(catalog.len()).unwrap();
+        catalog.push(class);
+        list.push(0x81 + entity_id);
+        list.extend(escaped(0x2000 + u32::from(entity_id)));
+        records.push((u32::from(entity_id), compact(0x08, tag), vec![0xfe]));
+    }
+    list.push(0xfe);
+    records[1].2 = list;
+    let result = decode(
+        outer_container_catpart(&stream_with_catalog(&records, &catalog)).0,
+        &DecodeOptions::default(),
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    result
+}
+
+/// A body's first feature that adds material makes the body, and a loft
+/// before it is material: the class does not tell a solid from a surface.
+#[test]
+fn a_pad_joins_the_material_a_loft_leaves() {
+    let pad = |classes: &[&'static str]| {
+        let result = part_listing(classes);
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .max_by_key(|feature| entity(feature.id.as_str()))
+            .unwrap();
+        operation(&feature.definition.operation)
+    };
+    assert_eq!(pad(&["PRTSketch", "GSMPlane", "Pad"]), "Extrude NewBody");
+    assert_eq!(
+        pad(&["PRTSketch", "GSMPlane", "GSMLoft", "Pad"]),
+        "Extrude Join"
+    );
+}
+
+/// The `NewBody` of a body's first solid feature is inferred. A class that
+/// makes a sheet states its own, and a `Join` or `Cut` is not marked.
+#[test]
+fn the_new_body_of_a_first_solid_feature_is_inferred() {
+    const OUTPUT: &str = "definition.operation.value.output.boolean";
+    const RIB: &str = "definition.operation.value.boolean";
+    for (class, expected) in [
+        ("Pad", vec![(8, OUTPUT)]),
+        ("Shaft", vec![(8, OUTPUT)]),
+        ("Rib", vec![(8, OUTPUT)]),
+        ("Stiffener", vec![(8, RIB)]),
+        ("Pocket", vec![]),
+        ("GSMExtrude", vec![(9, OUTPUT)]),
+        ("GSMOffset", vec![(9, OUTPUT)]),
+        ("GSMAssemble", vec![(9, OUTPUT)]),
+    ] {
+        let result = part_listing(&[class, "Pad"]);
+        let annotations = &result.source_fidelity().annotations;
+        let unresolved = cadmpeg_ir::validate::validate_neutral_with_annotations(
+            result.ir(),
+            annotations,
+            Vec::new(),
+        )
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == Check::Annotations)
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+        assert_eq!(unresolved, Vec::<String>::new(), "{class}");
+        let marks = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| {
+                let note = annotations.exactness().get(feature.id.as_str())?;
+                Some((entity(feature.id.as_str()), note.fields()))
+            })
+            .flat_map(|(entity, fields)| {
+                fields
+                    .iter()
+                    .map(move |(field, mark)| (entity, field.as_str(), *mark))
+            })
+            .filter(|(_, field, _)| field.ends_with("boolean"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            marks,
+            expected
+                .into_iter()
+                .map(|(entity, field)| (entity, field, cadmpeg_ir::Exactness::Inferred))
+                .collect::<Vec<_>>(),
+            "{class}"
+        );
+    }
 }
 
 /// The rollback of each body of a part whose `CurrentFeature` selects the

@@ -312,6 +312,25 @@ const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
     }
 }
 
+/// The field of a solid feature's `NewBody`. The file stores no Boolean: the
+/// value follows from the order of the body's members. A class that makes a
+/// sheet or a surface states its own.
+pub(super) fn inferred_boolean(operation: &FeatureOperation) -> Option<&'static str> {
+    const OUTPUT: &str = "definition.operation.value.output.boolean";
+    const RIB: &str = "definition.operation.value.boolean";
+
+    let solid = |output: &SolidOutput| {
+        (output.body.is_none() && output.boolean == Some(Boolean::NewBody)).then_some(OUTPUT)
+    };
+    match operation {
+        FeatureOperation::Extrude(extrude) => solid(&extrude.output),
+        FeatureOperation::Revolve(revolve) => solid(&revolve.output),
+        FeatureOperation::Sweep(sweep) => solid(&sweep.output),
+        FeatureOperation::Rib(rib) => (rib.boolean == Some(Boolean::NewBody)).then_some(RIB),
+        _ => None,
+    }
+}
+
 const fn apply(op: BooleanOp, place: Place<'_>) -> Boolean {
     Boolean::Apply {
         op,

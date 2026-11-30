@@ -164,7 +164,6 @@ impl Operation {
                 | Self::AxisSystem
                 | Self::Curve(_)
                 | Self::SurfaceExtrude
-                | Self::Loft
                 | Self::OffsetSurface
                 | Self::SurfaceSplit
                 | Self::Trim
