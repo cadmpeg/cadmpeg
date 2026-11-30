@@ -962,7 +962,6 @@ fn decode_container<'a>(
                 }
                 feature_history_states = history.records;
                 held_bodies = history.bodies.held;
-                ir.model.history_bodies = history.bodies.bodies;
                 decoded_states = history.bodies.states;
                 crate::feature::body_selection::name_states(
                     &mut decoded_states,

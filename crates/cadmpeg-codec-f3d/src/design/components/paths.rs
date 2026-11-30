@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::products::{Occurrence, OperandContainer};
+use cadmpeg_ir::products::Occurrence;
 
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_joint::OperandContainer;
 
 #[derive(Default)]
 pub(crate) struct LocalOccurrencePaths {
@@ -163,7 +164,7 @@ impl LocalOccurrencePaths {
 
     pub(crate) fn has_projected_joint_operand(&self, container: &OperandContainer) -> bool {
         match container {
-            OperandContainer::Root {} => true,
+            OperandContainer::Root => true,
             OperandContainer::Occurrence { occurrence, .. } => self
                 .projected_occurrence_is_external
                 .contains_key(occurrence),

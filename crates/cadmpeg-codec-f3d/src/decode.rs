@@ -45,6 +45,7 @@ use crate::brep::{self, Brep};
 use crate::container::{self, BrepFacts, ContainerScan};
 use crate::loss::F3dLossCode;
 use crate::materials;
+use crate::records::feature::scope_joint::ScopeJoint;
 use cadmpeg_asm::{asm_header, sab};
 
 fn index_selected_body_key(
@@ -974,7 +975,7 @@ fn feature_definition_is_incomplete(definition: &cadmpeg_ir::features::FeatureDe
             positions.iter().any(|position| position.occurrence.is_none()
                 || matches!(position.transform, cadmpeg_ir::features::tree::CapturedPositionTransform::Native { .. }))
         }
-        FeatureDefinition::Operation(FeatureOperation::AssemblyJoint { .. }) => false,
+        FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {}) => false,
         FeatureDefinition::Operation(FeatureOperation::Shell {
             bodies,
             removed_faces,
@@ -3338,8 +3339,8 @@ enum SessionPath {
 }
 
 /// Store a bodyless design's records and attach its owners. The body history
-/// tails collected for the design are reported here, as the geometry path
-/// reports them through the consumed-history fill. Returns the ASM history
+/// tails collected for the design are reported here, as on the geometry path.
+/// Returns the ASM history
 /// of each parameter scope that binds one, by scope id.
 fn store_bodyless_design(
     ctx: &DecodeContext<'_>,
@@ -3349,11 +3350,12 @@ fn store_bodyless_design(
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<std::collections::HashMap<String, String>, CodecError> {
-    let consumers = std::mem::take(&mut design.history_body_consumers);
+    let tails = std::mem::take(&mut design.body_history_tails);
+    let scope_histories = std::mem::take(&mut design.scope_histories);
     design.store(native);
     attach_design(ctx, scan, native, ir, losses)?;
-    crate::history::body_history_tail::append(&mut ir.model, &consumers.tails, losses)?;
-    Ok(consumers.bindings)
+    crate::history::body_history_tail::append(&mut ir.model, &tails, losses)?;
+    Ok(scope_histories)
 }
 
 /// Bind the stored design's sketches and features to their product
@@ -3455,6 +3457,7 @@ struct F3dDecodeSession<'a> {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    joints: Vec<ScopeJoint>,
 }
 
 impl<'a> F3dDecodeSession<'a> {
@@ -3577,6 +3580,7 @@ impl<'a> F3dDecodeSession<'a> {
                 component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                joints: Vec::new(),
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
                 index: GeometryIndex {
@@ -3642,6 +3646,7 @@ impl<'a> F3dDecodeSession<'a> {
                 component_definitions_by_record: std::collections::BTreeMap::new(),
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                joints: Vec::new(),
             },
             SessionPath::Bodyless {
                 mesh_projection,
@@ -3735,9 +3740,9 @@ impl<'a> F3dDecodeSession<'a> {
     ) -> Result<DesignState, CodecError> {
         if self.ctx.depth() < DecodeDepth::Design {
             if self.cuts_design_intent(path, prereqs) {
-                if !self.ir.model.assembly_joints.is_empty() {
+                if !self.joints.is_empty() {
                     self.report.source_holds(ArenaClass::Design);
-                    self.ir.model.assembly_joints.clear();
+                    self.joints.clear();
                 }
                 self.note_undecoded_design()?;
                 return Ok(DesignState::Absent);
@@ -3922,7 +3927,7 @@ impl<'a> F3dDecodeSession<'a> {
             timelines,
             products: design_intent::DesignProducts {
                 occurrences: &model.occurrences,
-                assembly_joints: &model.assembly_joints,
+                joints: &self.joints,
                 definitions: &model.product_definitions,
                 component_definitions_by_record: &self.component_definitions_by_record,
             },
@@ -4215,22 +4220,20 @@ impl<'a> F3dDecodeSession<'a> {
         self.report
             .losses
             .extend(joints.take_losses(self.ctx.depth()));
-        self.ir.model.assembly_joints = joints.joints;
+        self.joints = joints.joints;
         self.report
             .losses
             .extend(crate::design::decode::joint_motion::assumed_motion_loss(
                 &prereqs.design_parameter_scopes,
                 &prereqs.design_joint_motions,
                 &prereqs.design_unbound_motions,
-                &self.ir.model.assembly_joints,
+                &self.joints,
             ));
         let joint_placed = crate::design::assembly::joint_placed_identity_occurrences(
             &self.ir.model.occurrences,
-            self.ir
-                .model
-                .assembly_joints
+            self.joints
                 .iter()
-                .flat_map(cadmpeg_ir::products::AssemblyJoint::connectors)
+                .flat_map(|joint| &joint.connectors)
                 .map(|connector| &connector.operand.container),
         );
         self.report
@@ -4266,7 +4269,8 @@ impl<'a> F3dDecodeSession<'a> {
                     self.native.xref_references = table.references;
                 }
                 if let DesignState::Projected(mut design) = design {
-                    let consumers = std::mem::take(&mut design.history_body_consumers);
+                    let tails = std::mem::take(&mut design.body_history_tails);
+                    self.scope_histories = std::mem::take(&mut design.scope_histories);
                     let roots_unbound = design.configuration_roots_unbound;
                     design.store(&mut self.native);
                     attach_design(
@@ -4282,16 +4286,11 @@ impl<'a> F3dDecodeSession<'a> {
                         roots_unbound,
                         &self.ir,
                     );
-                    crate::history::history_bodies::fill_consumed(
-                        ctx,
-                        scan,
+                    crate::history::body_history_tail::append(
                         &mut self.ir.model,
-                        &self.native,
-                        Some(&index.primary_model_brep_name),
-                        &consumers,
+                        &tails,
                         &mut self.report.losses,
                     )?;
-                    self.scope_histories = consumers.bindings;
                     report_design_projection_gaps(&mut self.report, ctx, &self.ir, &self.native)?;
                 }
                 index
@@ -4417,6 +4416,7 @@ impl<'a> F3dDecodeSession<'a> {
                         source_attributes: self.source_attributes,
                         scope_histories: self.scope_histories,
                         history_owners: self.history_owners,
+                        joints: self.joints,
                         records: self.native.into(),
                     },
                     &mut admitted_entities,
@@ -4425,7 +4425,7 @@ impl<'a> F3dDecodeSession<'a> {
         };
 
         ctx.admit_entities(
-            u64_from_index(self.ir.entity_count()),
+            u64_from_index(self.ir.entity_count() + self.joints.len()),
             &mut self.admitted_entities,
             "admit F3D entities",
         )?;
@@ -4477,6 +4477,7 @@ impl<'a> F3dDecodeSession<'a> {
                 source_attributes: self.source_attributes,
                 scope_histories: self.scope_histories,
                 history_owners: self.history_owners,
+                joints: self.joints,
                 records: self.native.into(),
             },
             &mut admitted_entities,
@@ -4530,6 +4531,7 @@ pub(crate) fn decode_scanned(
             crate::f3z::merge::bind_standalone_joints(
                 ctx,
                 &mut decoded.ir,
+                &mut decoded.joints,
                 &mut decoded.body.losses,
             )?;
             refresh_incomplete_feature_loss(&decoded.ir, &mut decoded.body.losses);
@@ -4558,8 +4560,12 @@ pub(crate) fn decode_scanned(
                     &mut decoded.body.losses,
                 )?;
             }
-            let owned =
-                crate::tree::own_once(ctx, &mut decoded.ir, &std::collections::BTreeMap::new())?;
+            let owned = crate::tree::own_once(
+                ctx,
+                &mut decoded.ir,
+                &mut decoded.joints,
+                &std::collections::BTreeMap::new(),
+            )?;
             decoded.body.losses.extend(owned);
             crate::design::owners::release_unbound(&mut decoded.ir.model);
             let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
@@ -4584,7 +4590,7 @@ pub(crate) fn decode_scanned(
                         ctx,
                         ir,
                         depth,
-                        &crate::design_v11::joint::RootOperands::new(),
+                        &decoded.joints,
                         Some(&sources),
                         losses,
                     )?;
@@ -4693,6 +4699,7 @@ fn decode_scanned_document<'a>(
                 source_attributes,
                 scope_histories: std::collections::HashMap::new(),
                 history_owners: std::collections::HashMap::new(),
+                joints: Vec::new(),
                 records: crate::design_v11::records::Records::default(),
             },
             &mut admitted_entities,
@@ -5902,6 +5909,8 @@ pub(crate) struct AuthoredDecoded {
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     /// The stored records that the design reads.
     pub(crate) records: crate::design_v11::records::Records,
+    /// The joints of the assembly scopes, in order of their ids.
+    pub(crate) joints: Vec<ScopeJoint>,
 }
 
 impl AuthoredDecoded {
@@ -5930,6 +5939,7 @@ struct RetainedArtifacts {
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     /// The stored records that the design reads.
     records: crate::design_v11::records::Records,
+    joints: Vec<ScopeJoint>,
 }
 
 fn decode_result(
@@ -5944,7 +5954,7 @@ fn decode_result(
     // ASM transfer already charged its delta; admit any remaining neutral entities
     // (sketches, appearances, products) before finalizing.
     ctx.admit_entities(
-        u64_from_index(ir.entity_count()),
+        u64_from_index(ir.entity_count() + retained.joints.len()),
         admitted_entities,
         "admit F3D entities",
     )?;
@@ -5985,6 +5995,8 @@ fn decode_result(
         &mut report,
     )?;
     ir.finalize();
+    let mut joints = retained.joints;
+    joints.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(AuthoredDecoded {
         scene_sources: crate::scene::Sources::new(),
         operation_poses: std::collections::BTreeMap::new(),
@@ -5995,6 +6007,7 @@ fn decode_result(
         scope_histories: retained.scope_histories,
         history_owners: retained.history_owners,
         records: retained.records,
+        joints,
     })
 }
 

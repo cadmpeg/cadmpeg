@@ -65,14 +65,10 @@ pub enum EntityKind {
     SpatialSketchEntity,
     /// Spatial sketch constraint.
     SpatialSketchConstraint,
-    /// Spreadsheet.
-    Spreadsheet,
     /// Product definition.
     ProductDefinition,
     /// Product occurrence.
     Occurrence,
-    /// Assembly joint.
-    AssemblyJoint,
     /// Drawing.
     Drawing,
     /// Tessellation.
@@ -105,8 +101,6 @@ pub enum EntityKind {
     DeclaredMeasure,
     /// Point cloud.
     PointCloud,
-    /// History body.
-    HistoryBody,
     /// Design scope.
     DesignScope,
     /// Design container.
@@ -196,60 +190,57 @@ impl EntityKind {
             Self::SpatialSketch => 24,
             Self::SpatialSketchEntity => 25,
             Self::SpatialSketchConstraint => 26,
-            Self::Spreadsheet => 27,
-            Self::ProductDefinition => 28,
-            Self::Occurrence => 29,
-            Self::AssemblyJoint => 30,
-            Self::Drawing => 31,
-            Self::Tessellation => 32,
-            Self::Appearance => 33,
-            Self::AppearanceBinding => 34,
-            Self::SourceAttribute => 35,
-            Self::PmiAnnotation => 36,
-            Self::PresentationLayer => 37,
-            Self::PhysicalMaterial => 38,
-            Self::MassProperties => 39,
-            Self::RigidBody => 40,
-            Self::Collider => 41,
-            Self::Articulation => 42,
-            Self::PhysicsScene => 43,
-            Self::SolverSettings => 44,
-            Self::DeclaredMeasure => 45,
-            Self::PointCloud => 46,
-            Self::HistoryBody => 47,
-            Self::DesignScope => 48,
-            Self::DesignContainer => 49,
-            Self::DesignFeature => 50,
-            Self::DesignSketch => 51,
-            Self::DesignSketchEntity => 52,
-            Self::DesignSketchConstraint => 53,
-            Self::DesignSpatialSketch => 54,
-            Self::DesignSpatialSketchEntity => 55,
-            Self::DesignSpatialSketchConstraint => 56,
-            Self::DesignParameter => 57,
-            Self::DesignSpreadsheet => 58,
-            Self::DesignSheetMetalRule => 59,
-            Self::DesignProgram => 60,
-            Self::DesignConfiguration => 61,
-            Self::DesignArrangement => 62,
-            Self::DesignPublication => 63,
-            Self::DesignEvaluation => 64,
-            Self::ProcessSetup => 65,
-            Self::ProcessOperation => 66,
-            Self::ProcessFeature => 67,
-            Self::ProcessGroup => 68,
-            Self::ProcessTool => 69,
-            Self::ProcessPreset => 70,
-            Self::ProcessMachine => 71,
-            Self::ProcessProgram => 72,
-            Self::ProcessParameter => 73,
-            Self::ProcessToolpath => 74,
-            Self::ProcessState => 75,
+            Self::ProductDefinition => 27,
+            Self::Occurrence => 28,
+            Self::Drawing => 29,
+            Self::Tessellation => 30,
+            Self::Appearance => 31,
+            Self::AppearanceBinding => 32,
+            Self::SourceAttribute => 33,
+            Self::PmiAnnotation => 34,
+            Self::PresentationLayer => 35,
+            Self::PhysicalMaterial => 36,
+            Self::MassProperties => 37,
+            Self::RigidBody => 38,
+            Self::Collider => 39,
+            Self::Articulation => 40,
+            Self::PhysicsScene => 41,
+            Self::SolverSettings => 42,
+            Self::DeclaredMeasure => 43,
+            Self::PointCloud => 44,
+            Self::DesignScope => 45,
+            Self::DesignContainer => 46,
+            Self::DesignFeature => 47,
+            Self::DesignSketch => 48,
+            Self::DesignSketchEntity => 49,
+            Self::DesignSketchConstraint => 50,
+            Self::DesignSpatialSketch => 51,
+            Self::DesignSpatialSketchEntity => 52,
+            Self::DesignSpatialSketchConstraint => 53,
+            Self::DesignParameter => 54,
+            Self::DesignSpreadsheet => 55,
+            Self::DesignSheetMetalRule => 56,
+            Self::DesignProgram => 57,
+            Self::DesignConfiguration => 58,
+            Self::DesignArrangement => 59,
+            Self::DesignPublication => 60,
+            Self::DesignEvaluation => 61,
+            Self::ProcessSetup => 62,
+            Self::ProcessOperation => 63,
+            Self::ProcessFeature => 64,
+            Self::ProcessGroup => 65,
+            Self::ProcessTool => 66,
+            Self::ProcessPreset => 67,
+            Self::ProcessMachine => 68,
+            Self::ProcessProgram => 69,
+            Self::ProcessParameter => 70,
+            Self::ProcessToolpath => 71,
+            Self::ProcessState => 72,
         }
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 76] = [
+    pub const ALL: [Self; 73] = [
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -277,10 +268,8 @@ impl EntityKind {
         Self::SpatialSketch,
         Self::SpatialSketchEntity,
         Self::SpatialSketchConstraint,
-        Self::Spreadsheet,
         Self::ProductDefinition,
         Self::Occurrence,
-        Self::AssemblyJoint,
         Self::Drawing,
         Self::Tessellation,
         Self::Appearance,
@@ -297,7 +286,6 @@ impl EntityKind {
         Self::SolverSettings,
         Self::DeclaredMeasure,
         Self::PointCloud,
-        Self::HistoryBody,
         Self::DesignScope,
         Self::DesignContainer,
         Self::DesignFeature,
@@ -559,22 +547,8 @@ impl_entity_schema!(
     id;
     id, sketch, definition, native_ref
 );
-impl EntitySchema for crate::spreadsheets::Spreadsheet {
-    const KIND: EntityKind = EntityKind::Spreadsheet;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
 impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, sketches, units, general_tolerance, unstated, active, native_ref);
 impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref);
-impl EntitySchema for crate::products::AssemblyJoint {
-    const KIND: EntityKind = EntityKind::AssemblyJoint;
-
-    fn identity(&self) -> &str {
-        self.id.as_str()
-    }
-}
 impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, name, visible, definition, assets, native_ref, unstated, native_options, source_settings);
 impl EntitySchema for crate::tessellation::Tessellation {
     const KIND: EntityKind = EntityKind::Tessellation;
@@ -601,7 +575,6 @@ impl_entity_schema!(crate::physics::PhysicsScene, PhysicsScene, id; id, name, gr
 impl_entity_schema!(crate::physics::solver::SolverSettings, SolverSettings, id; id, solver, schema, target, values);
 impl_entity_schema!(crate::declared_measures::DeclaredMeasure, DeclaredMeasure, id; id, target, quantity, label, basis, precision, native_ref);
 impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels, native_ref);
-impl_entity_schema!(crate::history_body::HistoryBody, HistoryBody, id; id, produced_by, consumed_by, state_of, state, topology);
 impl_entity_schema!(crate::physics::Collider, Collider, id; id, target, shape, enabled, material);
 
 #[cfg(test)]
