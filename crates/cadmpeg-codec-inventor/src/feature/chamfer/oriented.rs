@@ -145,11 +145,15 @@ pub(crate) fn project<'a>(
         else {
             continue;
         };
-        // The chamfer with an unread two-distance size and the oriented
+        // The chamfer with an unread two-distance support side and the oriented
         // selection of its own record.
         let Operation::Chamfer {
             edges: EdgeRead::Native(native),
-            size: ChamferSize::Unread(UnreadChamfer::TwoDistances),
+            size:
+                ChamferSize::Unread {
+                    values: UnreadChamfer::TwoDistances { .. },
+                    ..
+                },
             flip: true,
         } = operation
         else {

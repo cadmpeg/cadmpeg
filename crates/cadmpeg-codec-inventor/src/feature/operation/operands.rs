@@ -163,11 +163,18 @@ impl FilletSet {
     }
 }
 
-/// The stored form of a chamfer whose size does not read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The stored values of a chamfer whose support side does not read. The first
+/// value lies on the support side.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum UnreadChamfer {
-    DistanceAngle,
-    TwoDistances,
+    DistanceAngle {
+        distance: PositiveLength,
+        angle: InteriorAngle,
+    },
+    TwoDistances {
+        first: PositiveLength,
+        second: PositiveLength,
+    },
 }
 
 /// The size of a chamfer.
@@ -182,8 +189,12 @@ pub(crate) enum ChamferSize {
         second: PositiveLength,
         support: InputFace,
     },
-    /// The support side of the stored form is unresolved.
-    Unread(UnreadChamfer),
+    /// The faces of the support collection, named by its record id, do not
+    /// read.
+    Unread {
+        values: UnreadChamfer,
+        support: String,
+    },
 }
 
 impl ChamferSize {
@@ -200,10 +211,10 @@ impl ChamferSize {
                 first: *first,
                 second: *second,
             },
-            Self::Unread(form) => ChamferSpec::Unresolved {
-                form: Some(match form {
-                    UnreadChamfer::DistanceAngle => ChamferForm::DistanceAngle,
-                    UnreadChamfer::TwoDistances => ChamferForm::TwoDistances,
+            Self::Unread { values, .. } => ChamferSpec::Unresolved {
+                form: Some(match values {
+                    UnreadChamfer::DistanceAngle { .. } => ChamferForm::DistanceAngle,
+                    UnreadChamfer::TwoDistances { .. } => ChamferForm::TwoDistances,
                 }),
             },
         }

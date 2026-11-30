@@ -182,7 +182,10 @@ fn bind_operands(
                 _ => {}
             }
         }
-        (Operation::Wall { .. }, FeatureOperation::SheetMetal(sheet)) => {
+        (
+            Operation::Wall { .. } | Operation::AttachedPlate { .. },
+            FeatureOperation::SheetMetal(sheet),
+        ) => {
             if let SheetMetalKind::Wall { thickness, .. } = &mut sheet.kind {
                 set(thickness, binding(3));
             }

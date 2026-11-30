@@ -3071,9 +3071,9 @@ pub(crate) fn project(
         .stated()
         .filter_map(|(_, operation)| match operation {
             Operation::Chamfer {
-                size: ChamferSize::Unread(form),
+                size: ChamferSize::Unread { values, .. },
                 ..
-            } => Some(*form),
+            } => Some(*values),
             _ => None,
         })
         .collect::<Vec<_>>();

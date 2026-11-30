@@ -81,9 +81,9 @@ fn stored(bodies: &[cadmpeg_ir::ids::BodyId]) -> FeatureOperation {
 fn missing(operation: &Operation) -> Option<&'static str> {
     match operation {
         Operation::Chamfer {
-            size: ChamferSize::Unread(_),
+            size: ChamferSize::Unread { .. },
             ..
-        } => Some("the chamfer size is unresolved"),
+        } => Some("the support side of the chamfer is unresolved"),
         Operation::Hole(hole) if matches!(hole.end, HoleEnd::ThroughNext) => {
             Some("the next-material exit has no equivalent first-face limit")
         }

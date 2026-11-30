@@ -50,10 +50,10 @@ impl NativeReason {
     }
 }
 
-pub(crate) fn orientation_loss(form: UnreadChamfer) -> cadmpeg_ir::report::loss::LossNote {
-    match form {
-        UnreadChamfer::DistanceAngle => NativeReason::AngleReference.note(),
-        UnreadChamfer::TwoDistances => NativeReason::SideOwnership.note(),
+pub(crate) fn orientation_loss(values: UnreadChamfer) -> cadmpeg_ir::report::loss::LossNote {
+    match values {
+        UnreadChamfer::DistanceAngle { .. } => NativeReason::AngleReference.note(),
+        UnreadChamfer::TwoDistances { .. } => NativeReason::SideOwnership.note(),
     }
 }
 
@@ -100,10 +100,11 @@ pub(crate) fn operands<'a>(
     let size = if form == 0 {
         ChamferSize::Distance(distance)
     } else {
-        let Some(PmDcFeaturePropertyKind::References {
+        let collection = property(slots[1]).ok_or(NativeReason::Support)?;
+        let PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FaceCollection,
             items,
-        }) = property(slots[1]).map(|p| &p.kind)
+        } = &collection.kind
         else {
             return Err(NativeReason::Support);
         };
@@ -129,10 +130,13 @@ pub(crate) fn operands<'a>(
             _ => None,
         };
         if form == 1 {
-            angle(10)
+            let angle = angle(10)
                 .and_then(|value| InteriorAngle::try_from(value).ok())
                 .ok_or(NativeReason::Angle)?;
-            ChamferSize::Unread(UnreadChamfer::DistanceAngle)
+            ChamferSize::Unread {
+                values: UnreadChamfer::DistanceAngle { distance, angle },
+                support: collection.id(),
+            }
         } else {
             let second = length(3)
                 .and_then(|value| PositiveLength::new(value.get()))
@@ -141,7 +145,13 @@ pub(crate) fn operands<'a>(
             if distance == second {
                 ChamferSize::Equal(distance)
             } else {
-                ChamferSize::Unread(UnreadChamfer::TwoDistances)
+                ChamferSize::Unread {
+                    values: UnreadChamfer::TwoDistances {
+                        first: distance,
+                        second,
+                    },
+                    support: collection.id(),
+                }
             }
         }
     };

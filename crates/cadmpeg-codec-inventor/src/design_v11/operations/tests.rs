@@ -329,17 +329,39 @@ fn chamfer_keeps_size_and_flip() {
     }
 }
 
-/// A chamfer whose support side is unread keeps its edges and its stored
-/// swap, states no size, and is marked.
+/// A chamfer whose support side is unread keeps its edges and sizes, names its
+/// support collection as the reference, states no swap, and is marked.
 #[test]
-fn an_unread_chamfer_size_keeps_the_edges_and_marks_the_feature() {
-    for form in [
-        operands::UnreadChamfer::DistanceAngle,
-        operands::UnreadChamfer::TwoDistances,
+fn an_unread_chamfer_support_keeps_the_size_and_marks_the_feature() {
+    let angle = cadmpeg_ir::scalar::InteriorAngle::new(0.5).expect("angle");
+    for (values, size) in [
+        (
+            operands::UnreadChamfer::DistanceAngle {
+                distance: positive(2.0),
+                angle,
+            },
+            dressup_ops::ChamferSize::DistanceAngle {
+                distance: Some(Dimension::Literal(positive(2.0))),
+                angle: Some(Dimension::Literal(angle)),
+            },
+        ),
+        (
+            operands::UnreadChamfer::TwoDistances {
+                first: positive(2.0),
+                second: positive(3.0),
+            },
+            dressup_ops::ChamferSize::Distances {
+                first: Some(Dimension::Literal(positive(2.0))),
+                second: Some(Dimension::Literal(positive(3.0))),
+            },
+        ),
     ] {
         let (ir, losses) = projected(&operation::Operation::Chamfer {
             edges: edges(SELECTION),
-            size: operands::ChamferSize::Unread(form),
+            size: operands::ChamferSize::Unread {
+                values,
+                support: "inventor:pmdc:selection#support".to_owned(),
+            },
             flip: true,
         });
         let feature = &ir.design.features[0];
@@ -350,14 +372,26 @@ fn an_unread_chamfer_size_keeps_the_edges_and_marks_the_feature() {
         let FeatureOperation::Chamfer(value) = &feature.definition.operation else {
             panic!("chamfer");
         };
-        assert_eq!(value.sets[0].size, None);
-        assert_eq!(value.sets[0].reference, None);
+        assert_eq!(value.sets[0].size, Some(size));
+        let reference = value.sets[0].reference.as_ref().expect("reference");
+        assert_eq!(reference.at, cadmpeg_ir::design::selection::Anchor::Input);
+        assert_eq!(
+            reference.picks,
+            cadmpeg_ir::design::selection::Picks::Unread
+        );
+        assert_eq!(
+            reference.native.as_ref().expect("support")[0],
+            "inventor:pmdc:selection#support"
+        );
+        assert_eq!(value.sets[0].flip, None);
         assert_eq!(
             value.sets[0].edges.native.as_ref().expect("edges")[0],
             SELECTION
         );
         assert_eq!(losses.len(), 1);
-        assert!(losses[0].message.contains("the chamfer size is unresolved"));
+        assert!(losses[0]
+            .message
+            .contains("the support side of the chamfer is unresolved"));
         assert!(validate(&ir).is_empty());
         let neutral =
             cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("neutral validation");
@@ -808,6 +842,18 @@ fn shell_wall_and_thicken_bind_their_thickness() {
     };
     assert!(
         matches!(wall.kind, SheetMetalKind::Wall { thickness: Some(Dimension::Parameter(ref p)), .. } if p == &id)
+    );
+    let plate = operation::Operation::AttachedPlate {
+        profile: native_profile(PROFILE_NAME),
+        thickness: positive(2.0),
+        side: operands::PlateSide::Forward,
+        attachment: edges(SELECTION),
+    };
+    let FeatureOperation::SheetMetal(plate) = bound(&plate, 3) else {
+        panic!("attached plate")
+    };
+    assert!(
+        matches!(plate.kind, SheetMetalKind::Wall { thickness: Some(Dimension::Parameter(ref p)), .. } if p == &id)
     );
     let thicken = operation::Operation::Thicken {
         faces: faces(),

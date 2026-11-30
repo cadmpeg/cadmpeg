@@ -131,10 +131,22 @@ fn size(spec: &ChamferSpec) -> ChamferSize {
         },
         ChamferSpec::Unresolved {
             form: Some(ChamferForm::DistanceAngle),
-        } => ChamferSize::Unread(UnreadChamfer::DistanceAngle),
+        } => ChamferSize::Unread {
+            values: UnreadChamfer::DistanceAngle {
+                distance: PositiveLength::new(1.0).expect("length"),
+                angle: cadmpeg_ir::scalar::InteriorAngle::new(0.5).expect("angle"),
+            },
+            support: "inventor:pmdc:property#test-support".to_owned(),
+        },
         ChamferSpec::Unresolved {
             form: Some(ChamferForm::TwoDistances),
-        } => ChamferSize::Unread(UnreadChamfer::TwoDistances),
+        } => ChamferSize::Unread {
+            values: UnreadChamfer::TwoDistances {
+                first: PositiveLength::new(1.0).expect("length"),
+                second: PositiveLength::new(2.0).expect("length"),
+            },
+            support: "inventor:pmdc:property#test-support".to_owned(),
+        },
         other => panic!("chamfer size of no record: {other:?}"),
     }
 }

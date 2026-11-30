@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::operation::operands::{
-    ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead,
+    ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead, UnreadChamfer,
 };
 
 use super::super::{selections, swept, Projected};
@@ -87,7 +87,21 @@ pub(super) fn chamfer(
                 support.selector,
             )])?),
         ),
-        ChamferSize::Unread(_) => (None, None),
+        ChamferSize::Unread { values, support } => (
+            Some(match values {
+                UnreadChamfer::DistanceAngle { distance, angle } => {
+                    new::ChamferSize::DistanceAngle {
+                        distance: Some(Dimension::Literal(*distance)),
+                        angle: Some(Dimension::Literal(*angle)),
+                    }
+                }
+                UnreadChamfer::TwoDistances { first, second } => new::ChamferSize::Distances {
+                    first: Some(Dimension::Literal(*first)),
+                    second: Some(Dimension::Literal(*second)),
+                },
+            }),
+            Some(selections::native(support)?),
+        ),
     };
     // A named reference fixes the side, so the stored direction swap is
     // stated only for the default side.
