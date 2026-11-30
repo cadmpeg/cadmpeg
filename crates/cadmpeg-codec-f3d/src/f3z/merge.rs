@@ -775,6 +775,18 @@ impl MergeSession<'_, '_> {
                 child_table
             },
         };
+        // No occurrence places a derive source, so its definitions list no
+        // occurrence of the member.
+        let unplaced = member
+            .occurrences
+            .iter()
+            .map(|occurrence| occurrence.id.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        for definition in &mut parent_ir.model.product_definitions {
+            definition
+                .occurrences
+                .retain(|occurrence| !unplaced.contains(occurrence));
+        }
         extend_native(
             self.ctx,
             &mut parent_ir.native,

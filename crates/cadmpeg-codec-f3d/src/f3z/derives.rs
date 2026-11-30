@@ -208,7 +208,8 @@ fn scope_ids(
 /// The selection of the source elements of the document `definition`: one
 /// native pick for each body record index in `bodies`, named by its record
 /// index in that document, and one sketch pick for each sketch of `sketches`.
-/// `None` when the derive names none or names one twice.
+/// A source element that the derive names twice is picked once. `None` when
+/// the derive names none.
 fn source_selection(
     bodies: &[u64],
     sketches: &[SketchId],
@@ -221,7 +222,12 @@ fn source_selection(
         }))
     };
     let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
+    let mut seen_bodies = Vec::new();
     for target in bodies {
+        if seen_bodies.contains(target) {
+            continue;
+        }
+        seen_bodies.push(*target);
         picks.push(Picked {
             target: PickTarget::Native { within: None },
             context: context(),
@@ -234,7 +240,12 @@ fn source_selection(
             resolved: None,
         });
     }
+    let mut seen_sketches = Vec::new();
     for sketch in sketches {
+        if seen_sketches.contains(&sketch) {
+            continue;
+        }
+        seen_sketches.push(sketch);
         picks.push(Picked {
             target: PickTarget::Sketch(sketch.clone()),
             context: context(),

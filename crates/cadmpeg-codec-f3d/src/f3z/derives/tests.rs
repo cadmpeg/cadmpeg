@@ -123,7 +123,11 @@ fn derive_link_states_the_selected_source_elements_instead_of_the_document() {
         assert_eq!(context.definition, definition());
     }
     assert!(source_selection(&[], &[], &definition()).is_none());
-    assert!(source_selection(&[275, 275], &[], &definition()).is_none());
+    let repeated = source_selection(&[275, 275], &[], &definition()).unwrap();
+    let Picks::Named(repeated) = &repeated.picks else {
+        panic!("the derive names its source elements");
+    };
+    assert_eq!(repeated.as_slice().len(), 1);
 
     let scope = SCOPE.to_owned();
     let mut features = vec![feature(0, stored(StoredOrigin::Base {}), Some(SCOPE))];
@@ -238,7 +242,11 @@ fn a_selection_names_source_sketches_beside_bodies() {
         .iter()
         .any(|pick| pick.target == PickTarget::Sketch(sketch.clone())));
     assert!(source_selection(&[], std::slice::from_ref(&sketch), &definition()).is_some());
-    assert!(source_selection(&[], &[sketch.clone(), sketch], &definition()).is_none());
+    let repeated = source_selection(&[], &[sketch.clone(), sketch], &definition()).unwrap();
+    let Picks::Named(repeated) = &repeated.picks else {
+        panic!("the derive names its source elements");
+    };
+    assert_eq!(repeated.as_slice().len(), 1);
 }
 
 #[test]
