@@ -7,7 +7,7 @@ const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::math::planar::EllipseAxes;
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use serde_json::Value;

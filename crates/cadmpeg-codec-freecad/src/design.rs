@@ -3750,7 +3750,7 @@ fn sketch_geometry(
                     (Some(x), Some(y), Some(angle), Some(major), Some(minor), Some(bounds))
                         if major > 0.0 && minor > 0.0 =>
                     {
-                        let stored = cadmpeg_ir::math::planar::EllipseAxes {
+                        let stored = cadmpeg_ir::design::ops::sketch::EllipseAxes {
                             angle,
                             radii: [major, minor],
                             range: bounds,

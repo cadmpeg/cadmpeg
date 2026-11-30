@@ -43,7 +43,7 @@ fn an_even_run_has_one_step_and_no_locations() {
 
 #[test]
 fn the_arenas_stay_empty_where_they_cannot_hold_a_record() {
-    let copied = |second: &str| {
+    let copied = |operands: &str| {
         let document = format!(
             r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
@@ -53,7 +53,7 @@ fn the_arenas_stay_empty_where_they_cannot_hold_a_record() {
 <Geometry type="Part::GeomLineSegment"><LineSegment StartX="1" StartY="0" EndX="1" EndY="1"/></Geometry>
 </GeometryList></Property>
 <Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1">
-<Constrain Type="1" First="0" FirstPos="2"{second}/>
+<Constrain Type="1" {operands}/>
 </ConstraintList></Property>
 </Properties></Object></ObjectData></Document>"#
         );
@@ -68,8 +68,11 @@ fn the_arenas_stay_empty_where_they_cannot_hold_a_record() {
         assert_eq!(ir.design.containers.len(), 1);
         (ir.model.sketches.len(), ir.model.sketch_entities.len())
     };
-    assert_eq!(copied(r#" Second="1" SecondPos="1""#), (1, 2));
-    assert_eq!(copied(""), (0, 0));
+    assert_eq!(
+        copied(r#"First="0" FirstPos="2" Second="1" SecondPos="1""#),
+        (1, 2)
+    );
+    assert_eq!(copied(r#"First="-2000" FirstPos="0""#), (0, 0));
 }
 
 #[test]
