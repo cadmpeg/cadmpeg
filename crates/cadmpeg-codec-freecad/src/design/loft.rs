@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A loft as its properties store it.
-//!
-//! [`ReadLoft::arena`] is the feature-arena copy. The design statement
-//! matches this record.
 
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::LoftSection;
-use cadmpeg_ir::features::FeatureOperation;
 
 use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile};
 use super::PropertyRecord;
@@ -32,28 +27,6 @@ pub(crate) struct ReadLoft {
     pub(super) max_degree: Option<NonZeroU32>,
     pub(super) allow_multi: ReadMultiFace,
     pub(super) boolean: ReadBoolean,
-}
-
-impl ReadLoft {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        FeatureOperation::Loft {
-            sections: self
-                .sections
-                .iter()
-                .map(ReadProfile::arena)
-                .map(LoftSection::Profile)
-                .collect(),
-            guidance: cadmpeg_ir::features::LoftGuidance::Guides(Vec::new()),
-            op: self.boolean.arena(),
-            closed: self.curve.closed,
-            solid: self.solid,
-            ruled: self.curve.ruled,
-            linearize: self.curve.linearize.unwrap_or(false),
-            max_degree: self.max_degree,
-            allow_multi_profile_faces: self.allow_multi.arena(),
-        }
-    }
 }
 
 pub(super) fn read(
