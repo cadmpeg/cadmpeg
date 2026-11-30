@@ -149,26 +149,18 @@ fn projection_links_unique_prior_producers_and_preserves_native_parameters() {
         (0, 0, 0, 0)
     );
 
-    assert_eq!(ir.model.features.len(), 2);
+    assert!(ir.model.features.is_empty());
+    let records = ir
+        .native
+        .namespace("rhino")
+        .expect("rhino namespace")
+        .arenas()
+        .get("history_records")
+        .expect("history records");
+    assert_eq!(records.len(), 2);
     assert_eq!(
-        ir.model.features[1].dependencies.as_slice(),
-        vec![ir.model.features[0].id.clone()]
-    );
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Native { kind, parameters },
-    ) = ir.model.features[1].evaluation.definition()
-    else {
-        panic!("native history operation");
-    };
-    assert_eq!(kind.as_str(), "00000000-0000-0000-0000-00000000000c");
-    assert_eq!(parameters["value_7"], "2.5");
-    assert_eq!(
-        ir.model.features[1].source_properties["antecedent_objects"],
-        id(40).to_string()
-    );
-    assert_eq!(
-        ir.model.features[1].native_ref.as_deref(),
-        Some("rhino:history:record#00000000-0000-0000-0000-000000000002")
+        records[1].id(),
+        "rhino:history:record#00000000-0000-0000-0000-000000000002"
     );
 }
 
@@ -188,7 +180,7 @@ fn projection_counts_dependency_on_later_producer() {
         .expect("history projection"),
         (0, 0, 1, 0)
     );
-    assert!(ir.model.features[0].dependencies.is_empty());
+    assert!(ir.model.features.is_empty());
 }
 
 #[test]
@@ -211,7 +203,7 @@ fn projection_counts_dependency_with_ambiguous_producers() {
         .expect("history projection"),
         (0, 0, 1, 0)
     );
-    assert!(ir.model.features[2].dependencies.is_empty());
+    assert!(ir.model.features.is_empty());
 }
 
 #[test]
@@ -305,26 +297,24 @@ fn full_history_document_retains_geometry_without_a_physical_binding() {
                 .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
                 .expect("complete history document"),
         );
-        let feature = &result.ir().model.features[0];
+        assert!(result.ir().model.features.is_empty());
+        assert_eq!(result.ir().design.features.len(), 1);
         if retained {
-            assert_eq!(
-                feature.source_properties["value_7.0.geometry_status"],
-                "unavailable_unit_binding"
-            );
-            let source_id = feature.source_properties["value_7.source_fidelity_id"].clone();
-            let source = result
+            let Some((_, source)) = result
                 .source_fidelity()
-                .retained_record(&source_id)
-                .unwrap_or_else(|| {
-                    panic!(
-                        "history source {source_id} was not retained; keys={:?}",
-                        result
-                            .source_fidelity()
-                            .retained_records()
-                            .keys()
-                            .collect::<Vec<_>>()
-                    )
-                });
+                .retained_records()
+                .iter()
+                .find(|(id, _)| id.as_str().starts_with("rhino:history:source#"))
+            else {
+                panic!(
+                    "history source was not retained; keys={:?}",
+                    result
+                        .source_fidelity()
+                        .retained_records()
+                        .keys()
+                        .collect::<Vec<_>>()
+                )
+            };
             assert_eq!(source.data(), Some(history_record.as_slice()));
             assert_eq!(
                 source.untyped().iter().copied().collect::<Vec<_>>(),
@@ -335,10 +325,10 @@ fn full_history_document_retains_geometry_without_a_physical_binding() {
                     && loss.message.contains("no coordinate-unit binding")
             }));
         } else {
-            assert!(feature.source_properties.contains_key("value_7.0.geometry"));
-            assert!(!feature
-                .source_properties
-                .contains_key("value_7.0.source_fidelity_id"));
+            assert!(result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::HistoryGeometryNotTransferred.kind()
+                    && loss.message.contains("without a neutral carrier")
+            }));
             assert!(!result
                 .source_fidelity()
                 .retained_records()
@@ -462,18 +452,17 @@ fn projection_preserves_duplicate_values_and_same_record_descendants() {
         (0, 0, 0, 0)
     );
 
+    assert!(ir.model.features.is_empty());
     assert_eq!(
-        ir.model.features[1].dependencies.as_slice(),
-        vec![ir.model.features[0].id.clone()]
+        ir.native
+            .namespace("rhino")
+            .expect("rhino namespace")
+            .arenas()
+            .get("history_records")
+            .expect("history records")
+            .len(),
+        2
     );
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Native { parameters, .. },
-    ) = ir.model.features[0].evaluation.definition()
-    else {
-        panic!("native history operation");
-    };
-    assert_eq!(parameters["value_7"], "2.5");
-    assert_eq!(parameters["value_7_1"], "3.5");
 }
 
 #[test]
@@ -559,7 +548,7 @@ fn embedded_history_point_cloud_projects_one_feature() {
             .expect("project the embedded point cloud"),
             (1, 0, 0, 0)
         );
-        assert_eq!(ir.model.features.len(), 1);
+        assert!(ir.model.features.is_empty());
     });
 }
 
@@ -592,7 +581,7 @@ fn history_meshes_charge_the_document_mesh_budget() {
             .expect("project the embedded meshes"),
             (1, 1, 0, 0)
         );
-        assert_eq!(ir.model.features.len(), 2);
+        assert!(ir.model.features.is_empty());
     });
     assert_eq!(mesh_budget.used(), one_mesh);
 }
@@ -1099,9 +1088,10 @@ pub(crate) fn scan_decodes_history_identity_dependencies_and_typed_values() {
     assert!(history.copy_on_replace);
 
     let decoded = crate::decode::decode_for_test(&scan);
-    assert_eq!(decoded.ir().model.features.len(), 1);
+    assert!(decoded.ir().model.features.is_empty());
+    assert_eq!(decoded.ir().design.features.len(), 1);
     assert_eq!(
-        decoded.ir().model.features[0].native_ref.as_deref(),
+        decoded.ir().design.features[0].native_ref.as_deref(),
         Some("rhino:history:record#00000001-0002-0003-0405-060708090a0b")
     );
 }

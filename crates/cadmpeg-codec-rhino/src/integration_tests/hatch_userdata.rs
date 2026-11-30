@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hatch-owned class-userdata admission and retention contracts.
 
-use super::fixtures::hatch_parameters;
+use super::fixtures::assert_hatch_retained;
 use super::{assert_valid, decode};
 use crate::chunks::{ArchiveVersion, TCODE_CRC};
 use crate::test_support::test_archive as support;
@@ -123,13 +123,7 @@ fn basepoint_userdata(archive: ArchiveVersion, complete: bool) -> Vec<u8> {
     )
 }
 
-fn assert_mixed_hatch_extensions(
-    basepoint_complete: bool,
-    gradient_valid: bool,
-    expected_basepoint: &str,
-    expected_gradient: bool,
-    losses: usize,
-) {
+fn assert_mixed_hatch_extensions(basepoint_complete: bool, gradient_valid: bool, losses: usize) {
     let archive = ArchiveVersion::V8;
     let malformed_gradient =
         crate::test_support::test_dump::anonymous_chunk(archive, 0, &5_i32.to_le_bytes());
@@ -143,9 +137,7 @@ fn assert_mixed_hatch_extensions(
         &[basepoint_userdata(archive, basepoint_complete), gradient].concat(),
     );
     let result = decode(support::archive_writer("80", 202_608_010, &[hatch]));
-    let parameters = hatch_parameters(&result);
-    assert_eq!(parameters["basepoint"], expected_basepoint);
-    assert_eq!(parameters.contains_key("gradient"), expected_gradient);
+    assert_hatch_retained(&result);
     let messages = result
         .report()
         .losses
@@ -169,29 +161,26 @@ fn assert_mixed_hatch_extensions(
 
 #[test]
 fn valid_hatch_basepoint_reports_malformed_gradient() {
-    assert_mixed_hatch_extensions(true, false, "2.5,3.5", false, 1);
+    assert_mixed_hatch_extensions(true, false, 1);
 }
 
 #[test]
 fn valid_hatch_gradient_reports_malformed_basepoint() {
-    assert_mixed_hatch_extensions(false, true, "3,4", true, 1);
+    assert_mixed_hatch_extensions(false, true, 1);
 }
 
 #[test]
 fn two_malformed_hatch_extension_families_are_both_reported() {
-    assert_mixed_hatch_extensions(false, false, "3,4", false, 2);
+    assert_mixed_hatch_extensions(false, false, 2);
 }
 
 #[test]
-fn current_gradient_userdata_reaches_the_hatch_native_parameter() {
+fn current_gradient_userdata_retains_the_hatch_loop() {
     let archive = ArchiveVersion::V8;
     let hatch = hatch_record(archive, &gradient_userdata(archive, 1));
     let result = decode(support::archive_writer("80", 202_608_010, &[hatch]));
 
-    let parameters = hatch_parameters(&result);
-    assert!(parameters
-        .get("gradient")
-        .is_some_and(|value| value.contains("linear")));
+    assert_hatch_retained(&result);
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_valid(&result);
 }
@@ -206,8 +195,7 @@ fn future_gradient_userdata_retains_typed_hatch_and_complete_object_record() {
         std::slice::from_ref(&hatch),
     ));
 
-    let parameters = hatch_parameters(&result);
-    assert!(!parameters.contains_key("gradient"));
+    assert_hatch_retained(&result);
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("hatch userdata extension failed")
@@ -238,8 +226,7 @@ fn malformed_gradient_userdata_retains_typed_hatch_and_complete_object_record() 
         std::slice::from_ref(&hatch),
     ));
 
-    let parameters = hatch_parameters(&result);
-    assert!(!parameters.contains_key("gradient"));
+    assert_hatch_retained(&result);
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("hatch userdata extension failed")

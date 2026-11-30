@@ -189,7 +189,7 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
     );
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 2);
-    assert_eq!(ir.model.features.len(), 1, "the v10 feature is kept");
+    assert!(ir.model.features.is_empty());
 
     let [root] = ir.model.product_definitions.as_slice() else {
         panic!("one root definition");
@@ -224,8 +224,10 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
     let [feature] = ir.design.features.as_slice() else {
         panic!("one feature");
     };
-    assert_eq!(feature.id, ir.model.features[0].id);
-    assert_eq!(feature.native_ref, ir.model.features[0].native_ref);
+    assert_eq!(
+        feature.native_ref.as_deref(),
+        Some("rhino:history:record#00000000-0000-0000-0000-000000000001")
+    );
     assert_eq!(feature.suppressed, None);
     assert!(members.contains(&Member::Feature(feature.id.clone())));
     let FeatureOperation::Native {
@@ -237,7 +239,17 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
         panic!("a native operation");
     };
     assert_eq!(kind.as_str(), format!("rhino:{}", id(2)));
-    assert!(source_settings.is_empty());
+    assert_eq!(
+        source_settings
+            .keys()
+            .map(|key| key.as_str().to_owned())
+            .collect::<Vec<_>>(),
+        [
+            "rhino:copy_on_replace".to_owned(),
+            "rhino:record_type".to_owned(),
+            "rhino:record_version".to_owned(),
+        ]
+    );
     let option = |key: &str| {
         native_options
             .iter()
@@ -250,8 +262,13 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
         ))
     };
     assert_eq!(option("rhino:value_9"), integer(2));
-    assert_eq!(option("rhino:value_100.0"), integer(1));
-    assert_eq!(option("rhino:value_100.1"), integer(0));
+    assert_eq!(
+        option("rhino:value_100"),
+        Some(NativeOption::List(vec![
+            integer(1).expect("literal"),
+            integer(0).expect("literal"),
+        ]))
+    );
 
     let [current] = scope.current.as_slice() else {
         panic!("one current state");
@@ -321,6 +338,7 @@ fn an_object_two_records_list_is_in_neither_current_state() {
         &records,
         &objects,
         None,
+        &[],
         &mut ir,
     )
     .expect("projection");
@@ -381,6 +399,7 @@ fn antecedents_are_picks_anchored_after_their_producer_or_current() {
         &records,
         &objects,
         None,
+        &[],
         &mut ir,
     )
     .expect("projection");
@@ -399,7 +418,8 @@ fn antecedents_are_picks_anchored_after_their_producer_or_current() {
         [
             "rhino:antecedents".to_owned(),
             format!("rhino:antecedents.{}", id(1)),
-            "rhino:value_3.0".to_owned(),
+            "rhino:value_3".to_owned(),
+            "rhino:value_3_1".to_owned(),
             "rhino:value_4".to_owned(),
         ]
     );
@@ -429,13 +449,14 @@ fn antecedents_are_picks_anchored_after_their_producer_or_current() {
 }
 
 #[test]
-fn options_skip_values_no_option_can_hold() {
+fn every_value_is_an_option_of_its_type() {
     let mut ir = CadIr::empty();
     project(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &[record(1, &[])],
         &ObjectBodies::new(),
         None,
+        &[],
         &mut ir,
     )
     .expect("projection");
@@ -448,7 +469,17 @@ fn options_skip_values_no_option_can_hold() {
         .keys()
         .map(|key| key.as_str().to_owned())
         .collect::<Vec<_>>();
-    assert_eq!(keys, ["rhino:value_3.0", "rhino:value_4"]);
+    assert_eq!(keys, ["rhino:value_3", "rhino:value_3_1", "rhino:value_4"]);
+    assert!(matches!(
+        native_options.iter().find(|(name, _)| name.as_str() == "rhino:value_3"),
+        Some((_, NativeOption::List(values))) if values.len() == 2
+    ));
+    assert!(matches!(
+        native_options
+            .iter()
+            .find(|(name, _)| name.as_str() == "rhino:value_3_1"),
+        Some((_, NativeOption::Blank(_)))
+    ));
 }
 
 #[test]
@@ -463,6 +494,7 @@ fn every_option_key_is_rhino_codec_name() {
         &records,
         &ObjectBodies::from([(id(0x40), vec![body(0x40)])]),
         None,
+        &[],
         &mut ir,
     )
     .expect("projection");
@@ -478,7 +510,7 @@ fn every_option_key_is_rhino_codec_name() {
             native_options.keys().map(|key| key.as_str().to_owned())
         })
         .collect::<Vec<_>>();
-    assert_eq!(keys.len(), 6);
+    assert_eq!(keys.len(), 8);
     for key in keys {
         let name = key.strip_prefix("rhino:");
         assert!(

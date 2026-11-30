@@ -17,7 +17,9 @@ pub(crate) const CLASS: Uuid = Uuid::from_canonical([
 
 #[derive(Debug, Clone)]
 pub(crate) struct Detail {
+    #[allow(dead_code)]
     pub(crate) source_range: Range<usize>,
+    #[allow(dead_code)]
     pub(crate) view_range: Range<usize>,
     pub(crate) boundary: DecodedCurve,
     pub(crate) page_per_model_ratio: NonNegativeReal,

@@ -6,8 +6,8 @@ use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive::class_wrapper;
 use crate::test_support::test_dump::crc_chunk;
 use crate::test_support::test_dump::{
-    object_record_with_payload, point_payload, polyedge_scan_objects, polyedge_segment_parameter,
-    scan_with_objects, set_identity, POINT_CLASS, POLYEDGE_SEGMENT_TARGET,
+    object_record_with_payload, point_payload, polyedge_scan_objects, scan_with_objects,
+    set_identity, POINT_CLASS, POLYEDGE_SEGMENT_TARGET,
 };
 use crate::wire::Uuid;
 
@@ -138,10 +138,10 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
     let mut scan = scan_with_objects(&polyedge_scan_objects());
     set_identity(&mut scan, 0, POLYEDGE_SEGMENT_TARGET, "target", None, true);
     let result = crate::decode::decode_for_test(&scan);
-    assert_eq!(
-        polyedge_segment_parameter(&result).as_deref(),
-        Some("rhino:object:record#000000")
-    );
+    assert!(result.ir().model.features.is_empty());
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::RhinoLossCode::PolyedgeReferencesNotResolved.kind()
+    }));
     assert!(!result
         .report()
         .losses
@@ -158,7 +158,6 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
 fn polyedge_segment_uuid_that_names_no_record_is_charged_and_left_unbound() {
     let scan = scan_with_objects(&polyedge_scan_objects());
     let result = crate::decode::decode_for_test(&scan);
-    assert!(polyedge_segment_parameter(&result).is_none());
     let charged = result
         .report()
         .losses
@@ -193,7 +192,6 @@ fn polyedge_segment_uuid_owned_by_two_records_is_charged_as_ambiguous() {
     set_identity(&mut scan, 0, POLYEDGE_SEGMENT_TARGET, "first", None, true);
     set_identity(&mut scan, 1, POLYEDGE_SEGMENT_TARGET, "second", None, true);
     let result = crate::decode::decode_for_test(&scan);
-    assert!(polyedge_segment_parameter(&result).is_none());
     assert!(result
         .report()
         .losses

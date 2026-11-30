@@ -41,67 +41,6 @@ fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
     unique_members.len() == members.len()
 }
 
-fn insert_feature_property(
-    properties: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-    key: std::fmt::Arguments<'_>,
-    value: std::fmt::Arguments<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    insert_feature_property_owned(properties, key, value.to_string())
-}
-
-fn insert_feature_property_owned(
-    properties: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-    key: std::fmt::Arguments<'_>,
-    value: String,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let key = cadmpeg_core::text::NonBlankString::new(key.to_string())
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("blank generated Rhino property key"))?;
-    properties.insert(key, value);
-    Ok(())
-}
-
-struct CageFiniteList<'a>(&'a [cadmpeg_ir::scalar::FiniteReal]);
-
-impl std::fmt::Display for CageFiniteList<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, value) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(",")?;
-            }
-            write!(f, "{}", value.get())?;
-        }
-        Ok(())
-    }
-}
-
-struct CageWeightList<'a>(&'a [cadmpeg_ir::scalar::NonZeroReal]);
-
-impl std::fmt::Display for CageWeightList<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, value) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(",")?;
-            }
-            write!(f, "{}", value.get())?;
-        }
-        Ok(())
-    }
-}
-
-struct CagePointList<'a>(&'a [Vec<cadmpeg_ir::scalar::FiniteReal>]);
-
-impl std::fmt::Display for CagePointList<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, point) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(";")?;
-            }
-            write!(f, "{}", CageFiniteList(point))?;
-        }
-        Ok(())
-    }
-}
-
 use crate::chunks::ArchiveVersion;
 use crate::container::{OpaqueRecord, Scan};
 use crate::loss::RhinoLossCode;
@@ -446,6 +385,8 @@ pub(crate) struct DecodeContext<'a> {
     /// The display state of each object decoded, by the key its source
     /// associations carry.
     object_presentations: object_presentation::ObjectPresentations,
+    /// Cage and morph records to state as Native design features after commit.
+    pending_natives: Vec<crate::history::v11::PendingNative>,
 }
 
 /// A mesh object's own display name, colour, and visibility flag.
@@ -500,6 +441,7 @@ impl<'a> DecodeContext<'a> {
             failed_members: BTreeMap::new(),
             mesh_bodies: HashMap::new(),
             object_presentations: HashMap::new(),
+            pending_natives: Vec::new(),
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -1191,8 +1133,6 @@ impl<'a> DecodeContext<'a> {
         source_order: usize,
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
         let Some(scale) = self.neutral_scale() else {
             self.scan_unbound_unit_warning(source_order, "hatch");
             return Ok(());
@@ -1248,12 +1188,6 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let association = self.source_association(identity)?;
-        let feature_id = {
-            Ok::<_, cadmpeg_core::CodecError>(FeatureId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "hatch", "feature"),
-                key.clone(),
-            ))
-        }?;
         let transform =
             match hatch_plane_transform(&hatch.plane, scale, &format!("rhino hatch record #{key}"))
             {
@@ -1285,69 +1219,6 @@ impl<'a> DecodeContext<'a> {
             key.as_str(),
             hatch.loops.iter().map(|hatch_loop| hatch_loop.kind),
         );
-        let mut parameters = BTreeMap::new();
-        insert_feature_property(
-            &mut parameters,
-            format_args!("pattern_index"),
-            format_args!("{}", hatch.pattern_index),
-        )?;
-        insert_feature_property(
-            &mut parameters,
-            format_args!("pattern_scale"),
-            format_args!("{}", hatch.pattern_scale.get()),
-        )?;
-        insert_feature_property(
-            &mut parameters,
-            format_args!("pattern_rotation"),
-            format_args!("{}", hatch.pattern_rotation.get()),
-        )?;
-        insert_feature_property(
-            &mut parameters,
-            format_args!("basepoint"),
-            format_args!("{},{}", hatch.basepoint[0].get(), hatch.basepoint[1].get()),
-        )?;
-        if let Some(gradient) = hatch.gradient.as_ref() {
-            let gradient = crate::hatch::gradient_json(gradient)?;
-            insert_feature_property_owned(&mut parameters, format_args!("gradient"), gradient)?;
-        }
-        for (index, (kind, id)) in loop_ids.iter().enumerate() {
-            insert_feature_property(
-                &mut parameters,
-                format_args!("loop_{index}"),
-                format_args!(
-                    "{}:{id}",
-                    match kind {
-                        crate::hatch::LoopKind::Outer => "outer",
-                        crate::hatch::LoopKind::Inner => "inner",
-                    }
-                ),
-            )?;
-        }
-        let feature = Feature {
-            id: feature_id.clone(),
-            ordinal: cadmpeg_core::decode::u64_from_index(hatch.source_range.start),
-            name: (!identity.name.is_empty()).then(|| identity.name.clone()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: Some("RhinoHatch".to_string()),
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "hatch".into(),
-                    parameters,
-                }),
-            ),
-            native_ref: Some(
-                self.session.unknowns()[source_order]
-                    .id()
-                    .as_str()
-                    .to_owned(),
-            ),
-            product_definition: None,
-        };
         let hatch_loops = hatch.loops;
         let session = self.expand.ctx();
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
@@ -1364,7 +1235,6 @@ impl<'a> DecodeContext<'a> {
                     },
                 )?;
             }
-            candidate.model.features.push(feature);
             Ok::<(), CandidateError>(())
         });
         match result {
@@ -1372,8 +1242,7 @@ impl<'a> DecodeContext<'a> {
                 for warning in hatch.warnings {
                     self.scan_diagnostic(source_order, &warning);
                 }
-                let links = hatch_source_links(loop_ids, &feature_id);
-                self.append_links(source_order, &links)?;
+                self.append_links(source_order, &hatch_source_links(loop_ids))?;
                 self.geometry_transferred = true;
                 self.mark_native_retained(source_order, RhinoLossCode::HatchFillNotTransferred);
             }
@@ -1394,8 +1263,6 @@ impl<'a> DecodeContext<'a> {
         source_order: usize,
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
         let identity = &object.identity;
         let polyedge = match crate::polyedge::decode(
             self.expand,
@@ -1415,79 +1282,17 @@ impl<'a> DecodeContext<'a> {
                 return Ok(());
             }
         };
-        let Some(construction) = crate::polyedge::semantic_json(&polyedge) else {
-            self.scan_warning(
-                source_order,
-                format_args!("polyedge semantic serialization failed"),
-            );
+        if self.checked_object_key(identity, source_order).is_none() {
             return Ok(());
-        };
-        let Some(key) = self.checked_object_key(identity, source_order) else {
-            return Ok(());
-        };
-        let id = {
-            Ok::<_, cadmpeg_core::CodecError>(FeatureId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "polyedge", "feature"),
-                key.clone(),
-            ))
-        }?;
-        let mut parameters = BTreeMap::new();
-        for (index, segment) in polyedge.segments.iter().enumerate() {
-            if let Some(record) = self.resolve_object_record(
+        }
+        for segment in &polyedge.segments {
+            let _ = self.resolve_object_record(
                 source_order,
                 "polyedge segment",
                 segment.reference.object_id,
-            ) {
-                insert_feature_property_owned(
-                    &mut parameters,
-                    format_args!("segment_{index}_object"),
-                    record,
-                )?;
-            }
+            );
         }
-        let mut source_properties = BTreeMap::new();
-        insert_feature_property_owned(
-            &mut source_properties,
-            format_args!("construction"),
-            construction,
-        )?;
-        let name = (!identity.name.is_empty()).then(|| identity.name.clone());
-        let feature = Feature {
-            id: id.clone(),
-            ordinal: cadmpeg_core::decode::u64_from_index(source_order),
-            name,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties,
-            source_tag: Some("RhinoPolyEdgeReference".to_string()),
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "polyedge_reference".into(),
-                    parameters,
-                }),
-            ),
-            native_ref: Some(crate::container::object_record_id(source_order).to_string()),
-            product_definition: None,
-        };
-        match self
-            .validate_candidate(|candidate, _annotations| candidate.model.features.push(feature))
-        {
-            Ok(()) => {
-                self.append_link(source_order, id.as_str())?;
-                self.mark_native_retained(
-                    source_order,
-                    RhinoLossCode::PolyedgeReferencesNotResolved,
-                );
-            }
-            Err(CandidateError::Codec(error)) => return Err(error),
-            Err(error) => self.scan_warning(
-                source_order,
-                format_args!("polyedge candidate rejected: {error}"),
-            ),
-        }
+        self.mark_native_retained(source_order, RhinoLossCode::PolyedgeReferencesNotResolved);
         Ok(())
     }
 
@@ -1496,8 +1301,6 @@ impl<'a> DecodeContext<'a> {
         source_order: usize,
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
         let identity = &object.identity;
         let detail = match crate::detail::decode(
             self.scan.data,
@@ -1524,60 +1327,6 @@ impl<'a> DecodeContext<'a> {
         };
         let association = self.source_association(identity)?;
         let curve_id = format!("rhino:object:curve#{key}.detail-boundary");
-        let feature_id = {
-            Ok::<_, cadmpeg_core::CodecError>(FeatureId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "detail", "feature"),
-                key.clone(),
-            ))
-        }?;
-        let view = &self.scan.data[detail.view_range.clone()];
-        let mut source_properties = BTreeMap::new();
-        insert_feature_property(
-            &mut source_properties,
-            format_args!("view_bytes"),
-            format_args!("{}", view.len()),
-        )?;
-        insert_feature_property(
-            &mut source_properties,
-            format_args!("view_sha256"),
-            format_args!("{}", sha256_hex(view)),
-        )?;
-        let mut parameters = BTreeMap::new();
-        insert_feature_property(
-            &mut parameters,
-            format_args!("boundary"),
-            format_args!("{curve_id}"),
-        )?;
-        insert_feature_property(
-            &mut parameters,
-            format_args!("page_per_model_ratio"),
-            format_args!("{}", detail.page_per_model_ratio.get()),
-        )?;
-        let feature = Feature {
-            id: feature_id.clone(),
-            ordinal: cadmpeg_core::decode::u64_from_index(detail.source_range.start),
-            name: (!identity.name.is_empty()).then(|| identity.name.clone()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties,
-            source_tag: Some("RhinoDetailView".to_string()),
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "detail_view".into(),
-                    parameters,
-                }),
-            ),
-            native_ref: Some(
-                self.session.unknowns()[source_order]
-                    .id()
-                    .as_str()
-                    .to_owned(),
-            ),
-            product_definition: None,
-        };
         let session = self.expand.ctx();
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
             commit_curve_tree(
@@ -1591,12 +1340,11 @@ impl<'a> DecodeContext<'a> {
                     path: "detail-boundary",
                 },
             )?;
-            candidate.model.features.push(feature);
             Ok::<(), CandidateError>(())
         });
         match result {
             Ok(()) => {
-                self.append_links(source_order, &[curve_id, feature_id.to_string()])?;
+                self.append_link(source_order, &curve_id)?;
                 self.geometry_transferred = true;
                 self.mark_native_retained(source_order, RhinoLossCode::DetailViewNotTransferred);
             }
@@ -1617,8 +1365,6 @@ impl<'a> DecodeContext<'a> {
         source_order: usize,
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
         let Some(scale) = self.neutral_scale() else {
             self.scan_unbound_unit_warning(source_order, "NURBS cage");
             return Ok(());
@@ -1648,95 +1394,30 @@ impl<'a> DecodeContext<'a> {
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
         };
-        let feature_id = {
-            Ok::<_, cadmpeg_core::CodecError>(FeatureId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "cage", "feature"),
-                key.clone(),
-            ))
-        }?;
-        let mut properties = BTreeMap::new();
-        for (axis, knots) in ["u", "v", "w"].into_iter().zip(&cage.knots) {
-            insert_feature_property(
-                &mut properties,
-                format_args!("{axis}_knots"),
-                format_args!("{}", CageFiniteList(knots)),
-            )?;
-        }
-        insert_feature_property(
-            &mut properties,
-            format_args!("control_points"),
-            format_args!("{}", CagePointList(&cage.control_points)),
-        )?;
-        if let Some(weights) = &cage.weights {
-            insert_feature_property(
-                &mut properties,
-                format_args!("weights"),
-                format_args!("{}", CageWeightList(weights)),
-            )?;
-        }
-        let mut parameters = BTreeMap::new();
-        insert_feature_property(
-            &mut parameters,
-            format_args!("dimension"),
-            format_args!("{}", cage.dimension),
-        )?;
-        insert_feature_property(
-            &mut parameters,
-            format_args!("rational"),
-            format_args!("{}", cage.rational()),
-        )?;
-        insert_feature_property(
-            &mut parameters,
-            format_args!("orders"),
-            format_args!("{},{},{}", cage.orders[0], cage.orders[1], cage.orders[2]),
-        )?;
-        insert_feature_property(
-            &mut parameters,
-            format_args!("counts"),
-            format_args!("{},{},{}", cage.counts[0], cage.counts[1], cage.counts[2]),
-        )?;
-        let feature = Feature {
-            id: feature_id.clone(),
-            ordinal: cadmpeg_core::decode::u64_from_index(cage.source_range.start),
-            name: (!identity.name.is_empty()).then(|| identity.name.clone()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: properties,
-            source_tag: Some("RhinoNurbsCage".to_string()),
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "nurbs_cage".into(),
-                    parameters,
-                }),
-            ),
-            native_ref: Some(
-                self.session.unknowns()[source_order]
-                    .id()
-                    .as_str()
-                    .to_owned(),
-            ),
-            product_definition: None,
-        };
-        match self
-            .validate_candidate(|candidate, _annotations| candidate.model.features.push(feature))
-        {
-            Ok(()) => {
-                self.append_link(source_order, feature_id.as_str())?;
-                self.geometry_transferred = true;
-                self.mark_native_retained(source_order, RhinoLossCode::CageLatticeNotTransferred);
-            }
-            Err(CandidateError::Codec(error)) => return Err(error),
+        let native_ref = self.session.unknowns()[source_order]
+            .id()
+            .as_str()
+            .to_owned();
+        let pending = match crate::history::v11::cage_native(
+            &cage,
+            key,
+            (!identity.name.is_empty()).then(|| identity.name.clone()),
+            native_ref,
+        ) {
+            Ok(pending) => pending,
+            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
                 self.mark_failed(
                     source_order,
                     Cause::Undecoded,
-                    format_args!("NURBS cage candidate rejected: {error}"),
+                    format_args!("NURBS cage failed: {error}"),
                 );
+                return Ok(());
             }
-        }
+        };
+        self.append_link(source_order, pending.id.as_str())?;
+        self.pending_natives.push(pending);
+        self.geometry_transferred = true;
         Ok(())
     }
 
@@ -1777,17 +1458,18 @@ impl<'a> DecodeContext<'a> {
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
         };
-        let feature = match crate::morph::project(
+        let native_ref = self.session.unknowns()[source_order]
+            .id()
+            .as_str()
+            .to_owned();
+        let pending = match crate::history::v11::morph_native(
             &morph,
-            key.as_str(),
+            key,
             (!identity.name.is_empty()).then(|| identity.name.clone()),
-            self.session.unknowns()[source_order]
-                .id()
-                .as_str()
-                .to_owned(),
+            native_ref,
             |id| self.resolve_object_record(source_order, "morph captive", id),
         ) {
-            Ok(feature) => feature,
+            Ok(pending) => pending,
             Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
                 self.mark_failed(
@@ -1798,24 +1480,10 @@ impl<'a> DecodeContext<'a> {
                 return Ok(());
             }
         };
-        let feature_id = feature.id.to_string();
-        match self
-            .validate_candidate(|candidate, _annotations| candidate.model.features.push(feature))
-        {
-            Ok(()) => {
-                self.append_link(source_order, &feature_id)?;
-                self.geometry_transferred = true;
-                self.mark_native_retained(source_order, RhinoLossCode::MorphDeformationNotApplied);
-            }
-            Err(CandidateError::Codec(error)) => return Err(error),
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    Cause::Undecoded,
-                    format_args!("morph candidate rejected: {error}"),
-                );
-            }
-        }
+        self.append_link(source_order, pending.id.as_str())?;
+        self.pending_natives.push(pending);
+        self.geometry_transferred = true;
+        self.mark_native_retained(source_order, RhinoLossCode::MorphDeformationNotApplied);
         Ok(())
     }
 
@@ -1824,8 +1492,6 @@ impl<'a> DecodeContext<'a> {
         source_order: usize,
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
         let Some(scale) = self.neutral_scale() else {
             self.scan_unbound_unit_warning(source_order, "curve-on-surface");
             return Ok(());
@@ -1873,56 +1539,6 @@ impl<'a> DecodeContext<'a> {
                     .then(cadmpeg_ir::identity_key!(".curve-on-surface-support")),
             ))
         }?;
-        let feature_id = {
-            Ok::<_, cadmpeg_core::CodecError>(FeatureId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "curve-on-surface", "feature"),
-                key.clone(),
-            ))
-        }?;
-        let mut source_properties = BTreeMap::new();
-        if let Some(id) = model_id.as_ref() {
-            insert_feature_property(
-                &mut source_properties,
-                format_args!("model_curve"),
-                format_args!("{id}"),
-            )?;
-        }
-        let mut parameters = BTreeMap::new();
-        insert_feature_property(
-            &mut parameters,
-            format_args!("parameter_curve"),
-            format_args!("{parameter_id}"),
-        )?;
-        insert_feature_property(
-            &mut parameters,
-            format_args!("support_surface"),
-            format_args!("{surface_id}"),
-        )?;
-        let feature = Feature {
-            id: feature_id.clone(),
-            ordinal: cadmpeg_core::decode::u64_from_index(construction.source_range.start),
-            name: (!identity.name.is_empty()).then(|| identity.name.clone()),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties,
-            source_tag: Some("RhinoCurveOnSurface".to_string()),
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "curve_on_surface".into(),
-                    parameters,
-                }),
-            ),
-            native_ref: Some(
-                self.session.unknowns()[source_order]
-                    .id()
-                    .as_str()
-                    .to_owned(),
-            ),
-            product_definition: None,
-        };
         let parameter_curve = construction.parameter_curve;
         let model_curve = construction.model_curve;
         let (surface_geometry, surface_derived) = match construction.surface {
@@ -1975,7 +1591,6 @@ impl<'a> DecodeContext<'a> {
                     Exactness::ByteExact
                 },
             );
-            candidate.model.features.push(feature);
             Ok::<(), CandidateError>(())
         });
         match result {
@@ -1983,7 +1598,7 @@ impl<'a> DecodeContext<'a> {
                 for warning in construction.warnings {
                     self.scan_diagnostic(source_order, &warning);
                 }
-                let mut links = vec![parameter_id, surface_id.to_string(), feature_id.to_string()];
+                let mut links = vec![parameter_id, surface_id.to_string()];
                 if let Some(model_id) = model_id {
                     links.push(model_id);
                 }
@@ -6240,13 +5855,8 @@ fn hatch_loop_ids(
         .collect()
 }
 
-fn hatch_source_links(
-    loop_ids: Vec<(crate::hatch::LoopKind, String)>,
-    feature_id: &cadmpeg_ir::features::FeatureId,
-) -> Vec<String> {
-    let mut links: Vec<String> = loop_ids.into_iter().map(|(_, id)| id).collect();
-    links.push(feature_id.as_str().to_owned());
-    links
+fn hatch_source_links(loop_ids: Vec<(crate::hatch::LoopKind, String)>) -> Vec<String> {
+    loop_ids.into_iter().map(|(_, id)| id).collect()
 }
 
 /// The hatch plane's placement, scaled into millimetres.
@@ -6652,9 +6262,15 @@ pub(crate) fn decode(
             format_args!("history projection rejected atomically by IR validation: {error}"),
         ),
     }
-    let objects = history_projected.then(|| context.object_bodies());
+    let objects = context.object_bodies();
+    let natives = std::mem::take(&mut context.pending_natives);
     let mut decoded = context.commit()?;
-    if let Some(objects) = objects {
+    let history = if history_projected {
+        scan.history.as_slice()
+    } else {
+        &[]
+    };
+    if !history.is_empty() || !natives.is_empty() {
         let root = decoded
             .ir
             .model
@@ -6663,13 +6279,18 @@ pub(crate) fn decode(
             .find(|definition| definition.is_root())
             .map(|definition| definition.id.clone());
         let ctx = expand.ctx();
-        cadmpeg_ir::design::projection::project_layer(
-            ctx,
-            "rhino",
-            &mut decoded.ir,
-            &mut decoded.body.losses,
-            |ir, _| crate::history::v11::project(ctx, &scan.history, &objects, root, ir),
-        )?;
+        let design = decoded.ir.design.clone();
+        let definitions = decoded.ir.model.product_definitions.clone();
+        if let Err(error) = ctx.run_part(|| {
+            crate::history::v11::project(ctx, history, &objects, root, &natives, &mut decoded.ir)
+        })? {
+            decoded.ir.design = design;
+            decoded.ir.model.product_definitions = definitions;
+            decoded.body.losses.push(
+                cadmpeg_ir::unknown::part::Cause::Undecoded
+                    .note(format!("rhino v11 design layer is not stated: {error}")),
+            );
+        }
     }
     Ok(decoded)
 }

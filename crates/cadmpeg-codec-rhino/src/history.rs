@@ -748,89 +748,12 @@ where
     }
 }
 
-struct ReferenceList<'a>(&'a [ObjectReference]);
-
-impl fmt::Display for ReferenceList<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, value) in self.0.iter().enumerate() {
-            if index != 0 {
-                f.write_str(",")?;
-            }
-            write!(
-                f,
-                "{}@{}:{}",
-                value.object_id, value.component[0], value.component[1]
-            )?;
-        }
-        Ok(())
-    }
-}
-
 fn insert_property(
     properties: &mut BTreeMap<String, String>,
     key: impl fmt::Display,
     value: impl fmt::Display,
 ) {
     properties.insert(key.to_string(), value.to_string());
-}
-
-fn named_properties(
-    record: &str,
-    entries: BTreeMap<String, String>,
-    warnings: &mut Diagnostics,
-) -> BTreeMap<cadmpeg_core::text::NonBlankString, String> {
-    use std::collections::btree_map::Entry;
-
-    let mut kept = BTreeMap::new();
-    for (name, value) in entries {
-        match cadmpeg_core::text::NonBlankString::new(name) {
-            Some(key) => {
-                match kept.entry(key) {
-                    Entry::Vacant(slot) => {
-                        slot.insert(value);
-                    }
-                    Entry::Occupied(slot) => warnings.push_coded(crate::loss::RhinoLossCode::ObjectAttributesDegraded, format_args!("{record} states the property {} a second time; the property is not transferred", slot.key())),
-                }
-            }
-            None => warnings.push_coded(crate::loss::RhinoLossCode::ObjectAttributesDegraded, format_args!(
-                "{record} states a property with a blank key; the property is not transferred"
-            )),
-        }
-    }
-    kept
-}
-
-fn value_text(value: &Value) -> Option<String> {
-    let text = match value {
-        Value::None => String::new(),
-        Value::Booleans(values) => format!("{}", Joined(values.iter(), ",")),
-        Value::Integers(values) => format!("{}", Joined(values.iter(), ",")),
-        Value::Doubles(values) => format!("{}", Joined(values.iter(), ",")),
-        Value::Colors(values) => format!(
-            "{}",
-            Joined(values.iter().map(|value| Joined(value.iter(), ",")), ";")
-        ),
-        Value::Points(values) => format!(
-            "{}",
-            Joined(values.iter().map(|value| Joined(value.0.iter(), ",")), ";")
-        ),
-        Value::Vectors(values) => format!(
-            "{}",
-            Joined(values.iter().map(|value| Joined(value.0.iter(), ",")), ";")
-        ),
-        Value::Transforms(values) => format!(
-            "{}",
-            Joined(values.iter().map(|value| Joined(value.0.iter(), ",")), ";")
-        ),
-        Value::Strings(values) => format!("{}", Joined(values.iter(), "\u{1f}")),
-        Value::ObjectReferences(values) => format!("{}", ReferenceList(values)),
-        Value::Geometries(values) => {
-            format!("{}", Joined(values.iter().map(|value| value.class_id), ","))
-        }
-        Value::Uuids(values) => format!("{}", Joined(values.iter(), ",")),
-        Value::PolyEdges(_) | Value::SubdEdgeChains(_) | Value::Opaque { .. } => return None,
-    };
-    Some(text)
 }
 
 fn evaluation_properties(
@@ -1955,11 +1878,12 @@ fn native_record_id(key: &str) -> String {
     format!("rhino:history:record#{key}")
 }
 
-/// Projects source history into ordered neutral native operations.
-/// Projects history records into native features and carrier geometry.
+/// Fills the native `history_records` arena and walks embedded geometry for
+/// the losses the design projection raises at the read.
 ///
-/// Returns counts for untyped values, failed geometry, later dependencies, and
-/// repaired optional geometry channels. The caller reports these counts.
+/// Returns counts for untyped values, failed geometry, later or ambiguous
+/// dependencies, and repaired optional geometry channels. The caller reports
+/// these counts. Design features are stated by [`v11::project`].
 pub(crate) fn project(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[HistoryRecord],
@@ -1973,8 +1897,6 @@ pub(crate) fn project(
     ir: &mut cadmpeg_ir::document::CadIr,
     warnings: &mut Diagnostics,
 ) -> Result<(usize, usize, usize, usize), ProjectionError> {
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
     let mut sink = GeometrySink {
         warnings,
         mesh_budget,
@@ -1983,17 +1905,13 @@ pub(crate) fn project(
         redundant_repairs: 0,
         refusal: None,
     };
-    let mut ids = Vec::new();
-    let mut native_ids = Vec::new();
-
-    for key in record_keys(records) {
-        ids.push(FeatureId::mint(feature_id_text(&key)).map_err(|error| error.to_string())?);
-        native_ids.push(native_record_id(&key));
-    }
-    let mut producers = HashMap::<Uuid, Option<(usize, FeatureId)>>::new();
+    let native_ids: Vec<String> = record_keys(records)
+        .into_iter()
+        .map(|key| native_record_id(&key))
+        .collect();
+    let mut producers = HashMap::<Uuid, Option<usize>>::new();
     for (index, record) in records.iter().enumerate() {
         let mut record_descendants = HashSet::new();
-
         for descendant in &record.descendants {
             if !record_descendants.insert(*descendant) {
                 continue;
@@ -2004,7 +1922,7 @@ pub(crate) fn project(
             if let Some(producer) = producers.get_mut(descendant) {
                 *producer = None;
             } else {
-                producers.insert(*descendant, Some((index, ids[index].clone())));
+                producers.insert(*descendant, Some(index));
             }
         }
     }
@@ -2013,39 +1931,22 @@ pub(crate) fn project(
         for antecedent in &record.antecedents {
             match producers.get(antecedent) {
                 Some(None) => dropped_dependencies += 1,
-                Some(Some((producer_index, _))) if *producer_index >= index => {
+                Some(Some(producer_index)) if *producer_index >= index => {
                     dropped_dependencies += 1;
                 }
                 _ => {}
             }
         }
-        let mut dependency_seen = HashSet::new();
-
-        let mut dependencies = Vec::new();
-        for antecedent in &record.antecedents {
-            let Some((producer_index, id)) = producers.get(antecedent).and_then(Option::as_ref)
-            else {
-                continue;
-            };
-            if *producer_index >= index || dependency_seen.contains(id) {
-                continue;
-            }
-            dependency_seen.insert(id.clone());
-            dependencies.push(id.clone());
-        }
-        let mut parameters = BTreeMap::new();
-        let mut properties = BTreeMap::new();
         let mut value_occurrences = HashMap::<i32, usize>::new();
-
         for value in &record.values {
             let occurrence = value_occurrences.entry(value.id).or_default();
             let key = if *occurrence == 0 {
-                Ok(format!("value_{}", value.id))
+                format!("value_{}", value.id)
             } else {
-                Ok(format!("value_{}_{}", value.id, occurrence))
-            }
-            .map_err(ProjectionError::Codec)?;
+                format!("value_{}_{}", value.id, occurrence)
+            };
             *occurrence += 1;
+            let mut properties = BTreeMap::new();
             structured_value_properties(
                 &key,
                 &value.value,
@@ -2057,77 +1958,7 @@ pub(crate) fn project(
             if let Some(error) = sink.refusal.take() {
                 return Err(ProjectionError::Codec(error));
             }
-            if geometry_context.is_none()
-                && matches!(&value.value, Value::Geometries(values) if !values.is_empty())
-            {
-                insert_property(
-                    &mut properties,
-                    format_args!("{key}.source_fidelity_id"),
-                    format_args!("rhino:history:source#{:012}", record.source_range.start),
-                );
-            }
-            if let Some(text) = value_text(&value.value) {
-                parameters.insert(key, text);
-            } else if let Value::Opaque { type_code, range } = &value.value {
-                insert_property(&mut properties, format_args!("{key}.type"), type_code);
-                insert_property(
-                    &mut properties,
-                    format_args!("{key}.source_range"),
-                    format_args!("{}..{}", range.start, range.end),
-                );
-            }
         }
-        insert_property(&mut properties, "record_version", record.version);
-        insert_property(
-            &mut properties,
-            "record_type",
-            match record.record_type {
-                RecordType::HistoryParameters => "history_parameters",
-                RecordType::FeatureParameters => "feature_parameters",
-            },
-        );
-        insert_property(&mut properties, "copy_on_replace", record.copy_on_replace);
-        insert_property(
-            &mut properties,
-            "antecedent_objects",
-            Joined(record.antecedents.iter(), ","),
-        );
-        insert_property(
-            &mut properties,
-            "descendant_objects",
-            Joined(record.descendants.iter(), ","),
-        );
-        let properties = named_properties(&native_ids[index], properties, sink.warnings);
-        let parameters = named_properties(&native_ids[index], parameters, sink.warnings);
-        let dependencies =
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(dependencies)
-                .map_err(|error| ProjectionError::Codec(error.into()))?;
-
-        let feature_id_text = ids[index].as_str().to_owned();
-        let feature_id = FeatureId::mint(feature_id_text).map_err(|error| error.to_string())?;
-        let source_tag = "HistoryRecord".to_owned();
-        let kind = format!("{}", record.command_id);
-        let native_ref = native_ids[index].clone();
-        ir.model.features.push(Feature {
-            id: feature_id,
-            ordinal: cadmpeg_core::decode::u64_from_index(index),
-            name: None,
-            suppressed: Some(false),
-            dependencies,
-            source_properties: properties,
-            source_tag: Some(source_tag),
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: kind.into(),
-                    parameters,
-                }),
-            ),
-            native_ref: Some(native_ref),
-            product_definition: None,
-        });
     }
     let native = records
         .iter()

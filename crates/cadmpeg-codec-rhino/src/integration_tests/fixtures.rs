@@ -32,22 +32,13 @@ pub(super) fn anonymous_major(
     crate::test_support::test_dump::crc_chunk(archive, 0x4000_8000, &payload)
 }
 
-/// The native parameters of the one typed hatch feature in `result`.
-pub(super) fn hatch_parameters(
-    result: &EditableDecodeResult,
-) -> &std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String> {
-    result
-        .ir()
-        .model
-        .features
+/// Loop curves and the named fill loss of an accepted hatch object.
+pub(super) fn assert_hatch_retained(result: &EditableDecodeResult) {
+    assert!(result.ir().model.features.is_empty());
+    assert!(!result.ir().geometry.curves.is_empty());
+    assert!(result
+        .report()
+        .losses
         .iter()
-        .find_map(|feature| match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Native {
-                    kind, parameters, ..
-                },
-            ) if kind.as_str() == "hatch" => Some(parameters),
-            _ => None,
-        })
-        .expect("typed hatch feature")
+        .any(|loss| { loss.code == crate::loss::RhinoLossCode::HatchFillNotTransferred.kind() }));
 }

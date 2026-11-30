@@ -106,6 +106,7 @@ pub(crate) struct Gradient {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Hatch {
+    #[allow(dead_code)]
     pub(crate) source_range: Range<usize>,
     pub(crate) plane: Plane,
     pub(crate) pattern_scale: PositiveReal,
@@ -482,6 +483,7 @@ pub(crate) fn gradient_semantic(gradient: &Gradient) -> impl serde::Serialize + 
     }
 }
 
+#[cfg(test)]
 pub(crate) fn gradient_json(gradient: &Gradient) -> Result<String, CodecError> {
     crate::wire::json(&gradient_semantic(gradient))
 }

@@ -746,15 +746,21 @@ The object-evaluation chunk contains `i32 evaluation_type`, an
 reference through nested definitions to the referenced definition geometry.
 
 In the v11 design layer each history record is a `Native` feature of kind
-`rhino:<command_id>`. Its `source_settings` are empty. Its `native_options`
-hold these keys, all case (a), whose meaning is not established. A record key
-is the record's UUID, or `offset-<n>` with the record's byte offset where the
-UUID is nil or an earlier record holds it.
+`rhino:<command_id>`. Its `source_settings` hold `rhino:record_version` (an
+integer), `rhino:record_type` (text `history_parameters` or
+`feature_parameters`), and `rhino:copy_on_replace` (a boolean). Its
+`native_options` hold these keys, all case (a), whose meaning is not
+established. A record key is the record's UUID, or `offset-<n>` with the
+record's byte offset where the UUID is nil or an earlier record holds it.
+Each value is one option of its type: a point, a vector, a rigid orthonormal
+transform as a frame (otherwise a list of sixteen reals), a selection, a
+boolean, an integer, a real, or text. Several elements of one value are one
+`List` under `rhino:value_<id>`. A `NaN` double is text so the list length is
+preserved. White-space-only strings are `Blank`.
 
 | Key                              | Option                                                                                   |
 | -------------------------------- | ---------------------------------------------------------------------------------------- |
-| `rhino:value_<id>`               | the boolean, integer, `f64`, string, or UUID of the record's single-element value `<id>` |
-| `rhino:value_<id>.<i>`           | element `<i>` of a value `<id>` with several elements                                    |
+| `rhino:value_<id>`               | the option of the record's value `<id>`, or a `List` of its elements when there are several |
 | `rhino:value_<id>_<n>`           | the same, for the `<n>`-th repeat of value id `<id>` in the record                       |
 | `rhino:antecedents`              | a selection of the antecedents no other record produces, anchored `Current`              |
 | `rhino:antecedents.<record_key>` | a selection of the antecedents the record `<record_key>` produces, anchored after it     |
@@ -3097,6 +3103,11 @@ retain the construction relationship independently.
 The containing class-data reader skips bytes after the three known child
 objects and their presence field before its bounded end.
 
+CADIR creates the parameter curve, the optional model curve, and the support
+surface. It does not synthesize a pcurve-on-face binding, and it emits
+`curve-on-surface.binding-not-transferred`. The source object remains retained
+for native fidelity.
+
 ## 13. NURBS curves and surfaces
 
 ### 13.1 NURBS curve
@@ -4362,18 +4373,16 @@ when the minor-1 hatch has a valid nonzero base point. Archive versions below
 the base point in the inline minor-2 hatch field instead. The obsolete hatch
 extension is consumed after reading: each valid matching record applies its
 base point in serialized order, so the last valid record owns the hatch base
-point, and no such extension remains attached to the hatch. CADIR maps the
-consumed base point to the hatch basepoint and retains no separate userdata
-field.
+point, and no such extension remains attached to the hatch. The decoder
+applies the consumed base point to the hatch record it reads and retains no
+separate userdata field.
 
 For archive versions below 50, a nonzero base point has no serialized carrier;
-the CADIR basepoint is therefore `[0,0]`. For every accepted hatch object,
-CADIR creates one native hatch feature and one linked neutral curve for each
-ordered loop. The feature retains the pattern archive index, pattern scale,
-pattern rotation, and converted basepoint as native parameters. The hatch
-pattern is not converted into a neutral filled region; the source object record
-remains retained for native fidelity and this boundary emits the
-`hatch.fill-not-transferred` warning.
+the hatch record's basepoint is therefore `[0,0]`. For every accepted hatch
+object, CADIR creates one linked neutral curve for each ordered loop. The
+hatch pattern, basepoint, and fill are not a design feature and are not a
+neutral filled region; the source object record remains retained for native
+fidelity and this boundary emits the `hatch.fill-not-transferred` warning.
 
 Archive version 60 and later may attach `ON_GradientColorData` class userdata
 to an `ON_Hatch`. The userdata class UUID and item UUID are
@@ -4410,18 +4419,16 @@ closes the gradient-data chunk at its own boundary. Gradient start and end
 coordinates use document length conversion. Repeat and stop positions are
 unitless.
 
-The CADIR decision is to expose a recognized gradient userdata item as the
-hatch feature's native `gradient` parameter. Its JSON value contains the
-gradient type name and numeric value, scaled start and end points, repeat, and
-ordered RGBA stops. The hatch fill is still not rendered as neutral fill
-geometry; the source object record remains retained for native fidelity.
+The decoder applies a recognized gradient userdata item to the hatch record it
+reads. CADIR JSON has no hatch feature and no gradient option. The hatch fill
+is not rendered as neutral fill geometry; the source object record remains
+retained for native fidelity.
 
 If a registered gradient userdata item has an unsupported outer anonymous
 major or fails its bounded field grammar, the hatch class data and loop curves
-remain typed. The `gradient` parameter is omitted, the codec emits the existing
-`hatch userdata extension failed` diagnostic, and the complete containing
-`TCODE_OBJECT_RECORD` remains retained. No field from the failed gradient
-payload enters typed native data.
+remain typed. The codec emits the existing `hatch userdata extension failed`
+diagnostic, and the complete containing `TCODE_OBJECT_RECORD` remains retained.
+No field from the failed gradient payload enters the hatch record.
 
 ### 18.3 Detail views
 
@@ -4454,13 +4461,11 @@ pole receives a zero z coordinate in CADIR, and a dimension-3 pole retains its
 z coordinate. The page-per-model ratio is finite, nonnegative, and
 dimensionless; detail minor 0 defaults it to zero.
 
-CADIR creates one native `detail_view` feature and one linked neutral curve for
-each accepted detail object. The feature retains the page-per-model ratio and
-the boundary link. It retains the bounded `ON_3dmView` payload as `view_bytes`
-and `view_sha256` native properties; the view state is not decoded into the
-neutral `views` arena. This is a CADIR transfer boundary and emits
+CADIR creates one linked neutral curve for each accepted detail object's
+boundary. The view state is not decoded into the neutral `views` arena and is
+not a design feature. This is a CADIR transfer boundary and emits
 `detail.view-not-transferred`; the source detail object remains retained for
-native fidelity.
+native fidelity. Drawings work states the view itself.
 
 ### 18.4 NURBS cages
 
@@ -4494,12 +4499,12 @@ When a cage is nested in a morph-control end chunk, the cage's anonymous
 chunk is its own boundary. A cage suffix ends at that child boundary and does
 not consume the enclosing morph-control fields.
 
-CADIR creates one native `nurbs_cage` feature for each accepted cage. Its
-parameters retain dimension, rational form, orders, and control counts; its
-native properties retain the three knot vectors, converted control points, and
-rational weights. Knot values and weights remain unscaled. The cage is not
-converted into a neutral lattice, so the source object remains retained for
-native fidelity and this boundary emits `cage.lattice-not-transferred`.
+CADIR creates one native `nurbs_cage` feature for each accepted cage, in the
+unordered group `rhino:objects:group#native`. Its `native_options` retain
+dimension, rational form, orders, control counts, the three knot vectors,
+converted control points (each a point when the cage is 3-dimensional,
+otherwise a list of reals), and rational weights. Knot values and weights
+remain unscaled. The cage is not converted into a neutral lattice.
 
 ### 18.5 Morph controls
 
@@ -4558,32 +4563,30 @@ Legacy morph-control major version 1 is the cage variant. Its field order is a
 complete NURBS cage, captive UUID list, and start `ON_Xform`. It has no
 localizers and defaults tolerance and both option flags to zero or false.
 
-CADIR creates one native `morph_control` feature. Its parameters retain the
-variant, sorted captive UUIDs, tolerance, quick-preview flag, preserve-
-structure flag, and any resolved captive-object links. Variant 1 retains the
-start and end NURBS curves; variant 2 retains the start and end NURBS surfaces;
-variant 3 retains the start transform and end cage. Each localizer retains its
-type, point, vector, distance interval, and optional curve or surface. The
-deformation is not applied to captive objects: the source morph object remains
-retained for native fidelity and emits `morph.deformation-not-applied`.
+CADIR creates one native `morph_control` feature in the unordered group
+`rhino:objects:group#native`. Its `native_options` retain the variant, captives
+as an ordered selection of object UUIDs, any resolved captive-object record
+identities, tolerance, quick-preview flag, and preserve-structure flag.
+Variant 1 retains the start and end NURBS curves as nested lists; variant 2
+retains the start and end NURBS surfaces as nested lists; variant 3 retains
+the start transform as a frame when the 4×4 is rigid orthonormal, otherwise a
+list of sixteen reals, and the end cage fields under `rhino:end_*` keys. Each
+localizer retains its type, point, vector, distance interval, and optional
+curve or surface. The deformation is not applied to captive objects: the
+source morph object remains retained for native fidelity and emits
+`morph.deformation-not-applied`.
 
 ### 18.6 Persistent polyedge references
 
-CADIR does not create neutral geometry for an `ON_PolyEdgeCurve`. It creates
-one native `polyedge_reference` feature. Its `construction` property retains
-the polycurve parameter array and, in segment order, each referenced object
-UUID, component type and index, edge and trim domains, proxy-reversal byte,
-polyedge segment domain, and referenced-curve domain. A uniquely resolved
-segment UUID becomes `segment_N_object` in the feature parameters and links
-the feature to that source object record. A missing or ambiguous UUID leaves
-that parameter absent and emits the corresponding reference loss.
-
-CADIR retains the polyedge source record and emits
-`polyedge.references-not-resolved` because the construction is not a neutral
-binding, even when every segment UUID resolves to a source record. The
-polyedge parameter array and all segment domains remain numeric construction
-values; CADIR does not apply document-length scaling to them. Referenced
-carrier geometry is scaled by its own geometry rule.
+CADIR does not create neutral geometry for an `ON_PolyEdgeCurve` and does not
+create a design feature for it. A uniquely resolved, missing, or ambiguous
+segment UUID still emits the corresponding reference loss. CADIR retains the
+polyedge source record and emits `polyedge.references-not-resolved` because
+the construction is not a neutral binding, even when every segment UUID
+resolves to a source record. The polyedge parameter array and all segment
+domains remain numeric construction values; CADIR does not apply
+document-length scaling to them. Referenced carrier geometry is scaled by
+its own geometry rule.
 
 ## 19. Exact gates and invariants
 
