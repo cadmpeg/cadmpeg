@@ -45399,6 +45399,10 @@
           "description": "The output file.",
           "$ref": "#/$defs/ProgramOutput"
         },
+        "unstated": {
+          "description": "Marks a program a record or value of which the document does not state\n(§7.1).",
+          "$ref": "#/$defs/Unstated"
+        },
         "native_ref": {
           "description": "The source's own reference to its record.",
           "type": "string"

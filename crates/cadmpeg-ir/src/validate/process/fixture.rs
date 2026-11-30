@@ -363,6 +363,7 @@ pub(crate) fn document() -> CadIr {
             extension: None,
             unit: None,
         },
+        unstated: None,
         native_ref: None,
     });
     process.parameters.push(parameter(

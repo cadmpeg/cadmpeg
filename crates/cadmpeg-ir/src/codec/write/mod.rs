@@ -363,7 +363,10 @@ fn plan_output<E: EncoderBackend>(
                     input.ir.process.presets.iter().filter_map(|preset| {
                         preset.unstated.is_some().then_some(preset.id.as_str())
                     }),
-                );
+                )
+                .chain(input.ir.process.programs.iter().filter_map(|program| {
+                    program.unstated.is_some().then_some(program.id.as_str())
+                }));
         losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
             evaluation_missing(
                 E::NAME,

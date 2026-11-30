@@ -415,6 +415,7 @@ pub(super) fn programs() -> Vec<Program> {
             post: Some(text("fanuc.cps")),
             machine: Some(machine_id(1)),
             output: full,
+            unstated: None,
             native_ref: Some("nc-program-1".to_owned()),
         },
         Program {
@@ -424,6 +425,7 @@ pub(super) fn programs() -> Vec<Program> {
             post: None,
             machine: None,
             output: empty,
+            unstated: None,
             native_ref: None,
         },
     ]

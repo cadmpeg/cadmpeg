@@ -289,6 +289,14 @@ pub struct Program {
     pub machine: Option<MachineId>,
     /// The output file.
     pub output: ProgramOutput,
+    /// Marks a program a record or value of which the document does not state
+    /// (§7.1).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
