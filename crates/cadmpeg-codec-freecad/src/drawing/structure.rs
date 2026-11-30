@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View as Bytes};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Model;
@@ -66,6 +66,7 @@ pub(crate) fn transfer(
     model: &mut Model,
     records: &[DrawingRecord],
     properties: &[PropertyRecord],
+    entries: &BTreeMap<String, Bytes<'_>>,
     targets: &LinkTargets,
     hosts: &Hosts,
 ) -> Result<Vec<LossNote>, CodecError> {
@@ -83,6 +84,7 @@ pub(crate) fn transfer(
     }
     let graph = Graph::new(records, targets);
     let mut losses = Vec::new();
+    let mut assets = BTreeMap::new();
     for record in records {
         let Some(role) = role_of(record.kind.as_str()) else {
             continue;
@@ -125,7 +127,7 @@ pub(crate) fn transfer(
         let mut drawing = Drawing::new(id, definition);
         drawing.name = reader.facts.text("Label")?.map(NonBlankString::into_string);
         drawing.visible = reader.facts.flag("Visibility")?;
-        drawing.assets = reader.assets()?;
+        drawing.assets = reader.facts.assets(entries, &mut assets)?;
         drawing.native_ref =
             Some(Identity::try_from(record.object.as_str()).map_err(CodecError::malformed)?);
         reader.facts.rest(|name, key, value| {
@@ -148,6 +150,7 @@ pub(crate) fn transfer(
         }
         model.drawings.push(drawing);
     }
+    model.assets.extend(assets.into_values());
     Ok(losses)
 }
 
@@ -642,27 +645,6 @@ impl Reader<'_, '_> {
             }
         }
         Ok(shows)
-    }
-
-    fn assets(&mut self) -> Result<Vec<Identity>, CodecError> {
-        self.facts.consumed.extend(
-            self.facts
-                .owned
-                .iter()
-                .filter(|property| {
-                    property.type_name == "App::PropertyFileIncluded"
-                        || !property.side_entries().is_empty()
-                })
-                .map(|property| property.name.as_str()),
-        );
-        self.record
-            .side_entries
-            .iter()
-            .map(|name| {
-                Identity::try_from(crate::native::native_id("entry", name))
-                    .map_err(CodecError::malformed)
-            })
-            .collect()
     }
 
     fn scale(&mut self) -> Result<Option<PositiveReal>, CodecError> {
