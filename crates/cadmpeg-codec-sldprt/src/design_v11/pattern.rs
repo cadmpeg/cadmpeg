@@ -133,7 +133,7 @@ fn layout(transform: &PatternTransform) -> Result<PatternLayout, &'static str> {
                 }),
                 angular: PatternRun {
                     spacing: Spacing::Fit {
-                        count: Dimension::Literal(*count),
+                        count: Some(Dimension::Literal(*count)),
                     },
                     sides: None,
                     seed: None,

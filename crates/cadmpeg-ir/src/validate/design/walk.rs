@@ -550,6 +550,12 @@ impl<T: Bound> Walk for Dimension<T> {
     }
 }
 
+impl Walk for bool {
+    fn walk<'a>(&'a self, _: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
+
 impl<T: Walk> Walk for Option<T> {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         self.as_ref().map_or(Ok(()), |value| value.walk(into))

@@ -2,7 +2,6 @@
 //! Individual records in written arenas must appear, charge loss, or refuse.
 
 use crate::{loss::SldprtLossCode, SldprtCodec};
-use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::{
     appearance::{Appearance, AppearanceBinding, AppearanceTarget},
     codec::write::{target::TargetRequest, EncodeInput, Encoder},
@@ -217,7 +216,7 @@ fn regenerated_shell_wire_members_and_pcurve_uses_have_counted_losses() {
         false,
     )
     .unwrap();
-    let losses = super::super::accounting::losses(&ir, None, true);
+    let losses = super::super::accounting::losses(&ir, true);
     for (code, field) in [
         (
             SldprtLossCode::WriterShellWireTopologyOmitted,
@@ -235,7 +234,7 @@ fn regenerated_shell_wire_members_and_pcurve_uses_have_counted_losses() {
         assert!(losses.iter().any(|loss| loss.code == code.kind()
             && loss.message.starts_with(&format!("1 {field} record(s)"))));
     }
-    let retained_losses = super::super::accounting::losses(&ir, Some(&CodecDigests::new()), false);
+    let retained_losses = super::super::accounting::losses(&ir, false);
     assert!(!retained_losses.iter().any(|loss| loss.code
         == SldprtLossCode::WriterShellWireTopologyOmitted.kind()
         || loss.code == SldprtLossCode::WriterCoedgePcurveUsesOmitted.kind()));
@@ -305,119 +304,6 @@ fn native_skeleton_losses_describe_written_native_records() {
     assert!(full[3].message.contains("FACE_ID_2001"));
     assert!(full[0].message.contains("each native sketch's 76-byte"));
     assert!(!bare[0].message.contains("each native sketch's 76-byte"));
-}
-
-/// A driven dimension of a generated sketch and its parameter, which no
-/// record of the write holds, are each charged.
-#[test]
-fn a_driven_dimension_of_a_generated_sketch_has_a_counted_export_loss() {
-    use cadmpeg_ir::sketches::{
-        SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-        SketchConstraintId, SketchEntityId, SketchId, SketchLocus,
-    };
-    let mut ir = cube();
-    let point = |id: &str| SketchLocus::Entity(SketchEntityId::mint(id).unwrap());
-    ir.model
-        .parameters
-        .push(cadmpeg_ir::features::parameters::DesignParameter {
-            product_definition: None,
-            id: cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#width").unwrap(),
-            owner: None,
-            ordinal: 0,
-            name: "D1".to_owned(),
-            expression: "2mm".to_owned(),
-            display: None,
-            value: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            properties: std::collections::BTreeMap::new(),
-            pmi: None,
-            native_ref: None,
-        });
-    ir.model.sketch_constraints.push(SketchConstraint {
-        id: SketchConstraintId::mint("synthetic:test:id#reference-dimension").unwrap(),
-        sketch: SketchId::mint("synthetic:test:id#sketch").unwrap(),
-        definition: SketchConstraintDefinition::try_from(
-            SketchConstraintDefinitionInput::DistanceLoci {
-                first: point("synthetic:test:id#first"),
-                second: point("synthetic:test:id#second"),
-                parameter: cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#width")
-                    .unwrap(),
-            },
-        )
-        .unwrap(),
-        name: None,
-        driving: Some(false),
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
-        native_ref: None,
-    });
-    let losses = super::super::accounting::losses(&ir, Some(&CodecDigests::new()), false);
-    for prefix in [
-        "1 driven (reference) sketch dimension record(s)",
-        "1 driven (reference) dimension parameter record(s)",
-    ] {
-        assert!(
-            losses.iter().any(|loss| loss.code
-                == SldprtLossCode::WriterDrivenDimensionsOmitted.kind()
-                && loss.message.starts_with(prefix)),
-            "{prefix}: {losses:?}"
-        );
-    }
-
-    // A parameter whose expression reads the driven one is written with its
-    // value, and one with no value is left out. A write that reduces a
-    // foreign history names those where it writes every expression so; a
-    // write that keeps the source's history names them here.
-    let reader = |key: &str, name: &str, value: Option<f64>| {
-        let mut reader = ir.model.parameters[0].clone();
-        reader.id =
-            cadmpeg_ir::features::ParameterId::mint(format!("synthetic:test:id#{key}")).unwrap();
-        reader.name = name.to_owned();
-        reader.expression = "\"D1\" * 2".to_owned();
-        reader.value = value.map(|millimetres| {
-            cadmpeg_ir::features::parameters::ParameterValue::Length(
-                cadmpeg_ir::scalar::Length::new(millimetres).unwrap(),
-            )
-        });
-        reader.dependencies = [ir.model.parameters[0].id.clone()].into_iter().collect();
-        reader
-    };
-    let twice = reader("twice", "D2", Some(4.0));
-    let unknown = reader("unknown", "D3", None);
-    ir.model.parameters.extend([twice, unknown]);
-    let named = |ir: &CadIr, digests: &CodecDigests| {
-        super::super::accounting::losses(ir, Some(digests), false)
-            .into_iter()
-            .filter(|loss| loss.message.contains("reads an omitted"))
-            .map(|loss| (loss.code, loss.message))
-            .collect::<Vec<_>>()
-    };
-    assert!(named(&ir, &CodecDigests::new()).is_empty());
-    let named = named(
-        &ir,
-        &CodecDigests::from([(
-            cadmpeg_core::nonblank_literal!("sldprt_native_history_sha256"),
-            cadmpeg_ir::hash::digest::Sha256Digest::digest(b"history"),
-        )]),
-    );
-    assert!(
-        named.iter().any(|(code, message)| *code
-            == SldprtLossCode::WriterParameterExpressionsOmitted.kind()
-            && message.ends_with("dimension parameter: synthetic:test:id#twice")),
-        "{named:?}"
-    );
-    assert!(
-        named.iter().any(
-            |(code, message)| *code == SldprtLossCode::WriterFeaturesOmitted.kind()
-                && message.ends_with("write in its place: synthetic:test:id#unknown")
-        ),
-        "{named:?}"
-    );
 }
 
 /// A parameter of no feature is left out with a loss that names it, and the

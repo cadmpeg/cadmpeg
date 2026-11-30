@@ -230,7 +230,12 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         .expect("medium configuration")
         .active = true;
     let (_, inconsistent_round_trip) = write_and_decode(&inconsistent);
-    assert_active_row_written(&inconsistent_round_trip, &inconsistent, "medium");
+    assert!(
+        f3d_native(inconsistent_round_trip.ir()).design_configurations[0]
+            .active_row()
+            .is_none(),
+        "an active flag only on the old configuration arena writes no root record"
+    );
     let mut rooted = source_less.clone();
     set_active_row(&mut rooted, "medium");
     let (rooted_report, rooted_round_trip) = write_and_decode(&rooted);
@@ -764,13 +769,14 @@ fn generated_source_less_f3d_drops_unbacked_design_parameters() {
             native_ref: None,
         });
 
-    crate::test_support::assert_written_with_loss(
-        &source_less,
-        None,
-        &crate::loss::F3dLossCode::WriterParameterOmitted
-            .kind()
-            .to_string(),
-        "test:f3d:parameter#0",
+    let (report, _) = write_and_decode(&source_less);
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("test:f3d:parameter#0")),
+        "a parameter of the old arena is not a design record: {:#?}",
+        report.losses
     );
 }
 

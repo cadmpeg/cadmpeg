@@ -73,6 +73,15 @@ def Scope "Looks"
 }
 "#;
 
+fn texture_asset(texture: &cadmpeg_ir::appearance::TextureRef) -> &str {
+    match &texture.asset_guid {
+        cadmpeg_ir::appearance::TextureAssetId::Asset(id) => id.as_str(),
+        cadmpeg_ir::appearance::TextureAssetId::Guid(_) => {
+            panic!("a USD texture names a document asset")
+        }
+    }
+}
+
 fn files() -> Files {
     Files(vec![("wood.png", b"wood"), ("orm.png", b"orm")])
 }
@@ -90,7 +99,7 @@ fn textures(
             let asset = model
                 .assets
                 .iter()
-                .find(|asset| asset.id.as_str() == texture.asset_guid)
+                .find(|asset| asset.id.as_str() == texture_asset(texture))
                 .expect("the texture's asset");
             let file = match &asset.content {
                 AssetContent::External { uri } => uri.to_string(),
@@ -206,7 +215,7 @@ fn textures_that_name_one_package_member_share_its_asset() {
     let asset = model
         .assets
         .iter()
-        .find(|asset| asset.id.as_str() == first.asset_guid)
+        .find(|asset| asset.id.as_str() == texture_asset(first))
         .expect("the texture's asset");
     assert!(
         matches!(&asset.content, AssetContent::Embedded { data } if data.as_bytes() == b"wood")

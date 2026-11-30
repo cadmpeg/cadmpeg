@@ -139,8 +139,8 @@ fn fixture() -> Value {
     design.arrangements.push(Arrangement {
         id: id("arrangement", "shown"),
         scope: id("definition", "part"),
-        name: NonBlankString::new("shown").unwrap(),
-        kind: ArrangementKind::Display,
+        name: NonBlankString::new("shown"),
+        kind: Some(ArrangementKind::Display),
         configuration: None,
         overrides: Overrides::default(),
         appearances: Vec::new(),
@@ -424,8 +424,8 @@ fn a_record_with_a_stand_in_loses_nothing_else() {
             "moves",
             json!({
                 "id": "test:design:arrangement#shown", "scope": "test:design:definition#part",
-                "name": "shown", "kind": {"kind": "native", "value": UNREAD}, "overrides": none(),
-                "appearances": [], "moves": [], "nested": [], "unstated": "members"
+                "name": "shown", "overrides": none(), "appearances": [], "moves": [], "nested": [],
+                "unstated": "members"
             }),
         ),
         (

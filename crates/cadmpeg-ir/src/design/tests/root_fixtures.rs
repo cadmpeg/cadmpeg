@@ -559,7 +559,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
         DesignConfiguration {
             id: id("configuration", 1),
             scope: id("product-definition", 1),
-            name: "Large".to_owned(),
+            name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
             position: None,
             parent: Some(id("configuration", 2)),
             comment: Some("The large size".to_owned()),
@@ -572,7 +572,7 @@ pub(super) fn design_configurations() -> Vec<DesignConfiguration> {
         DesignConfiguration {
             id: id("configuration", 2),
             scope: id("product-definition", 1),
-            name: "Default".to_owned(),
+            name: cadmpeg_core::text::NonBlankString::new("Default".to_owned()),
             position: None,
             parent: None,
             comment: None,
@@ -618,7 +618,7 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
             occurrences: vec![occurrence_path()],
             step: TransformStep::Translate {
                 direction: fixtures::direction_constructions().remove(0),
-                distance: Dimension::Literal(fixtures::length(25.0)),
+                distance: Some(Dimension::Literal(fixtures::length(25.0))),
             },
         },
         ArrangementMove {
@@ -629,7 +629,7 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
                     fixtures::axis_value(),
                 )
                 .remove(0),
-                angle: Dimension::Parameter(id("parameter", 1)),
+                angle: Some(Dimension::Parameter(id("parameter", 1))),
             },
         },
     ]
@@ -657,8 +657,8 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
         Arrangement {
             id: id("arrangement", 1),
             scope: id("product-definition", 1),
-            name: text("Display State-1"),
-            kind: ArrangementKind::Display,
+            name: Some(text("Display State-1")),
+            kind: Some(ArrangementKind::Display),
             configuration: Some(id("configuration", 1)),
             overrides: overrides().remove(0),
             appearances: arrangement_appearances(),
@@ -670,8 +670,8 @@ pub(super) fn arrangements() -> Vec<Arrangement> {
         Arrangement {
             id: id("arrangement", 2),
             scope: id("product-definition", 1),
-            name: text("Explode1"),
-            kind: ArrangementKind::Explode,
+            name: Some(text("Explode1")),
+            kind: Some(ArrangementKind::Explode),
             configuration: None,
             overrides: Overrides::default(),
             appearances: Vec::new(),

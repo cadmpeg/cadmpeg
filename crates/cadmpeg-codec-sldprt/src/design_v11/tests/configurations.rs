@@ -51,7 +51,12 @@ fn named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignConfiguration {
     ir.design
         .configurations
         .iter()
-        .find(|configuration| configuration.name == name)
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
         .unwrap()
 }
 
@@ -120,7 +125,7 @@ fn with_configured_radius(text: &str, radii: &[f64]) -> CadIr {
     }
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         format!(r#"<Keywords>{configurations}<Fillet Name="Round1" Type="Fillet"><Dimension Name="D1">{text}</Dimension><Dimension Name="D2">D1 * 2</Dimension></Fillet></Keywords>"#).as_bytes(),
     ));
     for (lane, &radius) in radii.iter().enumerate() {
@@ -295,7 +300,7 @@ fn project_samples(
     let alternate = configurations
         .records
         .into_iter()
-        .find(|record| record.name == "Large")
+        .find(|record| record.name.as_ref().is_some_and(|name| name == "Large"))
         .unwrap();
     let cut = cuts.contains(&alternate.id);
     (alternate, cut, losses)
@@ -438,7 +443,7 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Large"/>
             <Fillet Name="Round1" Type="Fillet"/></Keywords>"#,
     ));
@@ -584,7 +589,7 @@ fn a_configuration_is_restated_without_what_its_record_does_not_state() {
     let design = |key: &str| DesignConfiguration {
         id: id(key),
         scope: cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT).unwrap(),
-        name: key.to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new(key.to_owned()),
         position: None,
         parent: None,
         comment: None,

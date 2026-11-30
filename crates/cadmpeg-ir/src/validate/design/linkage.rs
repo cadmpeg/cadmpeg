@@ -3,7 +3,7 @@
 //! design records, and their native links.
 
 use std::collections::btree_map::Entry;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::records::DesignRecords;
 use crate::design::feature::{FeatureOperation, StoredOrigin};
@@ -56,7 +56,7 @@ pub(super) fn check_linkage(
 ) {
     let ir = index.ir;
     check_scope(ir, findings);
-    check_identities(ir, findings);
+    check_identities(ir, ids, findings);
     check_native_refs(index, ids, findings);
 }
 
@@ -103,11 +103,34 @@ crate::document::every_arena_registry!(visit_identities);
 
 /// No two records of different arenas outside `Topology` share an id
 /// (§2.2). Two model records that share one are the identity rules'
-/// finding; the design records the model's in-memory arenas restate share
-/// their ids and are not compared with them.
-pub(super) fn check_identities(ir: &CadIr, findings: &mut Vec<Finding>) {
+/// finding. A design id is not the id of a native record, and a design
+/// scope that holds `@` begins with the key of a component file.
+pub(super) fn check_identities(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    let file_keys = crate::validate::products::decode_set::file_keys(ir);
+    let mut qualified: BTreeSet<String> = findings
+        .iter()
+        .filter(|finding| finding.rule.as_str() == "products.entity-id-scope-key-names-no-file")
+        .filter_map(|finding| finding.entity.clone())
+        .collect();
     let mut seen: BTreeMap<&str, (Home, &'static str)> = BTreeMap::new();
     visit_identities(ir, |home, arena, id| {
+        if home == Home::Design {
+            if qualified.insert(id.to_owned()) {
+                crate::validate::products::decode_set::check_qualified_scope(
+                    &file_keys, id, findings,
+                );
+            }
+            if ids.native_record_owns(id) {
+                super::error(
+                    findings,
+                    id,
+                    crate::rule!(
+                        "design.record-id-shared-native-record",
+                        "{arena} record id is also the id of a native record"
+                    ),
+                );
+            }
+        }
         let (first_home, first) = match seen.entry(id) {
             Entry::Vacant(entry) => {
                 entry.insert((home, arena));

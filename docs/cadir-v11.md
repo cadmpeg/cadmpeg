@@ -111,7 +111,7 @@ Construction order lives only in design containers (§5.1). Display order has tw
 
 ### 2.3 Units and tolerances
 
-Lengths are millimetres, angles radians, time seconds, masses kilograms, and dimensionless values unscaled; a derived quantity is in the product of those units to its exponents (linear feed millimetres per second, angular speed radians per second). A stored value is in these units, whatever unit its author wrote; an expression literal keeps the authored value and unit (§4). The unit system a source document is authored and displayed in is `ProductDefinition.units` (§8.1). `tolerances.linear` is the document-wide maximum linear deviation; a face, edge, or vertex `tolerance` overrides it for that entity and is finite and positive. `tolerances.angular` is the angular counterpart. A tolerance bounds how far positions that the model makes coincide lie apart (a vertex and the ends of its edges' curves, an edge's curve and its faces' surfaces), and a decoder states the tolerances its geometry meets. Where the source stores a precision for its bodies, the decoder states the largest they store: a Parasolid body stores its modeller's linear precision (`res_linear`, in metres), so a SolidWorks or NX part states the largest its bodies store, in millimetres. Where the source stores none, the tolerances are the modelling resolution of the format's kernel, which the format specification documents: Open CASCADE's `Precision::Confusion`, 1e-7 mm, and `Precision::Angular`, 1e-12 rad, for a FreeCAD document; Parasolid's 1e-8 m (1e-5 mm) for a SolidWorks or NX part none of whose bodies stores a precision. A SolidWorks or NX part's angular tolerance is the angular resolution that the format specification documents for Parasolid. That resolution is a fact of the format, and a decoder states it. A decoder states the tolerance its kernel stores on an entity (an ACIS or Parasolid tolerant edge or vertex; an Open CASCADE vertex, edge, or face) as that entity's `tolerance`. Where the source stores a vertex farther from a position that part 10 compares it with than the coincidence allowance there (part 10, Coincidence), the decoder states the vertex's `tolerance` as its largest distance from those positions, marked `derived` (§3.2), and charges `decode/geometry.vertex-tolerance-widened` with the number of vertices and the largest widening: a SAT file that declares `resabs` 1e-6 mm and stores a vertex 5e-3 mm off its edge's line states that vertex's `tolerance` as 5e-3 mm. A vertex of an evaluation's resolved state (§5.4) is measured in that state, its base with its delta applied, at the tolerances the states its chain of bases passes state: the delta states the widened vertex, restating a vertex of its base that only the resolved state compares with a moved position, and the mark is under that delta record's key (§3.2). Where the decoder does not resolve or measure the state of an evaluation with content, it leaves that state's vertices as stored and charges `decode/geometry.vertex-tolerance-unmeasured` naming the state. The decoder measures each geometry, the current one and each resolved state, again at the tolerances it has widened until a measure widens no tolerance. Where a geometry still widens a tolerance after one measure more than it holds vertices, the decoder keeps the tolerances it has widened and charges `decode/geometry.vertex-tolerance-unmeasured` naming that geometry. It measures only between records it reads, and states no such tolerance for a vertex it places itself (a corner of an IGES trimmed surface's boundary) or against a carrier or cache it computes. It states none where a compared position lies more than twice as far from the vertex as the carrier itself does (the curve of an edge the vertex ends, the surface of a face it bounds), or where it cannot measure that carrier distance: there a range or an interval is off, not the vertex. Validation reports a gap the decoder does not state.
+Lengths are millimetres, angles radians, time seconds, masses kilograms, and dimensionless values unscaled; a derived quantity is in the product of those units to its exponents (linear feed millimetres per second, angular speed radians per second). A stored value is in these units, whatever unit its author wrote; an expression literal keeps the authored value and unit (§4). The unit system a source document is authored and displayed in is `ProductDefinition.units` (§8.1). `tolerances.linear` is the document-wide maximum linear deviation; a face, edge, or vertex `tolerance` overrides it for that entity and is finite and positive. `tolerances.angular` is the angular counterpart. A tolerance bounds how far positions that the model makes coincide lie apart (a vertex and the ends of its edges' curves, an edge's curve and its faces' surfaces), and a decoder states the tolerances its geometry meets. Where the source stores a precision for its bodies, the decoder states the largest they store: a Parasolid body stores its modeller's linear precision (`res_linear`, in metres), so a SolidWorks or NX part states the largest its bodies store, in millimetres. Where the source stores none, the tolerances are the modelling resolution of the format's kernel, which the format specification documents: Open CASCADE's `Precision::Confusion`, 1e-7 mm, and `Precision::Angular`, 1e-12 rad, for a FreeCAD document; Parasolid's 1e-8 m (1e-5 mm) for a SolidWorks or NX part none of whose bodies stores a precision. A SolidWorks or NX part's angular tolerance is the angular resolution that the format specification documents for Parasolid. That resolution is a fact of the format, and a decoder states it. A format with no kernel takes the document default. A decoder states the tolerance its kernel stores on an entity (an ACIS or Parasolid tolerant edge or vertex; an Open CASCADE vertex, edge, or face) as that entity's `tolerance`. Where the source stores a vertex farther from a position that part 10 compares it with than the coincidence allowance there (part 10, Coincidence), the decoder states the vertex's `tolerance` as its largest distance from those positions, marked `derived` (§3.2), and charges `decode/geometry.vertex-tolerance-widened` with the number of vertices and the largest widening: a SAT file that declares `resabs` 1e-6 mm and stores a vertex 5e-3 mm off its edge's line states that vertex's `tolerance` as 5e-3 mm. A vertex of an evaluation's resolved state (§5.4) is measured in that state, its base with its delta applied, at the tolerances the states its chain of bases passes state: the delta states the widened vertex, restating a vertex of its base that only the resolved state compares with a moved position, and the mark is under that delta record's key (§3.2). Where the decoder does not resolve or measure the state of an evaluation with content, it leaves that state's vertices as stored and charges `decode/geometry.vertex-tolerance-unmeasured` naming the state. The decoder measures each geometry, the current one and each resolved state, again at the tolerances it has widened until a measure widens no tolerance. Where a geometry still widens a tolerance after one measure more than it holds vertices, the decoder keeps the tolerances it has widened and charges `decode/geometry.vertex-tolerance-unmeasured` naming that geometry. It measures only between records it reads, and states no such tolerance for a vertex it places itself (a corner of an IGES trimmed surface's boundary) or against a carrier or cache it computes. It states none where a compared position lies more than twice as far from the vertex as the carrier itself does (the curve of an edge the vertex ends, the surface of a face it bounds), or where it cannot measure that carrier distance: there a range or an interval is off, not the vertex. Validation reports a gap the decoder does not state.
 
 `up_axis` names the model-space axis that points up in the source document's own view of it: `y` or `z`. It is a root field because no product definition, occurrence, or view owns it: one value holds for the whole document. It rotates nothing: every stored coordinate stays in the source's model space, and a reader that needs the other convention rotates by the quarter turn about +X that takes the stated axis to its own. `up_axis` is `None` where the source states no up axis, and the field is absent from the wire then (§2.4). Fusion states it (f3d.md §3.1, "`AssetSettings`") and USD states it (`upAxis`, `Y` where the layer has none). A writer that turns the model to another axis (the scene options of a USD write) reads it as the model axis, and takes Z where it is `None`.
 
@@ -262,7 +262,7 @@ A decoder gives up only the part it cannot read, decodes the rest, and reports w
   | scope | definition, roots | `unstated` |
   | product definition | id, storage, bodies, occurrences | `unstated` |
   | configuration | id, scope, name | no overrides, `unstated` |
-  | arrangement | id, scope, name, configuration | kind `Native("cadir:unread")`, no overrides, `unstated` |
+  | arrangement | id, scope, name, configuration | no overrides, `unstated` |
   | parameter | id, scope, owner, name | kind `Native("cadir:unread")`, a `Source` expression with no tokens, no value |
   | sketch entity | id, sketch | `Defined` with the form `Native("cadir:unread")`, no solved curve |
   | sketch constraint | id, sketch | a `Native` relation of kind `cadir:unread` with no operands |
@@ -866,7 +866,7 @@ pub enum SourceGeometryRole { Independent, Support }
 - **Coedges.** A coedge is one use of an edge by a loop. `sense` states whether its traversal agrees with its edge's curve. `radial_next` is the next coedge around the edge; radial rings close through it, and a coedge whose `radial_next` is itself bounds a laminar edge of a sheet. Where a face on the edge is not stated (Unstated children, above), `radial_next` is the next coedge that the document states, and a coedge whose `radial_next` is itself in a marked shell states no laminar edge. `pcurves` lists the coedge's parameter-space images on its face's surface in order, each with the interval of the pcurve's own parameter it uses (`DirectedParameterRange`, whose two values differ and run from the use's start to its end) and `isoparametric` where the source declares the image isoparametric. `use_curve` is a 3D carrier of this use alone, in place of the edge's curve, with its interval in traversal order. Wire edges and free vertices belong to exactly one shell, and so does every cage outside a form's `cage` (§6.6).
 - **Edges.** `carrier` is the edge's curve and the parameter range admitted on it: with a `curve`, `param_range` is that curve's interval from the edge's start to its end, `start ≤ end`; with no `curve`, it holds the parameters of the edge's ends where the source states them; with neither, the edge has no carrier. `ends` holds the edge's start and end vertices; `None` is a closed edge with no vertex (a Parasolid ring edge, such as the circular edge of a through hole), which occurs only on a closed carrier (§10). A closed edge with no vertex states no `param_range`: its whole carrier is admitted. `tolerance` is the edge's own tolerance (§2.3), as a face's and a vertex's are theirs. A curve record's own domain is its `parameter_range` where it states one, and otherwise the domain its carrier defines: one turn of a circle or an ellipse, and the knot domain of a NURBS curve, clamped or periodic. A curve record is closed where that domain is finite and the curve evaluates at its two ends to one point, within the coincidence allowance (part 10). A closed edge with no vertex admits that whole domain. A curve record with no finite domain (a line, a parabola, a hyperbola, or a procedural curve, with no `parameter_range`) is not closed, and an edge on it has vertices or a `param_range`.
 - **Bodies.** `transform` places the body in its owning definition: on a body of an ordered container with a `placement`, it holds that placement's resolved value, in the current geometry and in each evaluation of the container's states (resolved in the evaluation's configuration), and a geometry writer applies it (§5.2); a body of a definition that a FreeCAD `App::Link` places is in the object's local frame and has none (§6.7). World placement composes it with the occurrence chain (D25). `name` is the source's display name for the body (a Fusion body's browser name, `Body1`), `color` its display colour (D19), and `visible` whether the source displays it (D20). On the bodies of the states of a FreeCAD PartDesign Body, `visible` and `name` are `None`, except on its result bodies in the current geometry, which state the container object's `Visibility` and `Label` where no `App::Link` places the object. A member feature's display state is no body's: a FreeCAD PartDesign feature's `Visibility` stays in its native record (a UI state, Rule N case (b)), and its `Label` is `Feature.name`. An object that an `App::Link` places states its `Visibility` and `Label` as its own occurrence's `visible` and `name` (§6.7), and its bodies state none. The result of a member of an unordered container (a FreeCAD Part object) states the member's `Visibility` as its `visible` (§5.5).
-- **Colour.** A `Color` is RGBA, each component in [0, 1]: red, green, and blue are sRGB-encoded, and alpha is linear opacity. `Body.color` and `Face.color` are display colours (D19); a colour that an appearance holds is the appearance's (§8).
+- **Colour.** A `Color` is RGBA, each component in [0, 1]: red, green, and blue are sRGB-encoded, and alpha is linear opacity. Where the source's colour holds no alpha, `a` is 1. `Body.color` and `Face.color` are display colours (D19); a colour that an appearance holds is the appearance's (§8).
 - **Carriers.** Surfaces: plane, cylinder, cone, sphere, torus, NURBS, polygonal, placed (`Transformed`), procedural, unknown. Curves: line, circle, ellipse, parabola, hyperbola, degenerate, composite, NURBS, polyline, placed (`Transformed`), procedural, unknown. Pcurves in `(u, v)`. The analytic, composite, NURBS, polyline, and placed carriers have the parameterization below; decoders convert kernel conventions at decode and mark converted fields `derived`. `SurfaceGeometry::Solved` and `CurveGeometry::Solved` hold a solved carrier; `Procedural` names the procedural record that defines the carrier and holds its solved form as `cache` where the source stores one (D23). `Curve.parameter_range` bounds the curve where the source bounds it, `start < end`. `Pcurve.metadata` states the pcurve's source form: `AsmInline` an ASM pcurve stored inline in its coedge, with its wrapper sense, tail flags, `uv_offset`, and fit tolerance; `General` every other pcurve, with its support surface, offset, sense, parameter range, and fit tolerance where the source states them.
 
   A carrier's frame is its `axis` **a** (a plane's `normal`) and its reference direction **r** (a plane's `u_axis`; `ref_direction`; an ellipse's, a parabola's, and a hyperbola's `major_direction`), unit and perpendicular, with **s** = **a** × **r**. Angles are radians. The point of a carrier at its parameters is:
@@ -1266,9 +1266,9 @@ pub enum FuzzyTolerance { KernelDefault, Automatic, Explicit(Dimension<PositiveL
 ```
 
 - `suppressed` is a literal or bound to a parameter (CATIA activity formulas, design tables); `None` means the source does not state it.
-- `unstated: members` states that the source holds operands of this operation, or another value of the feature, that the document does not state. An absent operand of a marked operation is unknown, not the target's default or an option that is off. A writer does not write the operation as complete: it omits the operation, or writes only what the mark cannot affect, and charges a loss naming the feature. An operand with its own unread form (`Picks::Unread`, `Limit::Unread`) does not need the mark. The mark holds for the feature's operation in every configuration and for the sketches the feature owns. An operand an operation needs (a member of `Spacing::Pitch` or `Span`, of a `HelixLaw` or `SpiralLaw::PitchTurns`, a size of a `PrimitiveShape`) is absent only under the mark. A decoder states the typed operation wherever it establishes the operation's kind, and marks the feature where it did not read an operand it knows the source to hold. Replacing the feature's definition clears the mark; other edits keep it.
+- `unstated: members` states that the source holds operands of this operation, or another value of the feature, that the document does not state. An absent operand of a marked operation is unknown, not the target's default or an option that is off. A writer does not write the operation as complete: it omits the operation, or writes only what the mark cannot affect, and charges a loss naming the feature. An operand with its own unread form (`Picks::Unread`, `Limit::Unread`) does not need the mark. The mark holds for the feature's operation in every configuration and for the sketches the feature owns. A needed operand, a value without which the operation's stated form has no meaning (a member of a `Spacing`, `HelixLaw`, `SpiralLaw` or `ChamferSize`, the amount of a symmetric span, a size of a `PrimitiveShape`, the height of a stamp), is absent only under the mark, and the operation's other members stay. In a list or an array an unread entry is `null` and the others keep their places. Where the value is the whole of an optional field (`FilletSize::Radius`), the field is absent. An unread scalar of a construction is an `Unread` input, and an unread expression a `Source` with no tokens (§5.13). A decoder states the typed operation wherever it establishes the operation's kind, and marks the feature where it did not read an operand it knows the source to hold. Replacing the feature's definition clears the mark; other edits keep it.
 - `placement` is the placement a source applies to the feature's own result after the operation (a FreeCAD object's `Placement` on a Part feature such as an extrusion, a sweep, or a fuse), as a construction, so its components can be bound. `None` where the source has no such placement, or stores the identity with no binding (§2.4). The placement of an ordered `Body` container is its `placement` (§5.2). The placement of a primitive is `Primitive.placement` (§6.3), its local frame, and its `Feature.placement` is `None`. The placement of a component is `Occurrence.transform` (§8.1), which its `Place` feature's `placement` defines where the source stores a placement that can be bound (§6.7, D56); `Feature.placement` is `None` on a `Place`.
-- `definition` holds the feature's one operation, the assembly context it runs in, and the cleanup the source states for its result. `assembly` states that the feature runs its operation in an assembly over participants, as an assembly feature (§6.7); it is `None` on every other feature. `refine` states whether redundant splitter boundaries are removed (FreeCAD `Refine`, stored on every PartDesign feature, `false` as `Some(false)`, §2.4). `fuzzy_tolerance` is the Boolean tolerance the feature carries (`FuzzyTolerance`, §5.10): a FreeCAD `FuzzyTolerance` below zero (−1) is `Automatic`, zero is `KernelDefault`, and a positive value is `Explicit` (`docs/formats/freecad_fcstd.md`). `refine` and `fuzzy_tolerance` are independent: a feature states either without the other. A definition has no wrapper level; on the wire it is `{"operation": …}`, with `assembly`, `refine`, and `fuzzy_tolerance` beside `operation` where the source states them; `assembly` is omitted where it is `None` (§2.4). The operation vocabulary (part 6) holds typed operations, `Unresolved { family }` for an operation known without its operands, and `Native` for one whose meaning is not established (Rule N case (a), §3.1).
+- `definition` holds the feature's one operation, the assembly context it runs in, and the cleanup the source states for its result. `assembly` states that the feature runs its operation in an assembly over participants, as an assembly feature (§6.7); it is `None` on every other feature. `refine` states whether redundant splitter boundaries are removed (FreeCAD `Refine`, stored on every PartDesign feature, `false` as `Some(false)`, §2.4). `fuzzy_tolerance` is the Boolean tolerance the feature carries (`FuzzyTolerance`, §5.10): a FreeCAD `FuzzyTolerance` below zero (−1) is `Automatic`, zero is `KernelDefault`, and a positive value is `Explicit` (`docs/formats/freecad_fcstd.md`). `refine` and `fuzzy_tolerance` are independent: a feature states either without the other. A definition has no wrapper level; on the wire it is `{"operation": …}`, with `assembly`, `refine`, and `fuzzy_tolerance` beside `operation` where the source states them; `assembly` is omitted where it is `None` (§2.4). The operation vocabulary (part 6) holds typed operations, `Unresolved { family, native_options, source_settings }` for an operation whose typed form the decoder cannot build, and `Native` for one whose meaning is not established (Rule N case (a), §3.1).
 - A feature changes the bodies its selections reach, in any definition. An assembly feature states what it changes by `assembly.participants`, whose picks carry occurrence contexts (§6.7); its results are instance bodies of the assembly's definition (§8.1) or features of the participants' definitions, as the effect of each participant states.
 - A feature holds no copy of its source record's child sequence (a SolidWorks feature record's text between its child records, the positions of its dimension records, and its nested feature records). Each fact of it has a home (D4): a dimension's parameter is owned by the feature (`DesignParameter.owner`, §5.12); a nested feature is a member of its container (§5.2), a sketch its owner's (§6.1), a pattern or template member its generator's (part 6); and the sequence itself, its text and the order of its children, is layout and stays in the feature's native record (Rule N case (b)), which a writer to the same codec re-emits under W2.
 
@@ -1307,7 +1307,7 @@ A `Linked` feature holds a frozen copy of geometry defined elsewhere, with the l
 pub struct DesignConfiguration {
     pub id: ConfigurationId,
     pub scope: ProductDefinitionId,
-    pub name: String,
+    pub name: Option<NonBlankString>,
     pub position: Option<u32>,
     pub parent: Option<ConfigurationId>,
     pub comment: Option<String>,
@@ -1349,8 +1349,8 @@ pub enum MaterialRef { Material(PhysicalMaterialId), Named(NonBlankString) }
 pub struct Arrangement {
     pub id: ArrangementId,
     pub scope: ProductDefinitionId,
-    pub name: NonBlankString,
-    pub kind: ArrangementKind,
+    pub name: Option<NonBlankString>,
+    pub kind: Option<ArrangementKind>,
     pub configuration: Option<ConfigurationId>,
     pub overrides: Overrides,
     pub appearances: Vec<ArrangementAppearance>,
@@ -1368,7 +1368,7 @@ pub enum ArrangementRef { Local(ArrangementId), Named(NonBlankString) }
 ```
 
 - The stored design of a scope (features, parameters, occurrences and their `OccurrenceDesign`) is its base (D13). The base material of its definition is the model layer's material assignment: the `material` of the mass-properties records that target the definition or one of its bodies (§8). The base is the one the source provides (a Creo generic, an Inventor primary model state), or the configuration active at decode where the source's configurations are peers (SolidWorks; Fusion, whose Design stream stores the state of the row its `DesignConfigurationRoot` record names); that configuration then states no overrides.
-- **Resolution.** A configuration's value for a parameter, feature state, occurrence state, or material, and its arrangement in force of each kind, is its own (an entry of its `overrides`, `materials`, or `active_arrangements`) where it states one, else its parent's resolved value, else the base's.
+- **Resolution.** A configuration's value for a parameter, feature state, occurrence state, or material, and its arrangement in force of each kind, is its own (an entry of its `overrides`, `materials`, or `active_arrangements`) where it states one, else its parent's resolved value, else the base's. A configuration's `name` is the source's display name of it, absent when the source states none; its identity is its `id`. An arrangement's `name` is the same. Its `kind` is what it overrides, absent when the source states no kind. An arrangement that states no kind replaces no other arrangement.
 - **Unstated values.** A configuration or an arrangement that states `unstated: members` has overrides or values that the document does not state (§5.6, Unstated children). A value that resolves through a marked configuration or arrangement is unknown, also where the record states one, and is never its parent's value or the base's. So is a value that resolves through the active configuration, or the arrangement in force, of a marked scope that states none. No rule reads such a value, and an edit or a resolver that needs one refuses.
 - **Nested overrides.** An occurrence's nested overrides resolve the same way, per nested path and per field: for one path, a field that the configuration's `OccurrenceOverride.nested` entry states wins over its parent's resolved entry, which wins over the base list's entry (`Occurrence.overrides`, §8.1). The base list holds what no configuration changes (hiding one bolt of a sub-assembly used twice). A flexible solution of one parent configuration lives in that configuration's `nested`, so two configurations can hold two solutions. `effective_transform`, `effective_visibility`, and `effective_suppression` apply both lists (§4).
 - **Current values.** An occurrence's current suppression, visibility, placement, prototype configuration and arrangements, grounding, and flexibility are its base values (`Occurrence`, §8.1; `OccurrenceDesign`, §5.1) resolved through the configuration that applies to it: the configuration its nearest ancestor occurrence selects for the prototype that owns it, else its scope's active configuration (§4); and then through the arrangements in force in it (Arrangements in force, below). Its placement is then its current state's pose where one is stated (§5.5). `effective_transform`, `effective_visibility`, and `effective_suppression` apply that resolution (§4).
@@ -1736,9 +1736,9 @@ pub enum BodyForm { Solid, Thin(ThinWall), Sheet }
 pub struct ThinWall { pub thickness: Thickness, pub ends: Option<ThinEnds>, pub corner_round: Option<CornerRound> }
 pub enum CornerRound { Sharp, Round(Dimension<PositiveLength>) }
 pub enum Thickness {
-    OneSide   { value: Dimension<PositiveLength>, side: Option<WallSide> },
+    OneSide   { value: Option<Dimension<PositiveLength>>, side: Option<WallSide> },
     Symmetric(Dimension<PositiveLength>),
-    Offsets   { outside: Dimension<Length>, inside: Dimension<Length> },
+    Offsets   { outside: Option<Dimension<Length>>, inside: Option<Dimension<Length>> },
     Native(NonBlankString),
 }
 pub enum WallSide { Inside, Outside, Left, Right, Native(NonBlankString) }
@@ -1764,7 +1764,7 @@ pub enum Solidify { Sheet, IfClosed, CapPlanarOpenings }
 ```rust
 pub enum Span<Q> {
     Between   { start: Limit<Q>, end: Limit<Q> },
-    Symmetric { amount: Dimension<Q>, measure: Option<SymmetricMeasure> },
+    Symmetric { amount: Option<Dimension<Q>>, measure: Option<SymmetricMeasure> },
 }
 pub enum SymmetricMeasure { PerSide, Total }
 pub enum Limit<Q> {
@@ -1792,7 +1792,7 @@ A span places material along a direction (`Q = Length`) or about an axis (`Q = A
 ```rust
 pub enum Law<Q> {
     Constant(Dimension<Q>),
-    Linear { start: Dimension<Q>, end: Dimension<Q> },
+    Linear { start: Option<Dimension<Q>>, end: Option<Dimension<Q>> },
     Curve(OrderedSelection),
     Expression(Expression),
     Native(NonBlankString),
@@ -2125,7 +2125,7 @@ pub struct ExtrudeDraft {
     pub holes: Option<HoleDraft>,
 }
 pub enum DraftNeutral { Origin, Start }
-pub enum HoleDraft { WithRegion, WithOuter, Angles { end: Dimension<Angle>, start: Option<Dimension<Angle>> } }
+pub enum HoleDraft { WithRegion, WithOuter, Angles { end: Option<Dimension<Angle>>, start: Option<Dimension<Angle>> } }
 pub struct ProfileFit {
     pub outer: Option<Dimension<Length>>,
     pub inner: Option<Dimension<Length>>,
@@ -2184,9 +2184,9 @@ pub enum SectionTurn {
     ZStart,
 }
 pub enum SectionShape {
-    Circle   { diameter: Dimension<PositiveLength>, inner_diameter: Option<Dimension<PositiveLength>> },
-    Square   { size: Dimension<PositiveLength> },
-    Triangle { size: Dimension<PositiveLength>, apex: Option<Apex> },
+    Circle   { diameter: Option<Dimension<PositiveLength>>, inner_diameter: Option<Dimension<PositiveLength>> },
+    Square   { size: Option<Dimension<PositiveLength>> },
+    Triangle { size: Option<Dimension<PositiveLength>>, apex: Option<Apex> },
     Native(NonBlankString),
 }
 pub enum Apex { Outward, Inward }
@@ -2214,7 +2214,7 @@ pub struct SpineLimits { pub start: Option<SetSelection>, pub end: Option<SetSel
 
 - A sweep moves one section along one path. Several sections along a path are a loft with a spine (below). A generated section is a shape the source states by size: a tube or pipe is a sweep of a `Circle` (NX tube; Fusion pipe; SolidWorks circular profile). A pipe hollowed by a wall thickness is `BodyForm::Thin` with a `OneSide` `Inside` thickness (Fusion `SectionThickness`, which grows inward); a pipe hollowed by an inner diameter states `inner_diameter` (NX tube). A section's `size` is a circle's outside diameter, a square's side, and an equilateral triangle's altitude, so the triangle's side is 2·size/√3. A triangle lies in the plane of the helix axis with one side parallel to that axis; `apex` states which way its opposite vertex points: `Outward` away from the axis, `Inward` toward it (Fusion coil "Triangular External" and "Triangular Internal"). `turn` states how a sweep's generated square or triangle turns about its path. `PathPlane` applies where the path is a chain of curves of a planar sketch whose normal is N: a square has two sides parallel to that plane and is centred on the path, and a triangle has its base parallel to it, its apex toward +N, and the midpoint of its altitude on the path, the point a coil's `Center` puts on the helix; the section keeps that relation along the whole path. Fusion pipes turn so (part 11). `ZStart` applies where the path is a chain of spatial sketch curves, planar or not. `PathPlane` does not hold on a planar path drawn in a spatial sketch. On a square in a plane normal or parallel to z the two arms give the same solid. `ZStart` falls under Rule H1 and is defined for a square: the Fusion decoder states `turn: Some(ZStart)` for a square on a path of spatial sketch curves where the stored faces agree, and `None` where they do not; it states `Some(PathPlane)` only for a path of 2D sketch curves. A triangle under `ZStart` has two solids for one value, mirror images in the side that lies along z, since the arm does not say on which side of the tangent the apex lies, and no stored file known to the project settles it (part 11): the Fusion decoder states `turn: None` for a triangle on a path of spatial sketch curves, with its stored turn kept as the native option `f3d:pipe_turn` and its faces as the feature's stored result. Not settled by any stored file known to the project: a path of 2D sketch curves running across the slope of a tilted sketch, which alone would separate the sketch's normal from z under `PathPlane` (part 11); a path of body edges, on which the carrying is not settled, so such a pipe states `turn: None` until the decoder can carry a frame along the path's curve (part 11); and a component placed with a rotation, which would separate the definition's z from the document's. `turn` is `None` for a circle. A pipe's triangle states `apex: None`, which only a coil's helix axis gives a meaning. Fusion's pipe sections are circular, square, and triangular, `Circle`, `Square`, and `Triangle` (API `PipeFeature.sectionType`); a Fusion pipe whose saved topology does not decide its section is `SectionShape::Native("f3d:pipe-section")`, with its size as the native option `f3d:section_size`, until the carrier of the section type is read (typed, carrier unread; part 11). A writer whose target has no generated triangle sweeps a triangle sketch along the path or helix (§3.4), placed as `apex` and the coil's `SectionPlacement` state it. A writer whose target has no generated square or triangle writes a pipe of `turn: Some(PathPlane)` as a sketch at the path's start, in the plane normal to the path's tangent, holding the section placed as `PathPlane` states, swept along the path with `FollowPath`, which on a path in one plane keeps the section's relation to that plane, and charges `export:feature.lowered`. A pipe's square or triangle whose `turn` is `None`, and a coil's triangle placed `Inside` or `Outside`, whose point on the helix no stored file known to the project settles, give the writer no placement to follow, and step 3 applies (part 11).
 - **Orientation.** `FollowPath` keeps the section's angle to the path tangent (SolidWorks follow path, Fusion perpendicular, Inventor path, CATIA keep angle). SolidWorks stores a sweep's path alignment in bytes of the sweep record that are not framed, so its decoder states `orientation: None` with `sldprt:sweep_orientation` (typed, carrier unread). It keeps the two words of the record's closing object that take exactly 0 and 1, read as the start and end tangency, as the native flags `sldprt:sweep_start_tangency` and `sldprt:sweep_end_tangency`, which a SolidWorks writer returns unchanged. SolidWorks' "normal to the path" (its page's "Create the sweep normal to the path at the start", with the API's "valid only for 2D paths") is no rotation of the section on a sweep without guide curves, and the design has no arm for it: a writer of another codec that carries the sketched section at each end builds such a sweep. Whether the two words are the tangency options or another option, no stored file known to the project settles (part 11). `MinimumTwist` is a law the source documents as twist-minimizing (SolidWorks minimum twist, which applies to 3D paths; FreeCAD standard mode, corrected Frenet). Whether a source's keep-angle law equals another variant on a non-planar path is a decoder's mapping (part 11). `Frenet` follows the Frenet frame of the path (FreeCAD `Frenet`). `Fixed` keeps the section's orientation (FreeCAD fixed, SolidWorks keep normal constant, Fusion and Inventor parallel). `Direction` holds one section axis along a direction (FreeCAD binormal, CATIA pulling direction, NX vector). `Surface` holds it normal to faces (CATIA reference surface, Inventor guide surface, NX face normals). `Curve` follows an auxiliary curve (FreeCAD auxiliary mode with its tangent and curvilinear flags; NX another curve). `Point` turns toward a point (NX). `Guides` twists the intermediate sections with the guides: the angle between the section's in-plane x axis and a guide vector stays constant along the path, where the vector runs from the path to the first guide (`PathToFirst`) or from the first guide to the second (`FirstToSecond`) in each section's plane (SolidWorks follow path and 1st guide curve, follow 1st and 2nd guide curves, from the SolidWorks sweep documentation).
-- **Twist and scaling.** `Twist::Angle` is the total twist over the path (Fusion `TwistAngle`, SolidWorks twist). `Twist::Law` is an angle law along the path (CATIA and NX angular laws). `ScalingLaw::Taper` is a draft angle of the section along the path (Fusion `TaperAngle`, Inventor taper).
+- **Twist and scaling.** `Twist::Angle` is the total twist over the path (Fusion `TwistAngle`, SolidWorks twist). Positive is right-handed about the path's direction. A decoder states `twist` only where the source's sign is that convention. `Twist::Law` is an angle law along the path (CATIA and NX angular laws). `ScalingLaw::Taper` is a draft angle of the section along the path (Fusion `TaperAngle`, Inventor taper).
 - **Guides and extent.** A guide is a curve the section follows besides the path (Fusion rail; SolidWorks guide curves; CATIA explicit sweep guide; Inventor guide rail). `PathExtent` sweeps the fractions `along` and `against` of the path or guide on either side of the section (Fusion `AlongDistance`, `AgainstDistance`, `AlongRailDistance`, `AgainstRailDistance`).
 - **Profile placement.** `InPlace` sweeps the profile where it lies. `Positioned` moves the profile so that `origin` lies on the path start and `direction` aligns with the first axis of the moving frame there, then rotates it by `angle` and swaps the frame axes where `swap_axes` is true (CATIA `PositionedProfile` with `PointPosi`, `DirectionPosi`, `AnglePosi`, `SwapAxesPosi`). `limits` are relimiting elements on the path (CATIA `RelimElem1/2`).
 - **Transition.** `transition` states how the swept result passes a sharp corner of its path, where the path's tangent turns: `Mitre` extends the pieces swept along the two adjacent segments until they meet, and their intersection is the joint; `Round` turns the section about the axis through the corner point normal to both adjacent tangents, so a rounded piece joins the two (Open CASCADE `BRepOffsetAPI_MakePipeShell::SetTransitionMode`, right corner and round corner). `Carried` adds no joint piece: the section crosses the corner without turning, each later path segment's frame law being premultiplied by the constant rotation that carries the frame at that segment's start onto the frame at the previous segment's end, so after the corner the section is no longer normal to the path. On a straight segment the later piece is an oblique prism of volume A·L·cos θ, for a section of area A, a segment of length L, and a turn θ; it is flat at a 90° turn in the section's plane and folds back through the earlier piece beyond it (Open CASCADE `BRepFill_PipeShell` `TransformInG0Law`, which builds no corner piece, at V7_8_0). FreeCAD stores the choice on every `Part::Sweep` and PartDesign pipe as `Transition`, 0 transformed `Carried`, 1 right corner `Mitre`, and 2 round corner `Round`. A writer whose target has no such transition takes step 3 (§3.4). `Open` leaves the pieces swept along the two adjacent segments as they are, with no surface joining them at the corner, so a gap or an overlap remains there (a SolidWorks ruled surface with connecting surfaces cleared: "Clear Connecting surface to remove any connecting surfaces", the Ruled Surface help and API `IRuledSurfaceFeatureData.Connect`).
@@ -2241,7 +2241,7 @@ pub struct Helix {
     pub hand: Option<Dimension<Hand>>,
 }
 pub enum HelixStart {
-    Radius { radius: RadialDimension<PositiveLength>, angle: Option<Dimension<Angle>> },
+    Radius { radius: Option<RadialDimension<PositiveLength>>, angle: Option<Dimension<Angle>> },
     Point(Construction<Point>),
     Circle(OrderedSelection),
 }
@@ -2259,14 +2259,14 @@ pub enum HelixLaw {
 pub enum HelixTaper { Angle(Dimension<Angle>), Growth(Dimension<Length>), Radius(Law<Length>) }
 pub enum SpiralLaw {
     PitchTurns     { pitch: Option<Dimension<NonZeroLength>>, turns: Option<Dimension<PositiveReal>> },
-    EndRadiusTurns { end: Dimension<PositiveLength>, turns: Dimension<PositiveReal> },
-    EndRadiusPitch { end: Dimension<PositiveLength>, pitch: Dimension<NonZeroLength> },
+    EndRadiusTurns { end: Option<Dimension<PositiveLength>>, turns: Option<Dimension<PositiveReal>> },
+    EndRadiusPitch { end: Option<Dimension<PositiveLength>>, pitch: Option<Dimension<NonZeroLength>> },
 }
 ```
 
 - A helical sweep moves a section along a helix that the operation defines (FreeCAD additive and subtractive helix; Inventor coil). A coil is a helical sweep of a generated section (Fusion coil): the helix's `start` holds the coil diameter, and `placement` puts the section inside, on, or outside the helix. For a triangle, `Center` puts the midpoint of its altitude on the helix. Fusion stores the placement as a section-position word (1 inside, 2 center, 3 outside), whose offset depends on the record form (92, 88, 220, or 216). No stored file known to the project settles which point of a triangle `Inside` and `Outside` put on the helix (part 11). A helix curve feature holds the same `Helix` (§6.6).
 - **Placement and start.** The placement's z axis is the helix axis and its advance direction. `start` fixes where the helix starts and its radius: `Radius` on the placement's x axis rotated by `angle` (FreeCAD, SolidWorks, a Fusion coil diameter); `Point` at a constructed point, which fixes radius and start direction (CATIA); `Circle` on a selected circle, which fixes both (SolidWorks helix on a sketch circle). `None` states that the swept profile fixes them (FreeCAD helix).
-- **Shape.** `HelixLaw` holds the two values the source drives (FreeCAD `Mode`, Fusion and Inventor coil type; CATIA, SolidWorks, and FreeCAD helix curves); the third follows from them. A value is absent only where the decoder did not read it (§5.10), and so is one of `SpiralLaw::PitchTurns`. `HelixTaper` makes the helix conical by a cone angle (FreeCAD `Angle`, Fusion taper, CATIA `Angle1/2`), by radial growth per turn (FreeCAD `Growth`), or by a radius law (CATIA `RadiusLaw`). `Spiral` is planar: `pitch` is the radial growth per turn and `end` the end radius (CATIA spiral; SolidWorks spiral).
+- **Shape.** `HelixLaw` holds the two values the source drives (FreeCAD `Mode`, Fusion and Inventor coil type; CATIA, SolidWorks, and FreeCAD helix curves); the third follows from them. A value is absent only where the decoder did not read it (§5.10), and so is one of a `SpiralLaw`. `HelixTaper` makes the helix conical by a cone angle (FreeCAD `Angle`, Fusion taper, CATIA `Angle1/2`), by radial growth per turn (FreeCAD `Growth`), or by a radius law (CATIA `RadiusLaw`). `Spiral` is planar: `pitch` is the radial growth per turn and `end` the end radius (CATIA spiral; SolidWorks spiral).
 - `hand` states the turning sense (FreeCAD `LeftHanded`, Fusion and Inventor rotation, CATIA, SolidWorks). Fusion clockwise, seen looking along the axis direction, is `Right` and counterclockwise `Left` (the compact coil's left-hand flag, the legacy `SpirePrimitive` clockwise flag; the ten-reference form's fixed counterclockwise is `Left`). Inventor's coil rotation is the helix's hand (API `CoilFeature.ClockwiseRotation`, which the Coil dialog names Rotation Left or Right); the flag is the slot-3 Boolean of the coil's property record, true for a right-handed coil (part 11).
 
 #### Rib
@@ -2308,12 +2308,12 @@ pub enum PrimitiveShape {
     Box      { size: [Option<Dimension<PositiveLength>>; 3] },
     Cylinder { radius: Option<RadialDimension<PositiveLength>>, height: Option<Dimension<PositiveLength>>, angle: Option<Dimension<Angle>> },
     Cone     { radii: [Option<RadialDimension<NonNegativeLength>>; 2], height: Option<Dimension<PositiveLength>>, angle: Option<Dimension<Angle>> },
-    Sphere   { radius: Option<RadialDimension<PositiveLength>>, latitudes: Option<[Dimension<Angle>; 2]>, longitude: Option<Dimension<Angle>> },
-    Torus    { radii: [Option<RadialDimension<PositiveLength>>; 2], latitudes: Option<[Dimension<Angle>; 2]>, longitude: Option<Dimension<Angle>> },
-    Ellipsoid { radii: [Option<Dimension<PositiveLength>>; 3], latitudes: Option<[Dimension<Angle>; 2]>, longitude: Option<Dimension<Angle>> },
+    Sphere   { radius: Option<RadialDimension<PositiveLength>>, latitudes: Option<[Option<Dimension<Angle>>; 2]>, longitude: Option<Dimension<Angle>> },
+    Torus    { radii: [Option<RadialDimension<PositiveLength>>; 2], latitudes: Option<[Option<Dimension<Angle>>; 2]>, longitude: Option<Dimension<Angle>> },
+    Ellipsoid { radii: [Option<Dimension<PositiveLength>>; 3], latitudes: Option<[Option<Dimension<Angle>>; 2]>, longitude: Option<Dimension<Angle>> },
     Prism    { sides: Option<Dimension<u32>>, circumradius: Option<Dimension<PositiveLength>>, height: Option<Dimension<PositiveLength>> },
     Wedge    { y: [Option<Dimension<Length>>; 2], base: [Option<Dimension<Length>>; 4], top: [Option<Dimension<Length>>; 4] },
-    Plane    { size: [Dimension<PositiveLength>; 2] },
+    Plane    { size: [Option<Dimension<PositiveLength>>; 2] },
     Native(NonBlankString),
 }
 ```
@@ -2369,7 +2369,7 @@ pub enum Spine {
     Centerline { path: PathRef, sections: Option<Dimension<u32>>, stations: Vec<AreaStation> },
     Computed,
 }
-pub struct AreaStation { pub at: CenterlineAt, pub area: Dimension<PositiveArea>, pub driving: bool }
+pub struct AreaStation { pub at: Option<CenterlineAt>, pub area: Option<Dimension<PositiveArea>>, pub driving: Option<bool> }
 pub enum CenterlineAt { Fraction(Dimension<Fraction>), Distance(Dimension<NonNegativeLength>) }
 pub struct Correspondence { pub mode: Option<CouplingMode>, pub connectors: Vec<Connector> }
 pub enum CouplingMode { Ratio, Tangency, TangencyThenCurvature, Vertices, ArcLength, Parameter, BySegment, Native(NonBlankString) }
@@ -2415,8 +2415,8 @@ A dress-up operation changes bodies that earlier features made: it rounds or bev
 
 ```rust
 pub struct Stations<Q> { pub points: Vec<ValueStation<Q>>, pub law: Option<Interpolation>, pub chain_start: Option<SetSelection> }
-pub struct ValueStation<Q> { pub at: StationAt, pub value: Dimension<Q> }
-pub enum StationAt { Parameter { along: Along, fraction: Dimension<Fraction> }, Point(Construction<Point>), Native(NonBlankString) }
+pub struct ValueStation<Q> { pub at: StationAt, pub value: Option<Dimension<Q>> }
+pub enum StationAt { Parameter { along: Along, fraction: Option<Dimension<Fraction>> }, Point(Construction<Point>), Native(NonBlankString) }
 pub enum Along { Chain, Edge(OrderedSelection) }
 pub enum Interpolation { Linear, Smooth, Native(NonBlankString) }
 ```
@@ -2445,7 +2445,7 @@ pub struct FilletSection { pub size: Option<FilletSize>, pub profile: Option<Fil
 pub enum FilletSize {
     Radius(Dimension<PositiveLength>),
     Chord(Dimension<PositiveLength>),
-    Offsets { first: Dimension<PositiveLength>, second: Dimension<PositiveLength> },
+    Offsets { first: Option<Dimension<PositiveLength>>, second: Option<Dimension<PositiveLength>> },
     Variable(Stations<NonNegativeLength>),
     Held,
     ByProfile,
@@ -2459,8 +2459,8 @@ pub enum FilletProfile {
 }
 pub enum ConicShape {
     Rho { rho: Option<Dimension<Fraction>> },
-    BoundaryAndCenter { center: Dimension<PositiveLength> },
-    CenterAndRho { center: Dimension<PositiveLength>, rho: Dimension<Fraction> },
+    BoundaryAndCenter { center: Option<Dimension<PositiveLength>> },
+    CenterAndRho { center: Option<Dimension<PositiveLength>>, rho: Option<Dimension<Fraction>> },
     ShoulderRadius(Dimension<PositiveLength>),
     Native(NonBlankString),
 }
@@ -2488,10 +2488,10 @@ pub struct ChamferSet {
 }
 pub enum ChamferSize {
     Distance(Dimension<PositiveLength>),
-    Distances { first: Dimension<PositiveLength>, second: Dimension<PositiveLength> },
-    DistanceAngle { distance: Dimension<PositiveLength>, angle: Dimension<InteriorAngle> },
-    WidthAngle    { width: Dimension<PositiveLength>, angle: Dimension<InteriorAngle> },
-    HeightAngle   { height: Dimension<PositiveLength>, angle: Dimension<InteriorAngle> },
+    Distances { first: Option<Dimension<PositiveLength>>, second: Option<Dimension<PositiveLength>> },
+    DistanceAngle { distance: Option<Dimension<PositiveLength>>, angle: Option<Dimension<InteriorAngle>> },
+    WidthAngle    { width: Option<Dimension<PositiveLength>>, angle: Option<Dimension<InteriorAngle>> },
+    HeightAngle   { height: Option<Dimension<PositiveLength>>, angle: Option<Dimension<InteriorAngle>> },
     Vertex(Vec<EdgeSetback>),
     Native(NonBlankString),
 }
@@ -2521,7 +2521,7 @@ pub struct BlendControls {
 pub enum CornerStyle { RollingBall, Setback, Native(NonBlankString) }
 pub struct Corner { pub vertex: SetSelection, pub setbacks: Option<Setbacks> }
 pub enum Setbacks { Uniform(Dimension<NonNegativeLength>), PerEdge(Vec<EdgeSetback>) }
-pub struct EdgeSetback { pub edge: SetSelection, pub distance: Dimension<NonNegativeLength> }
+pub struct EdgeSetback { pub edge: SetSelection, pub distance: Option<Dimension<NonNegativeLength>> }
 pub struct BlendLimit { pub at: LimitAt, pub reversed: Option<Dimension<bool>> }
 pub enum LimitAt { Element(SetSelection), Point(Construction<Point>) }
 pub struct Transition {
@@ -2535,7 +2535,7 @@ pub enum TransitionKind {
     Intersect,
     Stop,
     StopAt(LimitAt),
-    CornerSphere { radius: Option<Dimension<PositiveLength>>, lengths: Vec<Dimension<NonNegativeLength>> },
+    CornerSphere { radius: Option<Dimension<PositiveLength>>, lengths: Vec<Option<Dimension<NonNegativeLength>>> },
     /// A ball of radius r stays tangent to the listed pieces and to the faces in `against`, inside every listed
     /// piece and outside only a piece in `against`, its centre at ρ − r from the centre locus of a piece it lies
     /// inside and ρ + r from one it lies outside (a cylinder's axis, a torus's centre circle, a fillet's ball-centre
@@ -2586,7 +2586,7 @@ pub struct ShellFeature {
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
 }
-pub struct FaceThickness { pub faces: SetSelection, pub thickness: Dimension<PositiveLength> }
+pub struct FaceThickness { pub faces: SetSelection, pub thickness: Option<Dimension<PositiveLength>> }
 pub enum OffsetJoin { Round, Sharp, Native(NonBlankString) }
 pub enum FaceMeeting { Neighbours, All }
 pub struct Thicken { pub faces: SetSelection, pub thickness: Option<Thickness>, pub boolean: Option<Boolean>, pub native_options: NativeOptions, pub source_settings: NativeOptions }
@@ -2623,7 +2623,7 @@ pub struct Draft {
 pub struct DraftSet { pub faces: Option<SetSelection>, pub fixed: Option<SetSelection>, pub angle: Option<DraftAngle> }
 pub enum DraftAngle {
     One(Dimension<SlopeAngle>),
-    Two { first: Dimension<SlopeAngle>, second: Dimension<SlopeAngle> },
+    Two { first: Option<Dimension<SlopeAngle>>, second: Option<Dimension<SlopeAngle>> },
     Symmetric(Dimension<SlopeAngle>),
     Variable(Stations<SlopeAngle>),
     Native(NonBlankString),
@@ -2670,7 +2670,7 @@ pub enum CenterSource { Points, Circles, Arcs }
 pub enum HoleShape {
     Bore(Bore),
     Revolved(ProfileRef),
-    Slot { bore: Bore, length: Dimension<PositiveLength>, measure: Option<SlotLength>, direction: Construction<Direction> },
+    Slot { bore: Bore, length: Option<Dimension<PositiveLength>>, measure: Option<SlotLength>, direction: Construction<Direction> },
 }
 pub enum SlotLength { CenterToCenter, TangentToTangent }
 pub struct Bore {
@@ -2798,9 +2798,9 @@ pub struct Decal {
 }
 pub struct DecalPlacement {
     pub frame: Construction<Frame>,
-    pub width: Dimension<PositiveLength>,
-    pub height: Dimension<PositiveLength>,
-    pub mirrored: bool,
+    pub width: Option<Dimension<PositiveLength>>,
+    pub height: Option<Dimension<PositiveLength>>,
+    pub mirrored: Option<bool>,
 }
 ```
 
@@ -2859,7 +2859,7 @@ pub struct CircularLayout {
     pub orientation: Option<InstanceOrientation>,
 }
 pub struct MirrorLayout { pub plane: Construction<Plane>, pub stitch_tolerance: Option<Dimension<Length>> }
-pub struct ScaleLayout { pub factor: Dimension<PositiveReal>, pub count: Dimension<u32>, pub center: Locus }
+pub struct ScaleLayout { pub factor: Option<Dimension<PositiveReal>>, pub count: Option<Dimension<u32>>, pub center: Locus }
 pub struct ChainLayout { pub path: PathRef, pub links: ChainLinks }
 pub enum ChainLinks { Connected(Vec<ChainLink>), Native { kind: NonBlankString, picks: OrderedSelection } }
 pub struct ChainLink { pub pins: [Construction<Axis>; 2] }
@@ -2879,10 +2879,10 @@ pub enum RunSides<Q> {
 pub enum Spacing<Q> {
     Pitch     { count: Option<Dimension<u32>>, pitch: Option<Dimension<Q>> },
     Span      { count: Option<Dimension<u32>>, span: Option<Dimension<Q>> },
-    PitchSpan { pitch: Dimension<Q>, span: Dimension<Q> },
-    Fit       { count: Dimension<u32> },
-    UpTo      { reference: OrderedSelection, fill: UpToFill<Q>, offset: Option<Dimension<Q>>, from: Option<Locus> },
-    List(Vec<Dimension<Q>>),
+    PitchSpan { pitch: Option<Dimension<Q>>, span: Option<Dimension<Q>> },
+    Fit       { count: Option<Dimension<u32>> },
+    UpTo      { reference: OrderedSelection, fill: Option<UpToFill<Q>>, offset: Option<Dimension<Q>>, from: Option<Locus> },
+    List(Vec<Option<Dimension<Q>>>),
     Native(NonBlankString),
 }
 pub enum UpToFill<Q> { Count(Dimension<u32>), Pitch(Dimension<Q>) }
@@ -2893,8 +2893,8 @@ pub enum InstanceOrientation {
     Native(NonBlankString),
 }
 pub enum PathReference { PlaneNormal, Direction(Construction<Direction>) }
-pub struct Increment { pub parameter: ParameterId, pub step: ScalarDimension }
-pub struct DimensionRun { pub count: Dimension<u32>, pub increments: Vec<Increment> }
+pub struct Increment { pub parameter: ParameterId, pub step: Option<ScalarDimension> }
+pub struct DimensionRun { pub count: Option<Dimension<u32>>, pub increments: Vec<Increment> }
 pub struct DimensionTable { pub parameters: Vec<ParameterId>, pub rows: Vec<TableRow> }
 pub struct TableRow { pub instance: u32, pub values: Vec<Option<ScalarDimension>> }
 
@@ -2929,7 +2929,7 @@ pub struct PatternMember { pub index: InstanceIndex, pub features: Vec<FeatureId
 
 **Runs and spacing.**
 - Every count includes the seed.
-- `Pitch` is count and spacing between neighbours. `Span` is count and the distance or angle from the first instance to the last. A member of either is absent only where the decoder did not read it (§5.10). `PitchSpan` is spacing and total extent, with the count derived (CATIA spacing and length, NX pitch and span). `List` holds the spacing between each neighbour pair, in order, so the count is its length plus one (CATIA unequal spacing, FreeCAD `Spacings`, NX list).
+- `Pitch` is count and spacing between neighbours. `Span` is count and the distance or angle from the first instance to the last. A member of a spacing other than `UpTo`'s `offset` and `from` is absent only where the decoder did not read it (§5.10). `PitchSpan` is spacing and total extent, with the count derived (CATIA spacing and length, NX pitch and span). `List` holds the spacing between each neighbour pair, in order, so the count is its length plus one (CATIA unequal spacing, FreeCAD `Spacings`, NX list).
 - An angular `Span` of a full turn spaces the instances periodically: the last instance does not repeat the first. Any other span places the first and last instance at its ends.
 - `Fit` spreads `count` instances over the whole path or the whole turn (CATIA complete crown, FreeCAD path array, Inventor fit to path).
 - `UpTo` fills a linear run up to `reference`, measured from `from` on the seed and stopping `offset` short of the reference, with either a count or a spacing (SolidWorks up to reference).
@@ -3032,15 +3032,15 @@ pub enum Retention { DeleteSelected, KeepSelected }
 pub struct Extract { pub source: SetSelection, pub reversed: Option<bool>, pub native_options: NativeOptions, pub source_settings: NativeOptions }
 
 pub struct TransformBodies { pub bodies: SetSelection, pub transformation: Transformation, pub mode: Option<TransformMode>, pub native_options: NativeOptions, pub source_settings: NativeOptions }
-pub enum TransformMode { Move, Copy { count: Dimension<u32>, divisions: Option<Dimension<u32>> } }
+pub enum TransformMode { Move, Copy { count: Option<Dimension<u32>>, divisions: Option<Dimension<u32>> } }
 pub struct Transformation { pub steps: Vec<TransformStep>, pub resolved: Option<Transform> }
 pub enum TransformStep {
-    Translate    { direction: Construction<Direction>, distance: Dimension<Length> },
-    Components   { frame: Option<Construction<Frame>>, delta: [Dimension<Length>; 3] },
+    Translate    { direction: Construction<Direction>, distance: Option<Dimension<Length>> },
+    Components   { frame: Option<Construction<Frame>>, delta: [Option<Dimension<Length>>; 3] },
     PointToPoint { from: Construction<Point>, to: Construction<Point> },
-    Rotate       { axis: Construction<Axis>, angle: Dimension<Angle> },
+    Rotate       { axis: Construction<Axis>, angle: Option<Dimension<Angle>> },
     FrameToFrame { from: Construction<Frame>, to: Construction<Frame> },
-    Scale        { center: Option<Locus>, factors: ScaleFactors },
+    Scale        { center: Option<Locus>, factors: Option<ScaleFactors> },
     Fixed(Transform),
     Constrained { mates: Vec<BodyMate> },
     Native(NonBlankString),
@@ -3048,7 +3048,7 @@ pub enum TransformStep {
 pub struct BodyMate { pub connectors: [JointConnector; 2], pub kind: JointKind, pub alignment: Option<Alignment> }
 pub enum ScaleFactors {
     Uniform(Dimension<NonZeroReal>),
-    PerAxis { factors: [Dimension<NonZeroReal>; 3], frame: Option<Construction<Frame>> },
+    PerAxis { factors: [Option<Dimension<NonZeroReal>>; 3], frame: Option<Construction<Frame>> },
 }
 
 pub struct MoveFaces { pub faces: SetSelection, pub transformation: Transformation, pub native_options: NativeOptions, pub source_settings: NativeOptions }
@@ -3104,10 +3104,10 @@ pub struct Flex {
     pub source_settings: NativeOptions,
 }
 pub enum FlexKind {
-    Bend    { angle: Dimension<Angle>, radius: Option<Dimension<PositiveLength>> },
-    Twist   { angle: Dimension<Angle> },
-    Taper   { factor: Dimension<FiniteReal> },
-    Stretch { distance: Dimension<Length> },
+    Bend    { angle: Option<Dimension<Angle>>, radius: Option<Dimension<PositiveLength>> },
+    Twist   { angle: Option<Dimension<Angle>> },
+    Taper   { factor: Option<Dimension<FiniteReal>> },
+    Stretch { distance: Option<Dimension<Length>> },
     Native(NonBlankString),
 }
 ```
@@ -3240,12 +3240,12 @@ pub enum CurveRelation { TowardReference }
 pub enum LineLength { Law(Law<Length>), UpTo(SetSelection), Native(NonBlankString) }
 pub enum CircleMode {
     ThreeGuides        { guides: [PathRef; 3] },
-    TwoGuidesRadius    { guides: [PathRef; 2], radius: Law<Length> },
+    TwoGuidesRadius    { guides: [PathRef; 2], radius: Option<Law<Length>> },
     CenterAngles       { center: PathRef, reference: PathRef, from: Option<CurveRelation>, angles: [Option<Law<Angle>>; 2] },
-    CenterRadius       { center: PathRef, radius: Law<Length> },
+    CenterRadius       { center: PathRef, radius: Option<Law<Length>> },
     TangentTwoGuides   { passing: PathRef, limit: PathRef, surface: SetSelection },
-    TangentGuideRadius { passing: PathRef, surface: SetSelection, radius: Law<Length>, trim: Option<Dimension<bool>> },
-    TangentLimitRadius { limit: PathRef, surface: SetSelection, radius: Law<Length>, angles: [Option<Law<Angle>>; 2] },
+    TangentGuideRadius { passing: PathRef, surface: SetSelection, radius: Option<Law<Length>>, trim: Option<Dimension<bool>> },
+    TangentLimitRadius { limit: PathRef, surface: SetSelection, radius: Option<Law<Length>>, angles: [Option<Law<Angle>>; 2] },
     Native(NonBlankString),
 }
 ```
@@ -3295,14 +3295,14 @@ pub enum CurveDefinition {
     Text(TextCurve),
     Constructed(Construction<Curve>),
     Corner { arc: Construction<Curve>, trim: Option<Dimension<bool>> },
-    Polygon { placement: Construction<Frame>, sides: Dimension<u32>, circumradius: Dimension<PositiveLength> },
+    Polygon { placement: Construction<Frame>, sides: Option<Dimension<u32>>, circumradius: Option<Dimension<PositiveLength>> },
     Point(Construction<Point>),
     Equation { frame: Construction<Frame>, coordinates: EquationCoordinates },
     Combined { first: CombineOperand, second: CombineOperand, nearest: Option<Dimension<bool>> },
     Offset {
         curve: OrderedSelection,
         support: SetSelection,
-        offset: CurveOffset,
+        offset: Option<CurveOffset>,
         measure: Option<OffsetMeasure>,
         corner: Option<CornerTransition>,
         smoothing: Option<Continuity>,
@@ -3460,12 +3460,12 @@ pub enum SheetMetalKind {
     },
     Rip(Rip),
     Convert(Convert),
-    BreakCorner { corners: SetSelection, size: Dimension<PositiveLength>, shape: CornerBreak },
+    BreakCorner { corners: SetSelection, size: Option<Dimension<PositiveLength>>, shape: CornerBreak },
     ExtendWall { edge: SetSelection, to: Construction<Plane> },
     ExtrudedHole {
         bore: StampOutline,
         entry: Option<SetSelection>,
-        height: Dimension<PositiveLength>,
+        height: Option<Dimension<PositiveLength>>,
         root_fillet: Option<Dimension<PositiveLength>>,
         rule: Option<SheetMetalRuleId>,
     },
@@ -3497,12 +3497,12 @@ pub enum RipPath {
     Sketched { profile: ProfileRef, through: SketchedRipDepth },
 }
 pub enum SketchedRipDepth { SketchWall, Projected }
-pub enum RipWidth { Tear, Gap { gap: Dimension<PositiveLength>, side: Option<KerfSide> } }
+pub enum RipWidth { Tear, Gap { gap: Option<Dimension<PositiveLength>>, side: Option<KerfSide> } }
 pub enum KerfSide { Centered, Left, Right }
 pub struct Convert {
     pub body: SetSelection,
     pub fixed: SetSelection,
-    pub thickness: Dimension<PositiveLength>,
+    pub thickness: Option<Dimension<PositiveLength>>,
     pub from: ConvertFrom,
     pub rips: Vec<ConvertRip>,
     pub bend: BendSpec,
@@ -3513,7 +3513,7 @@ pub enum ConvertFrom {
     Faces { side: Option<ConvertSide>, bends: Vec<ConvertBend> },
     ThinSolid,
 }
-pub struct ConvertRip { pub path: RipPath, pub gap: Dimension<PositiveLength> }
+pub struct ConvertRip { pub path: RipPath, pub gap: Option<Dimension<PositiveLength>> }
 pub enum ConvertSide { Inside, Outside }
 pub enum CornerBreak { Round, Chamfer, Native(NonBlankString) }
 pub enum ConvertBend {
@@ -3521,25 +3521,25 @@ pub enum ConvertBend {
     Face { face: SetSelection },
 }
 pub enum NormalSide { Along, Against, Symmetric }
-pub struct VertexBend { pub vertex: SetSelection, pub radius: Dimension<PositiveLength>, pub radius_side: Option<RadiusSide> }
+pub struct VertexBend { pub vertex: SetSelection, pub radius: Option<Dimension<PositiveLength>>, pub radius_side: Option<RadiusSide> }
 pub enum StampOutline {
     Profile(ProfileRef),
-    Circle { center: Construction<Point>, diameter: Dimension<PositiveLength> },
+    Circle { center: Construction<Point>, diameter: Option<Dimension<PositiveLength>> },
 }
 pub enum StampForm {
     Raised {
         outline: StampOutline,
-        height: Dimension<PositiveLength>,
-        wall_angle: Dimension<Angle>,
+        height: Option<Dimension<PositiveLength>>,
+        wall_angle: Option<Dimension<Angle>>,
         rim_radius: Option<Dimension<PositiveLength>>,
         floor_radius: Option<Dimension<PositiveLength>>,
     },
     Bridge {
         placement: Option<Construction<Frame>>,
-        height: Dimension<PositiveLength>,
-        wall_angle: Dimension<Angle>,
-        length: Dimension<PositiveLength>,
-        width: Dimension<PositiveLength>,
+        height: Option<Dimension<PositiveLength>>,
+        wall_angle: Option<Dimension<Angle>>,
+        length: Option<Dimension<PositiveLength>>,
+        width: Option<Dimension<PositiveLength>>,
         rim_radius: Option<Dimension<PositiveLength>>,
         floor_radius: Option<Dimension<PositiveLength>>,
         relief_length: [Option<Dimension<PositiveLength>>; 2],
@@ -3547,24 +3547,24 @@ pub enum StampForm {
     Louver {
         profile: ProfileRef,
         open_edge: SetSelection,
-        depth: Dimension<PositiveLength>,
-        flap_angle: Dimension<Angle>,
-        wall_angle: Dimension<Angle>,
+        depth: Option<Dimension<PositiveLength>>,
+        flap_angle: Option<Dimension<Angle>>,
+        wall_angle: Option<Dimension<Angle>>,
         rim_radius: Option<Dimension<PositiveLength>>,
     },
     Bead {
         path: ProfileRef,
-        height: Dimension<PositiveLength>,
-        section_radius: Dimension<PositiveLength>,
-        end_radius: Dimension<PositiveLength>,
+        height: Option<Dimension<PositiveLength>>,
+        section_radius: Option<Dimension<PositiveLength>>,
+        end_radius: Option<Dimension<PositiveLength>>,
     },
     StiffeningRib {
         bend: SetSelection,
         at: Construction<Point>,
-        length: Dimension<PositiveLength>,
-        bottom_radius: Dimension<PositiveLength>,
-        wall_angle: Dimension<Angle>,
-        rim_radius: Dimension<PositiveLength>,
+        length: Option<Dimension<PositiveLength>>,
+        bottom_radius: Option<Dimension<PositiveLength>>,
+        wall_angle: Option<Dimension<Angle>>,
+        rim_radius: Option<Dimension<PositiveLength>>,
     },
 }
 pub enum BendSet { All, Selected(SetSelection) }
@@ -3591,11 +3591,11 @@ pub struct Flange {
 pub enum FlangeHeight { Distance(Dimension<PositiveLength>), UpTo { target: SetSelection, offset: Option<Dimension<Length>> } }
 pub enum FlangeWidth {
     Full,
-    Centered { width: Dimension<PositiveLength> },
-    FromEnds { first: Dimension<NonNegativeLength>, second: Dimension<NonNegativeLength> },
-    FromReference { from: Construction<Point>, offset: Dimension<Length>, width: Dimension<PositiveLength>, reversed: bool },
-    PerEdge(Vec<[Dimension<PositiveLength>; 2]>),
-    CenteredPerEdge(Vec<Dimension<PositiveLength>>),
+    Centered { width: Option<Dimension<PositiveLength>> },
+    FromEnds { first: Option<Dimension<NonNegativeLength>>, second: Option<Dimension<NonNegativeLength>> },
+    FromReference { from: Construction<Point>, offset: Option<Dimension<Length>>, width: Option<Dimension<PositiveLength>>, reversed: Option<bool> },
+    PerEdge(Vec<[Option<Dimension<PositiveLength>>; 2]>),
+    CenteredPerEdge(Vec<Option<Dimension<PositiveLength>>>),
 }
 pub enum HeightDatum { InnerSharp, OuterSharp, TangentToBend }
 pub enum BendPosition { MaterialInside, MaterialOutside, AtEdge, TangentToSide }
@@ -3620,10 +3620,10 @@ pub struct Hem {
 }
 pub enum HemSide { SelectedEdgeFace, OppositeFace }
 pub enum HemForm {
-    Flat     { length: Dimension<PositiveLength>, gap: Option<Dimension<PositiveLength>> },
-    Open     { length: Dimension<PositiveLength>, gap: Dimension<PositiveLength> },
-    Teardrop { radius: Dimension<PositiveLength>, length: Dimension<PositiveLength>, gap: Dimension<PositiveLength> },
-    Rolled   { radius: Dimension<PositiveLength>, angle: Dimension<Angle> },
+    Flat     { length: Option<Dimension<PositiveLength>>, gap: Option<Dimension<PositiveLength>> },
+    Open     { length: Option<Dimension<PositiveLength>>, gap: Option<Dimension<PositiveLength>> },
+    Teardrop { radius: Option<Dimension<PositiveLength>>, length: Option<Dimension<PositiveLength>>, gap: Option<Dimension<PositiveLength>> },
+    Rolled   { radius: Option<Dimension<PositiveLength>>, angle: Option<Dimension<Angle>> },
     Native(NonBlankString),
 }
 ```
@@ -3803,12 +3803,12 @@ pub struct JointDrive {
 pub enum DriveAxis { Rotation { axis: FrameAxis }, Translation { axis: FrameAxis } }
 pub enum DriveMode { Force, Acceleration }
 pub enum TangentContact { Outside, Inside }
-pub enum WidthMode { Centered, Free, Gap { distance: Dimension<NonNegativeLength>, from: Option<PairElement> }, Native(NonBlankString) }
+pub enum WidthMode { Centered, Free, Gap { distance: Option<Dimension<NonNegativeLength>>, from: Option<PairElement> }, Native(NonBlankString) }
 pub enum SlotPosition { Free, Centered, Native(NonBlankString) }
 pub enum PathPosition {
     Free,
-    Distance { distance: Dimension<NonNegativeLength>, from_end: Option<Dimension<bool>> },
-    Percent  { fraction: Dimension<Fraction>, from_end: Option<Dimension<bool>> },
+    Distance { distance: Option<Dimension<NonNegativeLength>>, from_end: Option<Dimension<bool>> },
+    Percent  { fraction: Option<Dimension<Fraction>>, from_end: Option<Dimension<bool>> },
 }
 pub enum PathAxisControl { Free, FollowPath { axis: FrameAxis, flip: Option<Dimension<bool>> } }
 pub enum PathRollControl { Free, UpVector { vector: Construction<Direction>, axis: FrameAxis, flip: Option<Dimension<bool>> } }
@@ -4036,8 +4036,9 @@ pub struct Appearance {
     pub textures: Vec<TextureRef>,
     pub native_ref: Option<String>,
 }
+pub enum TextureAssetId { Guid(NonBlankString), Asset(AssetId) }
 pub struct TextureRef {
-    pub asset_guid: String,
+    pub asset_guid: TextureAssetId,
     pub slot: String,
     pub schema: String,
     pub paths: Vec<String>,
@@ -4061,7 +4062,7 @@ pub struct TextureMap2d {
     pub real_world_scale_y: Option<Length>,
     pub coordinates: Option<NonBlankString>,
 }
-pub struct BumpMap { pub normal_map: bool, pub depth: Option<Length>, pub normal_scale: Option<FiniteReal> }
+pub struct BumpMap { pub normal_map: Option<bool>, pub depth: Option<Length>, pub normal_scale: Option<FiniteReal> }
 pub struct AppearanceBinding {
     pub id: AppearanceBindingId,
     pub target: InstanceTarget<AppearanceTarget>,
@@ -4134,7 +4135,7 @@ pub enum AttributeJson {
 
 - **Tessellations.** A tessellation is an indexed triangle mesh, and `of` states what it is. `Body` is a mesh the source stores to display one body of the geometry: `faces` names the faces it covers, empty where the source does not state face ownership, and its vertex positions are in the coordinates of the definition that owns the body. `Display` is a mesh the source stores to display the geometry of its `definition`, its bodies or the instances it places, tied to no one body (an NX part's JT preview, a Creo display strip, a SolidWorks display face that joins no decoded face, a STEP tessellated item that several exact bodies of one product share), in the definition's coordinates. `Definition` is a mesh that is itself geometry of its `definition`, which no B-rep holds: a mesh body (a Fusion mesh body, a FreeCAD mesh object, a Rhino mesh object, a USD `Mesh` prim, an AP242 tessellated part), in the definition's coordinates. A definition owns such a mesh as it owns its bodies, and an occurrence places it with the definition. `Pmi` is a mesh that draws its `pmi`, a presentation annotation (the filled areas of an AP242 tessellated annotation occurrence), in the coordinates its `placement` is stated in. `Unresolved` is a mesh for which the decoder establishes none of these: one that no product lists or that several list, or one whose role it did not read. It is in the coordinates of the source record that holds it, which the document does not place, and `source_object` keeps the source's association. A `Definition` mesh's `name` is the source's display name of the mesh body, `color` its own display colour (D19), and `visible` whether the source displays it (D20), as a body's are (§5.6): a Fusion mesh body's display name; a FreeCAD mesh object's `Label` and `Visibility`; a Rhino mesh object's name, its colour where the object's colour source is the object itself, and its own visibility flag. The visibility of a Rhino object's layer is the layer's (D20), and a colour that the object takes from its layer, its render material, or its parent instance is not the object's, so the mesh states no `color` for it. `colors` holds the colours a source stores per element of a mesh, of any arm, as it holds texture coordinates: one per vertex, one per triangle corner in triangle order, or one per triangle (a Rhino mesh's vertex colours, on a mesh object or on a body's display mesh). A USD `Mesh` prim's `displayColor`, with its `displayOpacity` as `a`, is the mesh's `color` where its interpolation is `constant`, and its `colors` otherwise: `vertex` and `varying` per vertex, `faceVarying` per corner, and `uniform` per triangle, each triangle taking its face's value; an indexed primvar is expanded, and where the two primvars differ in interpolation both are expanded to the finer one. A mesh that stores a colour of its own and colours per element states both. A colour the source stores as a material, or binds to a display mesh, is an appearance bound to the tessellation (Appearances, below): a USD material, a PVZ mesh appearance, an NX JT material diffuse, a SolidWorks DisplayFace colour. Where a mesh body is the whole geometry of a definition of its own that its own occurrence places, the definition and the occurrence state its names and visibility, and the mesh states neither `name` nor `visible`: the definition's `source_name` and `label` hold its source name and label, and the occurrence's `name` and `visible` its display name and visibility (§8.1). A USD `Mesh` prim is such a mesh: the prim's name is its definition's `source_name`, and its `displayName` and `visibility` are its occurrence's `name` and `visible`. So is a FreeCAD mesh object that an `App::Link` places, which states its `Label` and `Visibility` on its own occurrence (§6.7). The name of a PVZ geometry member is the name of the archive member that holds a definition's geometry: it is the `object_id` of the `source_object` of each mesh read from the member, and no body or mesh states it as `name`. The other arms state none of the three: a `Body`, `Display`, or `Pmi` mesh shows the name and visibility of what it displays (the body; the occurrences that place the definition, and the definition's `source_name` and `label`; the annotation), and a `Body` mesh the colour of its body; of an `Unresolved` mesh the decoder did not establish what it displays. A decoder states `Definition` only where the source holds no exact geometry that the mesh displays, and mints no body to carry a mesh. A writer writes a `Definition` mesh as the target's mesh body of that definition. It writes a `Body`, `Display`, or `Pmi` mesh only as the target's display data for what the mesh displays, never as geometry. It writes an `Unresolved` mesh only to the format `source_object` names, and elsewhere charges a loss naming it. For a `Body`, `Display`, or `Pmi` mesh, `state` names the state whose geometry the mesh displays, as an instance target's `state` does (`None`: the current geometry). For a `Definition` mesh, `state` names the state in which the mesh is geometry of its definition: `None` is the current geometry, and a stated state is one that holds the mesh where the current geometry does not (a mesh a later feature replaced; a mesh of a configuration that is not active, which names that configuration's evaluation). A mesh the current geometry holds is stated once, with `None`, whichever feature made it; which earlier states also hold it the document does not state (part 11). A decoder states a `Definition` mesh only where it has established one of the two. A source with no history of mesh features holds current meshes only (a FreeCAD mesh object, a Rhino mesh object, a USD `Mesh` prim, an AP242 tessellated part). In Fusion, a stored mesh listed among the current mesh bodies of a component is a `Definition` mesh of that component with `state: None`. Where the component is not established, it is stated on the definition that holds it in the file, and the decoder charges a loss. A stored mesh not listed as current and joined to no state is `Unresolved` with its `source_object`, and the decoder charges a loss naming it. An `Unresolved` mesh states no `state`, since the decoder did not read which geometry it belongs to. A triangle row holds zero-based vertex indices in the source's winding; a strip lists the vertex rows it spans, in mesh order. `chordal_deflection` is the source's chordal tolerance. `feature_edges` are undirected vertex-index pairs; `triangle_groups` partition the triangle ordinals into the source's face or region groups, in order, and a group's `face` names the face of the tessellation's body whose triangles it holds; `texture_assignments` assign texture assets to disjoint sets of triangle ordinals; each `TextureCoordinates` set, unique by `name` in its tessellation, holds one `(u, v)` value per vertex or per triangle corner. A channel holds a per-element payload the source stores beside the mesh: its addressing (vertex order, or one selector per corner or per triangle), the byte size of one element, a codec-qualified channel kind, an optional source flag word, and its bytes. The flag word is absent when the source states none. `Tessellation` is checked (§2.8): its triangle rows and strips index its vertices, and each strip holds at least three rows. Its triangle ordinal lists are strictly increasing and name its triangles; `triangle_groups` partition them; `texture_assignments` are disjoint. A tessellation with a group that states a `face` is `of: Body`, the face is a face of that body, and the face is one of the arm's `faces` when that list is not empty. Its `TextureCoordinates` names are distinct, and each set holds one value per vertex or per triangle corner as its `addressing` states. `colors` holds one value per vertex, per triangle corner, or per triangle, as its `addressing` states; `Corner` and `Triangle` occur only on a mesh that lists its triangles. A channel's byte length is a whole number of `item_size` elements, one per vertex, or, with `Corner` or `Triangle` addressing, one per index of `indices`, which holds one index per triangle corner or per triangle. Its feature-edge pairs are canonical: each index names a vertex, in each pair the first index is below the second, and the pairs are in strictly increasing order. Its normals are one per vertex or one per triangle corner.
 - **Point clouds.** A point cloud is a set of points that a source stores apart from any body or mesh: it has no topology and no triangles, and it is in the current geometry. `definition` names the product definition that holds it, in whose coordinates `positions` lie. `positions` lists the points in source order, and a point's ordinal is its identity: `normals`, `colors`, and each channel hold one entry per point in that order, or are empty where the source stores none. A normal is the vector the source stores at the point and need not be a unit vector. A colour's `a` is its opacity. A channel holds one number per point, and its `name` states the quantity: `intensity` is a point's scalar intensity. A quantity the source does not name, and the source's derived data (a fitting plane, bounds, flags), stay in the native record that `native_ref` names. `name` is the source's display name, `color` its own display colour (D19), apart from the per-point `colors`, and `visible` whether the source displays it (D20), as a body's are (§5.6). A Rhino `ON_PointCloud` is a point cloud, and only that: its points are `positions`, in millimetres; its point normals `normals`; its point colours `colors`, with `a` = 1 − alpha/255, since Rhino's alpha byte is transparency; its point values, which Rhino states are scalar intensity values, the channel `intensity`; and its object name, its colour where the object's colour source is the object itself, and its own visibility flag `name`, `color`, and `visible`. The visibility of its layer is the layer's (D20), and a colour it takes from its layer, its render material, or its parent instance is not the object's. An array whose count differs from the point count has no per-point meaning and stays in the native record. A FreeCAD points object is a point cloud: its `Points::PropertyPointKernel` is `positions`, its `Points::PropertyNormalList` `normals`, its `Points::PropertyGreyValueList`, each point's grayscale intensity, the channel `intensity`, and its `Label` and `Visibility` `name` and `visible`.
-- **Appearances.** An appearance is a material or render asset: its name, its library, asset, and visual identities, its physical-material token, its schema and category, its base colour, its other shader scalars by schema property name, and its textures. A texture's `asset_guid` is the source texture asset's GUID or the id of its record in the document's `assets`. It names the shader slot it feeds, with its 2D mapping (channel, offsets, scales, a counterclockwise `rotation`, repeat flags, real-world offsets and scales, and the tessellation texture-coordinate set it reads by name, `None` for the source's default set) and its bump or normal-map reading. A binding assigns one appearance to one target: a topology entity, a carrier, an occurrence, a product definition as a whole, a tessellation or one of its triangle groups by the tessellation's id and the group's `source_id`, or a neutral record named by its arena (the field name of its arena in §2's `Model`, §5's `Design`, or `Topology`) and id (`Record`). `Unresolved` is a target the decoder did not resolve to a record of the document: the source assigns the appearance to an object, and the decoder did not join that object to an entity it decoded, or the document holds no record of it (the owner of a SolidWorks appearance record, the object of an NX RMFastLoad colour assignment, the object a CATIA colour packet styles, the item of a STEP styled item). `Definition` is a product definition as a whole: the appearance a source assigns to a part or an assembly itself (a SolidWorks or Inventor part appearance, which a body's appearance shows through, SolidWorks' Appearance Hierarchy and Inventor's About Appearances help; a Creo part or assembly appearance; the style of a STEP component's or assembly node's shape representation, which ranks below the component's solids, inferred, part 11), which colours every entity of the definition and of the instances it places, below what the definition states on them (§4). Its binding has `path: None` and is stated in the definition it names, since a placed instance as a whole is its occurrence. `precedence` states how a binding stands against what the definitions inside the one that states it state for the entities under its target (§4). `Outer` holds over all of it, so that the binding shows whatever those definitions state: a SolidWorks component appearance, which "overrides all appearance assignments in the component's faces, features, bodies, or parts" (Appearance Hierarchy); a STEP assembly node's style, which shows on every constituent whatever the parts state (CAx-IF Recommended Practices for Model Styling and Organization, §4.2.1); a CATIA product's colour, which overrides the child's (About Color Determination); a FreeCAD link's `OverrideMaterial`, which applies the link's appearance to every face of the linked object; and a USD binding `strongerThanDescendants` (`UsdShadeMaterialBindingAPI`). `Nearest` holds over what they state on its own target or a farther one, and under what they state on a nearer one: a USD binding `weakerThanDescendants`, the default. A USD binding on a prim that the document states as an occurrence is stated on that occurrence, with `path: None`; one inside a definition is resolved to the bodies and tessellations it reaches, by its strength. The values of other sources are inferred from what their vendors' staff and users report, and from no stored file (part 11): `Outer` for a STEP instance's style, an Inventor or NX component's override, and a Creo component's appearance in an assembly; `Nearest` for a Creo assembly's own appearance and for a Fusion occurrence's or root component's appearance override, which a body's or a face's appearance inside the component shows through. A binding states `precedence` exactly where a definition inside the one that states it can state a nearer target: on an `Occurrence`, on a `Definition` that owns an occurrence, and on a `Body` or a `Tessellation` with a `path`; on every other binding it is `None`. A writer to a format that orders such a statement the other way writes, for the entities under the binding's target, the colours `effective_display_color` resolves, on the targets its format shows them on, and charges a loss naming the binding where an entity under it then shows another colour. The binding states what the decoder read of the object: `source_entity_id` where it read the source's identity of the object, and `native_ref`, the native record that holds the assignment. A writer of the binding's codec may re-emit that native record (W2, §3.4); a writer that does not applies no `Unresolved` binding and charges a loss naming it. `visible: Some(false)` states that the target is not displayed through this binding (a STEP styled item that an `INVISIBILITY` names), which hides it (§4). `source_entity_id`, `object_type`, and `channels` are the source's identity, type, and change-version channels for the assigned entity, never for the record that assigns it or for the appearance. Beside a resolved target they are Rule N case (b); on an `Unresolved` binding `source_entity_id` is the one statement of which object is assigned, a typed fact whose join is unread (§3.1). An appearance's shader scalars, keyed by their schema's property names, and its texture schemas belong to one application's render-material model, which has no neutral home by scope, as lights do (Rule N case (c)).
+- **Appearances.** An appearance is a material or render asset: its name, its library, asset, and visual identities, its physical-material token, its schema and category, its base colour, its other shader scalars by schema property name, and its textures. A texture's `asset_guid` is `Guid` for the source texture asset's GUID, or `Asset` for the id of its record in the document's `assets`. It names the shader slot it feeds, with its 2D mapping (channel, offsets, scales, a counterclockwise `rotation`, repeat flags, real-world offsets and scales, and the tessellation texture-coordinate set it reads by name, `None` for the source's default set) and its bump or normal-map reading. `BumpMap.normal_map` is absent when the source does not state whether the bitmap stores normals or heights. A binding assigns one appearance to one target: a topology entity, a carrier, an occurrence, a product definition as a whole, a tessellation or one of its triangle groups by the tessellation's id and the group's `source_id`, or a neutral record named by its arena (the field name of its arena in §2's `Model`, §5's `Design`, or `Topology`) and id (`Record`). `Unresolved` is a target the decoder did not resolve to a record of the document: the source assigns the appearance to an object, and the decoder did not join that object to an entity it decoded, or the document holds no record of it (the owner of a SolidWorks appearance record, the object of an NX RMFastLoad colour assignment, the object a CATIA colour packet styles, the item of a STEP styled item). `Definition` is a product definition as a whole: the appearance a source assigns to a part or an assembly itself (a SolidWorks or Inventor part appearance, which a body's appearance shows through, SolidWorks' Appearance Hierarchy and Inventor's About Appearances help; a Creo part or assembly appearance; the style of a STEP component's or assembly node's shape representation, which ranks below the component's solids, inferred, part 11), which colours every entity of the definition and of the instances it places, below what the definition states on them (§4). Its binding has `path: None` and is stated in the definition it names, since a placed instance as a whole is its occurrence. `precedence` states how a binding stands against what the definitions inside the one that states it state for the entities under its target (§4). `Outer` holds over all of it, so that the binding shows whatever those definitions state: a SolidWorks component appearance, which "overrides all appearance assignments in the component's faces, features, bodies, or parts" (Appearance Hierarchy); a STEP assembly node's style, which shows on every constituent whatever the parts state (CAx-IF Recommended Practices for Model Styling and Organization, §4.2.1); a CATIA product's colour, which overrides the child's (About Color Determination); a FreeCAD link's `OverrideMaterial`, which applies the link's appearance to every face of the linked object; and a USD binding `strongerThanDescendants` (`UsdShadeMaterialBindingAPI`). `Nearest` holds over what they state on its own target or a farther one, and under what they state on a nearer one: a USD binding `weakerThanDescendants`, the default. A USD binding on a prim that the document states as an occurrence is stated on that occurrence, with `path: None`; one inside a definition is resolved to the bodies and tessellations it reaches, by its strength. The values of other sources are inferred from what their vendors' staff and users report, and from no stored file (part 11): `Outer` for a STEP instance's style, an Inventor or NX component's override, and a Creo component's appearance in an assembly; `Nearest` for a Creo assembly's own appearance and for a Fusion occurrence's or root component's appearance override, which a body's or a face's appearance inside the component shows through. A binding states `precedence` exactly where a definition inside the one that states it can state a nearer target: on an `Occurrence`, on a `Definition` that owns an occurrence, and on a `Body` or a `Tessellation` with a `path`; on every other binding it is `None`. A writer to a format that orders such a statement the other way writes, for the entities under the binding's target, the colours `effective_display_color` resolves, on the targets its format shows them on, and charges a loss naming the binding where an entity under it then shows another colour. The binding states what the decoder read of the object: `source_entity_id` where it read the source's identity of the object, and `native_ref`, the native record that holds the assignment. A writer of the binding's codec may re-emit that native record (W2, §3.4); a writer that does not applies no `Unresolved` binding and charges a loss naming it. `visible: Some(false)` states that the target is not displayed through this binding (a STEP styled item that an `INVISIBILITY` names), which hides it (§4). `source_entity_id`, `object_type`, and `channels` are the source's identity, type, and change-version channels for the assigned entity, never for the record that assigns it or for the appearance. Beside a resolved target they are Rule N case (b); on an `Unresolved` binding `source_entity_id` is the one statement of which object is assigned, a typed fact whose join is unread (§3.1). An appearance's shader scalars, keyed by their schema's property names, and its texture schemas belong to one application's render-material model, which has no neutral home by scope, as lights do (Rule N case (c)).
 - **Layers.** A presentation layer has a name, a parent layer, a description, and a visibility (D20), and lists the items assigned to it, in no meaningful order, `Source` naming a source item that no neutral type models; a hidden layer hides the items of the layers below it through `parent` (Rhino sublayers).
 - **Attributes.** A source attribute attaches a name and an ordered list of typed values to one target, each value `null` where the source states none at that position. An attribute is the home of every user-visible source property that no typed field holds (§5.12, D3), and every writer writes it. A decoder never states a record's native value as a `SourceAttribute`: it goes to the record's native maps (the `native_options` and `source_settings` of an operation, a PMI annotation, or a parameter, §6, §8, and §5.12). A value is a number, text, a Boolean, a numeric vector, an ordered map with repeated keys kept, a typed JSON tree, a link to a local object (`Reference`, by the source's object name; `SubReference`, with sub-element names; `EmptyReference`, an empty link slot) or to an object of another document (`ExternalReference`), or `Parameter`, the design parameter that a property is where the source states its value by an expression: a link to a dimension, a parameter, or a measure, or an expression bound to the property (§5.12). An attribute on a `Configuration` target is that configuration's value of the like-named attribute of its scope's definition: the part-attribute columns of an NX part family are attributes on the configuration, user string attributes of the family's template.
 
@@ -4535,7 +4536,7 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - Parameter names are unique per (scope, owner); `name` is `None` only for a spreadsheet cell parameter or a parameter that a sketch constraint's dimension binds.
 - Parameter positions are distinct per (scope, owner), and configuration positions are distinct per scope. A spreadsheet cell parameter states no `position`.
 - A parameter's `owner` is a feature or an ordered container of its `scope`, or a model attribute one of whose values is `Parameter` naming the parameter (§5.12, §8).
-- `value`'s variant matches `kind`. A design parameter's `unit` occurs only with a `Quantity` kind and has its exponents.
+- A parameter's and each override's `value` variant matches the parameter's `kind`. A design parameter's `unit` occurs only with a `Quantity` kind and has its exponents.
 - Every `ParameterRef` target resolves: a `Parameter` id exists; an `External` definition exists and has `External` storage. A `through` path resolves from the referencing scope's definition, and its last prototype is the target parameter's scope.
 - An `External` target occurs in a `Source` token or its `unplaced` references, or as the whole tree of a `Neutral` expression that states a design parameter's value (its definition, or a configuration's or an arrangement's override of it), and nowhere else: not below the root of a tree. The parameters of one scope whose expressions are the `External` reference to one definition and name through one path have one kind.
 - A `Dimension::Parameter` or `Negated` binds a parameter of the dimension owner's scope (design dimensions). `Negated` occurs only where `T` is a signed quantity or `bool`.
@@ -4730,11 +4731,11 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 
 **Caches (K2).** Where reference lookup, adjacency, or in-IR arithmetic decides it, and, for a cache of a state, a sketch, or a toolpath, where that record's status is `Current`. Each rule in this list is a Warning. Where a rule states no tolerance, it compares lengths within the linear tolerance, angles within the angular tolerance, and other numbers within a relative 1e-9; an angle between directions that the end points of segments give is compared within the angular tolerance plus, for each such segment, twice the linear tolerance over its length, since each end point is known within the linear tolerance. No cache check evaluates geometry the IR does not hold in closed form: a tangent plane, a curvature, a projection, or an intersection with a curved carrier.
 - a parameter value against a literal expression; a neutral expression that depends on no measure, in its own tree or through the parameters it references, against its cached value where its evaluation has a value (§5.13), within the linear tolerance for lengths, the angular tolerance for angles, and a relative 1e-9 otherwise; an angle parameter that at least one dimension binds, and that every dimension binding it binds as the angle of a rotation step (`PostStep::Rotate`, `PostStep::AxisRotate`), agrees modulo whole turns: a value any whole number of turns from the other is the same rotation (a cached −90° against an expression of 270° or of 630°). No value that depends on a measure is checked: the source evaluates a measure with a kernel and stores it at its own precision (§5.13);
-- solved sketch geometry against the residuals of the constraints that incidence and arithmetic on points, lines, circles, and arcs decide (coincidence, a point on a line or circle, horizontal, vertical, parallel, perpendicular, tangency between lines and circles, distances, angles, radii, and equal lengths and radii); a constraint on a spline, a conic, or a derived curve is not checked; a point's position against the end, center, or fit position of each curve it bounds;
+- solved planar sketch geometry against the residuals of the constraints that incidence and arithmetic on points, lines, circles, and arcs decide (coincidence, a point on a line or circle, horizontal, vertical, parallel, perpendicular, tangency between lines and circles, distances, angles, radii, and equal lengths and radii); a constraint on a spline, a conic, or a derived curve is not checked; an inactive constraint is not checked; a point's position against the end or center of each curve it bounds;
+- solved spatial sketch geometry against the residuals of the active constraints that arithmetic on points and lines decides (coincidence, parallel, perpendicular, aligned distance, line length, and equal segment lengths);
 - a procedural curve against its solved carrier (D23), at the two ends of the solved curve's used parameter range: each support surface's pcurve mapped through its surface, a tolerant intersection's stored end points, and an offset curve's base end points moved by the offset distance, agree with the solved curve's end points within the coincidence allowance (the source's kernel computes the solved carrier and stores it at its own precision); a point that needs a carrier the IR does not hold in closed form, or an evaluation past the caller's work ceiling, is not checked;
 - a construction's `resolved`, and a sketch's resolved frame, against each input that arithmetic on its reference's stored values decides (a point, vertex, line, plane, or frame reference under `Coincident`, `Parallel`, `Perpendicular`, `Offset`, `Angle`, `Midway`, or `Coordinates`, and `Center` or `AxisOf` of a circle or arc), within tolerance, where its references' geometry is in a `Current` state (after an edit of its inputs a construction keeps its `resolved`, which states the solution it takes, §5.9); an input that needs a tangent, a curvature, a projection, or an intersection with a curved carrier is not checked;
 - each `resolved_in` value the same way, against its configuration's states;
-- a rule selection's `resolved` against its terms' result where in-IR adjacency decides it (`Of`, `Boundary`, `LoopEdges`, `All`);
 - a `Transformation`'s `resolved` against its composed steps;
 - a `Place.placement`'s `resolved`, composed with `Place.scale` where its factors are literal or their parameters cached, against `Occurrence.transform` under `Parent`, and against that composition with the prototype's own occurrence under `OwnOccurrence` (D56);
 - a mirror result's `Occurrence.transform` against the seed's placement reflected across the plane's `resolved` and composed with its `orientation` (§6.7);

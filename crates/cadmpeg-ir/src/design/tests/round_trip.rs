@@ -74,7 +74,7 @@ fn thin_walls() -> Vec<ThinWall> {
     vec![
         ThinWall {
             thickness: Thickness::OneSide {
-                value: Dimension::Literal(positive_length(1.0)),
+                value: Some(Dimension::Literal(positive_length(1.0))),
                 side: Some(WallSide::Inside),
             },
             ends: Some(ThinEnds::Capped(Dimension::Literal(positive_length(0.5)))),
@@ -422,13 +422,13 @@ fn every_design_type_round_trips() {
         "Thickness",
         vec![
             Thickness::OneSide {
-                value: Dimension::Literal(positive_length(1.0)),
+                value: Some(Dimension::Literal(positive_length(1.0))),
                 side: None,
             },
             Thickness::Symmetric(Dimension::Literal(positive_length(1.0))),
             Thickness::Offsets {
-                outside: Dimension::Literal(length(1.0)),
-                inside: Dimension::Literal(length(-0.5)),
+                outside: Some(Dimension::Literal(length(1.0))),
+                inside: Some(Dimension::Literal(length(-0.5))),
             },
             Thickness::Native(text("creo:both")),
         ],

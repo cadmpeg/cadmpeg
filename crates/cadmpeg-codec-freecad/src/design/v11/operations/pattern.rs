@@ -309,9 +309,12 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             }
             let intervals = offsets
                 .windows(2)
-                .map(|pair| Length::new(pair[1].get() - pair[0].get()).map(Dimension::Literal))
+                .map(|pair| {
+                    Length::new(pair[1].get() - pair[0].get())
+                        .map(|interval| Some(Dimension::Literal(interval)))
+                })
                 .collect::<Option<Vec<_>>>()?;
-            if bind && intervals.iter().any(|interval| matches!(interval, Dimension::Literal(value) if uses_offset(value.get()))) {
+            if bind && intervals.iter().any(|interval| matches!(interval, Some(Dimension::Literal(value)) if uses_offset(value.get()))) {
                 dropped.push("pattern spacing parameter relationship");
             }
             Some(PatternLayout::Linear(LinearLayout {
@@ -388,9 +391,12 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
         } => {
             let intervals = angles
                 .windows(2)
-                .map(|pair| Angle::new(pair[1].get() - pair[0].get()).map(Dimension::Literal))
+                .map(|pair| {
+                    Angle::new(pair[1].get() - pair[0].get())
+                        .map(|interval| Some(Dimension::Literal(interval)))
+                })
                 .collect::<Option<Vec<_>>>()?;
-            if bind && intervals.iter().any(|interval| matches!(interval, Dimension::Literal(value) if uses_offset(value.get()))) {
+            if bind && intervals.iter().any(|interval| matches!(interval, Some(Dimension::Literal(value)) if uses_offset(value.get()))) {
                 dropped.push("pattern spacing parameter relationship");
             }
             Some(PatternLayout::Circular(CircularLayout {
@@ -494,26 +500,26 @@ fn pattern_layout<C: cadmpeg_ir::features::patterns::CompositeStages>(
             };
             Some(PatternLayout::Scale(ScaleLayout {
                 factor: if bind {
-                    dimension(
+                    Some(dimension(
                         feature,
                         context.parameters,
                         "Factor",
                         *final_factor,
                         final_factor.get(),
-                    )
+                    ))
                 } else {
-                    Dimension::Literal(*final_factor)
+                    Some(Dimension::Literal(*final_factor))
                 },
                 count: if bind {
-                    dimension(
+                    Some(dimension(
                         feature,
                         context.parameters,
                         "Occurrences",
                         *count,
                         f64::from(*count),
-                    )
+                    ))
                 } else {
-                    Dimension::Literal(*count)
+                    Some(Dimension::Literal(*count))
                 },
                 center,
             }))

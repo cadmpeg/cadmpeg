@@ -397,7 +397,6 @@ impl SldprtCodec {
         };
         let passes = history::write::read_back::write_until_read_back(
             ir,
-            digests,
             &mut |withheld| {
                 let mut bytes = Vec::new();
                 let mut cache = shared_cache.borrow_mut();

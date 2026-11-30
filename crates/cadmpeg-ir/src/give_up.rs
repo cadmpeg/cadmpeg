@@ -746,9 +746,10 @@ pub(crate) fn record_text<T: Serialize>(copies: &[T]) -> String {
 }
 
 /// Gives up each seed, in order, as a part (§3.3): states it in its stand-in
-/// or removes it, and adds its `unknowns` stub to `codec`'s namespace and its canonical JSON to `fidelity` as an `untyped` retained
-/// record. The annotations of each record the give-ups remove go with it.
-/// `loss` states the loss of each seed from what its give-up did.
+/// or removes it, and adds its `unknowns` stub to `codec`'s namespace and its
+/// canonical JSON to `fidelity` as an `untyped` retained record. The
+/// annotations of each record the give-ups remove go with it. `loss` states
+/// the loss of each seed from what its give-up did.
 ///
 /// # Errors
 ///
@@ -1023,7 +1024,7 @@ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<usize> {
             return false;
         };
         if record.pointer("/geometry/kind") == Some(&"procedural".into()) {
-            form["geometry"] = serde_json::json!({"kind": "procedural", "value": {
+            form["geometry"] = cadmpeg_core::json!({"kind": "procedural", "value": {
                 "construction": record.pointer("/geometry/value/construction"),
                 "cache": {"kind": "unknown"}
             }});
@@ -1282,9 +1283,9 @@ fn close_rings(ir: &mut CadIr, arena: &Arena, ids: &BTreeSet<String>) {
 }
 
 /// Closes the radial ring of each edge past its coedges of `lost`, which `ir`
-/// does not hold. The coedges left form runs, each ending at a name no coedge holds:
-/// one run closes on itself, and two close on each other, the one cyclic order
-/// of either. The order of more was not read, so they stay open.
+/// does not hold. The coedges left form runs, each ending at a name no coedge
+/// holds: one run closes on itself, and two close on each other, the one cyclic
+/// order of either. The order of more was not read, so they stay open.
 pub(crate) fn close_open_rings(ir: &mut CadIr, lost: &BTreeSet<String>) {
     let coedges = &ir.geometry.coedges;
     let next: BTreeMap<&str, &str> = coedges

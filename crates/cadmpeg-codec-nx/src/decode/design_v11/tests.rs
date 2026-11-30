@@ -579,7 +579,20 @@ fn an_unnamed_record_charges_a_loss_naming_it() {
     ];
     install_expressions(&mut ir, &[("p1", "p1", "10", None), ("p2", "", "10", None)]);
     let (_, losses) = project_charging(&mut ir);
-    assert_eq!(ir.design.arrangements.len(), 1);
+    assert_eq!(ir.design.arrangements.len(), 3);
+    assert_eq!(
+        ir.design
+            .arrangements
+            .iter()
+            .map(|arrangement| {
+                arrangement
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+            })
+            .collect::<Vec<_>>(),
+        [Some("Default"), None, None]
+    );
     assert_eq!(ir.design.parameters.len(), 1);
     let charged = losses
         .iter()
@@ -587,20 +600,10 @@ fn an_unnamed_record_charges_a_loss_naming_it() {
         .collect::<Vec<_>>();
     assert_eq!(
         charged,
-        [
-            (
-                NxLossCode::ArrangementUnnamed.kind(),
-                "NX arrangement nx:arrangements:arrangement#1 stores no name and has no design record."
-            ),
-            (
-                NxLossCode::ArrangementUnnamed.kind(),
-                "NX arrangement nx:arrangements:arrangement#2 stores a blank name and has no design record."
-            ),
-            (
-                NxLossCode::ParameterUnnamed.kind(),
-                "NX expression nx:om-entry-0:parameter#p2 stores a blank name and has no design record."
-            ),
-        ]
+        [(
+            NxLossCode::ParameterUnnamed.kind(),
+            "NX expression nx:om-entry-0:parameter#p2 stores a blank name and has no design record."
+        )]
     );
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
@@ -675,23 +678,29 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
         .design
         .arrangements
         .iter()
-        .map(|arrangement| (arrangement.id.as_str(), arrangement.name.as_str()))
+        .map(|arrangement| {
+            (
+                arrangement.id.as_str(),
+                arrangement
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str),
+            )
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         names,
         [
-            ("nx:arrangements:arrangement#0", "Default"),
-            ("nx:arrangements:arrangement#1", "Open")
+            ("nx:arrangements:arrangement#0", Some("Default")),
+            ("nx:arrangements:arrangement#1", Some("Open"))
         ]
     );
     assert!(ir
         .design
         .arrangements
         .iter()
-        .all(
-            |arrangement| arrangement.kind == ArrangementKind::Positional
-                && arrangement.overrides == Overrides::default()
-        ));
+        .all(|arrangement| arrangement.kind.is_none()
+            && arrangement.overrides == Overrides::default()));
     assert_eq!(
         ir.design.scopes[0]
             .active_arrangements
@@ -705,8 +714,7 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
 
 /// Each arrangement restates the configuration it is minted from, except
 /// its position among the part's configurations, which no design record
-/// orders; a configuration with no name states no arrangement and nothing
-/// restates it.
+/// orders. A blank configuration name is not an arrangement name.
 #[test]
 fn each_arrangement_restates_its_configuration() {
     let mut ir = CadIr::empty();
@@ -726,9 +734,15 @@ fn each_arrangement_restates_its_configuration() {
         restating.cut_by(|restater| restater == &by),
         Some(BTreeSet::from(["ordinal"]))
     );
+    let blank = ir
+        .model
+        .restated()
+        .get("nx:arrangements:arrangement#1")
+        .expect("the blank name is restated");
+    let by = Restater::Record("nx:arrangements:arrangement#1".to_owned());
     assert_eq!(
-        ir.model.restated().get("nx:arrangements:arrangement#1"),
-        None
+        blank.cut_by(|restater| restater == &by),
+        Some(BTreeSet::from(["name", "ordinal"]))
     );
 }
 

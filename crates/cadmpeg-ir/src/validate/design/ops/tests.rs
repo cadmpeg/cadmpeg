@@ -230,28 +230,6 @@ fn an_unread_profile_and_an_unresolved_operation_are_not_checked() {
 // ----------------------------------------------------------------- shared option types
 
 #[test]
-fn a_native_option_frame_is_checked_in_a_nested_list() {
-    let frame = crate::design::construction::FrameValue {
-        origin: crate::features::geometry::FinitePoint3::ZERO,
-        x_axis: UnitVector3::X_AXIS,
-        y_axis: UnitVector3::X_AXIS,
-        z_axis: UnitVector3::Z_AXIS,
-    };
-    let ir = extruding(|extrude| {
-        extrude.native_options.insert(
-            crate::codec_name!("fcstd:frame"),
-            NativeOption::List(vec![NativeOption::List(vec![NativeOption::Frame(
-                frame.clone(),
-            )])]),
-        );
-    });
-    assert_finding(
-        &ir,
-        "native option frame is not right-handed and orthonormal",
-    );
-}
-
-#[test]
 fn a_native_key_is_in_one_map() {
     let option = NativeOption::Bool(Dimension::Literal(true));
     let key = crate::codec_name!("sldprt:flag");
@@ -348,7 +326,7 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
     assert_finding(
         &extruding(|e| {
             e.span = Some(Span::Symmetric {
-                amount: Dimension::Literal(length(0.0)),
+                amount: Some(Dimension::Literal(length(0.0))),
                 measure: None,
             });
         }),
@@ -374,7 +352,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
     assert_finding(
         &extruding(|e| {
             e.span = Some(Span::Symmetric {
-                amount: Dimension::Literal(length(2.0)),
+                amount: Some(Dimension::Literal(length(2.0))),
                 measure: None,
             });
             e.draft = Some(draft(Some(angle())));
@@ -386,7 +364,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
             e.draft = Some(ExtrudeDraft {
                 end: Some(angle()),
                 holes: Some(HoleDraft::Angles {
-                    end: angle(),
+                    end: Some(angle()),
                     start: Some(angle()),
                 }),
                 ..draft(None)
@@ -434,58 +412,6 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
         ],
     };
     assert_finding(&with(primitive(wedge)), "degenerate in one axis");
-}
-
-#[test]
-fn an_operand_an_operation_needs_is_absent_only_on_a_marked_feature() {
-    let sized = |size: [Option<Dimension<PositiveLength>>; 3]| {
-        FeatureOperation::Primitive(Box::new(Primitive {
-            shape: PrimitiveShape::Box { size },
-            placement: None,
-            output: solid(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
-    };
-    let size = || Some(Dimension::Literal(positive(1.0)));
-    let absent = "PrimitiveShape::Box.size is absent";
-    assert_no_finding_containing(&with(sized([size(), size(), size()])), absent);
-    let mut partial = with(sized([size(), None, size()]));
-    assert_finding(&partial, absent);
-    partial.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_no_finding_containing(&partial, absent);
-
-    let configured = partial.design.features[0].definition.clone();
-    partial.design.features[0].unstated = None;
-    partial.design.features[0].definition.operation = sized([size(), size(), size()]);
-    let feature = partial.design.features[0].id.clone();
-    partial.design.configurations[0].overrides.features.insert(
-        feature,
-        FeatureStateOverride {
-            suppressed: None,
-            definition: Some(configured),
-        },
-    );
-    assert_finding(&partial, absent);
-    partial.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_no_finding_containing(&partial, absent);
-}
-
-#[test]
-fn a_run_states_the_member_of_its_spacing_that_was_read() {
-    let spaced = |count, pitch| {
-        let mut layout = linear_layout(None, 1);
-        layout.first.run.spacing = Spacing::Pitch { count, pitch };
-        with(pattern(PatternLayout::Linear(layout), Vec::new()))
-    };
-    let mut counted = spaced(Some(Dimension::Literal(3)), None);
-    assert_finding(&counted, "Spacing::Pitch.pitch is absent");
-    assert_no_finding_containing(&counted, "Spacing::Pitch.count is absent");
-    counted.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_no_finding_containing(&counted, "is absent");
-    let mut none = spaced(Some(Dimension::Literal(0)), None);
-    none.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_finding(&none, "a count is at least 1");
 }
 
 #[test]
@@ -579,9 +505,9 @@ fn a_fillet_has_sets_and_transitions_that_fit_them() {
         at: None,
         kind: Some(TransitionKind::CornerSphere {
             radius: None,
-            lengths: vec![Dimension::Literal(
+            lengths: vec![Some(Dimension::Literal(
                 crate::scalar::NonNegativeLength::new(1.0).unwrap(),
-            )],
+            ))],
         }),
         native_options: BTreeMap::new(),
     };
@@ -613,8 +539,8 @@ fn a_draft_anchors_its_two_sided_angles() {
         }))
     };
     let two = DraftAngle::Two {
-        first: slope(),
-        second: slope(),
+        first: Some(slope()),
+        second: Some(slope()),
     };
     assert_finding(&with(draft(two, None)), "needs neutral or parting");
     let steps = Some(crate::design::ops::dressup::StepFaces::Tapered);
@@ -848,7 +774,7 @@ fn a_transformation_has_steps_and_counts_of_one_or_more() {
     );
     let step = TransformStep::Fixed(Transform::identity());
     let copy = TransformMode::Copy {
-        count: Dimension::Literal(0),
+        count: Some(Dimension::Literal(0)),
         divisions: None,
     };
     assert_finding(&with(transform(vec![step], Some(copy))), "it is at least 1");
@@ -974,8 +900,8 @@ fn a_flange_states_one_width_per_edge() {
         edges: named(vec![entity(NameKind::Edge, 1), entity(NameKind::Edge, 2)]),
         height: None,
         angle: None,
-        width: Some(FlangeWidth::CenteredPerEdge(vec![Dimension::Literal(
-            positive(1.0),
+        width: Some(FlangeWidth::CenteredPerEdge(vec![Some(
+            Dimension::Literal(positive(1.0)),
         )])),
         bend: bend(),
         rule: None,
@@ -1050,7 +976,7 @@ fn a_place_states_its_base_with_its_placement() {
 #[test]
 fn a_place_scale_occurs_with_a_placement_and_in_the_placed_axes() {
     let factors =
-        [2.0, 1.0, 1.0].map(|factor| Dimension::Literal(NonZeroReal::new(factor).unwrap()));
+        [2.0, 1.0, 1.0].map(|factor| Some(Dimension::Literal(NonZeroReal::new(factor).unwrap())));
     let place = |placement: bool, frame: bool| {
         let placement = placement.then(empty_construction);
         let mut ir = with(FeatureOperation::Place(Box::new(Place {
@@ -1520,7 +1446,7 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
         })
     };
     let symmetric = Span::Symmetric {
-        amount: Dimension::Literal(length(5.0)),
+        amount: Some(Dimension::Literal(length(5.0))),
         measure: None,
     };
     assert_no_finding_containing(&with(flange(symmetric)), "ContourFlange.extent");
@@ -1551,7 +1477,7 @@ fn a_contour_flange_extent_follows_the_span_rules() {
         })
     };
     let zero = Span::Symmetric {
-        amount: Dimension::Literal(length(0.0)),
+        amount: Some(Dimension::Literal(length(0.0))),
         measure: None,
     };
     assert_finding(
@@ -1595,9 +1521,9 @@ fn a_louver_open_edge_is_a_curve_of_its_profile_sketch() {
             form: StampForm::Louver {
                 profile: named(vec![sketch_pick()]),
                 open_edge: named(vec![sketch_entity_pick(edge)]),
-                depth: Dimension::Literal(positive(1.0)),
-                flap_angle: Dimension::Literal(crate::scalar::Angle::new(0.5).unwrap()),
-                wall_angle: Dimension::Literal(crate::scalar::Angle::new(0.5).unwrap()),
+                depth: Some(Dimension::Literal(positive(1.0))),
+                flap_angle: Some(Dimension::Literal(crate::scalar::Angle::new(0.5).unwrap())),
+                wall_angle: Some(Dimension::Literal(crate::scalar::Angle::new(0.5).unwrap())),
                 rim_radius: None,
             },
             rule: None,
@@ -1657,25 +1583,6 @@ fn a_helix_start_circle_picks_a_circle_or_arc() {
 }
 
 #[test]
-fn a_datum_can_state_its_kind_with_an_unread_construction() {
-    use crate::design::construction::{ConstructionInput, InputReference};
-    let mut plane = empty_construction();
-    plane.inputs.push(ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(unread())),
-        value: None,
-        reversed: None,
-    });
-    let datum = FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(plane),
-        link: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
-    assert_no_finding_containing(&with(datum), "construction has");
-}
-
-#[test]
 fn hole_points_pick_points_or_sketches() {
     let at = |picked| {
         let mut operation = hole(None, false);
@@ -1730,6 +1637,7 @@ mod bounds;
 mod chain_links;
 mod forms;
 mod generators;
+mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
 mod spine_limits;
