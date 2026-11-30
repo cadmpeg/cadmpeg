@@ -114,7 +114,6 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         product_definitions: Written,
         occurrences: Written,
         drawings: Dropped,
-        semantic_annotations: Dropped,
         tessellations: ap242(schema.supports_tessellation()),
         point_clouds: Omitted,
         appearances: Written,

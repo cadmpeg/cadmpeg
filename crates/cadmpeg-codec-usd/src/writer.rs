@@ -112,7 +112,6 @@ const COVERAGE: ArenaDispositions = {
         product_definitions: Written,
         occurrences: Written,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Reported,
         point_clouds: Omitted,
         appearances: Reported,

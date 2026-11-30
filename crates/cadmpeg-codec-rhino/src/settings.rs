@@ -591,10 +591,11 @@ pub(crate) enum UnitBinding {
 impl UnitBinding {
     /// Classifies a parsed units record, including its legal absence.
     pub(crate) fn from_units(units: Option<&UnitsAndTolerances>) -> Self {
-        let Some(units) = units else {
-            return Self::Unavailable;
-        };
-        match &units.unit {
+        units.map_or(Self::Unavailable, |units| Self::from_unit(&units.unit))
+    }
+
+    fn from_unit(unit: &UnitSystem) -> Self {
+        match unit {
             UnitSystem::None => Self::Native,
             UnitSystem::Unset => Self::Unavailable,
             UnitSystem::Standard(unit) => Self::Millimeters((*unit).into()),
@@ -735,8 +736,22 @@ pub(crate) struct DocumentSettings {
     pub(crate) model_url: Option<String>,
     /// Units and tolerances.
     pub(crate) units: Option<UnitsAndTolerances>,
+    /// The length unit of page space. A file that states none measures its
+    /// pages in the model unit.
+    pub(crate) page_units: Option<UnitSystem>,
     /// Unsupported known settings.
     pub(crate) unsupported: Vec<SettingDescriptor>,
+}
+
+impl DocumentSettings {
+    /// The scale of page-space lengths to millimetres.
+    pub(crate) fn page_scale(&self) -> Option<MillimeterScale> {
+        match &self.page_units {
+            Some(unit) => UnitBinding::from_unit(unit),
+            None => UnitBinding::from_units(self.units.as_ref()),
+        }
+        .neutral_scale()
+    }
 }
 
 /// Layer hierarchy fields carried by the same versioned prefix.
@@ -1751,7 +1766,7 @@ fn parse_settings_attributes(
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
-) -> Result<(), FramingError> {
+) -> Result<Option<UnitSystem>, FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let version = packed(&mut reader)?;
     if version.0 != 1 {
@@ -1760,6 +1775,7 @@ fn parse_settings_attributes(
             "unsupported settings-attributes version",
         ));
     }
+    let mut page_units = None;
     read_finite(&mut reader, "linetype display scale")?;
     color(&mut reader)?;
     for _ in 0..3 {
@@ -1769,7 +1785,7 @@ fn parse_settings_attributes(
         let (mut payload, _) =
             anonymous_payload(data, &mut reader, archive, "settings-attributes page units")?;
         anonymous_version(&mut payload, "settings-attributes page-units wrapper")?;
-        parse_units_reader(ctx, &mut payload, false)?;
+        page_units = Some(parse_units_reader(ctx, &mut payload, false)?.unit);
     }
     if version.1 >= 2 {
         uuid(&mut reader)?;
@@ -1793,7 +1809,7 @@ fn parse_settings_attributes(
         }
     }
     reader.skip_remaining()?;
-    Ok(())
+    Ok(page_units)
 }
 
 fn parse_mesh_record(
@@ -2839,7 +2855,8 @@ fn parse_setting(
         PLUGIN_LIST => parse_plugin_list(data, record, archive),
         UNITS => parse_units(ctx, data, record).map(|value| settings.units = Some(value)),
         RENDER_MESH | ANALYSIS_MESH => parse_mesh_record(data, record, archive),
-        ATTRIBUTES => parse_settings_attributes(ctx, data, record, archive),
+        ATTRIBUTES => parse_settings_attributes(ctx, data, record, archive)
+            .map(|page_units| settings.page_units = page_units),
         CURRENT_LAYER => {
             settings.current_layer = Some(short_index(record, "current layer")?);
             Ok(())

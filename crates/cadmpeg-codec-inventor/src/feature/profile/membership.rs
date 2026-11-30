@@ -2,7 +2,8 @@
 //! Selected profile membership for persistent curve names.
 
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::sketches::Sketch;
+
+use crate::sketch::read::ReadSketch;
 
 use super::ProfileIndex;
 
@@ -13,7 +14,7 @@ impl ProfileIndex<'_> {
         &self,
         token: &str,
         ordinal: u32,
-        sketch: &Sketch,
+        sketch: &ReadSketch,
         profile: &PlanarProfileRef,
     ) -> Vec<i64> {
         let mut names = self
@@ -32,7 +33,7 @@ impl ProfileIndex<'_> {
         &self,
         token: &str,
         ordinal: u32,
-        sketch: &Sketch,
+        sketch: &ReadSketch,
         profile: &PlanarProfileRef,
         name: i64,
     ) -> bool {

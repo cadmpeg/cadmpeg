@@ -245,6 +245,8 @@ pub(crate) enum InventorLossCode {
     FeatureSurfaceLoftFaceLoopNative,
     /// A surface loft reads part-operation value 5 as a new-body creation.
     FeatureSurfaceLoftOperationAssumed,
+    /// A named face of the final model contradicts a loft that its history state proves.
+    FeatureLoftFinalModelContradicts,
     /// Inventor operations retain unresolved suppression and dependency state.
     FeatureStateUnresolved,
     /// Derived components retain external source construction only natively.
@@ -495,6 +497,7 @@ impl InventorLossCode {
             Self::FeatureSurfaceLoftSectionsNative => "feature.surface-loft-sections-native",
             Self::FeatureSurfaceLoftFaceLoopNative => "feature.surface-loft-face-loop-native",
             Self::FeatureSurfaceLoftOperationAssumed => "feature.surface-loft-operation-assumed",
+            Self::FeatureLoftFinalModelContradicts => "feature.loft-final-model-contradicts",
             Self::FeatureStateUnresolved => "feature.state-unresolved",
             Self::FeatureDerivedSourceNative => "feature.derived-source-native",
             Self::FeatureDerivedResultNative => "feature.derived-result-native",
@@ -652,6 +655,7 @@ impl InventorLossCode {
             | Self::FeatureSurfaceLoftSectionsNative
             | Self::FeatureSurfaceLoftFaceLoopNative
             | Self::FeatureSurfaceLoftOperationAssumed
+            | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
             | Self::SketchConstructionUnresolved
             | Self::SketchAxisDistanceNative
@@ -862,6 +866,7 @@ mod tests {
                 "feature.surface-loft-sections-native",
                 "feature.surface-loft-face-loop-native",
                 "feature.surface-loft-operation-assumed",
+                "feature.loft-final-model-contradicts",
                 "feature.state-unresolved",
                 "feature.derived-source-native",
                 "feature.derived-result-native",

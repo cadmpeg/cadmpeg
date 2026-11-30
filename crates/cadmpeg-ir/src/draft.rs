@@ -20,7 +20,6 @@ use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface,
 use crate::products::{Occurrence, ProductDefinition};
 use crate::provenance::Exactness;
 use crate::schema::{EntityKind, EntitySchema};
-use crate::semantic_annotations::SemanticAnnotation;
 use crate::sketches::{
     Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity,

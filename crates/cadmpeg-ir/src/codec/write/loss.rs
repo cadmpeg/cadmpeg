@@ -230,7 +230,7 @@ impl ExportLossCode {
             EntityKind::Drawing | EntityKind::DeclaredMeasure => {
                 LossTaxonomy::MetadataNotTransferred
             }
-            EntityKind::SemanticAnnotation | EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
+            EntityKind::PmiAnnotation => LossTaxonomy::PmiOmitted,
             EntityKind::Tessellation => LossTaxonomy::TessellationOmitted,
             EntityKind::PointCloud => LossTaxonomy::PointCloudOmitted,
             EntityKind::DesignScope

@@ -5,7 +5,7 @@ use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::write::{
     target::{Catalog, DialectFree, ResolvedWrite},
     ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeError, EncodeInput, Encoder,
-    EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput,
+    EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
 };
 use crate::codec::FormatId;
 use crate::examples::unit_cube;
@@ -41,10 +41,11 @@ fn an_encode_whose_outputs_lack_a_name_for_an_output_is_refused_before_planning(
     let error = NeutralEncoder
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("an unnamed output refuses the encode, got {error}")
     };
     assert_eq!(definition, root);
+    assert_eq!(reason, UnnamedOutput::NoName);
 }
 
 #[test]
@@ -307,10 +308,11 @@ fn a_per_file_encode_that_names_only_the_root_is_refused_before_planning() {
     let error = PerFileEncoder
         .plan(EncodeInput::new(&ir, None))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the part's output has no name, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::NoName);
 }
 
 #[test]
@@ -325,10 +327,11 @@ fn a_plan_with_several_outputs_refuses_one_destination() {
         .unwrap();
     let mut bytes = Vec::new();
     let error = plan.write_to(&mut bytes).unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the destination names no output of the part, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::OneDestination);
     assert!(bytes.is_empty());
 }
 
@@ -342,10 +345,11 @@ fn two_outputs_with_one_name_are_refused_before_planning() {
     let error = PerFileEncoder
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
-    let EncodeError::OutputUnnamed { definition } = error else {
+    let EncodeError::OutputUnnamed { definition, reason } = error else {
         panic!("the part's output takes the root's name, got {error}")
     };
     assert_eq!(definition, definition_id("part"));
+    assert_eq!(reason, UnnamedOutput::RepeatedName);
 }
 
 /// A writer of a format that stores one definition per file. Its payload
@@ -511,7 +515,7 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
     }
     .plan(input)
     .unwrap_err();
-    assert!(matches!(error, EncodeError::Backend(_)), "got {error:?}");
+    assert!(matches!(error, EncodeError::Failed(_)), "got {error:?}");
 }
 
 /// A writer of a format that stores one definition per file. It keeps the

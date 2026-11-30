@@ -19,6 +19,7 @@ use crate::report::{loss::LossNote, Severity};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub enum Check {
     /// A whole-document check was skipped for a fragment.
     FragmentSkipped,
@@ -26,8 +27,8 @@ pub enum Check {
     /// globally unique. A native validator reports a duplicated, unowned, or
     /// uncovered source-native identity here as well.
     Identity,
-    /// A PMI target, datum reference, datum system, or semantic-annotation
-    /// reference does not resolve.
+    /// A PMI target, datum reference, datum system, or annotation that a
+    /// presentation depicts does not resolve.
     Pmi,
     /// A presentation-layer item does not resolve, or an appearance texture
     /// mapping or bump map carries a non-finite value.

@@ -138,7 +138,6 @@ macro_rules! draft_core_rules {
             crate::rule_name!("products.sketch-owning-definition"),
             crate::rule_name!("referential_integrity.entity-schema-cannot-state-typed-references"),
             crate::rule_name!("referential_integrity.unresolved-typed-reference"),
-            crate::rule_name!("semantic_annotations.invalid-semantic-annotation-reference"),
             crate::rule_name!("sketches.constraint-entity-kinds"),
             crate::rule_name!("sketches.diameter-parameter-does-not-equal-twice"),
             crate::rule_name!("sketches.invalid-spatial-sketch-nurbs-surface"),

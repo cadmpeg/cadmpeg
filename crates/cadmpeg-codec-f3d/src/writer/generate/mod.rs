@@ -953,7 +953,6 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
         product_definitions: Omitted,
         occurrences: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
         appearances,

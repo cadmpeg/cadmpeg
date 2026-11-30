@@ -1761,7 +1761,6 @@ fn retain_standard_population_model(ir: &mut CadIr) {
         product_definitions,
         occurrences,
         drawings,
-        semantic_annotations,
         tessellations,
         appearances,
         appearance_bindings,
