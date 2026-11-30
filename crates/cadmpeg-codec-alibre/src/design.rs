@@ -973,13 +973,11 @@ pub(crate) fn project(
             }
             Operation::Fillet {
                 edge_signatures, ..
-            } => {
-                if projection.edge_picks(edge_signatures).is_none() {
-                    notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
-                        "state {} selects its edges by topology signature, which names no edge between two faces of the body",
-                        feature.name
-                    )));
-                }
+            } if projection.edge_picks(edge_signatures).is_none() => {
+                notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
+                    "state {} selects its edges by topology signature, which names no edge between two faces of the body",
+                    feature.name
+                )));
             }
             _ => {}
         }
