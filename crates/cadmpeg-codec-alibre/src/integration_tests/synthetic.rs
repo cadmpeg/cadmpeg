@@ -993,7 +993,7 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     assert!(matches!(kind, PairedJointKind::AxisCoincidence {}));
     for connector in connectors.as_slice() {
         assert_eq!(connector.frame, Transform::identity());
-        assert_eq!(connector.operand.subelements, [axis.clone()]);
+        assert_eq!(connector.operand.subelements, std::slice::from_ref(&axis));
     }
     let JointOperands::Pair { kind, .. } = joints[1].operands() else {
         panic!("a paired joint");
