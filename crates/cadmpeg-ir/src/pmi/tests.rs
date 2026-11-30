@@ -872,7 +872,7 @@ fn a_presentation_round_trips_its_form_and_keeps_empty_collections() {
     presentation.curves =
         vec![crate::ids::CurveId::mint("test:geometry:curve#0").expect("valid identity")];
     presentation.assets =
-        vec![crate::ids::Identity::new("test:model:asset#mark").expect("valid identity")];
+        vec![crate::assets::AssetId::mint("test:model:asset#mark").expect("valid identity")];
     let wire = round_trip(&presentation);
     assert_eq!(wire["text_style"]["height"], 2.5);
     assert_eq!(wire["curves"][0], "test:geometry:curve#0");

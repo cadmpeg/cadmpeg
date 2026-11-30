@@ -1802,7 +1802,9 @@ A note's text is its lines joined by line breaks: `LabelText`, `Text`, or `AnnoT
 characters it shows; where that differs from the stored text, the stored text is a source setting. A
 balloon's text is `Text`, and a weld symbol's `TailText`. `TextSize` and `Font` are the text style.
 A file that an annotation includes (a picture, the files of a symbol) is an asset, which the
-presentation names; a symbol's `Symbol` text is named in `drawing.fact-unstated`.
+presentation names. A file that a drawing record includes (a template's file, the pattern of a
+hatch) is an asset, which the drawing names. A file that the archive does not hold, or that is
+inline, is not an asset and stays with its property. A symbol's `Symbol` text is named in `drawing.fact-unstated`.
 
 Neither a persisted TechDraw dimension nor its presentation has a scalar measurement property; the
 measurement is computed from the references, so decode does not select `Value`, `Measurement`,
@@ -2437,8 +2439,8 @@ is then the rest of the turn, and shows the negative of another dimension's valu
 the line directions.
 
 `TheoreticalExact` true is a basic dimension. `OverTolerance` and `UnderTolerance` are
-`App::PropertyQuantityConstraint` properties with direct `Float` values, or `App::PropertyFloat` in
-FreeCAD 0.18, in millimetres, or degrees for an angle. They are the tolerance's deviations where `ArbitraryTolerances` and `TheoreticalExact`
+`App::PropertyQuantityConstraint` properties with direct `Float` values, or
+`App::PropertyQuantity` or `App::PropertyFloat` in older releases, in millimetres, or degrees for an angle. They are the tolerance's deviations where `ArbitraryTolerances` and `TheoreticalExact`
 are not true and the upper exceeds the lower; a deviation that is not stored is zero. `EqualTolerance`
 true makes the lower deviation the negative of `OverTolerance`. Nonzero values that the tolerance
 does not state stay in `native_options`, with `FormatSpecOverTolerance` and

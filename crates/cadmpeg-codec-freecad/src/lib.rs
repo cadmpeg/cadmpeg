@@ -985,6 +985,7 @@ impl CodecBackend for FcstdCodec {
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
+                &scan.data,
                 &link_targets,
                 &hosts,
             )?);

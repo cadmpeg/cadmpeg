@@ -240,8 +240,7 @@ pub(crate) fn enumeration_entry<'a>(
     label.as_deref().or_else(|| built_in.get(*index).copied())
 }
 
-/// The property `name`, where it has one of the expected types. `FreeCAD`
-/// restores no value from a property of another type.
+/// The property `name`, where it has one of the expected types.
 fn typed_property<'a>(
     properties: &[&'a PropertyRecord],
     name: &str,

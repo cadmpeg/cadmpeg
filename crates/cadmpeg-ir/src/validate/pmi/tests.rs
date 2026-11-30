@@ -13,7 +13,7 @@ use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
 use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
 use crate::features::ParameterId;
-use crate::ids::{CurveId, Identity};
+use crate::ids::CurveId;
 use crate::ids::{PmiId, ProductDefinitionId};
 use crate::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use crate::pmi::{
@@ -1011,7 +1011,8 @@ fn a_presentation_curve_and_asset_name_records() {
 
     let mut ir = CadIr::empty();
     let mut missing = Presentation::new(None, None, Vec::new());
-    missing.assets = vec![Identity::new("test:model:asset#missing").expect("valid identity")];
+    missing.assets =
+        vec![crate::assets::AssetId::mint("test:model:asset#missing").expect("valid identity")];
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("show"),
         Vec::new(),

@@ -15168,10 +15168,10 @@
           "$ref": "#/$defs/DrawingDefinition"
         },
         "assets": {
-          "description": "The records of the embedded files the source record names, in source\norder: a template's file, a section's hatch patterns.",
+          "description": "The files the source record names, in source order: a template's\nfile, a section's hatch patterns.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Identity"
+            "$ref": "#/$defs/AssetId"
           }
         },
         "native_ref": {
@@ -41249,7 +41249,7 @@
               "description": "Images and other assets the presentation shows.",
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Identity"
+                "$ref": "#/$defs/AssetId"
               }
             }
           },

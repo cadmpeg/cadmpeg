@@ -2390,7 +2390,28 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assets": [],
+      "assets": [
+        {
+          "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOmZyZWVjYWQ9Imh0dHA6Ly93d3cuZnJlZWNhZHdlYi5vcmcvd2lraS9pbmRleC5waHA/dGl0bGU9U3ZnX05hbWVzcGFjZSIgd2lkdGg9IjIxMG1tIiBoZWlnaHQ9IjI5N21tIiB2aWV3Qm94PSIwIDAgMjEwIDI5NyI+CjxyZWN0IHg9IjEwIiB5PSIxMCIgd2lkdGg9IjE5MCIgaGVpZ2h0PSIyNzciIGZpbGw9Im5vbmUiIHN0cm9rZT0iYmxhY2siIHN0cm9rZS13aWR0aD0iMC41Ii8+CjxwYXRoIGQ9Ik0xMTAgMjY3IEgyMDAgTTExMCAyNjcgVjI4NyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIvPgo8dGV4dCBpZD0iVGl0bGVUZXh0IiB4PSIxMTUiIHk9IjI3OCIgZm9udC1zaXplPSI0IiBmcmVlY2FkOmVkaXRhYmxlPSJUaXRsZSI+PHRzcGFuIGlkPSJUaXRsZVZhbHVlIj5TeW50aGV0aWMgYm94PC90c3Bhbj48L3RleHQ+PGNpcmNsZSBjeD0iNTAiIGN5PSI1MCIgcj0iMTAiLz48cGF0aCBkPSJNMjAgMjAgQTEwIDEwIDAgMCAxIDMwIDMwIi8+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#techdraw-template.svg:file",
+          "media_type": "image/svg+xml",
+          "name": "techdraw-template.svg",
+          "native_ref": "fcstd:native:entry#techdraw-template.svg"
+        },
+        {
+          "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOmZyZWVjYWQ9Imh0dHA6Ly93d3cuZnJlZWNhZHdlYi5vcmcvd2lraS9pbmRleC5waHA/dGl0bGU9U3ZnX05hbWVzcGFjZSIgd2lkdGg9IjIxMG1tIiBoZWlnaHQ9IjI5N21tIiB2aWV3Qm94PSIwIDAgMjEwIDI5NyI+CjxyZWN0IHg9IjEwIiB5PSIxMCIgd2lkdGg9IjE5MCIgaGVpZ2h0PSIyNzciIGZpbGw9Im5vbmUiIHN0cm9rZT0iYmxhY2siIHN0cm9rZS13aWR0aD0iMC41Ii8+CjxwYXRoIGQ9Ik0xMTAgMjY3IEgyMDAgTTExMCAyNjcgVjI4NyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIvPgo8dGV4dCBpZD0iVGl0bGVUZXh0IiB4PSIxMTUiIHk9IjI3OCIgZm9udC1zaXplPSI0IiBmcmVlY2FkOmVkaXRhYmxlPSJUaXRsZSI+PHRzcGFuIGlkPSJUaXRsZVZhbHVlIj5TeW50aGV0aWMgYm94PC90c3Bhbj48L3RleHQ+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#techdraw-template1.svg:file",
+          "media_type": "image/svg+xml",
+          "name": "techdraw-template1.svg",
+          "native_ref": "fcstd:native:entry#techdraw-template1.svg"
+        }
+      ],
       "attributes": [],
       "colliders": [],
       "declared_measures": [],
@@ -2810,7 +2831,7 @@
         },
         {
           "assets": [
-            "fcstd:native:entry#techdraw-template1.svg"
+            "fcstd:model:asset#techdraw-template1.svg:file"
           ],
           "definition": {
             "curves": [],
@@ -2979,7 +3000,7 @@
         },
         {
           "assets": [
-            "fcstd:native:entry#techdraw-template.svg"
+            "fcstd:model:asset#techdraw-template.svg:file"
           ],
           "definition": {
             "fields": [

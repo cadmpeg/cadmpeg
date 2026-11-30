@@ -2150,7 +2150,18 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assets": [],
+      "assets": [
+        {
+          "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMTBtbSIgaGVpZ2h0PSIyOTdtbSIgdmlld0JveD0iMCAwIDIxMCAyOTciPjxyZWN0IHg9IjUiIHk9IjUiIHdpZHRoPSIyMDAiIGhlaWdodD0iMjg3IiBmaWxsPSJub25lIiBzdHJva2U9ImJsYWNrIi8+PHRleHQgeD0iMTAiIHk9IjI4OCI+Y2FkbXBlZyBDQzA8L3RleHQ+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#cc0_template.svg:file",
+          "media_type": "image/svg+xml",
+          "name": "cc0_template.svg",
+          "native_ref": "fcstd:native:entry#cc0_template.svg"
+        }
+      ],
       "attributes": [],
       "colliders": [],
       "declared_measures": [],
@@ -2202,7 +2213,7 @@
         },
         {
           "assets": [
-            "fcstd:native:entry#cc0_template.svg"
+            "fcstd:model:asset#cc0_template.svg:file"
           ],
           "definition": {
             "fields": [],
