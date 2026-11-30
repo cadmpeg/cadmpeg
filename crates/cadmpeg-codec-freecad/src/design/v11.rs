@@ -58,7 +58,7 @@ use crate::product::{ProductNodes, UnresolvedLink};
 mod joints;
 mod native_values;
 mod operations;
-mod parameters;
+pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
 
