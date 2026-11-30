@@ -1741,11 +1741,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
             .all(|connector| connector.frame == Transform::identity()));
         assert!(losses.is_empty());
         let mut external = make_joint(Vec::new());
-        external.connectors[0].operand = Operand::external(
-            Some(cadmpeg_core::nonblank_literal!("missing.f3d")),
-            FIRST.to_owned(),
-            Vec::new(),
-        );
+        external.connectors[0].operand = Operand::external(None, FIRST.to_owned(), Vec::new());
         let mut losses = Vec::new();
         assert!(!super::super::retain_complete_joint(
             &mut external,
