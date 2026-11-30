@@ -22,8 +22,6 @@ use super::build::units::{
     scale_finite_point3, scale_length, scale_nonzero_length, scale_positive_length,
 };
 
-mod arena;
-
 /// The section a sweep consumes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Profile {

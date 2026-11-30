@@ -11,7 +11,7 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 
 use super::super::dimensions::{
     feature_dimension_parameter_row_id, planned_feature_dimension_parameter_ids,
-    push_feature_source_parameter, transfer_feature_dimensions,
+    transfer_feature_dimensions,
 };
 
 fn layout_key() -> cadmpeg_ir::sketches::SketchId {
@@ -112,23 +112,6 @@ fn dimension_transfer_records_parameter_for_external_id() {
         Some("creo:featdefs:parameter#917:3")
     );
     assert_eq!(carriers.parameters().len(), 1);
-}
-
-#[test]
-fn feature_source_parameter_keeps_order_and_duplicate_refusal() {
-    let id = ParameterId::mint("creo:featdefs:parameter#917:3".to_string())
-        .expect("valid test identity");
-    let mut content = cadmpeg_ir::features::FeatureContent::default();
-    push_feature_source_parameter(&mut content, id.clone())
-        .expect("one reference fits service limits");
-    assert_eq!(content.len(), 1);
-    assert!(
-        matches!(&content[0], cadmpeg_ir::features::FeatureSourceContent::Parameter(value)
-        if value == &id)
-    );
-    let error = push_feature_source_parameter(&mut content, id)
-        .expect_err("duplicate parameter remains invalid");
-    assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
 }
 
 #[test]

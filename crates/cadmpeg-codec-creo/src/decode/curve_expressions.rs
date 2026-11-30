@@ -15,7 +15,8 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
-use crate::decode::feature_record::{ArenaCopy, FeatureRecord};
+use crate::decode::arenas::ArenaCopy;
+use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{CoordinateFrame, Helix, HelixAxis, Operation};
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 
@@ -689,8 +690,7 @@ pub(super) fn transfer_curve_expression_features(
                 ordinal,
                 source_tag: Some(source_tag),
                 source_text: Some(curve_expression_source_text(&record.lines)),
-                source_content: cadmpeg_ir::features::FeatureContent::try_from(source_content)
-                    .map_err(cadmpeg_core::CodecError::from)?,
+                source_content,
                 ..ArenaCopy::default()
             },
             ..FeatureRecord::new(feature_id, operation)

@@ -50,23 +50,6 @@ pub(in crate::decode) fn diameter_projection_loss(
     )))
 }
 
-fn push_feature_source_parameter(
-    content: &mut cadmpeg_ir::features::FeatureContent,
-    id: ParameterId,
-) -> Result<(), cadmpeg_core::CodecError> {
-    if content
-        .iter()
-        .any(|entry| matches!(entry, FeatureSourceContent::Parameter(existing) if existing == &id))
-    {
-        return Err(cadmpeg_core::CodecError::Malformed(
-            "source_content repeats a parameter or child-feature reference".into(),
-        ));
-    }
-    content
-        .push(FeatureSourceContent::Parameter(id))
-        .map_err(cadmpeg_core::CodecError::from)
-}
-
 pub(in super::super) fn feature_dimension_parameter_row_id(
     sketch: &SketchId,
     external_id: u32,
@@ -350,7 +333,10 @@ pub(in super::super) fn transfer_feature_dimensions(
                 .iter_mut()
                 .filter(|feature| feature.id == owner_id),
         ) {
-            push_feature_source_parameter(&mut feature.copy.source_content, id)?;
+            feature
+                .copy
+                .source_content
+                .push(FeatureSourceContent::Parameter(id));
         }
     }
     Ok((transferred, relation_parameters))
