@@ -117,7 +117,8 @@ rewrite_enum!(MeasuredAlong, []; {
     Direction(field0),
 });
 rewrite_scalar!(super::AngleSelection);
-rewrite_record!(Presentation, []; {form, text, placement, text_style, semantics, curves, assets});
+rewrite_scalar!(super::TextAnchor);
+rewrite_record!(Presentation, []; {form, text, placement, anchor, text_style, semantics, curves, assets});
 rewrite_enum!(PresentationForm, []; {
     Note,
     Symbol,
