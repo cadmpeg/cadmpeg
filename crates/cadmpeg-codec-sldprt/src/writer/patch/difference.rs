@@ -252,8 +252,13 @@ impl Expected {
     pub(super) fn new(stored: &Value, replayed: &Value, edits: &[Edit], strict: bool) -> Self {
         let (mut stored, places) = canonical(stored);
         let (mut replayed, _) = canonical(replayed);
-        let derived = rederived(edits, &places);
+        let mut derived = rederived(edits, &places);
         let resized = resized(&stored, &replayed);
+        derived.extend(
+            resized
+                .iter()
+                .flat_map(|place| held_by_solid(&stored, place)),
+        );
         without_offsets(&mut stored, &resized);
         without_offsets(&mut replayed, &resized);
         without_cleared_values(&mut stored, &replayed);
@@ -355,6 +360,23 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, &'
         }
     }
     derived
+}
+
+/// The start of each path to what the stored solid settles of the resized
+/// feature at `place` of `stored`: its direction or axis, the span of a
+/// revolve, and whether an operand of it stays unread.
+fn held_by_solid(stored: &Value, place: &str) -> Vec<(String, &'static str)> {
+    let feature = format!("design.features[features#{place}]");
+    let operation = format!("{feature}.definition.operation.value");
+    let kind = stored.pointer(&format!("/features/{place}/definition/operation/kind"));
+    let span = kind.and_then(Value::as_str) == Some("revolve");
+    let mut held = vec![
+        (format!("{operation}.direction"), ""),
+        (format!("{operation}.axis"), ""),
+        (format!("{feature}.unstated"), ""),
+    ];
+    held.extend(span.then(|| (format!("{operation}.span"), "")));
+    held
 }
 
 /// `design` in the arenas a written part is compared in, with the place each

@@ -107,11 +107,12 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let op = objects.operations.get(&record.id);
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
-    let solid = !sheet && !reader.thin();
     let mut native_options = NativeOptions::new();
     let span = reader.span(termination, &mut native_options);
     let depth_is_sole = matches!(reader.out.extrudes.assumed.last(),
         Some((feature, _)) if *feature == reader.feature.id);
+    let walled = record.parameters.contains_key("D5") && !depth_is_sole;
+    let solid = !sheet && !walled && !reader.thin();
     if record.parameters.contains_key("D3") && !depth_is_sole {
         reader.unread("the draft of an extrude");
     }
@@ -143,6 +144,10 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     };
     let profile =
         sketch.and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles));
+    let mut output = reader.output(sheet, op, false);
+    if walled {
+        output.body = None;
+    }
     FeatureOperation::Extrude(Box::new(Extrude {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
         loops: None,
@@ -153,7 +158,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         fit: None,
         outside: None,
         sheet_cut: None,
-        output: reader.output(sheet, op, false),
+        output,
         native_options,
         source_settings: NativeOptions::new(),
     }))

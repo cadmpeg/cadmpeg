@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
-mod attributes;
+pub(crate) mod attributes;
 mod dimensions;
 mod elements;
 pub(super) mod tags;

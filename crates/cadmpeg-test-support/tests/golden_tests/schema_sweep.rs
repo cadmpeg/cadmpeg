@@ -345,6 +345,22 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
             ]);
             document
         }),
+        ("drawn edge classes", {
+            let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
+            document["model"]["drawings"] = json!([{
+                "id": "test:sweep:drawing#view",
+                "definition": {
+                    "kind": "view",
+                    "shows": [],
+                    "edge_classes": {"hidden_hard": false, "visible_seam": true},
+                    "curves": [],
+                },
+                "assets": [],
+                "native_options": {},
+                "source_settings": {},
+            }]);
+            document
+        }),
         (
             "turning limits and a neutral process expression",
             process_limits_document(),

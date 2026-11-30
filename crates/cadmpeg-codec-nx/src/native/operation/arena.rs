@@ -233,6 +233,10 @@ impl Definition {
                 pattern: PatternKind::UNRESOLVED,
             },
             Self::Hole(hole) => hole.arena()?,
+            Self::TextCurve { .. } => FeatureOperation::Native {
+                kind: label.into(),
+                parameters: BTreeMap::new(),
+            },
             Self::Native { parameters } | Self::CombinedProjection { parameters } => {
                 FeatureOperation::Native {
                     kind: label.into(),

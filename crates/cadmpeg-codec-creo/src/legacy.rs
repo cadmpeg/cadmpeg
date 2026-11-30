@@ -872,7 +872,8 @@ impl Persistence {
         cadmpeg_ir::scalar::PositiveReal::new(scale_mm).map(PrincipalUnitSystem::LegacyLengthScale)
     }
 
-    fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
+    /// The one integer scalar `name` of the object at `parent`.
+    pub(crate) fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
         let mut matches = self
             .integer_values
             .rows
@@ -884,6 +885,31 @@ impl Persistence {
             NumericPayload::Scalar { value } => Some(*value),
             NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
         }
+    }
+
+    /// Whether `object` stores no field `name`, read or unread. A scope that
+    /// holds a row of no known field proves no absence.
+    pub(crate) fn lacks_field(&self, object: &ObjectRecord, name: &str) -> bool {
+        let Some(scope) = self
+            .scopes
+            .iter()
+            .find(|scope| scope.range.start == object.scope_offset)
+        else {
+            return false;
+        };
+        let declarations = declaration_index(scope);
+        scope.unresolved_value_count == 0
+            && scope
+                .values
+                .iter()
+                .skip_while(|value| value.offset <= object.offset)
+                .take_while(|value| value.depth > object.depth)
+                .filter(|value| value.depth == object.depth + 1)
+                .all(|value| {
+                    declarations
+                        .get(&value.attribute_id)
+                        .is_some_and(|declaration| declaration.name != name)
+                })
     }
 
     fn unique_real_scalar(&self, parent: usize, name: &str) -> Option<f64> {

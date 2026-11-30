@@ -131,6 +131,7 @@ pub(super) fn check_design<'a>(
     if ir.design.is_empty() {
         linkage::check_scope(ir, findings);
         linkage::check_identities(ir, ids, findings);
+        tolerances::check_definition_general_tolerances(ir, findings);
         if !ir.process.parameters.is_empty() {
             expressions::check_process_parameters(&index.records, findings);
         }

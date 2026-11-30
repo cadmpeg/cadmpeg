@@ -9,6 +9,7 @@ use cadmpeg_ir::design::feature::Feature;
 use crate::classification::{classify, FeatureClass};
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::projections::VariableFilletObjects;
 
 use self::objects::Objects;
 use self::selections::Hops;
@@ -27,6 +28,7 @@ pub(super) struct Read<'a> {
     /// The document's angular tolerance.
     pub(super) angular: f64,
     records: HistoryFeatures<'a>,
+    fillets: VariableFilletObjects<'a>,
 }
 
 impl<'a> Read<'a> {
@@ -48,6 +50,7 @@ impl<'a> Read<'a> {
             objects,
             angular,
             records: HistoryFeatures::new(histories),
+            fillets: VariableFilletObjects::new(histories, lanes),
         }
     }
 

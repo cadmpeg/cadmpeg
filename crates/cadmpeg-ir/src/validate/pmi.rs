@@ -12,7 +12,6 @@ mod tests;
 
 use super::record_finding;
 use crate::document::CadIr;
-use crate::drawings::DrawingKind;
 use crate::index::identities::BorrowedIdentities;
 use crate::pmi::{
     DimensionModifier, MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind,
@@ -184,11 +183,9 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     );
                 }
                 match drawings.get(view.as_str()).copied() {
-                    Some(drawing) if is_view(&drawing.kind) => {
+                    Some(drawing) if drawing.accepts_view() => {
                         if let Some(ViewElementRef::Curve(index)) = element {
-                            if usize::try_from(*index)
-                                .map_or(true, |index| index >= drawing.curves.len())
-                            {
+                            if !drawing.accepts_curve(*index) {
                                 error(
                                     findings,
                                     annotation.id.as_str(),
@@ -381,7 +378,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     if !drawings
                         .get(view.as_str())
                         .copied()
-                        .is_some_and(|drawing| is_view(&drawing.kind))
+                        .is_some_and(crate::drawings::Drawing::accepts_view)
                     {
                         error(
                             findings,
@@ -547,18 +544,6 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-fn is_view(kind: &DrawingKind) -> bool {
-    matches!(
-        kind,
-        DrawingKind::View | DrawingKind::Projection | DrawingKind::Section | DrawingKind::Detail
-    )
-}
-
-/// A sheet or a view. A group and a clip are not kinds yet.
-fn is_drawing_frame(kind: &DrawingKind) -> bool {
-    matches!(kind, DrawingKind::Page) || is_view(kind)
-}
-
 fn two_sides(count: usize, first_side: Option<std::num::NonZeroU32>) -> bool {
     match first_side {
         None => count == 2,
@@ -621,14 +606,14 @@ fn check_placement(
             let framed = drawings
                 .get(on.as_str())
                 .copied()
-                .is_some_and(|drawing| is_drawing_frame(&drawing.kind));
+                .is_some_and(crate::drawings::Drawing::accepts_placement);
             if !framed {
                 error(
                     findings,
                     owner,
                     crate::rule!(
                         "pmi.placement-drawing-names-no-drawing",
-                        "placement names no sheet or view"
+                        "placement names no sheet, view, group, or clip"
                     ),
                 );
             }
@@ -700,7 +685,7 @@ fn referent_gives_frame(
         Some(Placement::Drawing { on, .. }) => drawings
             .get(on.as_str())
             .copied()
-            .is_some_and(|drawing| is_drawing_frame(&drawing.kind)),
+            .is_some_and(crate::drawings::Drawing::accepts_placement),
         Some(Placement::Annotation { on, .. }) => {
             return referent_gives_frame(
                 owner,

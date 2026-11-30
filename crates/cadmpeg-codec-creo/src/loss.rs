@@ -151,6 +151,8 @@ pub(crate) enum CreoLossCode {
     /// A surface carrier of the non-visible geometry namespace states no
     /// visibility: it has no color for an appearance binding to hold it.
     NonVisibleCarrierVisibilityNotStated,
+    /// A part of the model's general tolerance record has no reading.
+    GeneralToleranceUnresolved,
     /// A legacy ASCII surface carrier refused a lane, so its geometry stays a
     /// structural record.
     LegacySurfaceCarrierUnresolved,
@@ -395,6 +397,7 @@ impl CreoLossCode {
             Self::VisibGeomCurveUntransferred => "geometry.visibgeom-curve-untransferred",
             Self::CrossSectionCurveBodyOpaque => "curve.cross-section-body-opaque",
             Self::RoundCarrierOwnerUnresolved => "geometry.round-carrier-owner-unresolved",
+            Self::GeneralToleranceUnresolved => "product.general-tolerance-unresolved",
             Self::NonVisibleCarrierVisibilityNotStated => {
                 "presentation.non-visible-carrier-visibility-not-stated"
             }
@@ -617,7 +620,8 @@ impl CreoLossCode {
             | Self::AssemblyConstraintsNotTransferred
             | Self::DesignParameterReferenceAsText
             | Self::TopologyFaceBoundaryUnstated
-            | Self::NonVisibleCarrierVisibilityNotStated => Severity::Warning,
+            | Self::NonVisibleCarrierVisibilityNotStated
+            | Self::GeneralToleranceUnresolved => Severity::Warning,
         }
     }
 
@@ -761,7 +765,9 @@ impl CreoLossCode {
                 LossTaxonomy::AssemblyComponentsExternal
             }
             Self::DesignParameterReferenceAsText => LossTaxonomy::ParametricRecordOmitted,
-            Self::NonVisibleCarrierVisibilityNotStated => LossTaxonomy::MetadataNotTransferred,
+            Self::NonVisibleCarrierVisibilityNotStated | Self::GeneralToleranceUnresolved => {
+                LossTaxonomy::MetadataNotTransferred
+            }
             Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyConstraintsNotTransferred => {
@@ -893,6 +899,7 @@ mod tests {
                 "curve.cross-section-body-opaque",
                 "geometry.round-carrier-owner-unresolved",
                 "presentation.non-visible-carrier-visibility-not-stated",
+                "product.general-tolerance-unresolved",
                 "geometry.legacy-surface-carrier-unresolved",
                 "geometry.nurbs-boundary-carrier-unresolved",
                 "geometry.visibgeom-surface-ambiguous",

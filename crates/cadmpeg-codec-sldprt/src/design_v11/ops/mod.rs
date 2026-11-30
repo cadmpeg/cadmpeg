@@ -13,6 +13,7 @@ mod sizes;
 mod surface;
 mod swept;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
@@ -121,6 +122,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             continue;
         };
         let unread = out.unread.len();
+        let bound = out.bound.len();
         let operation = read(
             family,
             Reader {
@@ -133,6 +135,19 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         );
         if let Some(operation) = operation {
             feature.definition.operation = operation;
+            let offset = context.read.datums.offsets.contains_key(&record.id);
+            let mut names = record.parameters.keys().map(NonBlankString::as_str);
+            let free = names.any(|name| {
+                let parameter = context.entries.owned(&feature.id, name);
+                parameter.is_some_and(|parameter| {
+                    let mut held = out.bound[bound..].iter().map(|(held, _)| held);
+                    !((offset && name == "D1") || held.any(|held| held == parameter))
+                })
+            });
+            if free {
+                let operand = "a dimension that no operand holds";
+                out.unread.push((feature.id.clone(), operand));
+            }
             if out.unread.len() > unread {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             }

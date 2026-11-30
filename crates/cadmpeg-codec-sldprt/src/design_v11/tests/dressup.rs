@@ -369,7 +369,7 @@ fn a_fillet_with_a_radius_and_other_dimensions_states_the_radius_alone() {
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
         let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
         assert_eq!(fillet_size(feature), Some(&radius));
-        assert!(unread(feature, typed).contains("the other dimensions of a fillet"));
+        assert!(unread(feature, typed).contains("a dimension that no operand holds"));
     });
 }
 

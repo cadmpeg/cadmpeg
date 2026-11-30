@@ -8,13 +8,16 @@
 //!
 //! - each document's scope holds every class its decode requested;
 //! - the documents agree on every arena outside the design and process
-//!   classes, on units, on tolerances, and on source identity;
+//!   classes, on units, on tolerances, and on source identity, except that
+//!   the geometry document names the feature a view shows by that feature's
+//!   own native name;
 //! - every validation finding over the geometry document, neutral and
 //!   codec-native, is also a finding over the full one, so each of its
 //!   references, `native_ref` included, resolves wherever the full one's does;
 //! - the geometry decode's loss codes are a subset of the full decode's, with
 //!   `decode/depth.not-delivered` added for the design the source holds
-//!   beyond the geometry depth (§2.1);
+//!   beyond the geometry depth (§2.1), and charged only where the full decode
+//!   holds or marks a class the geometry scope lacks;
 //! - where the geometry decode keeps the whole file's bytes, each class it
 //!   cut is marked `untyped` in its sidecar.
 //!
@@ -29,12 +32,13 @@
 //! A codec without a cut delivers `Full` for the geometry request and passes on
 //! the same terms; [`DepthSummary::cut`] counts the inputs where it did not.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
+use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::{ArenaName, CadIr};
 use serde_json::Value;
@@ -196,8 +200,10 @@ fn compare(
         }
     }
     failures.extend(unmarked_cut_classes(bytes, full, geometry));
-    if let Some(path) = first_difference(&outside_design(full.ir()), &outside_design(geometry.ir()))
-    {
+    let mut outside = [outside_design(full.ir()), outside_design(geometry.ir())];
+    leave_out_shown_features(full.ir(), geometry.ir(), &mut outside);
+    let [full_outside, geometry_outside] = &outside;
+    if let Some(path) = first_difference(full_outside, geometry_outside) {
         failures.push(format!(
             "the documents differ outside the design arenas at `{path}`"
         ));
@@ -229,6 +235,19 @@ fn compare(
         failures.push(format!(
             "the geometry decode reports loss codes the full decode does not: {}",
             extra.join(", ")
+        ));
+    }
+    if loss_codes(geometry).contains(DEPTH_NOT_DELIVERED)
+        && !full_codes.contains(DEPTH_NOT_DELIVERED)
+        && !ArenaClass::ALL.into_iter().any(|class| {
+            !geometry.ir().scope().holds(class)
+                && (full.ir().populated_arena(class).is_some()
+                    || full.source_fidelity().unrepresented().contains(&class))
+        })
+    {
+        failures.push(format!(
+            "the geometry decode charges `{DEPTH_NOT_DELIVERED}` for a class the full decode \
+             neither holds nor marks"
         ));
     }
     failures
@@ -294,6 +313,37 @@ fn outside_design(ir: &CadIr) -> Value {
     Value::Object(document)
 }
 
+/// Leaves out of both documents the entity of each `shows` entry that the
+/// full one states as a feature and the geometry one by the native name of
+/// that feature, the key of its `native_ref`. A geometry decode holds no
+/// feature.
+fn leave_out_shown_features(full: &CadIr, geometry: &CadIr, outside: &mut [Value; 2]) {
+    let names = full
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| {
+            let (_, key) = feature.native_ref.as_deref()?.split_once('#')?;
+            Some((&feature.id, key))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let drawings = full.model.drawings.iter().zip(&geometry.model.drawings);
+    for (drawing, (full, geometry)) in drawings.enumerate() {
+        for (shown, (full, geometry)) in full.shows().iter().zip(geometry.shows()).enumerate() {
+            let PmiTarget::Feature { feature } = &full.entity else {
+                continue;
+            };
+            let name = names.get(feature).copied();
+            if name.is_some() && name == geometry.entity.unresolved_text() {
+                let entity = format!("/model/drawings/{drawing}/definition/shows/{shown}/entity");
+                for document in &mut *outside {
+                    *document.pointer_mut(&entity).expect("serialized drawing") = Value::Null;
+                }
+            }
+        }
+    }
+}
+
 /// Every neutral and codec-native finding over `ir`, as `check: message`.
 fn findings(
     codec: &dyn Codec,
@@ -353,12 +403,19 @@ mod tests {
     use std::collections::BTreeMap;
 
     use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+    use cadmpeg_core::text::{CodecId, NonBlankString};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
+    use cadmpeg_ir::design::feature::{
+        Feature, FeatureDefinition, FeatureOperation, OperationFamily,
+    };
+    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, View as DrawingView};
     use cadmpeg_ir::examples::{directed_subd_sum, unit_cube};
     use cadmpeg_ir::features::parameters::DesignParameter;
     use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::features::{FeatureId, ParameterId};
+    use cadmpeg_ir::pmi::PmiTarget;
+    use cadmpeg_ir::references::InstanceTarget;
     use cadmpeg_ir::report::decode::DecodeTransfer;
     use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy};
     use cadmpeg_ir::{CadIr, ContainerSummary, SourceFidelity};
@@ -486,6 +543,71 @@ mod tests {
             assert_geometry_agrees_with_full(&ScriptedCodec(charges_design), &inputs()).cut,
             1
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "charges `decode/depth.not-delivered` for a class")]
+    fn a_cut_that_charges_a_design_the_source_does_not_hold_diverges() {
+        fn charges_no_design(depth: DecodeDepth) -> Decoded {
+            let mut decoded = decoded(cube(), DecodeTransfer::at(depth, true));
+            decoded
+                .body
+                .source_holds(cadmpeg_core::decode::ArenaClass::Design);
+            decoded
+        }
+        assert_geometry_agrees_with_full(&ScriptedCodec(charges_no_design), &inputs());
+    }
+
+    /// A full decode states that a view shows a feature; a geometry decode
+    /// names `named`.
+    fn shows(depth: DecodeDepth, named: &str) -> Decoded {
+        let mut decoded = sound_cut(depth);
+        let feature = FeatureId::mint("synthetic:design:feature#Box").expect("valid feature id");
+        let entity = if depth < DecodeDepth::Design {
+            PmiTarget::unresolved(
+                CodecId::new("test").expect("valid codec id"),
+                NonBlankString::new(named).expect("valid name"),
+            )
+        } else {
+            decoded.ir.design.features.push(Feature {
+                id: feature.clone(),
+                name: None,
+                suppressed: None,
+                definition: FeatureDefinition {
+                    operation: FeatureOperation::unresolved(OperationFamily::Extrude),
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                unstated: None,
+                native_ref: Some("test:native:object#Box".to_owned()),
+            });
+            PmiTarget::Feature { feature }
+        };
+        decoded.ir.model.drawings.push(Drawing::new(
+            DrawingId::mint("synthetic:test:drawing#View").expect("valid drawing id"),
+            DrawingDefinition::View(Box::new(DrawingView {
+                shows: vec![InstanceTarget::new(entity)],
+                ..DrawingView::default()
+            })),
+        ));
+        decoded
+    }
+
+    #[test]
+    fn a_cut_that_names_the_feature_a_view_shows_agrees() {
+        let codec = ScriptedCodec(|depth| shows(depth, "Box"));
+        assert_geometry_agrees_with_full(&codec, &inputs());
+    }
+
+    #[test]
+    #[should_panic(expected = "differ outside the design arenas at `/model/drawings/0")]
+    fn a_cut_that_names_another_object_diverges() {
+        let codec = ScriptedCodec(|depth| shows(depth, "Cylinder"));
+        assert_geometry_agrees_with_full(&codec, &inputs());
     }
 
     #[test]

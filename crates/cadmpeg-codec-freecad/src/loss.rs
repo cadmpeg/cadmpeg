@@ -40,6 +40,8 @@ pub(crate) enum FreecadLossCode {
     DrawingStyleNotTransferred,
     /// Caption text has no normalized page position.
     CaptionNotTransferred,
+    /// A stored drawing fact has no member of the drawing record.
+    DrawingFactUnstated,
     /// Persisted drawing content remains native.
     DrawingSheetNotTransferred,
     /// Persisted drawing content remains native.
@@ -197,6 +199,8 @@ pub(crate) enum FreecadLossCode {
     /// A sketch relation states a curve for a point whose position the curve
     /// does not store.
     DesignSketchLocusUnplaced,
+    /// A manufacturing operand is stored and no process field states it.
+    ProcessOperandNotTransferred,
 }
 }
 
@@ -212,6 +216,7 @@ impl FreecadLossCode {
             Self::DimensionAnchorsNotTransferred => "annotation.dimension-anchors-not-transferred",
             Self::DrawingStyleNotTransferred => "drawing.style-not-transferred",
             Self::CaptionNotTransferred => "drawing.caption-not-transferred",
+            Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::DrawingSheetNotTransferred => "drawing.sheet-not-transferred",
             Self::DrawingTitleBlockNotTransferred => "drawing.title-block-not-transferred",
             Self::DrawingCosmeticEdgeNotTransferred => "drawing.cosmetic-edge-not-transferred",
@@ -287,6 +292,7 @@ impl FreecadLossCode {
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
+            Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
 
@@ -314,6 +320,7 @@ impl FreecadLossCode {
             | Self::DimensionAnchorsNotTransferred
             | Self::DrawingStyleNotTransferred
             | Self::CaptionNotTransferred
+            | Self::DrawingFactUnstated
             | Self::DrawingSheetNotTransferred
             | Self::DrawingTitleBlockNotTransferred
             | Self::DrawingCosmeticEdgeNotTransferred
@@ -365,7 +372,8 @@ impl FreecadLossCode {
             | Self::DesignSketchOffsetUnbound
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
-            | Self::DesignSketchLocusUnplaced => Severity::Warning,
+            | Self::DesignSketchLocusUnplaced
+            | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
 
@@ -381,6 +389,7 @@ impl FreecadLossCode {
             | Self::DimensionAnchorsNotTransferred
             | Self::DrawingStyleNotTransferred
             | Self::CaptionNotTransferred
+            | Self::DrawingFactUnstated
             | Self::DrawingSheetNotTransferred
             | Self::DrawingTitleBlockNotTransferred
             | Self::DrawingCosmeticEdgeNotTransferred
@@ -441,6 +450,7 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced => LossTaxonomy::FeatureHistoryRetained,
+            Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::SourceGuiSchemaUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -500,6 +510,7 @@ mod tests {
                 "annotation.dimension-anchors-not-transferred",
                 "drawing.style-not-transferred",
                 "drawing.caption-not-transferred",
+                "drawing.fact-unstated",
                 "drawing.sheet-not-transferred",
                 "drawing.title-block-not-transferred",
                 "drawing.cosmetic-edge-not-transferred",
@@ -565,6 +576,7 @@ mod tests {
                 "design.sketch-entity-native",
                 "design.sketch-relation-native",
                 "design.sketch-locus-unplaced",
+                "process.operand-not-transferred",
             ]
         );
     }
