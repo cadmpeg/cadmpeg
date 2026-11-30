@@ -1140,8 +1140,8 @@ fn an_override_keyed_by_a_given_up_record_is_released() {
     ir.design.arrangements.push(Arrangement {
         id: id("arrangement", "shown"),
         scope: id("definition", "part"),
-        name: cadmpeg_core::text::NonBlankString::new("shown").unwrap(),
-        kind: ArrangementKind::Display,
+        name: cadmpeg_core::text::NonBlankString::new("shown".to_owned()),
+        kind: Some(ArrangementKind::Display),
         configuration: None,
         overrides: overrides(),
         appearances: Vec::new(),

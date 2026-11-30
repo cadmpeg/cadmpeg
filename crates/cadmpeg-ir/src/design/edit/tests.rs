@@ -391,7 +391,7 @@ fn with_base(document: &mut CadIr) {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(9),
         scope: definition(),
-        name: "Base".to_owned(),
+        name: NonBlankString::new("Base".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -531,7 +531,7 @@ fn a_dimension_resolves_through_the_active_configuration() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Long".to_owned(),
+        name: NonBlankString::new("Long".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -566,7 +566,7 @@ fn a_dimension_inherits_the_nearest_configured_cache() {
     let base = DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "parent".to_owned(),
+        name: NonBlankString::new("parent".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -647,7 +647,7 @@ fn stateless_features_follow_their_configuration() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Lean".to_owned(),
+        name: NonBlankString::new("Lean".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -889,7 +889,7 @@ fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: definition(),
-            name: format!("C{key}"),
+            name: NonBlankString::new(format!("C{key}")),
             position: None,
             parent: Some(configuration(parent)),
             comment: None,
@@ -935,7 +935,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Other".to_owned(),
+        name: NonBlankString::new("Other".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1090,8 +1090,8 @@ fn arrangement(key: u32, parameters: BTreeMap<ParameterId, ParameterOverride>) -
     Arrangement {
         id: id("arrangement", key),
         scope: definition(),
-        name: NonBlankString::new(format!("A{key}")).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(format!("A{key}")),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides: Overrides {
             parameters,
@@ -1125,7 +1125,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Seven".to_owned(),
+        name: NonBlankString::new("Seven".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1443,7 +1443,7 @@ fn removing_a_member_rebases_and_retargets() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Only".to_owned(),
+        name: NonBlankString::new("Only".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1828,7 +1828,7 @@ fn configured() -> CadIr {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: definition(),
-            name: format!("C{key}"),
+            name: NonBlankString::new(format!("C{key}")),
             position: None,
             parent: None,
             comment: None,
