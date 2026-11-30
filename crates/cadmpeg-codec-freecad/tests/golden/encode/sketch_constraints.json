@@ -191,7 +191,6 @@
         "product_definitions": 1,
         "regions": 30,
         "rigid_bodies": 0,
-        "semantic_annotations": 0,
         "shells": 30,
         "sketch_constraints": 32,
         "sketch_entities": 43,

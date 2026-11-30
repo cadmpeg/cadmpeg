@@ -45,7 +45,6 @@
           "appearance": "usd:stage:appearance#/Root/Looks/Painted",
           "channels": {},
           "id": "usd:stage:appearance-binding#/Root/Cover",
-          "source_entity_id": "/Root/Looks/Painted",
           "target": {
             "entity": {
               "kind": "tessellation",
@@ -57,7 +56,6 @@
           "appearance": "usd:stage:appearance#/Root/Looks/Brushed",
           "channels": {},
           "id": "usd:stage:appearance-binding#/Root/Plate",
-          "source_entity_id": "/Root/Looks/Brushed",
           "target": {
             "entity": {
               "kind": "tessellation",
@@ -120,7 +118,6 @@
         {
           "id": "usd:stage:occurrence#/Root",
           "name": "Root",
-          "native_ref": "/Root",
           "overrides": [],
           "prototype": "usd:stage:definition#/Root",
           "transform": [
@@ -147,7 +144,6 @@
         {
           "id": "usd:stage:occurrence#/Root/Cover",
           "name": "Cover",
-          "native_ref": "/Root/Cover",
           "overrides": [],
           "prototype": "usd:stage:definition#/Root/Cover",
           "transform": [
@@ -174,7 +170,6 @@
         {
           "id": "usd:stage:occurrence#/Root/Plate",
           "name": "Plate",
-          "native_ref": "/Root/Plate",
           "overrides": [],
           "prototype": "usd:stage:definition#/Root/Plate",
           "transform": [
@@ -211,7 +206,6 @@
           "id": "usd:stage:definition#/Root",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Root",
           "occurrences": [
             "usd:stage:occurrence#/Root/Plate",
             "usd:stage:occurrence#/Root/Cover"
@@ -227,7 +221,6 @@
           "id": "usd:stage:definition#/Root/Cover",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Root/Cover",
           "occurrences": [],
           "source_name": "Cover",
           "storage": {
@@ -240,7 +233,6 @@
           "id": "usd:stage:definition#/Root/Plate",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Root/Plate",
           "occurrences": [],
           "source_name": "Plate",
           "storage": {
@@ -262,7 +254,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": [
         {

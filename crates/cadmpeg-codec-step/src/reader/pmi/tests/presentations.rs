@@ -321,6 +321,9 @@ fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
         rotation.map(cadmpeg_ir::scalar::Angle::get),
         Some(std::f64::consts::FRAC_PI_2)
     );
+    // The sheet's items state the text by its presentation.
+    assert!(!charged(&placed, StepLossCode::DrawingFactUnstated));
+    assert_eq!(placed.ir().model.drawings[0].unstated, None);
     // A size of one usage of the sheet gives the sheet the same corner.
     let used = decode(&format!(
         "{}#60=DRAWING_SHEET_REVISION('sheet',(#54),#55,'A');

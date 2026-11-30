@@ -5,6 +5,7 @@
 //! The arena fill is copied from that statement. Deleting the fill removes
 //! the arena record and leaves the design record unchanged.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_ir::design::construction::FrameValue;
@@ -15,6 +16,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchConstraint as DesignConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
@@ -88,6 +90,17 @@ pub(crate) struct ReadEntity {
     pub(crate) construction: bool,
     pub(crate) native_ref: Option<String>,
     pub(crate) endpoint_refs: Vec<String>,
+}
+
+impl<'a> From<&'a ReadEntity> for ArrangedEntity<'a> {
+    fn from(entity: &'a ReadEntity) -> Self {
+        Self {
+            id: &entity.id,
+            sketch: &entity.sketch,
+            construction: entity.construction,
+            curve: entity.curve.planar.as_ref().map(Cow::Borrowed),
+        }
+    }
 }
 
 /// One sketch as read. `frame` is absent when the stored axes do not

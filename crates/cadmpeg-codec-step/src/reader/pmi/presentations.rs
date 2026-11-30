@@ -42,6 +42,14 @@ pub(in crate::reader) struct Outcome {
     pub(in crate::reader) flat: Vec<FlatPlacement>,
 }
 
+impl Outcome {
+    /// The callouts and occurrences of the presentations that a drawing places.
+    pub(in crate::reader) fn flat_items(&self) -> BTreeSet<u64> {
+        let items = self.flat.iter().flat_map(|flat| flat.items.iter());
+        items.copied().collect()
+    }
+}
+
 /// A `DRAUGHTING_MODEL_ITEM_ASSOCIATION` and what its definition names.
 struct Link {
     id: u64,

@@ -500,7 +500,7 @@ fn attach(
     model: &mut Model,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    attach_with_implicit_roots(native, model, losses, &BTreeSet::new())
+    attach_with_implicit_roots(native, model, losses, &BTreeSet::new()).map(drop)
 }
 
 fn attach_with_implicit_roots(
@@ -508,7 +508,7 @@ fn attach_with_implicit_roots(
     model: &mut Model,
     losses: &mut Vec<LossNote>,
     implicit_roots: &BTreeSet<ProductDefinitionId>,
-) -> Result<(), CodecError> {
+) -> Result<HashMap<String, Vec<BodyId>>, CodecError> {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model = std::mem::take(model);
     let attached = super::attach_with_implicit_roots(native, &mut ir, losses, implicit_roots);

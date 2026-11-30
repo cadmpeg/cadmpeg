@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalPlane, AsmHistoricalPoint,
 };
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-};
-use cadmpeg_ir::scalar::NonZeroLength;
+use crate::test_support::extrusion::distance;
 use cadmpeg_ir::sketches::{
     SketchEntity, SketchGeometry, SketchId, SketchPlacement, SketchProfiles,
 };
@@ -349,18 +347,11 @@ fn run_snapshot(
                 ctx,
             },
             (2, 1),
-            super::super::compact::Sweep {
-                operation: &BooleanOp::Join,
-                start: &ExtrudeStart::ProfilePlane {},
-                direction: &ExtrudeDirection::ReversedProfileNormal {},
-                extent: &ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: NonZeroLength::new(length).unwrap(),
-                        },
-                        draft: None,
-                    },
-                },
+            &ExtrudeTravel {
+                operation: DesignExtrudeOperation::Join,
+                reversed: Some(true),
+                start: TravelStart::ProfilePlane,
+                sides: TravelSides::One(distance(length)),
             },
             &entities
                 .iter()

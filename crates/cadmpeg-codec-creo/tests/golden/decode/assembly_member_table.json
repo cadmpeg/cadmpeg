@@ -51,38 +51,10 @@
       "mass_properties": [],
       "occurrences": [
         {
-          "id": "creo:model:occurrence#member-0",
-          "name": "SUBASM",
-          "native_ref": "NeuAsmSld:members:42",
-          "overrides": [],
-          "prototype": "creo:model:product_definition#member-0",
-          "transform": [
-            [
-              1.0,
-              0.0,
-              0.0,
-              0.0
-            ],
-            [
-              0.0,
-              1.0,
-              0.0,
-              0.0
-            ],
-            [
-              0.0,
-              0.0,
-              1.0,
-              0.0
-            ]
-          ]
-        },
-        {
-          "id": "creo:model:occurrence#member-1",
+          "id": "creo:model:occurrence#member-2575",
           "name": "BRACKET",
-          "native_ref": "NeuAsmSld:members:2575",
           "overrides": [],
-          "prototype": "creo:model:product_definition#member-1",
+          "prototype": "creo:model:product_definition#member-2575",
           "transform": [
             [
               1.0,
@@ -105,11 +77,10 @@
           ]
         },
         {
-          "id": "creo:model:occurrence#member-2",
+          "id": "creo:model:occurrence#member-2576",
           "name": "BRACKET",
-          "native_ref": "NeuAsmSld:members:2576",
           "overrides": [],
-          "prototype": "creo:model:product_definition#member-1",
+          "prototype": "creo:model:product_definition#member-2575",
           "transform": [
             [
               0.0,
@@ -130,6 +101,32 @@
               619.0
             ]
           ]
+        },
+        {
+          "id": "creo:model:occurrence#member-42",
+          "name": "SUBASM",
+          "overrides": [],
+          "prototype": "creo:model:product_definition#member-42",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
         }
       ],
       "physical_materials": [],
@@ -141,19 +138,7 @@
         {
           "bodies": [],
           "bom_properties": {},
-          "id": "creo:model:product_definition#member-0",
-          "instance_bodies": [],
-          "occurrences": [],
-          "source_name": "SUBASM",
-          "storage": {
-            "kind": "external",
-            "path": "SUBASM.asm"
-          }
-        },
-        {
-          "bodies": [],
-          "bom_properties": {},
-          "id": "creo:model:product_definition#member-1",
+          "id": "creo:model:product_definition#member-2575",
           "instance_bodies": [],
           "occurrences": [],
           "source_name": "BRACKET",
@@ -165,14 +150,26 @@
         {
           "bodies": [],
           "bom_properties": {},
+          "id": "creo:model:product_definition#member-42",
+          "instance_bodies": [],
+          "occurrences": [],
+          "source_name": "SUBASM",
+          "storage": {
+            "kind": "external",
+            "path": "SUBASM.asm"
+          }
+        },
+        {
+          "bodies": [],
+          "bom_properties": {},
           "id": "creo:model:product_definition#root",
           "instance_bodies": [],
           "kind": "assembly",
           "label": "TOP_ASSY",
           "occurrences": [
-            "creo:model:occurrence#member-0",
-            "creo:model:occurrence#member-1",
-            "creo:model:occurrence#member-2"
+            "creo:model:occurrence#member-42",
+            "creo:model:occurrence#member-2575",
+            "creo:model:occurrence#member-2576"
           ],
           "part_number": "TOP_ASSY",
           "source_name": "TOP_ASSY",
@@ -183,7 +180,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -737,17 +733,17 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "creo:model:occurrence#member-0": {
+        "creo:model:occurrence#member-2575": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "creo:model:occurrence#member-1": {
+        "creo:model:occurrence#member-2576": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "creo:model:occurrence#member-2": {
+        "creo:model:occurrence#member-42": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
@@ -759,18 +755,18 @@
         }
       },
       "provenance": {
-        "creo:model:occurrence#member-0": {
-          "offset": 172,
-          "stream": "creo:NeuAsmSld",
-          "tag": "assembly_member"
-        },
-        "creo:model:occurrence#member-1": {
+        "creo:model:occurrence#member-2575": {
           "offset": 279,
           "stream": "creo:NeuAsmSld",
           "tag": "assembly_member"
         },
-        "creo:model:occurrence#member-2": {
+        "creo:model:occurrence#member-2576": {
           "offset": 321,
+          "stream": "creo:NeuAsmSld",
+          "tag": "assembly_member"
+        },
+        "creo:model:occurrence#member-42": {
+          "offset": 172,
           "stream": "creo:NeuAsmSld",
           "tag": "assembly_member"
         },

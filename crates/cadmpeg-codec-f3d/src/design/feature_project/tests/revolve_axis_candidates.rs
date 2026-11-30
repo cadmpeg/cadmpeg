@@ -281,7 +281,6 @@ fn a_revolve_axis_drawn_in_a_foot_origin_sketch_lands_at_the_foot_origin_positio
             foot_origin,
             &cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0),
             &cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-            "axis",
         )
         .expect("a sketch line axis")
     };

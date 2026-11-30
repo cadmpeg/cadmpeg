@@ -247,8 +247,6 @@ pub(crate) enum StepLossCode {
     ParametricDesignRecordsOmitted,
     /// Drawing or presentation records were not represented.
     DrawingPresentationRecordsOmitted,
-    /// Semantic annotations were not represented.
-    SemanticAnnotationOmitted,
     /// Document assets were not represented.
     DocumentAssetOmitted,
     /// Assembly joints were not represented.
@@ -580,7 +578,6 @@ impl StepLossCode {
             Self::SubdOmitted => "geometry.subd-omitted",
             Self::ParametricDesignRecordsOmitted => "design.parametric-records-omitted",
             Self::DrawingPresentationRecordsOmitted => "presentation.drawing-records-omitted",
-            Self::SemanticAnnotationOmitted => "pmi.semantic-annotation-omitted",
             Self::DocumentAssetOmitted => "asset.document-omitted",
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
@@ -903,8 +900,7 @@ impl StepLossCode {
             | Self::WireBodyTransparencyOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::SubdOmitted => LossTaxonomy::SubdOmitted,
             Self::ParametricDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::SemanticAnnotationOmitted
-            | Self::PmiAnnotationNotWritten
+            Self::PmiAnnotationNotWritten
             | Self::PmiDimensionKindAssumed
             | Self::PmiAllAroundComponentsUnresolved
             | Self::PmiZoneUnresolved
@@ -1096,7 +1092,6 @@ mod tests {
                 "geometry.subd-omitted",
                 "design.parametric-records-omitted",
                 "presentation.drawing-records-omitted",
-                "pmi.semantic-annotation-omitted",
                 "asset.document-omitted",
                 "assembly.joint-omitted",
                 "product.non-part-kind",

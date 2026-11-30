@@ -2,9 +2,8 @@
 //! Neutral projection of independently dimensioned Fillet sets.
 
 use super::{design_length, design_positive_length, unique_feature_match, ProjectInputs};
-use crate::design::edge_resolve::{
-    resolved_fillet_scope_groups, ScopeTreatmentGroup, ScopeTreatmentInputs,
-};
+use crate::design::edge_resolve::arena::resolved_fillet_scope_groups;
+use crate::design::edge_resolve::{ScopeTreatmentGroup, ScopeTreatmentInputs};
 use crate::ids::{native_stream, neutral_feature_id};
 use crate::loss::F3dLossCode;
 use crate::records::feature::fillet_set::{

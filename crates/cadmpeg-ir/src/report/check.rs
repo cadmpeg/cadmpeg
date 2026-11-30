@@ -26,8 +26,8 @@ pub enum Check {
     /// globally unique. A native validator reports a duplicated, unowned, or
     /// uncovered source-native identity here as well.
     Identity,
-    /// A PMI target, datum reference, datum system, or semantic-annotation
-    /// reference does not resolve.
+    /// A PMI target, datum reference, datum system, or annotation that a
+    /// presentation depicts does not resolve.
     Pmi,
     /// A presentation-layer item does not resolve, or an appearance texture
     /// mapping or bump map carries a non-finite value.

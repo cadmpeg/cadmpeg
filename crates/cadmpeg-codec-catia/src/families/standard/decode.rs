@@ -1763,7 +1763,6 @@ fn retain_standard_population_model(ir: &mut CadIr) {
         occurrences,
         assembly_joints,
         drawings,
-        semantic_annotations,
         tessellations,
         appearances,
         appearance_bindings,
