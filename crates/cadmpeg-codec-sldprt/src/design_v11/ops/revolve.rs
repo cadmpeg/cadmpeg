@@ -8,7 +8,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{BodyForm, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::FeatureId;
@@ -127,9 +127,10 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let sensed = stored.is_some() && input.is_some_and(|input| input.sense.is_some());
     let profile = context.read.profile(record);
     let sketch = profile.and_then(|profile| reader.sketch_of(profile));
+    let solid = !reader.thin();
     let picks = sketch
         .as_ref()
-        .and_then(|sketch| reader.profile(sketch, true, |out| &mut out.revolves.profiles));
+        .and_then(|sketch| reader.profile(sketch, solid, |out| &mut out.revolves.profiles));
     let axis = reader.axis(stored.as_ref(), sketch.as_ref());
     let span = reader.turn(sensed);
     let adds = record.input_class.as_deref() == Some("moRevolution_c");
@@ -141,7 +142,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         span,
         fit: None,
         output: SolidOutput {
-            body: Some(BodyForm::Solid),
+            body: reader.form(false),
             boolean: reader.boolean(op, adds),
         },
         native_options: NativeOptions::new(),

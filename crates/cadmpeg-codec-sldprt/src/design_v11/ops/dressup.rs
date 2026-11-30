@@ -100,7 +100,7 @@ fn edge_set(edges: OrderedSelection, size: Option<FilletSize>) -> FilletSet {
 }
 
 /// The radius of a fillet of one radius: its one dimension, or the first of
-/// several.
+/// several, of which the others are unread.
 fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
     let dimensions = reader.dimensions();
     let dimension = match &dimensions[..] {
@@ -114,6 +114,8 @@ fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
         .map(|(name, value)| FilletSize::Radius(reader.dimension(name, Quantity::LENGTH, value)));
     if radius.is_none() {
         reader.unread("the radius of a fillet");
+    } else if dimensions.len() > 1 {
+        reader.unread("the other dimensions of a fillet");
     }
     radius
 }

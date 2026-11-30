@@ -1253,7 +1253,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** How does a `moCirPattern_c` whose angle is less than a full turn place its instances, and what does the byte after its axis tail select?
 
-**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values. A pattern whose listed angle dimension is `D3` holds the full turn. A pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart, so its angle is the step between neighbours. The decoder types only full-turn circular patterns from the walked object.
+**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values. A pattern whose listed angle dimension is `D3` holds the full turn. A pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart, so its angle is the step between neighbours. The decoder reads `D2` below a full turn as that step and leaves `D3` below a full turn unread.
 
 **Need.** Save one profile cut patterned circularly 4 times over 90°, once with equal spacing and once with the instance spacing, each with the pattern direction reversed and not reversed. Compare the angle parameter's name and value, the byte after the axis tail, and the angles of the copies in the stored solid.
 
@@ -1280,6 +1280,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 **Known.** A `moWeldmentFeature_c` writes, after its feature-object block, u32 `0` and u32 `1`, and the next object follows them (`sldprt.md` §2.3). The decoder reads the feature only when both words have these values.
 
 **Need.** Save a weldment part. Save it again after each change of one weldment-feature option. Compare the two u32 after the feature-object block.
+
+### EV-43. The sense of an extrusion's draft and of its face offset
+
+**Question.** Which native field states whether the draft angle of an extrusion tapers its sides outward, and whether the offset of its end from a face lies before or beyond the face?
+
+**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
+
+**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
 
 ### EV-24. Bytes after the last top-level object
 

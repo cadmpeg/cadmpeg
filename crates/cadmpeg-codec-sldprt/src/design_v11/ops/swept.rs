@@ -19,6 +19,7 @@ use cadmpeg_ir::sketches::SketchId;
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
 use super::{Out, Reader};
+use crate::history::classify::matches_alnum_ascii;
 use crate::history::literals::parse_positive_dimension_length_mm;
 
 impl Reader<'_> {
@@ -30,6 +31,25 @@ impl Reader<'_> {
             context
                 .precedes(feature, &self.feature.id)
                 .then(|| Self::picked(PickTarget::FeatureResult(feature.clone())))
+        })
+    }
+
+    /// Whether the feature sweeps a wall about its profile.
+    pub(super) fn thin(&self) -> bool {
+        let class = self.record.input_class.as_deref().unwrap_or_default();
+        class.contains("Thin_c") || matches_alnum_ascii(&self.record.kind, b"cutextrudethin")
+    }
+
+    /// The form of a result that is a `sheet` or a solid.
+    pub(super) fn form(&mut self, sheet: bool) -> Option<BodyForm> {
+        if self.thin() {
+            self.unread("the wall of a thin feature");
+            return None;
+        }
+        Some(if sheet {
+            BodyForm::Sheet
+        } else {
+            BodyForm::Solid
         })
     }
 
@@ -45,11 +65,7 @@ impl Reader<'_> {
         };
         let op = op.filter(|_| !sheet);
         SolidOutput {
-            body: Some(if sheet {
-                BodyForm::Sheet
-            } else {
-                BodyForm::Solid
-            }),
+            body: self.form(sheet),
             boolean: self.boolean(op.as_ref(), !sheet),
         }
     }

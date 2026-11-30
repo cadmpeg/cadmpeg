@@ -160,26 +160,28 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
 }
 
 #[test]
-fn an_angle_that_is_no_full_turn_is_read_as_the_angle_between_neighbours() {
-    let dimensions = [("D1", "3"), ("D2", "45°")];
-    pattern(
-        "moCirPattern_c",
-        &dimensions,
-        Stored::default(),
-        |pattern, _, parameter, assumed| {
-            let PatternLayout::Circular(layout) = &pattern.layout else {
-                panic!("the layout is circular");
-            };
-            assert_eq!(
-                layout.angular.spacing,
-                Spacing::Pitch {
-                    count: Some(Dimension::Parameter(parameter("D1"))),
-                    pitch: Some(Dimension::Parameter(parameter("D2"))),
-                }
-            );
-            assert!(assumed);
-        },
-    );
+fn an_angle_d2_that_is_no_full_turn_is_read_as_the_angle_between_neighbours() {
+    for (name, neighbours) in [("D2", true), ("D3", false)] {
+        let dimensions = [("D1", "3"), (name, "45°")];
+        pattern(
+            "moCirPattern_c",
+            &dimensions,
+            Stored::default(),
+            |pattern, _, parameter, assumed| {
+                let PatternLayout::Circular(layout) = &pattern.layout else {
+                    panic!("the layout is circular");
+                };
+                assert_eq!(
+                    layout.angular.spacing,
+                    Spacing::Pitch {
+                        count: Some(Dimension::Parameter(parameter("D1"))),
+                        pitch: neighbours.then(|| Dimension::Parameter(parameter(name))),
+                    }
+                );
+                assert_eq!(assumed, neighbours);
+            },
+        );
+    }
 }
 
 #[test]

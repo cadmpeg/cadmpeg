@@ -155,8 +155,8 @@ impl Reader<'_> {
         })
     }
 
-    /// An angle of a full turn spreads the count over the turn; any other is
-    /// the angle between neighbours.
+    /// An angle of a full turn spreads the count over the turn; another angle
+    /// `D2` is the angle between neighbours.
     fn circular(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let walked = self.context.read.seeds(self.record).and_then(|(lane, _)| {
             walked_circular(
@@ -192,14 +192,14 @@ impl Reader<'_> {
             Some(_) if turn.is_some_and(|turn| (turn - TAU).abs() <= EPS_FULL_TURN_RAD) => {
                 Spacing::Fit { count }
             }
-            Some(name) => {
+            Some(name @ "D2") => {
                 self.out.pattern_pitches.push(self.feature.id.clone());
                 Spacing::Pitch {
                     count,
                     pitch: self.named_size(name, Quantity::ANGLE, parse_angle_rad),
                 }
             }
-            None => {
+            _ => {
                 self.unread("the angle of a circular pattern");
                 Spacing::Pitch { count, pitch: None }
             }

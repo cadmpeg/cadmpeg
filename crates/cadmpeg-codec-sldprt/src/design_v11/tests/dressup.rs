@@ -362,6 +362,17 @@ fn a_fillet_whose_edges_are_not_stored_states_an_unread_selection() {
     );
 }
 
+/// A conic fillet lists its rho beside its radius.
+#[test]
+fn a_fillet_with_a_radius_and_other_dimensions_states_the_radius_alone() {
+    let dimensions = [("D1", "2mm"), ("D3", "0.5")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        assert!(unread(feature, typed).contains("the other dimensions of a fillet"));
+    });
+}
+
 #[test]
 fn a_fillet_of_several_radii_whose_edges_are_not_established_states_none() {
     let radii = [("D01", "5mm"), ("D02", "6mm"), ("D4", "5mm")];

@@ -6,7 +6,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
-    BodyForm, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
+    BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::{Anchor, Selection, SetSelection};
 use cadmpeg_ir::design::units::Quantity;
@@ -106,8 +106,14 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let op = objects.operations.get(&record.id);
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
+    let solid = !sheet && !reader.thin();
     let mut native_options = NativeOptions::new();
     let span = reader.span(termination, &mut native_options);
+    let depth_is_sole = matches!(reader.out.extrudes.assumed.last(),
+        Some((feature, _)) if *feature == reader.feature.id);
+    if record.parameters.contains_key("D3") && !depth_is_sole {
+        reader.unread("the draft of an extrude");
+    }
     if let Some(value) = reader.named_size("D3", Quantity::ANGLE, parse_angle_rad) {
         native_options.insert(
             cadmpeg_ir::codec_name!("sldprt:draft_angle"),
@@ -131,7 +137,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         .read
         .profile(record)
         .and_then(|profile| reader.sketch_of(profile))
-        .and_then(|sketch| reader.profile(&sketch, !sheet, |out| &mut out.extrudes.profiles));
+        .and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles));
     FeatureOperation::Extrude(Box::new(Extrude {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
         loops: None,
@@ -143,11 +149,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         outside: None,
         sheet_cut: None,
         output: SolidOutput {
-            body: Some(if sheet {
-                BodyForm::Sheet
-            } else {
-                BodyForm::Solid
-            }),
+            body: reader.form(sheet),
             boolean: reader.boolean(op, false),
         },
         native_options,
@@ -246,6 +248,7 @@ impl Reader<'_> {
                                 NativeOption::Length(offset),
                             );
                             self.out.extrudes.offset_sense.push(self.feature.id.clone());
+                            self.unread("the sense of an extrude's offset from its face");
                         }
                         None => self.unread("the offset of an extrude from its face"),
                     }

@@ -227,6 +227,36 @@ fn a_class_tells_a_cut_sweep_and_loft_from_a_sheet_and_a_first_body() {
 }
 
 #[test]
+fn a_thin_class_or_kind_states_no_form_of_its_result() {
+    for (tag, kind, class) in [
+        ("Extrusion", "BossExtrude", "moBossThin_c"),
+        ("Extrusion", "CutExtrude", "moCutThin_c"),
+        ("Extrusion", "Cut-Extrude-Thin", "moExtrusion_c"),
+        ("Revolve", "Revolve", "moRevolutionThin_c"),
+    ] {
+        let history = format!(
+            r#"<Keywords Name="Part"><{tag} Name="Thin1" Type="{kind}" id="9"/></Keywords>"#
+        );
+        let ir = part_with_history(history.as_bytes(), &[(class, "Thin1", 9)]);
+        let native = crate::test_support::native::load_under(
+            ir.native.namespace("sldprt").unwrap(),
+            cadmpeg_core::decode::ResourceLimits::default(),
+            ir.tolerances.linear,
+        )
+        .unwrap();
+        let (timeline, _, typed) = typed_timeline(&ir, &native);
+        let feature = timeline_feature(&timeline, "Thin1");
+        let output = match &feature.definition.operation {
+            Operation::Extrude(extrude) => &extrude.output,
+            Operation::Revolve(revolve) => &revolve.output,
+            other => panic!("{class}: {other:?}"),
+        };
+        assert_eq!(output.body, None, "{class}");
+        assert!(unread(feature, &typed).contains("the wall of a thin feature"));
+    }
+}
+
+#[test]
 fn a_rib_takes_the_one_sketch_it_owns() {
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Extrusion Name="Boss1" id="5"/><Sketch Name="Sketch2" id="8"/><Feature Name="Rib1" id="9" DissectableChildren="8"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#,

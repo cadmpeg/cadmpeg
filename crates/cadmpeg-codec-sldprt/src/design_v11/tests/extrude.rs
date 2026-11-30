@@ -268,6 +268,7 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
         Some(NativeOption::Length(offset)) if boss.is(offset, "Depth")
     ));
     assert!(boss.noted(SldprtLossCode::DesignExtrudeOffsetSenseUnread));
+    assert!(boss.unread("the sense of an extrude's offset from its face"));
 
     let boss = ended(&[], face(FaceCondition::OffsetFromFace));
     assert!(boss.unread("the offset of an extrude from its face"));
@@ -328,6 +329,22 @@ fn a_drafted_extrude_retains_its_angle_and_reports_the_unread_sense() {
     ));
     assert!(boss.extrude.draft.is_none());
     assert!(boss.noted(SldprtLossCode::DesignExtrudeDraftSenseUnread));
+    assert!(boss.unread("the draft of an extrude"));
+}
+
+#[test]
+fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
+    let boss = ended(&[("D1", "10"), ("D3", "slope")], None);
+    assert!(boss.extrude.native_options.is_empty());
+    assert!(boss.unread("the draft of an extrude"));
+
+    let blind = Some(Termination::Blind { depth_m: None });
+    let boss = ended(&[("D3", "10")], blind);
+    assert!(boss.holds(ends(&boss).1, "D3"));
+    assert_eq!(boss.unstated, None);
+
+    let boss = ended(&[("D3", "10")], Some(Termination::ThroughAll));
+    assert!(boss.unread("the draft of an extrude"));
 }
 
 /// The solid takes a reversal back where it contradicts it, adds one where
