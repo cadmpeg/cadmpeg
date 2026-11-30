@@ -3,24 +3,67 @@
 //! `JMLoftedProtrusionFunction` feature names its section profiles in loft
 //! order, stated as a loft through the section sketches.
 //!
-//! A feature with fewer than two stated sections stays unresolved and adds
+//! The guide curves and the closed option follow §5.3. A feature with fewer
+//! than two stated sections stays unresolved and adds
 //! `feature.extent-unread`.
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
+use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{output, profile_selection, PART_CLASS};
+use crate::extents::{double_slot, is, output, profile_selection, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{loft_section_words, stated_sketch, LOFT_FUNCTION};
+use crate::sketches::{
+    loft_guide_words, loft_section_words, stated_sketch, LOFT_FUNCTION, LOFT_SECTION_STRIDE,
+};
 
 /// The fewest sections a loft has.
 const MIN_SECTIONS: usize = 2;
+/// Bytes from the end of the function name to the two extent slots of a loft
+/// with no section; each section adds [`LOFT_SECTION_STRIDE`] (§5.3).
+const FIRST_EXTENT_AFTER_NAME_BASE: usize = 140;
+const SECOND_EXTENT_AFTER_NAME_BASE: usize = 224;
+/// The extent values of an open and of a closed loft (§5.3).
+const EXTENT_OPEN: f64 = 44.0;
+const EXTENT_CLOSED: f64 = 47.0;
+
+/// Whether the two extent slots of a loft with `sections` sections state a
+/// closed loft; `None` where a slot is empty or the slots disagree.
+fn closed(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    sections: usize,
+) -> Option<bool> {
+    let span = sections.checked_mul(LOFT_SECTION_STRIDE)?;
+    let value = |base: usize| {
+        double_slot(
+            cluster,
+            types,
+            object,
+            end,
+            base.checked_add(span)?,
+            "loft extent",
+        )
+        .ok()
+    };
+    let first = value(FIRST_EXTENT_AFTER_NAME_BASE)?;
+    let second = value(SECOND_EXTENT_AFTER_NAME_BASE)?;
+    if is(first, EXTENT_CLOSED) && is(second, EXTENT_CLOSED) {
+        Some(true)
+    } else if is(first, EXTENT_OPEN) && is(second, EXTENT_OPEN) {
+        Some(false)
+    } else {
+        None
+    }
+}
 
 fn loft(
     cluster: &Cluster<'_>,
@@ -49,20 +92,31 @@ fn loft(
             sections.len()
         ));
     }
+    let mut guides = Vec::new();
+    for word in loft_guide_words(cluster, types, object, end, sections.len()) {
+        let profile = word.map_err(|()| "a guide slot names no profile".to_owned())?;
+        let sketch = stated_sketch(ir, owner, profile, "guide")?;
+        guides.push(Guide {
+            path: profile_selection(&sketch)?,
+            tangency: None,
+            influence: None,
+        });
+    }
+    let closed = closed(cluster, types, object, end, sections.len()).map(Dimension::Literal);
     Ok(FeatureOperation::Loft(Box::new(Loft {
         start: None,
         sections,
         end: None,
         cross: Vec::new(),
         spine: None,
-        guides: Vec::new(),
+        guides,
         correspondence: None,
         shape: LoftShape {
             style: None,
             max_degree: None,
             rebuild: None,
             ruled: None,
-            closed: None,
+            closed,
             relimit: None,
             merge_tangent_faces: None,
             smoothing: None,

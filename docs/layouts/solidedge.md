@@ -280,7 +280,7 @@ Unstated regions:
 
 ## `hole_prop_data`
 
-Spec §7.2 · layout: byte offsets · size: 80 B
+Spec §7.2 · layout: byte offsets · size: 100 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/dressup.rs`
@@ -293,11 +293,13 @@ Parsed by:
 | 28 | 8 | `head_depth` | `f64` | little | spec | \| 28 \| `f64` counterbore depth \| |
 | 36 | 8 | `sink_angle` | `f64` | little | spec | \| 36 \| `f64` countersink angle, in degrees \| |
 | 72 | 8 | `depth` | `f64` | little | spec | \| 72 \| `f64` hole depth \| |
+| 92 | 8 | `thread_depth` | `f64` | little | spec | \| 92 \| `f64` thread depth, in millimetres \| |
 
 Unstated regions:
 
 - `0..8` (8 B): §7.2 states no field before the hole type.
 - `44..72` (28 B): §7.2 states no field between the countersink angle and the hole depth.
+- `80..92` (12 B): §7.2 states no field between the hole depth and the thread depth.
 
 ## `hole_2d`
 

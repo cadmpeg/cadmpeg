@@ -224,7 +224,7 @@ pub(crate) mod dimension_compact {
 
 /// Byte offsets for the `hole_prop_data` record.
 ///
-/// Spec §7.2. Record length 80 B.
+/// Spec §7.2. Record length 100 B.
 pub(crate) mod hole_prop_data {
     /// Offset of `hole_type` (`u32`, little-endian). Spec §7.2.
     pub(crate) const HOLE_TYPE: usize = 8;
@@ -238,6 +238,8 @@ pub(crate) mod hole_prop_data {
     pub(crate) const SINK_ANGLE: usize = 36;
     /// Offset of `depth` (`f64`, little-endian). Spec §7.2.
     pub(crate) const DEPTH: usize = 72;
+    /// Offset of `thread_depth` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const THREAD_DEPTH: usize = 92;
 }
 
 /// Byte offsets for the `hole_2d` record.

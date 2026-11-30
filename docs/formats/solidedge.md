@@ -381,6 +381,26 @@ list ends at the first entry whose identifier does not name a
 `CLSID_JProfile` object. Each section lies on the frame of its profile
 (§5.1), and its curves are in that frame (§5.2).
 
+The section count `n` is the `u32` 64 bytes after the end of the function
+name. The `u32` `0x80000010` is 60 bytes after that end, and the `u32`
+`0x80000000` is 68 bytes after it. After the section list a loft stores 12
+bytes of reference words and the identifier of a `CLSID_JMVertexMap` object at
+84 + 20·`n` bytes after the end of the function name.
+
+The guide count `g` is the `u32` 440 + 20·`n` bytes after the end of the
+function name. The `u32` `0x80000010` is 4 bytes before it and the `u32`
+`0x80000000` is 4 bytes after it. The identifiers of the guide curves follow
+in the same entry form as the sections: the first is 8 bytes after the count,
+and each later one is 20 bytes after the one before it. Each names a
+`CLSID_JProfile` object. A loft with no guide curve stores `0`. A guide
+profile lies on its own frame (§5.1), and its curves are in that frame
+(§5.2).
+
+Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
+after the end of the function name. Both store `44` for an open loft and both
+store `47` for a closed loft. A closed loft has one periodic face through the
+sections.
+
 ## 6. Feature extents
 
 ### 6.1 Parameter slots
@@ -470,21 +490,27 @@ A `CLSID_JMHolePropData` object stores:
 | 28 | `f64` counterbore depth |
 | 36 | `f64` countersink angle, in degrees |
 | 72 | `f64` hole depth |
+| 92 | `f64` thread depth, in millimetres |
 | 1053 | `f64` thread minor diameter, in millimetres |
 | 1061 | `f64` thread major diameter, in millimetres |
 | 1069 | `u32` thread designation length `k`, in UTF-16 code units |
 | 1073 | `k` UTF-16LE code units: the thread designation |
 
 A hole of type `3` is threaded with the stored thread. A hole of another
-type can keep thread values from an earlier type; they do not apply.
+type can keep thread values from an earlier type; they do not apply. The
+thread depth at offset 92 is stored for every hole type. It does not change
+the solid.
+
+A hole of type `0` can store a counterbore diameter and depth at offsets 20
+and 28. They do not apply, and the hole removes a bore only.
 
 A hole of type `2` removes a bore of the diameter at offset 12 and a
 counterbore of the diameter at offset 20. The depth of the counterbore is the
 dimension of slot 124, or the `f64` at offset 28 when the slot is `0`. Both
 start at the profile plane. The depth of the hole is measured from the
 profile plane and includes the counterbore depth. A tapped hole with no
-selected thread is of type `2`, and it stores `-1` at offsets 1053 and 1061.
-Its thread depth does not change the solid.
+selected thread has the type of its hole shape, `2` with a counterbore and `0`
+without one, and it stores `-1` at offsets 1053 and 1061.
 
 ### 7.3 Rounds
 

@@ -681,7 +681,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/dressup.rs"
 section = "7.2"
 anchor = "A `CLSID_JMHolePropData` object stores:"
-size = 80
+size = 100
 
 [[record.gap]]
 offset = 0
@@ -734,6 +734,18 @@ offset = 72
 type = "f64"
 source = "spec"
 anchor = "| 72 | `f64` hole depth |"
+
+[[record.gap]]
+offset = 80
+size = 12
+note = "§7.2 states no field between the hole depth and the thread depth."
+
+[[record.field]]
+name = "thread_depth"
+offset = 92
+type = "f64"
+source = "spec"
+anchor = "| 92 | `f64` thread depth, in millimetres |"
 
 [[record]]
 name = "hole_2d"
