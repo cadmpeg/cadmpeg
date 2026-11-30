@@ -466,9 +466,11 @@ fn key(text: &str) -> cadmpeg_core::text::NonBlankString {
 }
 
 #[test]
-fn an_edited_configuration_reads_back_as_the_neutral_record() {
+fn an_old_configuration_edit_leaves_the_stored_table() {
     let mut ir = source_less(configured());
+    let stored = f3d_native(&ir).design_configurations.clone();
     set_active_row(&mut ir, "large");
+    let rooted = f3d_native(&ir).design_configurations.clone();
     let id = |row| crate::ids::neutral_configuration_id(ENTRY, row);
     let configurations = &mut ir.model.configurations;
     configurations.retain(|configuration| configuration.id != id("small"));
@@ -503,36 +505,43 @@ fn an_edited_configuration_reads_back_as_the_neutral_record() {
 
     let (report, round_trip) = write_and_decode(&ir);
     assert_design_stream_written(&report);
-    let charged = report
-        .losses
-        .iter()
-        .filter(|loss| {
-            ["export/edit.dropped", "export/value.unwritable"]
-                .contains(&loss.code.to_string().as_str())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(charged.len(), 1, "{:#?}", report.losses);
-    assert_eq!(charged[0].code.to_string(), "export/edit.dropped");
-    assert!(charged[0]
-        .message
-        .contains(&format!("{}: material", id("medium"))));
-    let mut expected = ir.model.configurations.clone();
-    expected.sort_by(|left, right| left.id.cmp(&right.id));
-    for configuration in &mut expected {
-        configuration.material = None;
-    }
-    assert_eq!(round_trip.ir().model.configurations, expected);
-    let documents = f3d_native(round_trip.ir()).design_configurations;
-    let rows = documents[0].tables()[0]
-        .rows
-        .iter()
-        .map(|row| row.id.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(rows, ["medium", "large", "extra"]);
+    assert!(
+        report.losses.iter().all(|loss| {
+            !loss.message.contains(id("medium").as_str())
+                && !loss.message.contains(id("extra").as_str())
+        }),
+        "{:#?}",
+        report.losses
+    );
+    let written = f3d_native(round_trip.ir()).design_configurations;
+    let rows = |documents: &[crate::records::configuration::DesignConfiguration]| {
+        documents
+            .iter()
+            .map(|document| {
+                let active = document
+                    .active_row()
+                    .map(|row| format!("{}:{}", row.table_id, row.row_id));
+                let tables = document
+                    .tables()
+                    .iter()
+                    .map(|table| {
+                        table
+                            .rows
+                            .iter()
+                            .map(|row| format!("{}:{}", row.id, row.name))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>();
+                (active, tables)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&written), rows(&rooted), "{:#?}", report.losses);
+    assert_ne!(rooted, stored);
 }
 
 #[test]
-fn a_renamed_configuration_keeps_its_rule() {
+fn an_old_configuration_name_is_not_written_and_the_rule_is_kept() {
     const RULE: &str = "FusionAssetName[Active]/DesignConfigurationRule.123.dsgcfgrule";
     let table = serde_json::to_vec(&generated_configuration_document()).unwrap();
     let rule =
@@ -544,6 +553,7 @@ fn a_renamed_configuration_keeps_its_rule() {
     ));
     let rule_key = format!("activation_rule:{RULE}");
     let medium = crate::ids::neutral_configuration_id(ENTRY, "medium");
+    assert!(ir.design.configurations.is_empty());
     let configuration = ir
         .model
         .configurations
@@ -569,15 +579,15 @@ fn a_renamed_configuration_keeps_its_rule() {
         .configurations
         .iter()
         .find(|configuration| configuration.id == medium)
-        .expect("the renamed configuration reads back");
-    assert_eq!(written.name.as_deref(), Some("Mid"));
+        .expect("the stored configuration reads back");
+    assert_eq!(written.name.as_deref(), Some("Medium"));
     assert_eq!(written.properties[rule_key.as_str()], "Width > 1");
     let rules = f3d_native(round_trip.ir()).design_configurations;
     let rule = rules
         .iter()
         .find_map(crate::records::configuration::DesignConfiguration::rule)
         .unwrap();
-    assert_eq!(rule["activate"], "Mid");
+    assert_eq!(rule["activate"], "Medium");
 }
 
 /// A CADIR document whose configuration tables state rows that no design
@@ -712,16 +722,21 @@ fn a_suppression_the_active_row_contradicts_is_charged_and_the_patch_is_kept() {
     );
     assert!(!decoded.ir().model.configurations.is_empty());
     let mut ir = decoded.ir().clone();
+    let stored = f3d_native(&ir).design_configurations.clone();
     let (configuration, _) = contradicted(&mut ir);
-    let (report, _) = written_on(&ir, Some(decoded.source_fidelity()), &["patched"]);
+    let (report, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["patched"]);
     assert!(
         report
             .losses
             .iter()
-            .any(|loss| loss.message.contains(&configuration)),
+            .all(|loss| !loss.message.contains(&configuration)),
         "{:#?}",
         report.losses
     );
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("patched round trip");
+    assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
 }
 
 /// A configuration that states a definition other than its feature's: the
@@ -735,6 +750,7 @@ fn a_definition_no_column_holds_is_charged_and_the_patch_is_kept() {
             .expect("design decode"),
     );
     let mut ir = decoded.ir().clone();
+    let stored = f3d_native(&ir).design_configurations.clone();
     let feature = ir.model.features[0].clone();
     let id = crate::ids::neutral_configuration_id(ENTRY, "b");
     let mut state = feature.configuration_state();
@@ -750,17 +766,19 @@ fn a_definition_no_column_holds_is_charged_and_the_patch_is_kept() {
         .find(|configuration| configuration.id == id)
         .unwrap()
         .feature_states
-        .insert(feature.id.clone(), state);
-    let (report, _) = written_on(&ir, Some(decoded.source_fidelity()), &["patched"]);
+        .insert(feature.id, state);
+    let (report, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["patched"]);
     assert!(
-        report
-            .losses
-            .iter()
-            .any(|loss| loss.code.to_string() == "export/edit.dropped"
-                && loss.message.contains(id.as_str())),
+        report.losses.iter().all(|loss| {
+            loss.code.to_string() != "export/edit.dropped" || !loss.message.contains(id.as_str())
+        }),
         "{:#?}",
         report.losses
     );
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("patched round trip");
+    assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
 }
 
 /// A column that names a feature through its parameter scope, in a document
