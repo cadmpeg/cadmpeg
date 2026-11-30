@@ -207,6 +207,7 @@ fn replayed(
             ctx,
             names: &names,
             definition: &definition,
+            features,
         };
         let at = after(&features[2]);
         let latest = named("fillet");

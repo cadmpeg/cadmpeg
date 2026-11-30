@@ -15,12 +15,12 @@ use cadmpeg_ir::design::ops::dressup::{
     ShellFeature, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::options::Thickness;
-use cadmpeg_ir::design::selection::OrderedSelection;
+use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Fraction, NonNegativeLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::super::read::selections::StoredEdges;
+use super::super::read::selections::{Stored, StoredEdges};
 use super::{picks, Reader};
 use crate::history::literals::{
     parse_angle_rad, parse_bounded_angle_rad, parse_dimension_length_mm,
@@ -43,38 +43,47 @@ fn controls() -> BlendControls {
     }
 }
 
-pub(super) fn fillet(mut reader: Reader<'_>) -> Option<FeatureOperation> {
+pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let stored = context.read.edges(reader.record);
     let faces = context.read.faces(reader.record);
     let sets = match (&stored, &faces[..]) {
         (None, [center, first, second]) if reader.record.parameters.is_empty() => {
             vec![FilletSet::FullRound {
-                center: reader.faces([center])?,
-                first: RoundSide::Faces(reader.faces([first])?),
-                second: RoundSide::Faces(reader.faces([second])?),
+                center: round(&mut reader, center),
+                first: RoundSide::Faces(round(&mut reader, first)),
+                second: RoundSide::Faces(round(&mut reader, second)),
             }]
         }
-        (Some(stored), _) if !stored.radii.is_empty() => variable_sets(&mut reader, stored)?,
+        (Some(stored), _) if !stored.radii.is_empty() => variable_sets(&mut reader, stored),
         (stored, _) => {
-            let edges = edges(&mut reader, stored.as_ref())?;
+            let edges = edges(&mut reader, stored.as_ref());
             let size = radius(&mut reader);
             vec![edge_set(edges, size)]
         }
     };
-    Some(FeatureOperation::Fillet(Box::new(Fillet {
+    FeatureOperation::Fillet(Box::new(Fillet {
         sets,
         controls: controls(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    })))
+    }))
 }
 
-fn edges(reader: &mut Reader<'_>, stored: Option<&StoredEdges<'_>>) -> Option<OrderedSelection> {
-    match stored {
-        Some(stored) => reader.edges(&stored.edges, &stored.native),
-        None => Some(reader.unread_picks("the edges")),
-    }
+/// The face `stored` of a full round.
+fn round(reader: &mut Reader<'_>, stored: &Stored<'_>) -> SetSelection {
+    reader
+        .faces([stored])
+        .unwrap_or_else(|| reader.unread_picks("a face of a full round"))
+}
+
+fn edges<O: MemberOrder>(
+    reader: &mut Reader<'_>,
+    stored: Option<&StoredEdges<'_>>,
+) -> Selection<O> {
+    stored
+        .and_then(|stored| reader.edges(&stored.edges, &stored.native))
+        .unwrap_or_else(|| reader.unread_picks("the edges"))
 }
 
 fn edge_set(edges: OrderedSelection, size: Option<FilletSize>) -> FilletSet {
@@ -111,25 +120,29 @@ fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
 
 /// The sets of a variable fillet, one for each group of edges that share
 /// their radii.
-fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Option<Vec<FilletSet>> {
-    stored
-        .radii
-        .iter()
-        .map(|(group, radii)| {
-            let edges = group.iter().map(|&edge| &stored.edges[edge]);
-            let edges = reader.edges(edges, &stored.native)?;
-            let points = radii
-                .iter()
-                .map(|station| value_station(reader, station))
-                .collect::<Option<Vec<_>>>()?;
-            let size = FilletSize::Variable(Stations {
+fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<FilletSet> {
+    let sets = stored.radii.iter().map(|(group, radii)| {
+        let edges = group.iter().map(|&edge| &stored.edges[edge]);
+        let edges = reader
+            .edges(edges, &stored.native)
+            .unwrap_or_else(|| reader.unread_picks("the edges"));
+        let points = radii
+            .iter()
+            .map(|station| value_station(reader, station))
+            .collect::<Option<Vec<_>>>();
+        if points.is_none() {
+            reader.unread("the radius of a fillet");
+        }
+        let size = points.map(|points| {
+            FilletSize::Variable(Stations {
                 points,
                 law: None,
                 chain_start: None,
-            });
-            Some(edge_set(edges, Some(size)))
-        })
-        .collect()
+            })
+        });
+        edge_set(edges, size)
+    });
+    sets.collect()
 }
 
 fn value_station(
@@ -249,14 +262,11 @@ pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-pub(super) fn chamfer(mut reader: Reader<'_>) -> Option<FeatureOperation> {
+pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.context.read.edges(reader.record);
-    let edges = match &stored {
-        Some(stored) => reader.edges(&stored.edges, &stored.native)?,
-        None => reader.unread_picks("the edges"),
-    };
+    let edges = edges(&mut reader, stored.as_ref());
     let size = chamfer_size(&mut reader);
-    Some(FeatureOperation::Chamfer(Box::new(Chamfer {
+    FeatureOperation::Chamfer(Box::new(Chamfer {
         sets: vec![ChamferSet {
             edges,
             size,
@@ -267,7 +277,7 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> Option<FeatureOperation> {
         controls: controls(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    })))
+    }))
 }
 
 fn chamfer_size(reader: &mut Reader<'_>) -> Option<ChamferSize> {

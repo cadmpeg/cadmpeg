@@ -70,6 +70,21 @@ pub(crate) fn selection_hops<'a>(
     edges.chain(faces).collect()
 }
 
+/// The `FACE_ID_2001` lists that `values` holds end to end, each of a class
+/// that wraps no other.
+pub(crate) fn face_lists(mut values: &[i64]) -> Option<Vec<&[i64]>> {
+    let mut lists = Vec::new();
+    while let [code, _, _, 0, ..] = values {
+        let (_, _, words) = CLASSES
+            .iter()
+            .find(|(_, class, _)| i64::from(*class) == *code)?;
+        let (list, rest) = values.split_at_checked(words.checked_add(4)?)?;
+        lists.push(list);
+        values = rest;
+    }
+    values.is_empty().then_some(lists)
+}
+
 /// The offset of the vector of each edge and surface selection of `lane`.
 fn offsets(lane: &FeatureInputLane) -> impl Iterator<Item = u64> + '_ {
     let edges = lane.edge_selections.iter().map(|edge| edge.offset);

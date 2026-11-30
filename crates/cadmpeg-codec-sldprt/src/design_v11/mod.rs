@@ -391,7 +391,7 @@ pub(crate) fn project(
             given_up: given_up_configurations,
         };
         let mut states = states::configuration_states(ctx, ir, &scope, &names, losses)?;
-        let between = match (&sources, joins) {
+        let mut between = match (&sources, joins) {
             (Some(sources), Some(joins)) => states::between::states(
                 ctx,
                 ir,
@@ -408,6 +408,15 @@ pub(crate) fn project(
             )?,
             _ => states::between::Between::default(),
         };
+        for resolved in between.resolved.drain(..) {
+            let feature = timeline
+                .features
+                .iter_mut()
+                .find(|feature| feature.id == resolved.feature);
+            if let Some(feature) = feature {
+                feature.definition.operation = resolved.operation;
+            }
+        }
         // The timeline restates each folder node as a `Folder` (§5.2).
         let folders = timeline.folder_nodes(&Restater::Record(id.as_str().to_owned()));
         let container = Container::Ordered {

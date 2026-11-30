@@ -200,8 +200,9 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     out
 }
 
-/// The operation of `family` that the record states, `None` where the
-/// family's projection states it from the v10 records.
+/// The operation of `family` that the record states; `None` for a sketch,
+/// which `sketch::project` states, and for a datum whose record states neither
+/// a reference nor a value.
 fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation> {
     match family {
         OperationFamily::Combine => Some(body::combine(reader)),
@@ -218,11 +219,11 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
             reader.context.read,
             &mut reader.out.datums,
         ),
-        OperationFamily::Chamfer => dressup::chamfer(reader),
+        OperationFamily::Chamfer => Some(dressup::chamfer(reader)),
         OperationFamily::Dome => Some(dressup::dome(reader)),
         OperationFamily::Draft => Some(dressup::draft(reader)),
         OperationFamily::Emboss => Some(dressup::wrap(reader)),
-        OperationFamily::Fillet => dressup::fillet(reader),
+        OperationFamily::Fillet => Some(dressup::fillet(reader)),
         OperationFamily::Shell => Some(dressup::shell(reader)),
         OperationFamily::Hole => Some(hole::hole(reader)),
         OperationFamily::Thread => Some(hole::thread(reader)),
