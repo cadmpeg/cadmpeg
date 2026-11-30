@@ -614,7 +614,10 @@ impl Allocations {
     }
 }
 
-fn file_offset(source: &[SourceExtent], logical: usize) -> Option<usize> {
+pub(in crate::families::freeform) fn file_offset(
+    source: &[SourceExtent],
+    logical: usize,
+) -> Option<usize> {
     let mut offset = logical;
     for extent in source {
         let range = extent.range();

@@ -1461,11 +1461,13 @@ fn freeform_surface_carriers_scoped(
         )?;
         let notes = local.take_notes();
         if !notes.is_empty() {
-            scoped
-                .by_a5_offset
-                .entry(record.byte_offset())
-                .or_default()
-                .extend(notes);
+            let pos = sources
+                .get(record.source_index())
+                .and_then(|extents| {
+                    owned_patch::sheet_group::file_offset(extents, record.source_range().start)
+                })
+                .unwrap_or_else(|| record.byte_offset());
+            scoped.by_a5_offset.entry(pos).or_default().extend(notes);
         }
         a5.extend(decoded);
     }
@@ -5784,5 +5786,113 @@ mod tests {
             assert!(retained.data().is_none(), "the part keeps only a digest");
             assert!(retained.byte_len() > 0);
         });
+    }
+
+    #[test]
+    fn scoped_a5_refusals_retain_nonzero_extent_notes_for_selected_visible_sheets() {
+        use super::{
+            freeform_surface_carriers_scoped, owned_patch, FamilyEntityAdmission,
+            ScopedCarrierRefusals,
+        };
+        use crate::layout::surface_terminal_span_tail as layout;
+        use std::collections::BTreeMap;
+
+        fn b5_group(reference: u8) -> Vec<u8> {
+            let mut payload = vec![0x81, reference, 5, 1];
+            for value in [-1.0_f32, 1.0, -1.0, 1.0, -1.0, 1.0] {
+                payload.extend(value.to_le_bytes());
+            }
+            payload.push(3);
+            let mut bytes = vec![
+                0xb2,
+                0x13,
+                0x5b,
+                u8::try_from(payload.len()).expect("short root"),
+                5,
+            ];
+            bytes.extend(payload);
+            bytes
+        }
+
+        let mut tail = crate::test_support::test_a5a8::a5_surface_tail();
+        tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16]
+            .copy_from_slice(&2.0_f64.to_le_bytes());
+        let mut a5_record = crate::test_support::test_a5a8::a5_surface_stream_with_tail(&tail);
+        a5_record[7] = 0x05;
+
+        let prefix_len = 0x400usize;
+        let mut data = vec![0xaa_u8; prefix_len];
+        let add_sheet_unit = |bytes: &mut Vec<u8>| -> usize {
+            let a5_phys = bytes.len();
+            bytes.extend_from_slice(&a5_record);
+            bytes.extend([0xb2, 0x03, 0x5f, 4, 0x05, 0x82, 0x05, 0x03, 0x05]);
+            bytes.extend([0xb2, 0x03, 0x61, 5, 0x05, 0x81, 0x05, 0x00, 0x13, 0x03]);
+            bytes.extend(b5_group(0x05));
+            a5_phys
+        };
+        let selected_a5_phys = add_sheet_unit(&mut data);
+        let excluded_a5_phys = add_sheet_unit(&mut data);
+
+        let sources = vec![vec![crate::wire::records::SourceExtent::within(
+            &data,
+            prefix_len,
+            data.len(),
+        )
+        .expect("extent")]];
+        let records = crate::wire::records::consolidated_records_in_sources(&data, &sources)
+            .expect("consolidated records");
+
+        let mut scoped = ScopedCarrierRefusals::default();
+        let _carriers = freeform_surface_carriers_scoped(&data, &sources, &records, &mut scoped)
+            .expect("scoped carriers");
+        assert!(scoped.by_a5_offset.contains_key(&selected_a5_phys));
+        assert!(scoped.by_a5_offset.contains_key(&excluded_a5_phys));
+
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &data,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::desktop(),
+        )
+        .expect("context");
+        let mut ir = CadIr::empty();
+        let mut admission = FamilyEntityAdmission::new(&ctx);
+        let mut annotations = AnnotationBuilder::new();
+        let mut patch_refusal = crate::nurbs::LaneRefusals::new();
+        let selection = crate::container::body_selection::BodySelection {
+            source: 0,
+            allocation_ends: vec![4],
+        };
+        let outcome = owned_patch::append(
+            &mut ir,
+            &mut annotations,
+            &owned_patch::Stream {
+                data: &data,
+                sources: &sources,
+                records: &records,
+                selection: Some(&selection),
+            },
+            &BTreeMap::new(),
+            &mut patch_refusal,
+            &mut admission,
+        )
+        .expect("owned_patch append");
+
+        assert!(outcome.selection_resolved);
+        assert!(outcome.referenced_tensors.contains(&selected_a5_phys));
+        assert!(!outcome.referenced_tensors.contains(&excluded_a5_phys));
+
+        let mut scoped_notes = crate::nurbs::LaneRefusals::new();
+        for (pos, notes) in scoped.by_a5_offset {
+            if !outcome.selection_resolved || outcome.referenced_tensors.contains(&pos) {
+                scoped_notes.extend(notes);
+            }
+        }
+        let retained = scoped_notes.take_notes();
+        assert_eq!(retained.len(), 1);
+        assert_eq!(
+            retained[0].code,
+            crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()
+        );
     }
 }
