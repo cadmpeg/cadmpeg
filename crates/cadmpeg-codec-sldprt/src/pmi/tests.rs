@@ -1377,6 +1377,7 @@ fn u16_precision_survives_plain_patch_round_trip() {
     let original = payload.clone();
     patch_payload(
         decoded.ir(),
+        &crate::test_support::design_read::read_of(decoded.ir()).parameters,
         &record.parent,
         &mut payload,
         &|_| true,
@@ -1448,6 +1449,7 @@ fn a_count_beyond_float_precision_keeps_the_stored_value_and_is_named() {
     let mut patched = payload.clone();
     let kept = patch_payload(
         decoded.ir(),
+        &crate::test_support::design_read::read_of(decoded.ir()).parameters,
         &parent,
         &mut patched,
         &|_| true,
@@ -1534,6 +1536,7 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
     assert!(!matches!(
         patch_payload(
             &ir,
+            &[],
             "block",
             &mut [],
             &|_| true,
