@@ -88,6 +88,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_swept_selection,
+    super::swept_selection::DesignSweptSelection,
+    "swept_selection"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_captured_positions,
     super::position::DesignCapturedPositions,
     "captured_positions"
@@ -1160,6 +1166,9 @@ pub(crate) struct DesignParameterScope {
     /// The occurrences that an insert, a paste or a derived instance places.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    /// What an extrusion or a revolution selects as its profile and its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
     /// Every control cage of a form, in the order of its body records.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) form_cages: Vec<cadmpeg_ir::ids::SubdId>,
@@ -1259,6 +1268,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_placed_occurrences"
     )]
     placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_swept_selection"
+    )]
+    swept_selection: Option<super::swept_selection::DesignSweptSelection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     form_cages: Vec<cadmpeg_ir::ids::SubdId>,
     /// Globally unique deterministic identifier for this native record.
@@ -2834,6 +2849,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let occurrence_transfer = wire.occurrence_transfer.take();
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
         let placed_occurrences = wire.placed_occurrences.take();
+        let swept_selection = wire.swept_selection.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
@@ -2959,6 +2975,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.occurrence_transfer = occurrence_transfer;
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
         admitted.placed_occurrences = placed_occurrences;
+        admitted.swept_selection = swept_selection;
         admitted.form_cages = form_cages;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
@@ -2993,6 +3010,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             occurrence_transfer: scope.occurrence_transfer,
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
             placed_occurrences: scope.placed_occurrences,
+            swept_selection: scope.swept_selection,
             form_cages: scope.form_cages,
             id: scope.id,
             byte_offset: scope.byte_offset,
@@ -3609,6 +3627,7 @@ impl DesignParameterScope {
             occurrence_transfer: None,
             occurrence_transfer_intent: None,
             placed_occurrences: None,
+            swept_selection: None,
             form_cages: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,

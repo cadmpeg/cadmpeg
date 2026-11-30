@@ -38,6 +38,7 @@ pub(crate) mod configurations;
 mod datum;
 mod draft;
 mod emboss;
+mod extrude;
 mod hole;
 mod image;
 pub(crate) mod joint;
@@ -60,7 +61,6 @@ mod states;
 mod stored;
 mod surfaces;
 mod sweep;
-mod swept;
 #[cfg(test)]
 mod tests;
 mod thread;
@@ -417,15 +417,6 @@ pub(crate) fn project(
                 definitions: &definitions,
                 places: &component_places,
             },
-        );
-        swept::project(
-            &mut projected.features,
-            &ir.model,
-            &sketches,
-            &in_scope,
-            scope_records,
-            &|scope| read.swept_profile(scope),
-            losses,
         );
         body::project(
             ctx,

@@ -506,8 +506,6 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDirectionLinksNative,
     /// A malformed rectangular-pattern construction remains native.
     FeatureRectangularPatternConstructionNative,
-    /// A decoded swept-operation operand cannot be stated in the design layer.
-    FeatureSweptDesignOperandOmitted,
     /// An operand of a body, pattern or datum operation cannot be stated in the
     /// design layer.
     FeatureDesignOperandOmitted,
@@ -858,6 +856,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeStartFaceUnresolved,
     /// An Extrude assumes the travel reading of its stored start-face offset.
     FeatureExtrudeStartOffsetDirectionAssumed,
+    /// An Extrude reads the offset of a target along the outward normal of the target face.
+    FeatureExtrudeTargetOffsetAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
     /// An Extrude face profile's inferred face set lists unresolved members in face-slot order.
     FeatureExtrudeProfileFaceOrderAssumed,
@@ -1830,7 +1830,6 @@ impl F3dLossCode {
             Self::FeatureRectangularPatternConstructionNative => {
                 "feature.rectangular-pattern-construction-native"
             }
-            Self::FeatureSweptDesignOperandOmitted => "feature.swept-design-operand-omitted",
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureRectangularPatternDirectionUnresolved => {
@@ -2229,6 +2228,7 @@ impl F3dLossCode {
             Self::FeatureExtrudeStartOffsetDirectionAssumed => {
                 "feature.extrude-start-offset-direction-assumed"
             }
+            Self::FeatureExtrudeTargetOffsetAssumed => "feature.extrude-target-offset-assumed",
             Self::FeatureExtrudeZeroSideTaperIgnored => "feature.extrude-zero-side-taper-ignored",
             Self::FeatureExtrudeProfileFaceOrderAssumed => {
                 "feature.extrude-profile-face-order-assumed"
@@ -3039,7 +3039,6 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
-            | Self::FeatureSweptDesignOperandOmitted
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureNativeValueOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
@@ -3302,6 +3301,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartFaceUnresolved
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
@@ -3835,7 +3835,6 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
-            | Self::FeatureSweptDesignOperandOmitted
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureNativeValueOmitted
             | Self::FeatureRectangularPatternDirectionUnresolved
@@ -4100,6 +4099,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartFaceUnresolved
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
@@ -4851,7 +4851,6 @@ mod tests {
                 "feature.rectangular-pattern-direction-unresolved",
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.rectangular-pattern-construction-native",
-                "feature.swept-design-operand-omitted",
                 "feature.design-operand-omitted",
                 "feature.native-value-omitted",
                 "feature.rectangular-pattern-direction-record-disagrees",
@@ -5041,6 +5040,7 @@ mod tests {
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-face-unresolved",
                 "feature.extrude-start-offset-direction-assumed",
+                "feature.extrude-target-offset-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-profile-face-order-assumed",
                 "feature.extrude-profile-face-search-capped",

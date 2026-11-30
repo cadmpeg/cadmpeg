@@ -5,7 +5,7 @@ use super::{
     native_stream, resolved_edge_operand, DesignConstructionOperandGroup,
     DesignEdgeIdentityOperand, DesignEdgeOperand, DesignParameterScope,
 };
-use crate::records::topology::construction::DesignGroupEdges;
+use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
 use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::surface_inputs::SurfaceBoundary;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
@@ -73,10 +73,11 @@ pub(crate) fn bind(
     for group in groups {
         if let Some((state_id, slots, unresolved)) = selected.remove(group.id.as_str()) {
             let members = members(group, operands, identities);
-            group.selected_edges = Some(DesignGroupEdges {
+            group.selected = Some(DesignGroupSelection {
+                entity: DesignGroupEntity::Edge,
                 state_id,
-                member_edge_slots: member_slots(&members, &slots, unresolved),
-                edge_slots: if unresolved.is_empty() {
+                member_slots: member_slots(&members, &slots, unresolved),
+                slots: if unresolved.is_empty() {
                     slots
                 } else {
                     Vec::new()

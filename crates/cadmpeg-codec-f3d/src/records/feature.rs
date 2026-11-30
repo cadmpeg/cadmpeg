@@ -32,6 +32,7 @@ pub(crate) mod sheet_metal;
 pub(crate) mod silhouette_split;
 pub(crate) mod split_face;
 pub(crate) mod surface_ops;
+pub(crate) mod swept_selection;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

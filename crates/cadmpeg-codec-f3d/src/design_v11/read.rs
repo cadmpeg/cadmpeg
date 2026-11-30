@@ -13,18 +13,20 @@ use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, PrincipalEntity,
-    Selection, Witness,
+    MemberOrder, Members, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, Picks,
+    PrincipalEntity, RuleTerm, Selection, SelectionRule, Witness,
 };
 use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
+use cadmpeg_ir::features::evaluation::{
+    FeatureInputTopology, HistoricalFaceGeometry, HistoricalFaceSurface,
+};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{
     BodyId, FeatureInputTopologyId, IdentityKey, OccurrenceId, ProductDefinitionId, SubdId,
 };
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
@@ -34,12 +36,14 @@ use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
 use crate::design::decode::meta::{sole_origin, OriginEntity};
+use crate::design::swept_selections;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
 use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
+use crate::records::feature::swept_selection::DesignSelectedProfile;
 use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::mesh::DesignMeshBody;
 use crate::records::parameters::DesignParameterOwner;
@@ -47,7 +51,7 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
 use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
@@ -92,6 +96,7 @@ pub(super) struct Read<'a> {
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     sketches: BTreeSet<&'a SketchId>,
+    entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
     states: HashMap<&'a FeatureInputTopologyId, &'a FeatureInputTopology>,
     bodies: &'a [Body],
@@ -234,10 +239,14 @@ impl<'a> Read<'a> {
             let Some(stream) = native_stream(&group.id) else {
                 continue;
             };
-            let Some(selected) = &group.selected_edges else {
+            let Some(selected) = group
+                .selected
+                .as_ref()
+                .filter(|selected| selected.entity == DesignGroupEntity::Edge)
+            else {
                 continue;
             };
-            for (member, slot) in group.members().iter().zip(&selected.member_edge_slots) {
+            for (member, slot) in group.members().iter().zip(&selected.member_slots) {
                 if let Some(slot) = slot {
                     edges
                         .entry((stream, group.scope_record_index, member.value))
@@ -400,6 +409,12 @@ impl<'a> Read<'a> {
                     }),
             ),
             sketch_entities: unique(planar.chain(spatial)),
+            entity_ids: sketches
+                .entities
+                .iter()
+                .filter(|entity| held_sketches.contains(&entity.sketch))
+                .map(|entity| &entity.id)
+                .collect(),
             sketches: held_sketches,
             spatial_sketches: held_spatial,
             states: model
@@ -734,27 +749,70 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// The edges that the members of `group` select together, where they are
-    /// more than the edges that its members select each.
-    pub(super) fn group_edges(
+    /// The selection of the members of `group`. Where the members select more
+    /// together than each on its own, the entities that they select resolve it.
+    pub(super) fn group_selection<O: MemberOrder>(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Option<Selection<O>> {
+        let members = self.members(scope, group);
+        let selection = selections::selection(members).ok()?;
+        let seeds = match selection.picks {
+            Picks::Named(ref seeds) if seeds.as_slice().is_empty() => return None,
+            Picks::Named(seeds) => seeds,
+            _ => return None,
+        };
+        let together = Members::new(self.together(scope, group))
+            .ok()
+            .filter(|together| !together.as_slice().is_empty());
+        let picks = match together {
+            None => Picks::Named(seeds),
+            Some(together) => Picks::Rule {
+                terms: vec![RuleTerm {
+                    rule: SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group")),
+                    seeds,
+                    propagation: None,
+                }],
+                excluded: Vec::new(),
+                resolved: Some(together),
+            },
+        };
+        Some(Selection {
+            at: selection.at,
+            picks,
+            native: None,
+        })
+    }
+
+    /// The entities that the members of `group` select together, where they are
+    /// more than the entities that its members select each.
+    fn together(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> Vec<Picked> {
-        let Some(selected) = &group.selected_edges else {
+        let Some(selected) = &group.selected else {
             return Vec::new();
         };
-        let own = selected.member_edge_slots.iter().copied();
-        let together = selected.edge_slots.iter().copied().collect::<BTreeSet<_>>();
+        let own = selected.member_slots.iter().copied();
+        let together = selected.slots.iter().copied().collect::<BTreeSet<_>>();
         if own.collect::<BTreeSet<_>>() == together.into_iter().map(Some).collect() {
             return Vec::new();
         }
+        let state = selected.state_id;
         selected
-            .edge_slots
+            .slots
             .iter()
             .map(|slot| {
+                let witness = match selected.entity {
+                    DesignGroupEntity::Edge => self.edge_witness(scope, Some(state), *slot),
+                    DesignGroupEntity::Face => self
+                        .face_geometry(scope, state, *slot)
+                        .map(selections::face_witness),
+                };
                 Some(Picked {
-                    witness: Some(self.edge_witness(scope, Some(selected.state_id), *slot)?),
+                    witness: Some(witness?),
                     ..selections::picked(PickTarget::Native { within: None })
                 })
             })
@@ -985,17 +1043,52 @@ impl<'a> Read<'a> {
             .face(scope, record)
             .map(|operand| operand.resolved_face_slots.as_slice())
         {
-            let (state, prefix) = self.state(scope, scope.previous_history_state_id()?)?;
-            let face = crate::ids::history_input_face_id(&prefix, *slot);
-            return state
-                .face_geometry
-                .iter()
-                .find(|sample| sample.face == face)
+            return self
+                .face_geometry(scope, scope.previous_history_state_id()?, *slot)
                 .map(selections::face_witness);
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         let (recipe, slot) = (*self.edges.get(&key)?)?;
         self.edge_witness(scope, recipe, slot)
+    }
+
+    /// The geometry of the face `slot` in `state`.
+    fn face_geometry(
+        &self,
+        scope: &DesignParameterScope,
+        state: i64,
+        slot: i64,
+    ) -> Option<&'a HistoricalFaceGeometry> {
+        let (state, prefix) = self.state(scope, state)?;
+        let face = crate::ids::history_input_face_id(&prefix, slot);
+        state
+            .face_geometry
+            .iter()
+            .find(|sample| sample.face == face)
+    }
+
+    /// The outward normal of the one plane face that `group` selects.
+    pub(super) fn outward(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Option<Vector3> {
+        let [member] = group.members() else {
+            return None;
+        };
+        let [slot] = self.face(scope, member.value)?.resolved_face_slots[..] else {
+            return None;
+        };
+        let face = self.face_geometry(scope, scope.previous_history_state_id()?, slot)?;
+        let HistoricalFaceSurface::Plane(plane) = &face.surface else {
+            return None;
+        };
+        let normal = Vector3::from(*plane.frame().axis());
+        Some(if face.reversed {
+            normal.scale(-1.0)
+        } else {
+            normal
+        })
     }
 
     /// The geometry of the edge `slot` in `state`, else in the state before the
@@ -1029,13 +1122,99 @@ impl<'a> Read<'a> {
         Some((*state, prefix))
     }
 
-    /// The profile that an extrusion or a revolution stores.
+    /// The profile of an extrusion or a revolution: what its records and the
+    /// states of the design show together, else what its records store.
     pub(super) fn swept_profile(
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<OrderedSelection> {
-        let group = self.group(scope, DesignOperandRole::PROFILE)?;
-        self.profile(scope, group, scope.extrude_profile())
+        if let Some(selection) = scope
+            .swept_selection
+            .as_ref()
+            .and_then(|selected| self.selected_profile(selected.profile.as_ref()?))
+        {
+            return Some(selection);
+        }
+        let groups = self
+            .groups(scope)
+            .iter()
+            .copied()
+            .filter(|group| {
+                group.role() == DesignOperandRole::PROFILE && !group.members().is_empty()
+            })
+            .collect::<Vec<_>>();
+        if let [group] = groups.as_slice() {
+            return self.profile(scope, group, scope.extrude_profile());
+        }
+        if let Some(profile) = scope.extrude_profile() {
+            return self.sketch_profile(scope, profile);
+        }
+        let picks = match scope.extrude_native_profiles() {
+            Some(profiles) => profiles
+                .iter()
+                .map(|profile| self.pick(scope, profile.record_index))
+                .collect(),
+            None if groups.is_empty() => {
+                // A sheet can sweep edges instead of a profile.
+                let edges = self.group(scope, DesignOperandRole::ROLE_0X43)?;
+                return self.group_selection(scope, edges);
+            }
+            None => groups
+                .iter()
+                .flat_map(|group| group.members())
+                .filter(|member| {
+                    !groups
+                        .iter()
+                        .any(|group| group.record_index == member.value)
+                })
+                .map(|member| self.pick(scope, member.value))
+                .collect(),
+        };
+        selections::selection(picks).ok()
+    }
+
+    fn selected_profile(&self, profile: &DesignSelectedProfile) -> Option<OrderedSelection> {
+        let entity = |entity: &SketchEntityId| self.entity_ids.contains(entity);
+        let picks = match profile {
+            DesignSelectedProfile::Sketch(sketch) => {
+                vec![self
+                    .sketches
+                    .contains(sketch)
+                    .then(|| PickTarget::Sketch(sketch.clone()))]
+            }
+            DesignSelectedProfile::Regions { sketch, regions } => regions
+                .iter()
+                .map(|region| {
+                    let mut uses = region.outer.iter().chain(region.holes.iter().flatten());
+                    (self.sketches.contains(sketch) && uses.all(|usage| entity(&usage.entity)))
+                        .then(|| PickTarget::SketchRegion {
+                            sketch: sketch.clone(),
+                            region: region.clone(),
+                        })
+                })
+                .collect(),
+            DesignSelectedProfile::Entities(entities) => entities
+                .iter()
+                .map(|id| entity(id).then(|| PickTarget::SketchEntity(id.clone())))
+                .collect(),
+        };
+        let picks = picks
+            .into_iter()
+            .map(|target| target.map(selections::picked))
+            .collect::<Option<Vec<_>>>()?;
+        selections::selection(picks).ok()
+    }
+
+    /// The unit normal of the sketch that holds the profile of `scope`.
+    pub(super) fn profile_normal(&self, scope: &'a DesignParameterScope) -> Option<Vector3> {
+        let profile = scope.extrude_profile().or_else(|| {
+            self.group(scope, DesignOperandRole::PROFILE)?
+                .sketch_profile
+                .as_ref()
+        })?;
+        let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
+        let rows = (*self.sketch_placements.get(&key)?)?.transform();
+        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
     }
 
     /// The profile that `group` selects: the sketch or its regions, where the
@@ -1058,9 +1237,7 @@ impl<'a> Read<'a> {
             .and_then(|profile| self.sketch_profile(scope, profile));
         match sketch {
             Some(selection) => Some(selection),
-            None => selections::selection(self.members(scope, group))
-                .ok()
-                .filter(|_| !group.members().is_empty()),
+            None => self.group_selection(scope, group),
         }
     }
 
@@ -1106,12 +1283,16 @@ impl<'a> Read<'a> {
             &self.model.sketch_entities,
             false,
         )?;
-        let regions = cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
-            sketch.clone(),
-            regions,
-        )
-        .ok()?;
-        selections::planar(&regions, &self.model.sketches, &self.model.sketch_entities).ok()
+        let picks = swept_selections::regions(held, &self.model.sketch_entities, &regions)?
+            .into_iter()
+            .map(|region| {
+                selections::picked(PickTarget::SketchRegion {
+                    sketch: sketch.clone(),
+                    region,
+                })
+            })
+            .collect();
+        selections::selection(picks).ok()
     }
 }
 

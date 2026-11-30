@@ -58,7 +58,7 @@ where
 }
 
 /// A work plane at `record` whose frame is the model's, moved 5 mm along x.
-fn work_plane(record: u32) -> DesignParameterScope {
+pub(in crate::design_v11) fn work_plane(record: u32) -> DesignParameterScope {
     let mut plane = scope_at(DesignFeatureKind::WorkPlane, record);
     plane.with_work_plane_transform(
         [
@@ -413,7 +413,7 @@ pub(in crate::design_v11) fn reference(input: &ConstructionInput) -> &OrderedSel
     selection
 }
 
-fn datum(plane: &DesignParameterScope) -> PickTarget {
+pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     PickTarget::Datum {
         feature: crate::ids::neutral_feature_id(plane),
         part: None,

@@ -7,7 +7,7 @@ use crate::design_v11::body::tests::{
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::topology::construction::DesignGroupEdges;
+use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks};
 use cadmpeg_ir::design::units::ValueKind;
@@ -329,10 +329,11 @@ fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together
     };
     let stated = |slots: Vec<i64>| {
         let mut edges = group(0, 100, &[101], EDGES);
-        edges.selected_edges = Some(DesignGroupEdges {
+        edges.selected = Some(DesignGroupSelection {
+            entity: DesignGroupEntity::Edge,
             state_id: 4,
-            member_edge_slots: vec![Some(7)],
-            edge_slots: slots,
+            member_slots: vec![Some(7)],
+            slots,
         });
         let mut document = Document::new([scope.clone()]).groups([edges]);
         document.ir.model.feature_input_topologies.push(state(

@@ -3,7 +3,7 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -25,8 +25,8 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Continuity, MemberOrder, Members, OrderedSelection, Picked, Picks, Propagation, RuleTerm,
-    Selection, SelectionRule, SetSelection, Unordered,
+    Continuity, MemberOrder, OrderedSelection, Picked, Picks, Propagation, RuleTerm, Selection,
+    SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::operation_settings::BooleanKind;
@@ -39,7 +39,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
-use super::{bodies, pattern, selections, sheet_metal, stored, surfaces, swept};
+use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::is_derived_base;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -109,29 +109,8 @@ impl<'a> Source<'a> {
         group: Option<&DesignConstructionOperandGroup>,
         operand: &'static str,
     ) -> Selection<O> {
-        let picks = group.map_or_else(Vec::new, |group| self.read.members(self.scope, group));
-        let selection = self.selection(picks, operand);
-        let edges = group.map_or_else(Vec::new, |group| self.read.group_edges(self.scope, group));
-        match Members::new(edges) {
-            Ok(edges) if !edges.as_slice().is_empty() => Selection {
-                picks: match selection.picks {
-                    Picks::Named(seeds) => Picks::Rule {
-                        terms: vec![RuleTerm {
-                            rule: SelectionRule::Native(cadmpeg_ir::codec_name!(
-                                "f3d:operand_group"
-                            )),
-                            seeds,
-                            propagation: None,
-                        }],
-                        excluded: Vec::new(),
-                        resolved: Some(edges),
-                    },
-                    picks => picks,
-                },
-                ..selection
-            },
-            _ => selection,
-        }
+        let selection = group.and_then(|group| self.read.group_selection(self.scope, group));
+        selection.unwrap_or_else(|| self.unread(operand))
     }
 
     /// The selection of the members of the groups at `records`, in that order.
@@ -318,7 +297,7 @@ pub(super) fn project(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(scope));
     }
-    let first = swept::first_features(read.model);
+    let first = first_features(read.model);
     for feature in features {
         if !matches!(
             feature.definition.operation,
@@ -359,6 +338,12 @@ pub(super) fn project(
             continue;
         };
         let solid = match &mut operation {
+            FeatureOperation::Extrude(extrude) => {
+                Some((&mut extrude.output, &mut extrude.source_settings))
+            }
+            FeatureOperation::Revolve(revolve) => {
+                Some((&mut revolve.output, &mut revolve.source_settings))
+            }
             FeatureOperation::Sweep(sweep) => Some((&mut sweep.output, &mut sweep.source_settings)),
             FeatureOperation::HelicalSweep(sweep) => {
                 Some((&mut sweep.output, &mut sweep.source_settings))
@@ -370,7 +355,7 @@ pub(super) fn project(
             _ => None,
         };
         if let Some((output, settings)) = solid.filter(|_| first.contains(&feature.id)) {
-            swept::first_solid(output, settings);
+            first_solid(output, settings);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -378,6 +363,45 @@ pub(super) fn project(
         feature.definition.operation = operation;
     }
     Ok(())
+}
+
+/// The features whose one input state the source holds and is empty.
+fn first_features(model: &cadmpeg_ir::document::Model) -> BTreeSet<&FeatureId> {
+    let mut empty_inputs = BTreeMap::new();
+    for input in &model.feature_input_topologies {
+        let empty = input.native_ref.is_some()
+            && input.bodies.is_empty()
+            && input.faces.is_empty()
+            && input.edges.is_empty()
+            && input.vertices.is_empty();
+        empty_inputs
+            .entry(&input.input_of)
+            .and_modify(|value| *value = false)
+            .or_insert(empty);
+    }
+    empty_inputs
+        .into_iter()
+        .filter_map(|(feature, empty)| empty.then_some(feature))
+        .collect()
+}
+
+/// A join of a solid with the empty state makes a new body.
+fn first_solid(output: &mut SolidOutput, settings: &mut NativeOptions) {
+    if output.body == Some(BodyForm::Solid)
+        && matches!(
+            output.boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            })
+        )
+    {
+        output.boolean = Some(Boolean::NewBody);
+        settings.insert(
+            cadmpeg_ir::codec_name!("f3d:operation"),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join"))),
+        );
+    }
 }
 
 fn operation(
@@ -407,6 +431,10 @@ fn operation(
         DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
         DesignScopePayload::Hole(stored) => super::hole::hole(stored, source, losses),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
+        DesignScopePayload::Extrude(Some(stored)) => {
+            super::extrude::extrude(stored, source, losses)
+        }
+        DesignScopePayload::Revolve(Some(stored)) => Some(super::revolve::revolve(stored, source)),
         DesignScopePayload::Sweep(Some(stored)) => super::sweep::sweep(stored, source),
         DesignScopePayload::Pipe(Some(stored)) => Some(super::sweep::pipe(stored, source)),
         DesignScopePayload::RPattern(stored) | DesignScopePayload::RectangularPattern(stored) => {

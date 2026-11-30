@@ -1608,6 +1608,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.faces,
         &mut losses,
     )?;
+    crate::design::swept_selections::bind(
+        &mut design.design_parameter_scopes,
+        &mut design.design_construction_operand_groups,
+        &crate::design::swept_selections::Sources {
+            features: &model.features,
+            sketches: &model.sketches,
+            entities: &model.sketch_entities,
+            operands: &design.design_face_operands,
+            histories: &design.asm_histories,
+        },
+    );
     let occurrence_paths = crate::design::components::paths::LocalOccurrencePaths::new(
         &prereqs.design_component_occurrences,
         prereqs

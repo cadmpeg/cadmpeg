@@ -62,18 +62,27 @@ impl DesignConstructionOperandRole {
     }
 }
 
-/// The edges that the members of an operand group select in a history state.
+/// What the members of an operand group select in a history state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DesignGroupEdges {
-    /// The history state that the edge slots name.
+pub(crate) struct DesignGroupSelection {
+    /// The kind of the entities that the slots name.
+    pub(crate) entity: DesignGroupEntity,
+    /// The history state that the slots name.
     pub(crate) state_id: i64,
-    /// The edge of each member, in member order, where one edge is its own.
-    pub(crate) member_edge_slots: Vec<Option<i64>>,
-    /// The edges that the members select together, where no member is left
+    /// The entity of each member, in member order, where one is its own.
+    pub(crate) member_slots: Vec<Option<i64>>,
+    /// The entities that the members select together, where no member is left
     /// out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) edge_slots: Vec<i64>,
+    pub(crate) slots: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignGroupEntity {
+    Edge,
+    Face,
 }
 
 /// Construction-operand group owned by a feature scope.
@@ -97,8 +106,8 @@ pub(crate) struct DesignConstructionOperandGroup {
     pub(crate) sketch_profile: Option<super::sketch_profile::DesignSketchProfileOperand>,
     /// Ordered unresolved-edge records whose run terminates at this group's identity.
     pub(crate) lost_edge_references: Vec<String>,
-    /// The edges that the members select in the state before the feature.
-    pub(crate) selected_edges: Option<DesignGroupEdges>,
+    /// What the members select in the state before the feature.
+    pub(crate) selected: Option<DesignGroupSelection>,
     /// Exact framing of the operand-member run and its auxiliary fields.
     pub(crate) frame: DesignConstructionOperandGroupFrame,
     /// Source role classified in its owning scope.
@@ -128,7 +137,7 @@ impl Clone for DesignConstructionOperandGroup {
             members: self.members.clone(),
             sketch_profile: self.sketch_profile.clone(),
             lost_edge_references: self.lost_edge_references.clone(),
-            selected_edges: self.selected_edges.clone(),
+            selected: self.selected.clone(),
             frame: self.frame.clone(),
             operand_role: self.operand_role,
             paired_class_tag: self.paired_class_tag.clone(),
@@ -153,7 +162,7 @@ impl Serialize for DesignConstructionOperandGroup {
             #[serde(skip_serializing_if = "Vec::is_empty")]
             lost_edge_references: &'a Vec<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
-            selected_edges: Option<&'a DesignGroupEdges>,
+            selected: Option<&'a DesignGroupSelection>,
             member_offsets: SliceColumn<'a, Located<u32>, u64>,
             frame: &'a DesignConstructionOperandGroupFrame,
             role: u64,
@@ -187,7 +196,7 @@ impl Serialize for DesignConstructionOperandGroup {
             members: SliceColumn::new(&self.members, |member| member.value),
             sketch_profile: self.sketch_profile.as_ref(),
             lost_edge_references: &self.lost_edge_references,
-            selected_edges: self.selected_edges.as_ref(),
+            selected: self.selected.as_ref(),
             member_offsets: SliceColumn::new(&self.members, |member| member.offset),
             frame: &self.frame,
             role: self.role().raw(),
@@ -235,7 +244,7 @@ impl TryFrom<DesignConstructionOperandGroupDraft> for DesignConstructionOperandG
             members: draft.members,
             sketch_profile: None,
             lost_edge_references: draft.lost_edge_references,
-            selected_edges: None,
+            selected: None,
             frame: draft.frame,
             operand_role: draft.operand_role,
             paired_class_tag: draft.paired_class_tag,
@@ -312,9 +321,9 @@ struct DesignConstructionOperandGroupSerde {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_selected_edges"
+        deserialize_with = "deserialize_selected"
     )]
-    selected_edges: Option<DesignGroupEdges>,
+    selected: Option<DesignGroupSelection>,
     member_offsets: Vec<u64>,
     frame: DesignConstructionOperandGroupFrame,
     role: u64,
@@ -386,7 +395,7 @@ impl TryFrom<DesignConstructionOperandGroupSerde> for DesignConstructionOperandG
             paired_byte_offset: wire.paired_byte_offset,
         })?;
         group.sketch_profile = wire.sketch_profile;
-        group.selected_edges = wire.selected_edges;
+        group.selected = wire.selected;
         Ok(group)
     }
 }
@@ -422,7 +431,7 @@ impl From<DesignConstructionOperandGroup> for DesignConstructionOperandGroupSerd
             members,
             sketch_profile: group.sketch_profile,
             lost_edge_references: group.lost_edge_references,
-            selected_edges: group.selected_edges,
+            selected: group.selected,
             member_offsets,
             frame: group.frame,
             role: group.operand_role.source().raw(),
@@ -2333,11 +2342,7 @@ enum PersistentIdentityTail {
     Extended,
 }
 
-cadmpeg_core::named_optional_field!(
-    deserialize_selected_edges,
-    DesignGroupEdges,
-    "selected_edges"
-);
+cadmpeg_core::named_optional_field!(deserialize_selected, DesignGroupSelection, "selected");
 
 cadmpeg_core::named_optional_field!(
     deserialize_extrude_role,
