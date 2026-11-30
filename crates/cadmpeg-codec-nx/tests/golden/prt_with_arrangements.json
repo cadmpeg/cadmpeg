@@ -16,8 +16,7 @@
               "occurrences": {},
               "parameters": {}
             },
-            "scope": "nx:document:product-definition#root",
-            "unstated": "members"
+            "scope": "nx:document:product-definition#root"
           },
           {
             "appearances": [],

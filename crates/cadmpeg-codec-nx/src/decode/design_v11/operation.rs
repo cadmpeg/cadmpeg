@@ -643,8 +643,8 @@ fn thread(
     }))
 }
 
-/// A symbolic thread leaves the geometry as it is. Its record assigns no
-/// start, hand, or length.
+/// A symbolic thread leaves the geometry as it is. The decoder does not read
+/// its start, hand, and length.
 fn symbolic_thread(value: &SymbolicThread) -> Stated {
     let mut options = NativeOptions::new();
     if let Some(mode) = &value.mode {
@@ -653,31 +653,20 @@ fn symbolic_thread(value: &SymbolicThread) -> Stated {
             NativeOption::Text(Dimension::Literal(mode.clone())),
         );
     }
-    let operands = if value.diameter.is_none() || value.pitch.is_none() || value.standard.is_none()
-    {
-        Operands::PartlyRead
-    } else if value.face == FaceOperand::Unread {
-        Operands::InputUnread
-    } else {
-        Operands::Read
-    };
-    Stated::new(
-        thread(
-            faces_selection(&value.face),
-            ThreadSpec {
-                standard: value.standard.clone(),
-                major_diameter: value.diameter.map(Dimension::Literal),
-                minor_diameter: None,
-                pitch_diameter: None,
-                pitch: value.pitch.map(Dimension::Literal),
-                hand: None,
-                length: None,
-                modeled: Some(Dimension::Literal(false)),
-            },
-            options,
-        ),
-        operands,
-    )
+    Stated::partly_read(thread(
+        faces_selection(&value.face),
+        ThreadSpec {
+            standard: value.standard.clone(),
+            major_diameter: value.diameter.map(Dimension::Literal),
+            minor_diameter: None,
+            pitch_diameter: None,
+            pitch: value.pitch.map(Dimension::Literal),
+            hand: None,
+            length: None,
+            modeled: Some(Dimension::Literal(false)),
+        },
+        options,
+    ))
 }
 
 /// Geometry that the operation stores. Its bodies are unstated where the

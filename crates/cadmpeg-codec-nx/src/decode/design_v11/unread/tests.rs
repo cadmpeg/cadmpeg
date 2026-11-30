@@ -150,11 +150,11 @@ fn an_expression_of_unresolved_names_is_charged_by_id() {
 }
 
 #[test]
-fn a_symbolic_thread_is_charged_for_an_unread_designation_or_face() {
+fn a_symbolic_thread_with_a_read_designation_and_face_is_charged() {
     use crate::native::operation::{FaceOperand, SymbolicThread};
 
     let size = cadmpeg_ir::scalar::PositiveLength::new(3.0);
-    let read = SymbolicThread {
+    let thread = SymbolicThread {
         face: FaceOperand::Native("thread".to_owned()),
         diameter: size,
         pitch: size,
@@ -166,7 +166,7 @@ fn a_symbolic_thread_is_charged_for_an_unread_designation_or_face() {
         }),
         mode: None,
     };
-    let charged = |thread| {
+    assert_eq!(
         of(
             vec![operation(
                 "a",
@@ -174,20 +174,7 @@ fn a_symbolic_thread_is_charged_for_an_unread_designation_or_face() {
                 Definition::SymbolicThread(thread),
             )],
             NxLossCode::FeatureConstructionIncomplete,
-        )
-        .len()
-    };
-    assert_eq!(charged(read.clone()), 0);
-    let faceless = SymbolicThread {
-        face: FaceOperand::Unread,
-        ..read.clone()
-    };
-    assert_eq!(charged(faceless), 1);
-    assert_eq!(
-        charged(SymbolicThread {
-            pitch: None,
-            ..read
-        }),
-        1
+        ),
+        ["The decoder does not read every operand of these NX feature operations: SYMBOLIC_THREAD (1)."]
     );
 }

@@ -197,18 +197,25 @@ fn state(
     design.parameters.extend(parameters);
     design
         .arrangements
-        .extend(history.arrangements.iter().map(|arrangement| Arrangement {
-            id: arrangement.id.clone(),
-            scope: definition.clone(),
-            name: NonBlankString::new(arrangement.name.clone()),
-            kind: None,
-            configuration: None,
-            overrides: Overrides::default(),
-            appearances: Vec::new(),
-            moves: Vec::new(),
-            nested: Vec::new(),
-            native_ref: Some(arrangement.native_ref.clone()),
-            unstated: Some(Unstated::Members),
+        .extend(history.arrangements.iter().map(|arrangement| {
+            Arrangement {
+                id: arrangement.id.clone(),
+                scope: definition.clone(),
+                name: NonBlankString::new(arrangement.name.clone()),
+                kind: None,
+                configuration: None,
+                overrides: Overrides::default(),
+                appearances: Vec::new(),
+                moves: Vec::new(),
+                nested: Vec::new(),
+                native_ref: Some(arrangement.native_ref.clone()),
+                // The arrangement in force is the stored default, which states no
+                // overrides (§5.11).
+                unstated: arrangement
+                    .active_use
+                    .is_none()
+                    .then_some(Unstated::Members),
+            }
         }));
     design
         .scopes

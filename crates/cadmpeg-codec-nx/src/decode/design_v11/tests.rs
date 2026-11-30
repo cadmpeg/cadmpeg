@@ -633,8 +633,15 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
         .arrangements
         .iter()
         .all(|arrangement| arrangement.kind.is_none()
-            && arrangement.overrides == Overrides::default()
-            && arrangement.unstated == Some(Unstated::Members)));
+            && arrangement.overrides == Overrides::default()));
+    assert_eq!(
+        ir.design
+            .arrangements
+            .iter()
+            .map(|arrangement| arrangement.unstated)
+            .collect::<Vec<_>>(),
+        [Some(Unstated::Members), None]
+    );
     assert_eq!(
         ir.design.scopes[0]
             .active_arrangements
@@ -644,6 +651,51 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
         ["nx:arrangements:arrangement#1"]
     );
     assert_eq!(design_findings(&ir), Vec::<String>::new());
+}
+
+/// An occurrence under the arrangement in force holds its base placement.
+#[test]
+fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    use cadmpeg_ir::ids::OccurrenceId;
+    use cadmpeg_ir::products::{Occurrence, Storage};
+    use cadmpeg_ir::transform::Transform;
+
+    let mut ir = CadIr::empty();
+    root_definition(&mut ir).expect("root definition");
+    let child = ProductDefinitionId::mint("nx:test:product-definition#child").expect("id");
+    let placed = OccurrenceId::mint("nx:test:occurrence#0").expect("id");
+    let placement = Transform::affine([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 20.0],
+        [0.0, 0.0, 1.0, 30.0],
+    ])
+    .expect("placement");
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(placed.clone());
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(child.clone(), Storage::Embedded));
+    ir.model
+        .occurrences
+        .push(Occurrence::new(placed.clone(), child, Some(placement)));
+    let history = History {
+        arrangements: vec![
+            arrangement(0, "Default", true),
+            arrangement(1, "Open", false),
+        ],
+        ..History::default()
+    };
+    project_history(&mut ir, &history);
+    let path = OccurrencePath(vec![PathStep {
+        occurrence: StepRef::Occurrence(placed),
+        configuration: None,
+    }]);
+    assert_eq!(
+        ir.effective_transform(&path).expect("stated placement"),
+        Some(placement)
+    );
 }
 
 /// Each arrangement restates the configuration it is minted from, except
@@ -868,13 +920,10 @@ fn a_symbolic_thread_states_its_nominal_size() {
             NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("Cut")))
         )])
     );
-    assert!(!marked);
-    let (_, marked) = operation_of(operation(
-        "thread",
-        "SYMBOLIC_THREAD",
-        Definition::SymbolicThread(crate::native::operation::SymbolicThread::default()),
-    ));
-    assert!(marked, "an unread designation");
+    assert_eq!(thread.start, None);
+    assert_eq!(thread.spec.hand, None);
+    assert_eq!(thread.spec.length, None);
+    assert!(marked, "an unread start, hand, and length");
 }
 
 /// A Boolean that a later operation follows picks its bodies in the state
