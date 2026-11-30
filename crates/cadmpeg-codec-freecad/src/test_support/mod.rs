@@ -243,3 +243,59 @@ pub(crate) fn result_of(
         None => (ir.clone(), Vec::new()),
     }
 }
+
+/// The presentation of the annotation object `name`.
+pub(crate) fn presentation<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> (
+    &'a cadmpeg_ir::pmi::PmiAnnotation,
+    &'a cadmpeg_ir::pmi::Presentation,
+) {
+    let annotation = pmi(ir, &format!("#{name}:presentation"));
+    match &annotation.definition {
+        cadmpeg_ir::pmi::PmiDefinition::Presentation(presentation) => (annotation, presentation),
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// The dimension of the dimension object `name`.
+pub(crate) fn dimension<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> (
+    &'a cadmpeg_ir::pmi::PmiAnnotation,
+    &'a cadmpeg_ir::pmi::PmiDimension,
+) {
+    let annotation = pmi(ir, &format!("#{name}:dimension"));
+    match &annotation.definition {
+        cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension) => (annotation, dimension),
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// The value that the dimension of `name` states, with its display.
+pub(crate) fn value_and_anchors(
+    ir: &cadmpeg_ir::CadIr,
+    name: &str,
+) -> (Option<f64>, Vec<[f64; 2]>) {
+    let value = dimension(ir, name)
+        .1
+        .literal_nominal()
+        .map(|nominal| nominal.value.get());
+    let anchors = match &presentation(ir, name).1.form {
+        Some(cadmpeg_ir::pmi::PresentationForm::Dimension(display)) => {
+            display.anchors.iter().map(|point| point.get()).collect()
+        }
+        other => panic!("{name} is drawn as {other:?}"),
+    };
+    (value, anchors)
+}
+
+fn pmi<'a>(ir: &'a cadmpeg_ir::CadIr, suffix: &str) -> &'a cadmpeg_ir::pmi::PmiAnnotation {
+    ir.model
+        .pmi
+        .iter()
+        .find(|annotation| annotation.id.as_str().ends_with(suffix))
+        .unwrap_or_else(|| panic!("{suffix}"))
+}

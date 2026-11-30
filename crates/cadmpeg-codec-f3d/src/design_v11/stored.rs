@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Features of stored geometry in the v11 design layer (§5.10, §6.5, §6.6).
+
+use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::ops::surface::Form;
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::ids::BodyId;
+
+use super::body::Source;
+use super::read;
+use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+
+fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
+    FeatureOperation::Stored {
+        bodies: Some(bodies),
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Base {},
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }
+}
+
+/// A base feature contributes the bodies that its entities bind, else the
+/// bodies of its history transition. A paste stores a source for each body.
+pub(super) fn base(
+    stored: Option<&DesignBaseFeatureConstruction>,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    let Some(stored) = stored else {
+        return outputs(source);
+    };
+    let count = stored.body_entity_suffixes().len();
+    if count != 0 && stored.copy_source_suffixes().len() == count {
+        let picks = stored
+            .copy_source_suffixes()
+            .filter_map(|suffix| i64::try_from(suffix).ok())
+            .map(|suffix| read::named(PickTarget::Native { within: None }, suffix))
+            .collect();
+        return Some(super::surfaces::extract(picks, source));
+    }
+    source
+        .read
+        .bound_bodies(source.scope, stored.body_entity_suffixes())
+        .or_else(|| {
+            source
+                .read
+                .outputs(source.scope)
+                .filter(|outputs| outputs.len() == count)
+        })
+        .map(bodies)
+}
+
+fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {
+    source
+        .read
+        .outputs(source.scope)
+        .filter(|outputs| !outputs.is_empty())
+        .map(bodies)
+}
+
+/// The derived base scopes of one feature each name a result body.
+pub(super) fn derived_base(source: &Source<'_>) -> Option<FeatureOperation> {
+    let results = source.read.derived_bases(source.scope).and_then(|group| {
+        group
+            .iter()
+            .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
+            .collect::<Option<Vec<_>>>()
+    });
+    results
+        .and_then(|results| source.read.bound_bodies(source.scope, results))
+        .map(bodies)
+        .or_else(|| outputs(source))
+}
+
+/// A mesh import contributes a mesh for each of its bodies.
+pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let meshes = source.read.meshes(source.scope);
+    let tessellations = meshes
+        .iter()
+        .filter_map(|body| body.tessellation_id.as_deref())
+        .filter_map(|id| cadmpeg_ir::tessellation::TessellationId::mint(id).ok())
+        .collect::<Vec<_>>();
+    if tessellations.is_empty() {
+        return None;
+    }
+    if tessellations.len() != meshes.len() {
+        source.unstated("a mesh");
+    }
+    Some(FeatureOperation::Stored {
+        bodies: Some(Vec::new()),
+        tessellations,
+        origin: StoredOrigin::Base {},
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })
+}
+
+/// A form states its control cages where the decoder reads every one.
+pub(super) fn form(source: &Source<'_>) -> Option<FeatureOperation> {
+    let subds = source.read.cages(&source.scope.form_cages)?;
+    (!subds.is_empty()).then(|| {
+        FeatureOperation::Form(Box::new(Form {
+            cage: Topology {
+                subds,
+                ..Topology::default()
+            },
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }))
+    })
+}
+
+#[cfg(test)]
+mod tests;

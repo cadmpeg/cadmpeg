@@ -78,7 +78,6 @@ pub mod references;
 pub mod report;
 pub mod scalar;
 pub mod schema;
-pub mod semantic_annotations;
 pub mod sketches;
 pub mod source_fidelity;
 pub mod spreadsheets;
@@ -132,7 +131,6 @@ pub use provenance::{
     SourceGeometryRole, SourceLocation, SourceObjectAssociation, SourceProvenance,
     StaticStreamName, StreamName,
 };
-pub use references::{ReferenceSelection, ReferenceTarget};
 
 pub use sketches::{
     NativeOperandField, Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
