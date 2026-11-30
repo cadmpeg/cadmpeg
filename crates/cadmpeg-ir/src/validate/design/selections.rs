@@ -35,7 +35,7 @@ use super::names::derived_kinds;
 use super::records::{DesignRecords, MemberKey, PositionKey};
 use super::states::{Extent, States};
 use super::walk::{PicksView, SelectionView, TermView};
-use super::{record_finding, Held, Holder};
+use super::{error, record_finding, warning, Held, Holder};
 
 /// Where a pick sits: its holder, its selection's anchor, and the definition
 /// it resolves in without a context.
@@ -901,8 +901,23 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
     }
 }
 
-/// A target's feature depend-orders at or before the anchor (§5.3); a
-/// back-edge inside a dependency cycle is that cycle's Warning.
+/// A dependency cycle of features is one Warning (§5.2).
+pub(super) fn check_dependency_cycles(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
+    for cycle in index.dependency_cycles() {
+        warning(
+            findings,
+            cycle[0],
+            crate::rule!(
+                "design.features-depend-each-other-cycle",
+                "the features {} depend on each other in a cycle",
+                cycle.join(", ")
+            ),
+        );
+    }
+}
+
+/// A target's feature depend-orders at or before the anchor (§5.3), unless
+/// the pick is a back-edge of a dependency cycle, which has its own Warning.
 fn check_target_order<'a>(
     index: &DesignIndex<'a>,
     site: Site<'a>,
@@ -931,28 +946,17 @@ fn check_target_order<'a>(
         return;
     }
     let at = site.holder.record();
-    let cycle = holder.is_some_and(|feature| index.depends_on(target, feature));
-    if !cycle && holder.is_some_and(|holder| attached(index, site, holder, target)) {
+    if holder.is_some_and(|holder| {
+        index.depends_on(target, holder) || attached(index, site, holder, target)
+    }) {
         return;
     }
-    let severity = if cycle {
-        Severity::Warning
-    } else {
-        Severity::Error
-    };
-    record_finding(
+    error(
         findings,
-        Check::Design,
-        severity,
-        Some(at),
+        at,
         crate::rule!(
             "design.pick-names-feature-does-not-depend",
-            "a pick names feature {target}, which does not depend-order before its anchor{}",
-            if cycle {
-                " (a back-edge of a dependency cycle)"
-            } else {
-                ""
-            }
+            "a pick names feature {target}, which does not depend-order before its anchor"
         ),
     );
 }

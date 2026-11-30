@@ -121,8 +121,9 @@ impl Walk for Convert {
             rips,
             bend,
             keep_solid: _,
-            rule: _,
+            rule,
         } = self;
+        rule.walk(into)?;
         into.operand(thickness.as_ref(), "Convert.thickness")?;
         bend.walk(into)?;
         body.walk(into)?;
@@ -171,11 +172,12 @@ impl Walk for Flange {
             angle,
             width,
             bend,
-            rule: _,
+            rule,
             height_datum: _,
             position: _,
             outline,
         } = self;
+        rule.walk(into)?;
         angle.walk(into)?;
         bend.walk(into)?;
         edges.walk(into)?;
@@ -237,8 +239,9 @@ impl Walk for Hem {
             form,
             side: _,
             position: _,
-            rule: _,
+            rule,
         } = self;
+        rule.walk(into)?;
         form.walk(into)?;
         edges.walk(into)?;
         Ok(())
@@ -378,13 +381,17 @@ impl Walk for SheetMetal {
 impl Walk for SheetMetalKind {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
-            Self::ApplyRule { rule: _, bodies } => bodies.walk(into),
+            Self::ApplyRule { rule, bodies } => {
+                rule.walk(into)?;
+                bodies.walk(into)
+            }
             Self::Wall {
                 profile,
                 thickness,
                 side: _,
-                rule: _,
+                rule,
             } => {
+                rule.walk(into)?;
                 thickness.walk(into)?;
                 profile.walk(into)
             }
@@ -396,8 +403,9 @@ impl Walk for SheetMetalKind {
                 thickness,
                 bend,
                 vertex_bends,
-                rule: _,
+                rule,
             } => {
+                rule.walk(into)?;
                 thickness.walk(into)?;
                 bend.walk(into)?;
                 profile.walk(into)?;
@@ -453,29 +461,29 @@ impl Walk for SheetMetalKind {
                 entry,
                 height,
                 root_fillet,
-                rule: _,
+                rule,
             } => {
+                rule.walk(into)?;
                 into.operand(height.as_ref(), "SheetMetalKind::ExtrudedHole.height")?;
                 root_fillet.walk(into)?;
                 bore.walk(into)?;
                 entry.walk(into)?;
                 Ok(())
             }
-            Self::Stamp {
-                entry,
-                form,
-                rule: _,
-            } => {
+            Self::Stamp { entry, form, rule } => {
+                rule.walk(into)?;
                 entry.walk(into)?;
                 form.walk(into)?;
                 Ok(())
             }
             Self::ToolForm {
-                tool: _,
+                tool,
                 placement,
                 constraints,
-                rule: _,
+                rule,
             } => {
+                rule.walk(into)?;
+                tool.walk(into)?;
                 placement.walk(into)?;
                 constraints.walk(into)?;
                 Ok(())
@@ -496,7 +504,7 @@ impl Walk for SheetMetalRule {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self {
             id: _,
-            scope: _,
+            scope,
             name: _,
             thickness,
             bend,
@@ -505,6 +513,7 @@ impl Walk for SheetMetalRule {
             source_settings,
             native_ref: _,
         } = self;
+        into.scope(scope);
         thickness.walk(into)?;
         bend.walk(into)?;
         allowance.walk(into)?;

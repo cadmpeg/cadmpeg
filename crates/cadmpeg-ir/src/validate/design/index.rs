@@ -129,6 +129,11 @@ impl<'a> DesignIndex<'a> {
         }
     }
 
+    /// Each set of features that depend on each other in a cycle.
+    pub(super) fn dependency_cycles(&self) -> Vec<Vec<&'a str>> {
+        crate::validate::cycles::cycles(&self.dependencies)
+    }
+
     /// The container holding a member and the member's index.
     pub(super) fn place(&self, key: MemberKey<'_>) -> Option<(&'a Container, usize)> {
         self.places.get(&key).copied()

@@ -28,6 +28,6 @@ fn a_feature_picks_a_sketch_of_its_own() {
     assert_no_design_finding(&owned(unread()));
     assert_warning(
         &owned(named(vec![sketch_pick()])),
-        "a back-edge of a dependency cycle",
+        "depend on each other in a cycle",
     );
 }

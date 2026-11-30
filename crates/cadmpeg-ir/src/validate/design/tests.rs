@@ -253,8 +253,45 @@ fn a_pick_of_a_later_feature_is_an_error_and_a_cycle_back_edge_a_warning() {
         &cycle,
         Check::Design,
         Severity::Warning,
-        "back-edge of a dependency cycle",
+        "depend on each other in a cycle",
     );
+    let reported: Vec<_> = findings(&cycle)
+        .into_iter()
+        .filter(|finding| finding.message.contains("depend"))
+        .collect();
+    assert_eq!(reported.len(), 1, "{reported:#?}");
+}
+
+#[test]
+fn a_cycle_that_no_order_breaks_is_a_warning() {
+    let datum = |name: &str, of: &str| {
+        feature(
+            name,
+            plane_datum(construction(vec![input(
+                "offset",
+                Some(named(json!({"kind": "current"}), vec![datum_pick(of)])),
+                Some(length(1.0)),
+            )])),
+        )
+    };
+    let mut ir = timeline(vec![datum("a", "b"), datum("b", "a")]);
+    ir.design.containers[0] = from(json!({
+        "kind": "unordered",
+        "value": {
+            "id": key("container", "timeline"),
+            "kind": "group",
+            "members": [
+                {"kind": "feature", "value": key("feature", "a")},
+                {"kind": "feature", "value": key("feature", "b")}
+            ]
+        }
+    }));
+    let cycles: Vec<_> = findings(&ir)
+        .into_iter()
+        .filter(|finding| finding.message.contains("depend on each other in a cycle"))
+        .collect();
+    assert_eq!(cycles.len(), 1, "{cycles:#?}");
+    assert_eq!(cycles[0].severity, Severity::Warning);
 }
 
 #[test]
@@ -733,7 +770,7 @@ fn a_group_member_attached_to_a_stateless_member_orders_it_before_its_picks() {
         &cycle,
         Check::Design,
         Severity::Warning,
-        "a back-edge of a dependency cycle",
+        "depend on each other in a cycle",
     );
     assert!(!findings(&cycle).iter().any(|finding| {
         finding.severity == Severity::Error

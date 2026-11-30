@@ -304,8 +304,14 @@ pub(super) fn check_length_span(
     }
 }
 
-/// An angular span: its limits, and a symmetric amount that is not zero and
-/// at most π per side or 2π in total.
+/// Whether an angle is past `most` by more than its rounding: two angles that
+/// sum to a full turn in the source's unit do not in radians.
+fn past(angle: f64, most: f64) -> bool {
+    angle.abs() > most * 2.0f64.mul_add(f64::EPSILON, 1.0)
+}
+
+/// An angular span: its limits, two angles at most 2π in total, and a
+/// symmetric amount that is not zero and at most π per side or 2π in total.
 pub(super) fn check_angle_span(
     site: Site<'_, '_>,
     field: &str,
@@ -317,6 +323,19 @@ pub(super) fn check_angle_span(
             check_between(site, field, start, end, findings);
             check_limit(site, field, start, true, findings);
             check_limit(site, field, end, true, findings);
+            site.bound(findings, |values| {
+                let mut total = 0.0;
+                for limit in [start, end] {
+                    total += match &**limit {
+                        Limit::AtOrigin => 0.0,
+                        Limit::Amount(amount) => values.get(amount)?.get(),
+                        _ => return None,
+                    };
+                }
+                past(total, std::f64::consts::TAU).then(|| {
+                    format!("{field} is an angular span of {total}; a span is at most 2π in total")
+                })
+            });
         }
         Span::Symmetric { amount, measure } => {
             let most = match measure {
@@ -325,7 +344,7 @@ pub(super) fn check_angle_span(
             };
             site.bound(findings, |values| {
                 let value = values.get(amount.as_ref()?)?.get();
-                (value == 0.0 || value.abs() > most).then(|| {
+                (value == 0.0 || past(value, most)).then(|| {
                     format!("{field} is a symmetric angular span of {value}; an amount is nonzero and at most π per side or 2π in total")
                 })
             });

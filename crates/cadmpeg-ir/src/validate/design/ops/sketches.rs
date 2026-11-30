@@ -224,6 +224,16 @@ impl<'a, S: Space> Entities<'a, S> {
         self.shape(id).is_none_or(|shape| shape == Shape::Point)
     }
 
+    /// Whether the entity is a curve: it is no point, no text, and no block
+    /// instance. An entity whose curve is not stated otherwise counts as one.
+    fn curve(&self, id: &str) -> bool {
+        self.shape(id) != Some(Shape::Point)
+            && !matches!(
+                self.form(id),
+                Some(EntityForm::Text(_) | EntityForm::BlockInstance(_))
+            )
+    }
+
     /// Whether the shape is known and `test` refuses it.
     fn refuses(&self, id: &str, test: impl Fn(Shape) -> bool) -> bool {
         self.shape(id).is_some_and(|shape| !test(shape))
@@ -663,6 +673,28 @@ fn check_entity<S: Space>(
                             "design.text-layout-names-entity-another-sketch",
                             "a text layout names an entity of another sketch"
                         ));
+                    }
+                    match &text.layout {
+                        Some(TextLayout::Path { curve, .. })
+                            if !entities.curve(S::entity(curve)) =>
+                        {
+                            refuse(crate::rule!(
+                                "design.text-path-no-curve",
+                                "a text layout runs along entity {}, which is no curve",
+                                S::entity(curve)
+                            ));
+                        }
+                        Some(TextLayout::Frame(frame)) => {
+                            for entity in frame.iter().map(S::entity) {
+                                if matches!(entities.form(entity), Some(EntityForm::Text(_))) {
+                                    refuse(crate::rule!(
+                                        "design.text-frame-names-text",
+                                        "a text layout's frame names entity {entity}, a text"
+                                    ));
+                                }
+                            }
+                        }
+                        Some(TextLayout::Path { .. }) | None => {}
                     }
                     if text.text.vertical_box == Some(TextVerticalBox::CapHeight)
                         && text.text.vertical == Some(TextAlign::Baseline)
@@ -1149,8 +1181,23 @@ fn check_relation<S: Space>(
             }
         }
         SketchRelation::Tangent { a, b, contact } | SketchRelation::Curvature { a, b, contact } => {
-            ops.operand(a, findings);
-            ops.operand(b, findings);
+            for operand in [a, b] {
+                ops.operand(operand, findings);
+                let curve = match operand {
+                    Operand::Entity(entity) => ops.entities.curve(S::entity(entity)),
+                    Operand::Frame(principal) => *principal != PrincipalEntity::Origin,
+                    Operand::Model(_) => true,
+                };
+                if !curve {
+                    ops.refuse(
+                        findings,
+                        crate::rule!(
+                            "design.tangent-curvature-operand-no-curve",
+                            "a Tangent or Curvature operand is no curve"
+                        ),
+                    );
+                }
+            }
             match contact {
                 Some(Contact::Ends([p, q])) => {
                     ops.entity(p, findings);
@@ -1344,6 +1391,17 @@ fn check_relation<S: Space>(
             for [source, result] in &offset.pairs {
                 ops.entity(source, findings);
                 ops.entity(result, findings);
+                for member in [source, result].map(S::entity) {
+                    if !ops.entities.curve(member) {
+                        ops.refuse(
+                            findings,
+                            crate::rule!(
+                                "design.offset-member-no-curve",
+                                "SketchOffset.pairs names entity {member}, which is no curve"
+                            ),
+                        );
+                    }
+                }
                 let result = S::entity(result);
                 if !results.insert(result) || sources.contains(result) {
                     ops.refuse(findings, crate::rule!("design.offset-result-result-two-pairs-source", "an offset result is a result in two pairs or a source of the same offset"));
