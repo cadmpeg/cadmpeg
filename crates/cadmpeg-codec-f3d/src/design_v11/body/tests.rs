@@ -6,6 +6,7 @@ use super::super::records::Records;
 use super::*;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::{Located, ReferenceRun};
+use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
     DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
@@ -31,19 +32,24 @@ use cadmpeg_ir::scalar::Fraction;
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
 
-pub(in crate::design_v11) fn scope_at(
-    kind: DesignFeatureKind,
-    record: u32,
-) -> DesignParameterScope {
+pub(in crate::design_v11) fn scope_at<P>(payload: P, record: u32) -> DesignParameterScope
+where
+    P: TryInto<DesignScopePayload>,
+    P::Error: std::fmt::Debug,
+{
     DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
-        kind,
+        payload,
         record,
     )
 }
 
-pub(in crate::design_v11) fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
-    scope_at(kind, SCOPE)
+pub(in crate::design_v11) fn scope<P>(payload: P) -> DesignParameterScope
+where
+    P: TryInto<DesignScopePayload>,
+    P::Error: std::fmt::Debug,
+{
+    scope_at(payload, SCOPE)
 }
 
 /// A work plane at `record` whose frame is the model's, moved 5 mm along x.
@@ -149,6 +155,23 @@ pub(in crate::design_v11) fn entity(
     .unwrap()
 }
 
+/// `scope` with the ordered references `records`.
+pub(in crate::design_v11) fn referring(
+    mut scope: DesignParameterScope,
+    records: &[u32],
+) -> DesignParameterScope {
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(records.to_vec());
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
 /// The records of a document whose first scope is the one under test.
 #[derive(Default)]
 pub(in crate::design_v11) struct Document {
@@ -192,6 +215,33 @@ impl Document {
         self.records
             .design_entity_selection_operands
             .extend(entities);
+        self
+    }
+
+    /// Scalar owners of the first scope, each a record and its stored value.
+    pub(in crate::design_v11) fn owners(
+        mut self,
+        owners: impl IntoIterator<Item = (u32, f64)>,
+    ) -> Self {
+        let owners = (0..).zip(owners).map(|(local_ordinal, (record, value))| {
+            DesignParameterOwner::try_from(DesignParameterOwnerWire {
+                id: format!("{STREAM}:design-parameter-owner#{record}"),
+                byte_offset: 120,
+                frame_length: 104,
+                class_tag: "292".to_owned().try_into().unwrap(),
+                record_index: record,
+                scope_record_index: SCOPE,
+                local_ordinal,
+                evaluated_value: value,
+                evaluated_value_offset: 160,
+                parameter_record_index: record - 1,
+                owned_ordinal: 0,
+                variant: Some(0),
+                companion_record_index: record + 1,
+            })
+            .unwrap()
+        });
+        self.records.design_parameter_owners.extend(owners);
         self
     }
 

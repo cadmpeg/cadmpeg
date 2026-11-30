@@ -513,7 +513,6 @@ fn resolved_item(
             }
             projected
         })
-        .or_else(|| super::split::project(operation, feature.native_ref.as_deref()?))
         .unwrap_or_else(|| match family(operation) {
             Family::Typed(family) => FeatureOperation::unresolved(family),
             Family::Native(kind) => native(&kind),

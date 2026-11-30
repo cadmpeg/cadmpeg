@@ -53,8 +53,8 @@ mod revolve;
 mod selections;
 mod sheet_metal;
 mod sketch;
-mod split;
 mod states;
+mod surfaces;
 mod sweep;
 mod swept;
 #[cfg(test)]

@@ -38,7 +38,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
-use super::{bodies, pattern, selections, swept};
+use super::{bodies, pattern, selections, surfaces, swept};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -397,6 +397,23 @@ fn operation(
             stored.prefix.as_ref(),
             source,
         )),
+        DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
+        DesignScopePayload::UnStitch => Some(surfaces::unstitch(source)),
+        DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
+        DesignScopePayload::SurfaceUntrim(stored) => {
+            Some(surfaces::untrim(stored.as_ref(), source))
+        }
+        DesignScopePayload::SurfaceRuled(stored) => Some(surfaces::ruled(stored, source)),
+        DesignScopePayload::SurfaceTrim => Some(surfaces::trim(source)),
+        DesignScopePayload::SilhouetteSplit(Some(stored)) => {
+            Some(surfaces::silhouette(stored, source))
+        }
+        DesignScopePayload::ReverseNormal(stored) => {
+            Some(surfaces::reverse_normal(stored.as_ref(), source))
+        }
+        DesignScopePayload::CopyPasteBodies(stored) => {
+            Some(surfaces::copied_bodies(stored.as_ref(), source))
+        }
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
@@ -417,12 +434,32 @@ pub(super) fn input(
     }
 }
 
-/// The selection of the picks of `selection` that the source stores with its
-/// tangent chain on or off.
-pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
+/// The selection of what `rule` takes from the picks of `selection`.
+pub(super) fn ruled<O: MemberOrder>(
+    selection: Selection<O>,
+    rule: SelectionRule,
+    propagation: Option<Propagation>,
+) -> Selection<O> {
     let Picks::Named(seeds) = selection.picks else {
         return selection;
     };
+    Selection {
+        picks: Picks::Rule {
+            terms: vec![RuleTerm {
+                rule,
+                seeds,
+                propagation,
+            }],
+            excluded: Vec::new(),
+            resolved: None,
+        },
+        ..selection
+    }
+}
+
+/// The selection of the picks of `selection` that the source stores with its
+/// tangent chain on or off.
+pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
     let propagation = if chain {
         Propagation::Connected {
             continuity: Some(Continuity::G1),
@@ -432,18 +469,7 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
     } else {
         Propagation::Off
     };
-    Selection {
-        picks: Picks::Rule {
-            terms: vec![RuleTerm {
-                rule: SelectionRule::Explicit,
-                seeds,
-                propagation: Some(propagation),
-            }],
-            excluded: Vec::new(),
-            resolved: None,
-        },
-        ..selection
-    }
+    ruled(selection, SelectionRule::Explicit, Some(propagation))
 }
 
 /// The result of a solid operation that stores `operation`.

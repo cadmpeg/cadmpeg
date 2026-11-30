@@ -30,6 +30,7 @@ use super::{selections, sketch};
 use crate::design::decode::meta::{sole_origin, OriginEntity};
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
@@ -69,6 +70,7 @@ pub(super) struct Read<'a> {
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
+    trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     sketches: BTreeSet<&'a SketchId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
@@ -250,6 +252,14 @@ impl<'a> Read<'a> {
                 .into_iter()
                 .map(|stream| (stream, sole_origin(&records.design_types, stream)))
                 .collect(),
+            trim_cells: unique(
+                records
+                    .design_surface_trim_operations
+                    .iter()
+                    .filter_map(|table| {
+                        Some(((native_stream(&table.id)?, table.scope_record_index), table))
+                    }),
+            ),
             sketch_entities: unique(planar.chain(spatial)),
             sketches: held_sketches,
             spatial_sketches: held_spatial,
@@ -325,6 +335,16 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignEntitySelectionOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         *self.entities.get(&key)?
+    }
+
+    /// The cell table of the surface trim `scope`.
+    pub(super) fn trim_cells(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Option<&'a DesignSurfaceTrimOperation> {
+        *self
+            .trim_cells
+            .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
 
     /// The scalar owner of `scope` at `record`.
