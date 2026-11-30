@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native Keywords parameter projection and equation evaluation.
 
-use crate::classification::{classify, FeatureClass, NativeClassKind};
+use crate::classification::{
+    classify, native_object_class, FeatureClass, NativeClassKind, TreeNodeRole,
+};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::{Feature, FeatureHistory};
 use cadmpeg_core::decode::DecodeContext;
@@ -637,7 +639,13 @@ pub(crate) fn evaluate_parameters(
     histories: &[FeatureHistory],
     parameters: &mut [Parameter],
 ) -> Result<(), CodecError> {
-    let (names, globals) = owners(histories)?;
+    let (names, mut globals) = owners(histories)?;
+    for feature in histories.iter().flat_map(|history| &history.features) {
+        let class = feature.input_class.as_deref().map(native_object_class);
+        if class.and_then(NativeClassKind::tree_node) == Some(TreeNodeRole::Equations) {
+            globals.insert(neutral_feature_id(&feature.id)?);
+        }
+    }
     evaluate_parameter_expressions(ctx, parameters, &names, &globals)
 }
 

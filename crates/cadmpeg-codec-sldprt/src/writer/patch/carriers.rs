@@ -292,14 +292,6 @@ impl Patcher<'_> {
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
         self.rename_references(&feature.id, &old, name.as_str());
-        if let Some(stated) = self
-            .source
-            .nodes
-            .iter_mut()
-            .find(|stated| stated.id == feature.id)
-        {
-            stated.name = Some(name.as_str().to_owned());
-        }
         Ok(())
     }
 
@@ -382,14 +374,6 @@ impl Patcher<'_> {
     ) -> Result<(), Unwritable> {
         let (history, at) = self.feature_record(feature)?;
         self.native.feature_histories[history].features[at].suppressed = flag;
-        if let Some(stated) = self
-            .source
-            .nodes
-            .iter_mut()
-            .find(|stated| stated.id == feature.id)
-        {
-            stated.suppressed = flag;
-        }
         Ok(())
     }
 }

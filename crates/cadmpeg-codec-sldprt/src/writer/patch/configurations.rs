@@ -214,13 +214,7 @@ impl Patcher<'_> {
         let value = history_value(parameter.kind.as_ref(), value)
             .ok_or("the decoder reads no such value")?;
         let number = scalar_number(&value).ok_or("a stored scalar holds a number")?;
-        write_scalar(&mut self.native, lane, scalar, number)?;
-        self.source
-            .values
-            .entry(configuration.id.clone())
-            .or_default()
-            .insert(parameter.id.clone(), value);
-        Ok(())
+        Ok(write_scalar(&mut self.native, lane, scalar, number)?)
     }
 
     /// The place of the one scalar that states the parameter in the lane of
