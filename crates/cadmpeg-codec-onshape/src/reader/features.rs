@@ -96,12 +96,15 @@ pub(super) fn quantity(parameter: &Value, angle: bool, history: &History) -> Rea
 }
 
 pub(super) fn length(feature: &Value, key: &str, history: &History) -> Reading<f64> {
+    let refuse = |reason: String| Refusal::new(Cause::Parameter(key.to_owned()), reason);
     let n = quantity(parameter(feature, key)?, false, history)
-        .map_err(|refusal| refusal.within(key))?;
+        .map_err(|refusal| refuse(refusal.within(key).reason))?;
     if n > 0.0 {
         Ok(n)
     } else {
-        Err(format!("{key} must have a positive resolved length").into())
+        Err(refuse(format!(
+            "{key} must have a positive resolved length"
+        )))
     }
 }
 

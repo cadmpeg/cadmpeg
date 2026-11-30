@@ -203,6 +203,21 @@ fn part_query<'a>(parameter: &'a Value, selected: &mut BTreeSet<&'a str>) -> Map
     Ok(())
 }
 
+/// Whether the build function `parameter` names no function.
+pub(super) fn empty_build_function(parameter: &Value) -> bool {
+    let empty = |name| {
+        parameter
+            .get(name)
+            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+    };
+    empty("imports")
+        && empty("configuration")
+        && parameter
+            .get("namespace")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+}
+
 /// Validate every parameter of an `importDerived` feature against its feature
 /// specification and return the part identities its `partQuery` selects. A parameter
 /// that is absent has its default. A parameter at a non-default value places or
@@ -227,18 +242,7 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
             "mateConnectorId" => at_default_quantity(parameter, key, 0.0)?,
             "location" | "parts" => empty_query(parameter, key)?,
             "buildFunction" => {
-                let empty = |name| {
-                    parameter
-                        .get(name)
-                        .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
-                };
-                if !empty("imports")
-                    || !empty("configuration")
-                    || parameter
-                        .get("namespace")
-                        .and_then(Value::as_str)
-                        .is_some_and(|namespace| !namespace.is_empty())
-                {
+                if !empty_build_function(parameter) {
                     return Err("derived parameter buildFunction is not at its default".into());
                 }
             }

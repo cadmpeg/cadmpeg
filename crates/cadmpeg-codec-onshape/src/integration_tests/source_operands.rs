@@ -966,3 +966,73 @@ fn accounting_reports_active_sketch_imprinting_control() {
     assert!(!parameter_loss(&result, "sketchPlane", "Base sketch"));
     validate(result);
 }
+
+#[test]
+fn a_refused_blend_operand_has_one_loss() {
+    for edit in [
+        |fillet: &mut Value| parameter(fillet, "entities")["queries"] = json!(null),
+        |fillet: &mut Value| parameter(fillet, "entities")["queries"] = json!([]),
+        |fillet: &mut Value| {
+            parameter(fillet, "entities")["queries"][0]["deterministicIds"] = json!("upright");
+        },
+        |fillet: &mut Value| {
+            parameter(fillet, "entities")["queries"][0]["deterministicIds"] = json!([1]);
+        },
+        |fillet: &mut Value| rows(fillet).retain(|row| row["parameterId"] != "radius"),
+    ] {
+        let bytes = part_studio("plate-fillet", |document| {
+            edit(&mut document["features"][2]);
+        });
+        let result = decode(&bytes);
+        assert_eq!(
+            crate::test_support::review::family(&design_operation(result.ir(), "Corner round")),
+            Some("fillet")
+        );
+        let losses: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.ends_with("; subject: Corner round"))
+            .map(|loss| loss.message.as_str())
+            .collect();
+        assert!(losses.len() == 1, "{losses:?}");
+        validate(result);
+    }
+}
+
+#[test]
+fn an_edge_keeps_its_stored_sample_where_the_blend_is_variable() {
+    let bytes = part_studio("plate-fillet", |document| {
+        rows(&mut document["features"][2]).push(json!({"parameterId":"isVariable","value":true}));
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Corner round");
+    let [edge] = operation["value"]["sets"][0]["edges"]["picks"]["value"]
+        .as_array()
+        .unwrap()
+        .as_slice()
+    else {
+        panic!("one edge pick: {operation}");
+    };
+    assert_eq!(edge["witness"]["point"], json!({"x":0.0,"y":0.0,"z":1.0}));
+    validate(result);
+}
+
+#[test]
+fn a_typed_feature_names_the_body_it_makes() {
+    for (bound, named) in [("THROUGH_ALL", true), ("UNKNOWN", false)] {
+        let bytes = part_studio("plate-fillet", |document| {
+            let plate = &mut document["features"][1];
+            parameter(plate, "endBound")["value"] = json!(bound);
+            rows(plate).push(json!({"parameterId":"symmetric","value":true}));
+        });
+        let result = decode(&bytes);
+        let plate = id("feature", "Plate");
+        let by_plate = result.ir().design.names.entries().values().any(|entry| {
+            matches!(&entry.name, Some(cadmpeg_ir::design::names::TopoName::Generated { feature, .. })
+                if feature.as_str() == plate)
+        });
+        assert_eq!(by_plate, named, "{bound}");
+        validate(result);
+    }
+}

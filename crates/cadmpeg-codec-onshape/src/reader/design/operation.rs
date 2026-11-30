@@ -2,6 +2,7 @@
 //! The design operation of one Part Studio feature (§6).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, InputReference, InputRole,
@@ -56,16 +57,14 @@ pub(super) struct Context<'c, 'a> {
     /// The parameter each feature owns for an input, by the feature and the
     /// input's `FeatureScript` role.
     pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
-    /// The stored input states of the features.
-    pub(super) states: &'c [InputState],
     /// The sketch arrangements built so far.
     pub(super) arrangements: &'c cadmpeg_ir::design::regions::Arrangements,
     pub(super) topology: &'c crate::reader::topology::Inputs<'a>,
 }
 
 impl Context<'_, '_> {
-    fn state(&self, source: &Source<'_>) -> Option<&InputState> {
-        self.states.iter().find(|state| state.feature == source.id)
+    fn state(&self, source: &Source<'_>) -> Option<Rc<InputState>> {
+        self.topology.input_state(source.ordinal, source.record)
     }
 
     /// The parameter `source` owns for `role`.
@@ -925,9 +924,8 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         "thickness1",
         "thickness2",
         "flipWall",
-        "trimEnds",
     ]);
-    source.usage.ignore_false(&["extendToFullPath"]);
+    source.usage.ignore_false(&["extendToFullPath", "trimEnds"]);
     let (profile, mut path) =
         crate::reader::sweep::operands(source.record, "profiles", context.topology)?;
     if source.flag("pathOppositeDirection")? {
@@ -1007,7 +1005,7 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
     };
     // `ccw` is not shown to be a right-hand twist about the path, so the
     // typed member stays absent and the twist parameters stay unread.
-    if !(can_twist && source.flag("hasTwist")?) {
+    if !(can_twist && source.peek_flag("hasTwist")?) {
         source
             .usage
             .account(&["hasTwist", "twistType", "angle", "turns", "pitch", "ccw"]);
@@ -1105,6 +1103,11 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
         "preserveActiveSheetMetal",
     ]);
     source.usage.ignore_empty_queries(&["parts", "location"]);
+    if features::parameter(source.record, "buildFunction")
+        .is_ok_and(crate::reader::derived::empty_build_function)
+    {
+        source.usage.account(&["buildFunction"]);
+    }
     if matches!(source.peek_tag("placement"), None | Some("AT_ORIGIN")) {
         source.usage.account(&[
             "placement",

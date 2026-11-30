@@ -11,18 +11,20 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
     RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
 };
+use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::super::sketch::{Locus, LocusKind, Relation, SolvedSketch};
+use super::super::sketch::{self, Locus, LocusKind, Relation, SolvedRelation, SolvedSketch};
 use super::options;
 
 /// The design constraints of one sketch, with the point entities they mint.
@@ -52,34 +54,15 @@ pub(super) fn project(source: &SolvedSketch, entities: &[SketchEntity<Planar>]) 
     };
     let mut out = Projected::default();
     for constraint in &source.relations {
-        let native = |operands, reason: Option<&str>, out: &mut Projected| {
-            if let Some(reason) = reason {
-                out.native.push((constraint.id.clone(), reason.to_owned()));
-            }
-            SketchRelation::Native {
-                kind: NonBlankString::new(format!("onshape:{}", constraint.constraint_type))
-                    .unwrap_or_else(|| cadmpeg_core::nonblank_const!("onshape:constraint")),
-                operands,
-                values: Vec::new(),
-            }
+        let stated = match &constraint.relation {
+            Relation::Native => None,
+            read => relation(read, &mut points)
+                .map_err(|reason| out.native.push((constraint.id.clone(), reason.to_owned())))
+                .ok(),
         };
-        let (relation, native_options) = match &constraint.relation {
-            Relation::Native { operands, rest } => {
-                let (operands, reason) = match operands
-                    .iter()
-                    .map(|locus| points.operand(locus))
-                    .collect::<Result<Vec<_>, _>>()
-                {
-                    Ok(operands) => (operands, None),
-                    Err(reason) => (Vec::new(), Some(reason)),
-                };
-                (native(operands, reason, &mut out), options::stored(rest))
-            }
-            stated => (
-                relation(stated, &mut points)
-                    .unwrap_or_else(|reason| native(Vec::new(), Some(reason), &mut out)),
-                BTreeMap::new(),
-            ),
+        let (relation, native_options) = match stated {
+            Some(relation) => (relation, BTreeMap::new()),
+            None => native(constraint, &mut points),
         };
         out.relations.push(SketchConstraint {
             id: constraint.id.clone(),
@@ -94,6 +77,38 @@ pub(super) fn project(source: &SolvedSketch, entities: &[SketchEntity<Planar>]) 
     }
     out.points = points.minted.into_values().collect();
     out
+}
+
+/// The native relation of `constraint`, with the stored parameters that are no
+/// operand or value of it.
+fn native(
+    constraint: &SolvedRelation,
+    points: &mut Points<'_>,
+) -> (SketchRelation<Planar>, NativeOptions) {
+    let mut operands = Vec::new();
+    let mut values = Vec::new();
+    let mut rest = Vec::new();
+    for operand in &constraint.operands {
+        match operand {
+            sketch::Operand::Locus { locus, row } => match points.operand(locus) {
+                Ok(operand) => operands.push(operand),
+                Err(_) => rest.extend(row),
+            },
+            sketch::Operand::Dimension { value, angular } => values.push(if *angular {
+                ScalarDimension::Angle(Dimension::Parameter(value.clone()))
+            } else {
+                ScalarDimension::Length(Dimension::Parameter(value.clone()))
+            }),
+            sketch::Operand::Row(row) => rest.push(row),
+        }
+    }
+    let relation = SketchRelation::Native {
+        kind: NonBlankString::new(format!("onshape:{}", constraint.constraint_type))
+            .unwrap_or_else(|| cadmpeg_core::nonblank_const!("onshape:constraint")),
+        operands,
+        values,
+    };
+    (relation, options::stored(rest))
 }
 
 struct Points<'e> {
@@ -336,6 +351,6 @@ fn relation(
             measure: RadialMeasure::Diameter,
             value: Dimension::Parameter(value.clone()),
         },
-        Relation::Native { .. } => return Err("the constraint has no design relation"),
+        Relation::Native => return Err("the constraint has no design relation"),
     })
 }

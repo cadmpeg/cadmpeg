@@ -430,12 +430,19 @@ pub(in crate::reader) enum Relation {
         of: SketchEntityId,
         value: ParameterId,
     },
-    /// A stored constraint the reader does not read. `operands` is the local
-    /// geometry it names and `rest` its other stored parameters.
-    Native {
-        operands: Vec<Locus>,
-        rest: Vec<Value>,
-    },
+    /// A stored constraint the reader does not read.
+    Native,
+}
+
+/// One stored parameter of a constraint.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::reader) enum Operand {
+    /// A place on the sketch, with the row that names it where one does.
+    Locus { locus: Locus, row: Option<Value> },
+    /// The dimension the parameter is.
+    Dimension { value: ParameterId, angular: bool },
+    /// A row that states neither.
+    Row(Value),
 }
 
 /// One relation of a solved sketch.
@@ -445,6 +452,8 @@ pub(in crate::reader) struct SolvedRelation {
     /// The `constraintType` of the row that states the relation.
     pub(in crate::reader) constraint_type: String,
     pub(in crate::reader) relation: Relation,
+    /// The stored parameters, in stored order.
+    pub(in crate::reader) operands: Vec<Operand>,
 }
 
 impl SolvedRelation {
@@ -494,7 +503,7 @@ impl SolvedRelation {
             Relation::Diameter { of, value } => {
                 json!({"kind": "diameter", "entity": of.as_str(), "parameter": value.as_str()})
             }
-            Relation::Native { .. } => return Ok(None),
+            Relation::Native => return Ok(None),
         };
         json::from_value(json!({
             "id": self.id.as_str(),

@@ -74,3 +74,62 @@ fn a_constraint_no_relation_holds_leaves_its_sketch_unstated_in_part() {
     assert_eq!(wire["design"]["features"][0]["unstated"], "members");
     crate::test_support::review::validate(result);
 }
+
+fn constraint(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_json::Value {
+    let wire = crate::test_support::review::wire(result);
+    let id = id("constraint", &format!("drawn-profile/{name}"));
+    wire["design"]["sketch_constraints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap_or_else(|| panic!("{id} is not stated"))
+        .clone()
+}
+
+#[test]
+fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
+    let bytes = changed(|response| {
+        let sketch = &mut response["features"][0];
+        sketch["entities"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMSketchCurveSegment-155","entityId":"wave","startPointId":"wave.start","endPointId":"wave.end",
+            "startParam":0.0,"endParam":2.0,
+            "geometry":{"btType":"BTCurveGeometrySpline-118","isPeriodic":false,"isRational":false,"dimension":2,"degree":3,
+                "controlPointCount":4,"controlPoints":[0.0,0.03,0.005,0.035,0.01,0.03,0.015,0.035],
+                "knots":[0.0,0.0,0.0,0.0,2.0,2.0,2.0,2.0]}}));
+        sketch["constraints"] = json!([
+            {"constraintType":"COINCIDENT","entityId":"joined","parameters":[
+                {"parameterId":"localFirst","value":"line0.end"},
+                {"parameterId":"localSecond","value":"wave.start"}]},
+            {"constraintType":"DISTANCE","entityId":"apart","parameters":[
+                {"parameterId":"localFirst","value":"wave.start"},
+                {"parameterId":"localSecond","value":"line0.end"},
+                {"parameterId":"distance","expression":"30 mm"},
+                {"parameterId":"direction","value":"MINIMUM"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let end = json!({"kind":"entity","value":id("entity", "drawn-profile/outline.side0.end")});
+    let wave = json!({"kind":"text","value":{"kind":"literal","value":"wave.start"}});
+    let joined = constraint(&result, "joined");
+    assert_eq!(
+        joined["relation"],
+        json!({"kind":"native","value":{"kind":"onshape:COINCIDENT","operands":[end],"values":[]}})
+    );
+    assert_eq!(
+        joined["native_options"],
+        json!({"onshape:localSecond":wave})
+    );
+    let apart = constraint(&result, "apart");
+    assert_eq!(
+        apart["relation"],
+        json!({"kind":"native","value":{"kind":"onshape:DISTANCE","operands":[end],"values":[
+            {"kind":"length","value":{"kind":"parameter","value":id("parameter", "drawn-profile/apart")}}]}})
+    );
+    assert_eq!(
+        apart["native_options"],
+        json!({"onshape:localFirst":wave,
+            "onshape:direction":{"kind":"text","value":{"kind":"literal","value":"MINIMUM"}}})
+    );
+    crate::test_support::review::validate(result);
+}

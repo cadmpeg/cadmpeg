@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -10,6 +11,7 @@ use serde_json::Value;
 
 mod next;
 
+use super::refusal::{Cause, Reading, Refusal};
 use super::selection::Axis;
 use super::{
     archive::Bundle, coordinate, features::queries, id, optional_rows, rows, text, Mapping,
@@ -133,6 +135,8 @@ pub(crate) struct Inputs<'a> {
     >,
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
     pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
+    /// The stored states before the edge blends, by their positions.
+    blend_states: std::cell::RefCell<BTreeMap<usize, Rc<InputState>>>,
 }
 
 fn rollback_indices(bundle: &Bundle<'_>, prefix: &str) -> Mapping<BTreeSet<usize>> {
@@ -229,6 +233,7 @@ impl<'a> Inputs<'a> {
             profiles: std::cell::RefCell::default(),
             sampling_report: std::cell::RefCell::default(),
             sketches: std::cell::RefCell::default(),
+            blend_states: std::cell::RefCell::default(),
         }
     }
 
@@ -267,15 +272,39 @@ impl<'a> Inputs<'a> {
             .sampling_report
             .try_borrow_mut()
             .map_err(|_| "edge sampling report is already in use")?;
-        load(
+        let state = load(
             self.bundle,
             self.prefix,
             ordinal,
             self.mid,
             feature,
             &mut report,
-        )
+        )?;
+        if matches!(
+            feature.get("featureType").and_then(Value::as_str),
+            Some("fillet" | "chamfer")
+        ) {
+            self.blend_states
+                .borrow_mut()
+                .insert(ordinal, Rc::new(state.input.clone()));
+        }
+        Ok(state)
     }
+
+    /// The stored state before the edge blend `feature`.
+    pub(in crate::reader) fn input_state(
+        &self,
+        ordinal: usize,
+        feature: &Value,
+    ) -> Option<Rc<InputState>> {
+        if let Some(state) = self.blend_states.borrow().get(&ordinal) {
+            return Some(state.clone());
+        }
+        self.load(ordinal, feature)
+            .ok()
+            .map(|state| Rc::new(state.input))
+    }
+
     pub(crate) fn producer(
         &self,
         ordinal: usize,
@@ -819,25 +848,30 @@ impl State {
         Ok(())
     }
 
-    pub(crate) fn selection(&self, feature: &Value, key: &str, kind: &str) -> Mapping<Value> {
+    pub(crate) fn selection(&self, feature: &Value, key: &str, kind: &str) -> Reading<Value> {
+        let refuse = |reason: String| Refusal::new(Cause::Parameter(key.to_owned()), reason);
         let mut selected = BTreeSet::new();
         for query in queries(feature, key)? {
-            let ids = rows(query, "deterministicIds")?;
+            let ids = rows(query, "deterministicIds").map_err(refuse)?;
             if ids.is_empty() {
-                return Err("query strings without deterministic ids are not supported yet".into());
+                return Err(refuse(
+                    "query strings without deterministic ids are not supported yet".into(),
+                ));
             }
             for entry in ids {
-                let native = entry.as_str().ok_or("a deterministic id is not a string")?;
+                let native = entry
+                    .as_str()
+                    .ok_or_else(|| refuse("a deterministic id is not a string".into()))?;
                 let exists = if kind == "edges" {
                     self.edges.contains_key(native)
                 } else {
                     self.faces.contains_key(native)
                 };
                 if !exists {
-                    return Err(format!("deterministic {kind} id {native} is absent at this feature's rollback index"));
+                    return Err(refuse(format!("deterministic {kind} id {native} is absent at this feature's rollback index")));
                 }
                 if !selected.insert(native) {
-                    return Err("a deterministic selection repeats an id".into());
+                    return Err(refuse("a deterministic selection repeats an id".into()));
                 }
             }
         }
@@ -986,7 +1020,7 @@ impl State {
         )
     }
 
-    pub(in crate::reader) fn axis(&self, feature: &Value, key: &str) -> Mapping<Axis> {
+    pub(in crate::reader) fn axis(&self, feature: &Value, key: &str) -> Reading<Axis> {
         let selection = self.selection(feature, key, "edges")?;
         let ids = selection
             .pointer("/value/edges")

@@ -28,7 +28,7 @@ use serde_json::Value;
 use super::history::{History, OffsetPlane};
 use super::parameter::{self, Kind, Parameter};
 use super::parameter_usage::ParameterUsage;
-use super::refusal::{Cause, Control, Reading};
+use super::refusal::{Cause, Control, Reading, Refusal};
 use super::thin::Thin;
 use super::{expression, features, id, push, topology, RollbackBar};
 use crate::loss::OnshapeLossCode;
@@ -75,7 +75,7 @@ pub(super) struct Source<'a> {
     ordinal: usize,
     /// The suppression the record states.
     pub(super) suppressed: Option<bool>,
-    /// The final bodies the feature makes.
+    /// The final bodies the record of the feature makes.
     pub(super) outputs: Vec<BodyId>,
     pub(super) read: Read,
     pub(super) usage: ParameterUsage<'a>,
@@ -243,7 +243,12 @@ impl<'a> Source<'a> {
             .get(key)
             .copied()
             .and_then(convert)
-            .ok_or_else(|| format!("{key} has no resolved quantity in range").into())
+            .ok_or_else(|| {
+                Refusal::new(
+                    Cause::Parameter(key.to_owned()),
+                    format!("{key} has no resolved quantity in range"),
+                )
+            })
     }
 }
 
@@ -491,7 +496,6 @@ pub(super) fn project(
             entities: &stated_entities,
             preceding: &preceding,
             owned: &owned,
-            states: &history.states,
             arrangements: &arrangements,
             topology: inputs,
         };
@@ -531,7 +535,7 @@ pub(super) fn project(
                             code,
                             name,
                             &format!(
-                                "{}; the design states the stored parameters",
+                                "{}; the design states the stored parameters that have a value",
                                 refusal.reason
                             ),
                         );
@@ -638,8 +642,8 @@ fn external_definition_id(
     .map_err(|_| "the pinned Part Studio identity is invalid".into())
 }
 
-/// Name each body that one feature of the first `current` timeline members
-/// makes by that feature (§5.7).
+/// Name each body that one typed feature of the first `current` timeline
+/// members makes by that feature (§5.7).
 fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
     let mut producers = BTreeMap::new();
     for (source, feature) in sources
@@ -647,6 +651,14 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
         .iter()
         .zip(&ir.design.features)
         .take(current)
+        .filter(|(_, feature)| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Extrude(_)
+                    | FeatureOperation::Revolve(_)
+                    | FeatureOperation::Sweep(_)
+            )
+        })
     {
         for body in &source.outputs {
             producers

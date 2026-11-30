@@ -1062,13 +1062,12 @@ fn studio_in(
                 }
             }
         }
-        let outputs: Vec<_> = single_body
+        source.outputs = single_body
             .iter()
             .chain(part_bodies.get(&ordinal))
             .filter(|_| suppressed == Ok(false))
             .filter(|_| {
-                matches!(read, design::Read::Stated | design::Read::Thin(_))
-                    && features::value(feature, "operationType") == Some("NEW")
+                features::value(feature, "operationType") == Some("NEW")
                     && matches!(
                         feature.get("featureType").and_then(Value::as_str),
                         Some("extrude" | "revolve" | "sweep")
@@ -1076,6 +1075,10 @@ fn studio_in(
             })
             .cloned()
             .collect();
+        let outputs = match read {
+            design::Read::Stated | design::Read::Thin(_) => source.outputs.as_slice(),
+            _ => &[],
+        };
         let mut row = json!({"id": feature_id, "ordinal": ordinal, "name": name, "dependencies": dependencies, "source_properties": source_properties, "source_content": [], "outputs": outputs, "definition": definition});
         // A source with neither key does not state suppression (§5.10).
         if let (Ok(suppressed), true) = (suppressed, suppression_stated(feature)) {
@@ -1105,7 +1108,6 @@ fn studio_in(
                 }));
             history.features.insert(feature_id, plane);
             source.read = read;
-            source.outputs = outputs;
             sources.features.push(source);
         }
     }
@@ -1121,13 +1123,7 @@ fn studio_in(
     report
         .notes
         .extend(inputs.sampling_report.into_inner().notes);
-    annotate(
-        &mut model,
-        features,
-        &history,
-        &inputs.sketches.borrow(),
-        &assumed_sides,
-    )?;
+    annotate(&mut model, features, &history, &assumed_sides)?;
     if depth > 0 {
         model.ir.finalize();
     }
@@ -1292,20 +1288,23 @@ fn annotate(
     model: &mut Model,
     features: &[Value],
     history: &history::History,
-    sketches: &[sketch::SolvedSketch],
     assumed_sides: &std::collections::BTreeSet<String>,
 ) -> Result<(), Error> {
     use cadmpeg_ir::annotations::AnnotationBuilder;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     use cadmpeg_ir::Exactness;
     let mut annotations =
         AnnotationBuilder::resume(std::mem::take(&mut model.source_fidelity.annotations));
     for state in &history.states {
         annotations.exactness(&state.id, Exactness::Derived);
     }
-    for entity in sketches.iter().flat_map(sketch::SolvedSketch::all_entities) {
-        if entity.geometry.kind() != "point" {
+    for entity in &model.ir.design.sketch_entities {
+        if !matches!(
+            entity.definition,
+            EntityDefinition::Free(PlanarCurve::Point(_))
+        ) {
             annotations
-                .field_exactness(&entity.id, "geometry", Exactness::Derived)
+                .field_exactness(&entity.id, "definition", Exactness::Derived)
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
     }
@@ -1341,7 +1340,11 @@ fn annotate(
         if !seen.insert(native) || !history.features.contains_key(&feature_id) {
             continue;
         }
-        if let Some(sketch) = sketches.iter().find(|sketch| sketch.owner == feature_id) {
+        let sketches = &model.ir.design.sketches;
+        if let Some(sketch) = sketches
+            .iter()
+            .find(|sketch| sketch.owner.as_str() == feature_id)
+        {
             let queries = features::queries(source, "sketchPlane").unwrap_or(&[]);
             let inferred = queries.iter().all(|q| {
                 q.get("deterministicIds")
@@ -1357,7 +1360,7 @@ fn annotate(
             annotations
                 .field_exactness(
                     &sketch.id,
-                    "placement",
+                    "plane",
                     if inferred {
                         Exactness::Inferred
                     } else {

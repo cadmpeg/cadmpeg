@@ -24,8 +24,8 @@ use super::{
 
 mod record;
 pub(in crate::reader) use record::{
-    find, find_entity, Locus, LocusKind, Relation, SketchFrame, SolvedEntity, SolvedGeometry,
-    SolvedRelation, SolvedSketch,
+    find, find_entity, Locus, LocusKind, Operand, Relation, SketchFrame, SolvedEntity,
+    SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
@@ -601,8 +601,7 @@ struct DimensionScope<'a> {
     history: &'a History,
 }
 
-/// The relation of a constraint the reader does not read. A parameter that
-/// names a point or curve of the sketch is an operand.
+/// The relation of a constraint the reader does not read.
 fn native_row(
     constraint: &Value,
     native: &str,
@@ -613,26 +612,39 @@ fn native_row(
     if sketch.relations.iter().any(|relation| relation.id == id) {
         return Err("sketch constraint ids repeat".into());
     }
-    let mut operands = Vec::new();
-    let mut rest = Vec::new();
-    for parameter in optional_rows(constraint, "parameters")? {
-        let locus = parameter
-            .get("value")
-            .and_then(Value::as_str)
-            .and_then(|operand| loci.get(operand))
-            .filter(|locus| {
-                locus.kind == LocusKind::Entity || locus_position(locus, &sketch.entities).is_ok()
-            });
-        match locus {
-            Some(locus) => operands.push(locus.clone()),
-            None => rest.push(parameter.clone()),
-        }
-    }
     Ok(SolvedRelation {
         id,
         constraint_type: text(constraint, "constraintType")?.to_owned(),
-        relation: Relation::Native { operands, rest },
+        relation: Relation::Native,
+        operands: operands(constraint, loci, None)?,
     })
+}
+
+/// The stored parameters of `constraint`, of which `dimension` is the row of a
+/// dimension.
+fn operands(
+    constraint: &Value,
+    loci: &BTreeMap<String, Locus>,
+    dimension: Option<&(&Value, Operand)>,
+) -> Mapping<Vec<Operand>> {
+    Ok(optional_rows(constraint, "parameters")?
+        .iter()
+        .map(|row| {
+            if let Some((_, operand)) = dimension.filter(|(stated, _)| std::ptr::eq(*stated, row)) {
+                return operand.clone();
+            }
+            row.get("value")
+                .and_then(Value::as_str)
+                .and_then(|name| loci.get(name))
+                .map_or_else(
+                    || Operand::Row(row.clone()),
+                    |locus| Operand::Locus {
+                        locus: locus.clone(),
+                        row: Some(row.clone()),
+                    },
+                )
+        })
+        .collect())
 }
 
 fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
@@ -781,6 +793,7 @@ fn constraint_row(
     let mut carrier = None;
     let mut relations = Vec::new();
     let mut parameter_record = None;
+    let mut dimension_row = None;
     let relation = match kind {
         "HORIZONTAL" => Relation::Horizontal {
             of: entity("localFirst")?,
@@ -853,19 +866,30 @@ fn constraint_row(
                 endpoint_refs: Vec::new(),
                 geometry: SolvedGeometry::Line { start: a, end: b },
             });
-            for (suffix, endpoint, source) in [
-                ("a", LocusKind::Start, first),
-                ("b", LocusKind::End, second),
+            for (suffix, endpoint, source, key) in [
+                ("a", LocusKind::Start, first, "localEntity1"),
+                ("b", LocusKind::End, second, "localEntity2"),
             ] {
+                let end = Locus {
+                    kind: endpoint,
+                    entity: line.clone(),
+                };
                 relations.push(SolvedRelation {
                     id: SketchConstraintId::mint(format!("{}-{suffix}", cid.as_str()))
                         .map_err(|_| "the sketch constraint id is not an id")?,
                     constraint_type: kind.to_owned(),
-                    relation: Relation::Coincident {
-                        first: Locus {
-                            kind: endpoint,
-                            entity: line.clone(),
+                    operands: vec![
+                        Operand::Locus {
+                            locus: end.clone(),
+                            row: None,
                         },
+                        Operand::Locus {
+                            locus: source.clone(),
+                            row: Some(parameter(constraint, key)?.clone()),
+                        },
+                    ],
+                    relation: Relation::Coincident {
+                        first: end,
                         second: source,
                     },
                 });
@@ -886,7 +910,7 @@ fn constraint_row(
                 "DIAMETER" => "length",
                 _ => "angle",
             };
-            let dimension = parameter(constraint, key).or_else(|reason| {
+            let row = parameter(constraint, key).or_else(|reason| {
                 if kind == "DIAMETER"
                     && rows(constraint, "parameters").is_ok_and(|rows| {
                         rows.iter()
@@ -899,7 +923,7 @@ fn constraint_row(
                 }
             })?;
             let dimension = dimension_record(
-                dimension,
+                row,
                 kind == "ANGLE",
                 (text(constraint, "entityId")?, index),
                 scope,
@@ -907,6 +931,13 @@ fn constraint_row(
             )?;
             let value = dimension.id.clone();
             parameter_record = Some(dimension);
+            dimension_row = Some((
+                row,
+                Operand::Dimension {
+                    value: value.clone(),
+                    angular: kind == "ANGLE",
+                },
+            ));
             match kind {
                 "LENGTH" => Relation::Length {
                     of: entity("localFirst")?,
@@ -938,6 +969,7 @@ fn constraint_row(
         id: cid,
         constraint_type: kind.to_owned(),
         relation,
+        operands: operands(constraint, loci, dimension_row.as_ref())?,
     });
     for relation in &relations {
         relation.arena(&record::mint_sketch(native)?)?;

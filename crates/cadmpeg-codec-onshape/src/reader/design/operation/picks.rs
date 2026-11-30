@@ -66,14 +66,18 @@ pub(super) const UNREADABLE: &str = "contains a query with no readable determini
 pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
     let mut ids = Vec::new();
     let mut partial = false;
-    let refuse = |reason| Refusal::new(Cause::Parameter(key.to_owned()), reason);
+    let refuse = |reason: String| Refusal::new(Cause::Parameter(key.to_owned()), reason);
     for query in rows(features::parameter(source.record, key)?, "queries").map_err(refuse)? {
         if query::needs_deterministic_ids(query) {
             partial = true;
             continue;
         }
-        for value in rows(query, "deterministicIds")? {
-            ids.push(value.as_str().ok_or("a selected id is not a string")?);
+        for value in rows(query, "deterministicIds").map_err(refuse)? {
+            ids.push(
+                value
+                    .as_str()
+                    .ok_or_else(|| refuse("a selected id is not a string".into()))?,
+            );
         }
     }
     if partial {
@@ -150,7 +154,10 @@ pub(super) fn selected<O: MemberOrder>(
 ) -> Reading<Selection<O>> {
     let ids = ids(source, key)?;
     if ids.is_empty() {
-        return Err(format!("{key} has no selected ids").into());
+        return Err(Refusal::new(
+            Cause::Parameter(key.to_owned()),
+            format!("{key} has no selected ids"),
+        ));
     }
     Ok(named_ids(ids)?)
 }

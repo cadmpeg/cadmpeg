@@ -481,6 +481,7 @@ fn tangent_sketches(sketch: &str) -> Vec<super::super::sketch::SolvedSketch> {
                 first: entity("synthetic:model:sketch-entity#0"),
                 second: entity("synthetic:model:sketch-entity#1"),
             },
+            operands: Vec::new(),
         }],
         unread: false,
     }]

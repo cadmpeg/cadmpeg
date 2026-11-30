@@ -20,7 +20,7 @@ use super::picks::{self, Mapping};
 use super::{bound, signed, Context};
 use crate::reader::design::Source;
 use crate::reader::features;
-use crate::reader::refusal::{Reading, Refusal};
+use crate::reader::refusal::{Cause, Reading, Refusal};
 use serde_json::Value;
 
 /// The assumption a chamfer with two setbacks states: the first lies on
@@ -89,9 +89,12 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     }
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
-    let seeds = picks::edge_picks(&ids, input)?;
+    let seeds = picks::edge_picks(&ids, input.as_deref())?;
     if seeds.is_empty() {
-        return Err("entities names no edges".into());
+        return Err(Refusal::new(
+            Cause::Parameter("entities".into()),
+            "entities names no edges",
+        ));
     }
     let length = |key, role| {
         signed(
@@ -220,7 +223,10 @@ pub(super) fn chamfer(
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
     if ids.is_empty() {
-        return Err("entities names no edges".into());
+        return Err(Refusal::new(
+            Cause::Parameter("entities".into()),
+            "entities names no edges",
+        ));
     }
     let tangent = source.flag("tangentPropagation")?;
     let flip = sided && source.flag("oppositeDirection")?;
@@ -234,7 +240,7 @@ pub(super) fn chamfer(
         .copied()
         .filter(|id| tangent || !overridden.contains(id))
         .collect();
-    let overrides = picks::edge_picks(&overridden, input)?;
+    let overrides = picks::edge_picks(&overridden, input.as_deref())?;
     let set = |edges, flip| ChamferSet {
         edges,
         size: Some(size.clone()),
@@ -244,7 +250,7 @@ pub(super) fn chamfer(
     };
     let mut sets = Vec::new();
     if !base.is_empty() {
-        let base = picks::edge_picks(&base, input)?;
+        let base = picks::edge_picks(&base, input.as_deref())?;
         let edges = if tangent || features::parameter(source.record, "tangentPropagation").is_ok() {
             picks::blend(
                 base,
@@ -268,7 +274,10 @@ pub(super) fn chamfer(
         option(
             &mut native_options,
             "chamfer_seed_order",
-            NativeOption::OrderedSelection(picks::selection(picks::edge_picks(&ids, input)?)?),
+            NativeOption::OrderedSelection(picks::selection(picks::edge_picks(
+                &ids,
+                input.as_deref(),
+            )?)?),
         )?;
     }
     Ok((

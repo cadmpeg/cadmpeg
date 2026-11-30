@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::refusal::Cause;
-use super::sketch::{SketchFrame, SolvedSketch};
 use super::{archive, id, part_bodies, part_studio_bodies, topology, Model, OnshapeLossCode};
 use crate::test_support::{fixture, Report};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::sketches::SketchId;
 use serde_json::Value;
 use std::io::{Cursor, Read, Write};
 
@@ -257,28 +255,12 @@ fn omitted_feature_has_no_placement_or_suppression_annotation() {
         &mut Report::default(),
     )
     .unwrap();
-    model.ir.design = cadmpeg_ir::document::Design::default();
     model.source_fidelity.annotations = cadmpeg_ir::annotations::Annotations::default();
     let source = json!({"featureId":"drawn-profile","featureType":"newSketch"});
-    let sketch = SolvedSketch {
-        id: SketchId::mint(id("sketch", "drawn-profile")).unwrap(),
-        owner: id("feature", "drawn-profile"),
-        name: None,
-        frame: SketchFrame {
-            origin: [0.0; 3],
-            normal: [0.0, 0.0, 1.0],
-            u_axis: [1.0, 0.0, 0.0],
-        },
-        entities: Vec::new(),
-        carriers: Vec::new(),
-        relations: Vec::new(),
-        unread: false,
-    };
     super::annotate(
         &mut model,
         &[source],
         &super::history::History::default(),
-        &[sketch],
         &std::collections::BTreeSet::new(),
     )
     .unwrap();
