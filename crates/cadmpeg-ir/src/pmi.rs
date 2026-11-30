@@ -697,73 +697,12 @@ pub enum GeometricToleranceKind {
 pub struct DatumReference {
     /// Referenced datum annotation.
     pub datum: PmiId,
-    /// Precedence within the datum system, starting at one.
+    /// Precedence within the datum system, starting at one. References with
+    /// one precedence form one compartment, a common datum where there are
+    /// several.
     pub precedence: NonZeroU32,
-    /// Identity of a common-datum group within this datum system. References
-    /// with the same precedence and group form one simultaneous compartment.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_common_group"
-    )]
-    pub common_group: Option<u32>,
     /// Datum-reference modifiers: AP242 names, `name:value`, or `codec:name`.
     pub modifiers: Vec<String>,
-}
-
-/// Ordered datum references with consistent precedence compartments.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(try_from = "Vec<DatumReference>", into = "Vec<DatumReference>")]
-pub struct DatumReferences(Vec<DatumReference>);
-
-impl DatumReferences {
-    /// Return the ordered datum references.
-    #[must_use]
-    pub fn as_slice(&self) -> &[DatumReference] {
-        &self.0
-    }
-}
-
-impl From<DatumReferences> for Vec<DatumReference> {
-    fn from(value: DatumReferences) -> Self {
-        value.0
-    }
-}
-
-impl TryFrom<Vec<DatumReference>> for DatumReferences {
-    type Error = String;
-
-    fn try_from(references: Vec<DatumReference>) -> Result<Self, Self::Error> {
-        let mut compartments = std::collections::BTreeMap::<_, (usize, Option<u32>)>::new();
-        let mut common_groups = std::collections::BTreeMap::new();
-        for reference in &references {
-            let (count, group) = compartments
-                .entry(reference.precedence)
-                .or_insert((0, reference.common_group));
-            if *group != reference.common_group {
-                return Err(
-                    "references: a precedence compartment must use one common_group".into(),
-                );
-            }
-            *count += 1;
-            if let Some(group) = reference.common_group {
-                if common_groups
-                    .insert(group, reference.precedence)
-                    .is_some_and(|precedence| precedence != reference.precedence)
-                {
-                    return Err("references: common_group spans precedence compartments".into());
-                }
-            }
-        }
-        if compartments
-            .values()
-            .any(|(count, group)| *count == 1 && group.is_some() || *count > 1 && group.is_none())
-        {
-            return Err("references: one datum must have no common_group and multiple datums must share a common_group".into());
-        }
-        Ok(Self(references))
-    }
 }
 
 /// A limits-and-fits designation.
@@ -1225,7 +1164,7 @@ pub enum PmiDefinition {
     /// Ordered collection of datum references.
     DatumSystem {
         /// Ordered datum references.
-        references: DatumReferences,
+        references: Vec<DatumReference>,
     },
     /// Datum target feature and its geometric form.
     DatumTarget {
@@ -1276,8 +1215,14 @@ pub enum PmiDefinition {
     GeometricTolerance {
         /// Tolerance characteristic.
         tolerance: GeometricToleranceKind,
-        /// Tolerance-zone magnitude.
-        magnitude: PmiMagnitude,
+        /// Tolerance-zone magnitude. Absent when the source states none or
+        /// the decoder could not read it.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_magnitude"
+        )]
+        magnitude: Option<PmiMagnitude>,
         /// Explicit tolerance-zone unit size.
         #[serde(
             default,
@@ -1416,7 +1361,7 @@ impl PmiAnnotation {
 mod tests;
 
 // Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_common_group, u32, "common_group");
+cadmpeg_core::named_optional_field!(deserialize_magnitude, PmiMagnitude, "magnitude");
 cadmpeg_core::named_optional_field!(deserialize_defined_unit, PmiValue, "defined_unit");
 cadmpeg_core::named_optional_field!(deserialize_defined_area_unit, String, "defined_area_unit");
 cadmpeg_core::named_optional_field!(
@@ -1479,5 +1424,3 @@ cadmpeg_core::named_optional_field!(deserialize_text_height, PositiveLength, "he
 cadmpeg_core::named_optional_field!(deserialize_font_family, String, "font_family");
 
 mod identity_rewrite;
-
-mod serialization;

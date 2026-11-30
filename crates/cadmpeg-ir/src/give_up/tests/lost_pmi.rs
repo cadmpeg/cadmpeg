@@ -18,8 +18,9 @@ fn a_lost_composite_parent_leaves_and_marks_the_lower_tolerance() {
             Vec::new(),
             PmiDefinition::GeometricTolerance {
                 tolerance: GeometricToleranceKind::SurfaceProfile,
-                magnitude: PmiMagnitude::new(PmiValue::new(0.1, PmiQuantity::Length).unwrap())
-                    .unwrap(),
+                magnitude: Some(
+                    PmiMagnitude::new(PmiValue::new(0.1, PmiQuantity::Length).unwrap()).unwrap(),
+                ),
                 defined_unit: None,
                 defined_area_unit: None,
                 defined_area_second_unit: None,
@@ -188,7 +189,7 @@ fn a_lost_datum_drops_the_system_that_names_it() {
     use std::num::NonZeroU32;
 
     use crate::ids::PmiId;
-    use crate::pmi::{DatumReference, DatumReferences, PmiAnnotation, PmiDefinition};
+    use crate::pmi::{DatumReference, PmiAnnotation, PmiDefinition};
 
     let datum = PmiAnnotation::new(
         PmiId::mint("test:model:pmi#datum").unwrap(),
@@ -201,13 +202,11 @@ fn a_lost_datum_drops_the_system_that_names_it() {
         PmiId::mint("test:model:pmi#system").unwrap(),
         Vec::new(),
         PmiDefinition::DatumSystem {
-            references: DatumReferences::try_from(vec![DatumReference {
+            references: vec![DatumReference {
                 datum: datum.id.clone(),
                 precedence: NonZeroU32::new(1).unwrap(),
-                common_group: None,
                 modifiers: Vec::new(),
-            }])
-            .unwrap(),
+            }],
         },
     );
     let datum_id = datum.id.as_str().to_owned();
@@ -246,7 +245,9 @@ fn a_lost_datum_leaves_its_target_and_a_lost_dimension_its_tolerance() {
     let dimension = PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Size));
     let tolerance = PmiDefinition::GeometricTolerance {
         tolerance: GeometricToleranceKind::Position,
-        magnitude: PmiMagnitude::new(PmiValue::new(0.1, PmiQuantity::Length).unwrap()).unwrap(),
+        magnitude: Some(
+            PmiMagnitude::new(PmiValue::new(0.1, PmiQuantity::Length).unwrap()).unwrap(),
+        ),
         defined_unit: None,
         defined_area_unit: None,
         defined_area_second_unit: None,
