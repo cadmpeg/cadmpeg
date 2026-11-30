@@ -39,10 +39,22 @@ fn lower_profile_tier_holds_an_admitted_nonnegative_magnitude() {
     )
     .expect("lower tier fits policy")
     .expect("zero is a valid lower tier");
-    let PmiDefinition::GeometricTolerance { magnitude, .. } = projected.definition else {
+    assert_eq!(projected.name, None);
+    let PmiDefinition::GeometricTolerance {
+        magnitude,
+        composite_of,
+        modifiers,
+        ..
+    } = projected.definition
+    else {
         panic!("lower profile tier definition");
     };
     assert_eq!(magnitude.get(), length(0.0).expect("finite zero length"));
+    assert_eq!(
+        composite_of.as_ref().map(cadmpeg_ir::ids::PmiId::as_str),
+        Some("sldprt:model:pmi#A42")
+    );
+    assert!(modifiers.is_empty());
 
     entity.doubles.insert("ToleranceLowerTier".into(), -1.0);
     assert!(project_lower_profile_tier(
@@ -264,14 +276,14 @@ fn parses_and_projects_semantic_graph() {
             .map(|target| target.entity.clone())
             .collect::<Vec<_>>(),
         [
-            PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("F20")
-                    .expect("nonempty source identity")
-            },
-            PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("F21")
-                    .expect("nonempty source identity")
-            }
+            PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("sldprt"),
+                cadmpeg_core::text::NonBlankString::new("F20").expect("nonempty source identity")
+            ),
+            PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("sldprt"),
+                cadmpeg_core::text::NonBlankString::new("F21").expect("nonempty source identity")
+            )
         ]
     );
 
@@ -590,20 +602,51 @@ fn swift_nonfinite_tolerance_refuses_instead_of_silent_omission() {
 }
 
 #[test]
-fn swift_empty_datum_identifier_refuses_instead_of_silent_omission() {
+fn swift_empty_datum_identifier_is_a_stated_datum() {
     let mut annotation = super::entity("GdtDatum");
     annotation
         .strings
         .insert("DatumIdentifier".into(), String::new());
-    assert_malformed_swift_projection(annotation, "missing or empty DatumIdentifier");
+    assert_stated_letterless_datum(annotation);
 }
 
 #[test]
-fn swift_missing_datum_identifier_refuses_instead_of_silent_omission() {
-    assert_malformed_swift_projection(
-        super::entity("GdtDatum"),
-        "missing or empty DatumIdentifier",
-    );
+fn swift_missing_datum_identifier_is_a_stated_datum() {
+    assert_stated_letterless_datum(super::entity("GdtDatum"));
+}
+
+fn assert_stated_letterless_datum(annotation: Entity) {
+    let source = source_with_swift_annotation(annotation);
+    let scan = crate::test_support::container::scan(&source);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut provenance = cadmpeg_ir::annotations::Annotations::default();
+    let projected = crate::swift::annotations(
+        &ctx,
+        &scan,
+        &mut provenance,
+        None,
+        &[],
+        &[],
+        &mut Vec::new(),
+    )
+    .expect("a letterless datum decodes");
+    assert_eq!(projected.len(), 1);
+    let annotation = projected.first().expect("a letterless datum decodes");
+    assert_eq!(annotation.id, pmi_id("A42").unwrap());
+    assert!(annotation.unstated.is_none());
+    let PmiDefinition::Datum { identification } = &annotation.definition else {
+        panic!("expected a datum");
+    };
+    assert!(identification.is_none());
+    assert!(crate::swift::unsupported_annotation_classes(&ctx, &scan)
+        .unwrap()
+        .is_empty());
+    assert!(crate::SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(source),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .is_ok());
 }
 
 #[test]

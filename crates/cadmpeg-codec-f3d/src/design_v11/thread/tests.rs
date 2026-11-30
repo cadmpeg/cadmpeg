@@ -139,3 +139,94 @@ fn standard_thread_class_comes_from_its_fixed_prefix() {
         );
     }
 }
+
+fn hole(diameter: Option<PositiveLength>) -> Feature {
+    use cadmpeg_ir::design::feature::FeatureDefinition;
+    use cadmpeg_ir::design::ops::dressup::{Bore, Hole, HolePositions};
+    Feature {
+        unstated: None,
+        id: FeatureId::mint("f3d:model:feature#hole").unwrap(),
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::Hole(Box::new(Hole {
+                positions: HolePositions::Placed(Vec::new()),
+                start: None,
+                direction: None,
+                shape: HoleShape::Bore(Bore {
+                    diameter: diameter.map(Dimension::Literal),
+                    head: None,
+                    taper: None,
+                    bottom: None,
+                    near_chamfer: None,
+                    neck_chamfer: None,
+                    far_chamfer: None,
+                }),
+                extent: None,
+                standard: None,
+                thread: None,
+                targets: None,
+                series: Vec::new(),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        native_ref: None,
+    }
+}
+
+/// The thread and the bore diameter of `hole` with its thread.
+fn tapped(
+    hole: &mut Feature,
+    losses: &mut Vec<LossNote>,
+) -> (Option<ThreadSpec>, Option<Dimension<PositiveLength>>) {
+    let construction = construction();
+    tap(
+        hole,
+        spec(&construction, None),
+        options(&construction),
+        losses,
+    )
+    .unwrap();
+    let FeatureOperation::Hole(hole) = &hole.definition.operation else {
+        panic!("hole");
+    };
+    assert!(hole
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("f3d:external")));
+    let HoleShape::Bore(bore) = &hole.shape else {
+        panic!("bore");
+    };
+    (hole.thread.clone(), bore.diameter.clone())
+}
+
+#[test]
+fn a_hole_owned_thread_keeps_the_stored_bore_diameter() {
+    let mut losses = Vec::new();
+    let mut hole = hole(PositiveLength::new(10.0));
+    let (thread, diameter) = tapped(&mut hole, &mut losses);
+    assert_eq!(thread, Some(spec(&construction(), None)));
+    assert_eq!(diameter, PositiveLength::new(10.0).map(Dimension::Literal));
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn a_hole_without_a_stored_diameter_uses_the_thread_minor_diameter_with_a_loss() {
+    let mut losses = Vec::new();
+    let (_, diameter) = tapped(&mut hole(None), &mut losses);
+    assert_eq!(diameter, PositiveLength::new(8.0).map(Dimension::Literal));
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::HoleThreadMinorDiameterAssumed.kind()
+    );
+    assert!(losses[0]
+        .message
+        .contains("Thread minor diameter as the bore"));
+    assert!(losses[0].message.contains("stored HoleDiameter is absent"));
+}

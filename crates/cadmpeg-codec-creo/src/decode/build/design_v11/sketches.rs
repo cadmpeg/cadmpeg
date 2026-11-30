@@ -25,6 +25,7 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
     SketchPlane, SketchRelation, SketchSolve,
 };
+use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
@@ -36,10 +37,19 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 
+use super::names::Names;
+use super::options;
 use crate::container::ContainerScan;
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::{Extrude, FillBoundary, Operation, Profile, Revolve};
 use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::section::{Section, SectionCurve, SectionGeometry};
 use crate::decode::sketch::axis::SectionAxis;
+use crate::decode::sketch_ids::{
+    feature_definition_has_sketch_design, model_sketch_id, section_owner_feature_id,
+    sketch_feature_id,
+};
+use crate::decode::uniqueness::exactly_one;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -50,16 +60,195 @@ const SKETCH_CENTER: IdentityNamespace =
 /// distance, in millimetres.
 const END_AGREEMENT: f64 = 1e-6;
 
-/// States every section whose owning feature the decoder reads, and returns
-/// the owner of each.
+/// Which feature owns each section the decoder reads (§6.1): the sketch
+/// feature whose row holds it, else the feature whose operation names it as
+/// its profile, else the feature its definition record names. A section no
+/// feature of the timeline holds is outside the timeline, in a sketch feature
+/// of its own (§5.2).
+pub(super) struct Owners<'a> {
+    sketches: BTreeMap<&'a SketchId, FeatureId>,
+    /// The section each feature's operation names.
+    profiles: BTreeMap<&'a FeatureId, &'a SketchId>,
+    /// The sketch of each listed sketch feature.
+    listed: BTreeMap<FeatureId, &'a SketchId>,
+    /// The section each feature owns whose role in its operation is not read.
+    held: BTreeMap<FeatureId, &'a SketchId>,
+    outside: Vec<&'a Section>,
+    /// The owner of each section that no row holds, by the feature the arena
+    /// copy gives the section.
+    copied: BTreeMap<FeatureId, FeatureId>,
+}
+
+impl<'a> Owners<'a> {
+    pub(super) fn new(
+        scan: &ContainerScan,
+        timeline: &[&'a FeatureRecord],
+        sections: &'a [Section],
+    ) -> Result<Self, CodecError> {
+        let mut owners = Self {
+            sketches: BTreeMap::new(),
+            profiles: BTreeMap::new(),
+            listed: BTreeMap::new(),
+            held: BTreeMap::new(),
+            outside: Vec::new(),
+            copied: BTreeMap::new(),
+        };
+        for record in timeline {
+            if let Some(section) = profile(&record.operation, sections) {
+                owners.profiles.insert(&record.id, &section.id);
+            }
+        }
+        let joins = joins(scan)?;
+        for section in sections {
+            let join = joins.get(&section.id);
+            let holder = timeline
+                .iter()
+                .find(|record| {
+                    join.is_some_and(|join| join.row == record.id)
+                        && match &record.operation {
+                            Operation::Sketch(Some(sketch)) => *sketch == section.id,
+                            Operation::Sketch(None) => {
+                                joins.values().filter(|join| join.row == record.id).count() == 1
+                            }
+                            _ => false,
+                        }
+                })
+                .map(|record| &record.id);
+            if let Some(holder) = holder {
+                owners.listed.insert(holder.clone(), &section.id);
+                owners.sketches.insert(&section.id, holder.clone());
+                continue;
+            }
+            let copy = sketch_feature_id(&section.id)
+                .ok_or_else(|| CodecError::malformed("Creo section identity is malformed"))?;
+            let consumers = owners
+                .profiles
+                .iter()
+                .filter(|(_, sketch)| **sketch == &section.id);
+            let consumer = exactly_one(consumers).map(|(consumer, _)| (*consumer).clone());
+            let holder = join
+                .and_then(|join| join.definition.as_ref())
+                .filter(|holder| {
+                    !owners.profiles.contains_key(holder)
+                        && joins
+                            .values()
+                            .filter(|join| join.definition.as_ref() == Some(*holder))
+                            .count()
+                            == 1
+                        && timeline.iter().any(|record| {
+                            record.id == **holder
+                                && !matches!(record.operation, Operation::Sketch(_))
+                        })
+                });
+            let owner = match (consumer, holder) {
+                (Some(consumer), _) => consumer,
+                (None, Some(holder)) => {
+                    owners.held.insert(holder.clone(), &section.id);
+                    holder.clone()
+                }
+                (None, None) => {
+                    owners.outside.push(section);
+                    copy.clone()
+                }
+            };
+            owners.copied.insert(copy, owner.clone());
+            owners.sketches.insert(&section.id, owner);
+        }
+        Ok(owners)
+    }
+
+    /// The feature that owns `sketch`.
+    pub(super) fn owner(&self, sketch: &SketchId) -> Option<&FeatureId> {
+        self.sketches.get(sketch)
+    }
+
+    /// The section the operation of `feature` names.
+    pub(super) fn profile(&self, feature: &FeatureId) -> Option<&'a SketchId> {
+        self.profiles.get(feature).copied()
+    }
+
+    /// The sketch of the sketch feature `feature` of the timeline.
+    pub(super) fn listed_sketch(&self, feature: &FeatureId) -> Option<&'a SketchId> {
+        self.listed.get(feature).copied()
+    }
+
+    /// The section `feature` owns whose role in its operation is not read.
+    pub(super) fn held(&self, feature: &FeatureId) -> Option<&'a SketchId> {
+        self.held.get(feature).copied()
+    }
+
+    /// The feature of the design that has what the copy's `feature` has.
+    pub(super) fn stated<'b>(&'b self, feature: &'b FeatureId) -> &'b FeatureId {
+        self.copied.get(feature).unwrap_or(feature)
+    }
+
+    /// The sections no feature of the timeline owns, each with its sketch
+    /// feature.
+    pub(super) fn outside(&self) -> impl Iterator<Item = (&'a Section, &FeatureId)> {
+        self.outside
+            .iter()
+            .filter_map(|section| Some((*section, self.owner(&section.id)?)))
+    }
+}
+
+/// The section an operation names as its profile.
+fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Section> {
+    let (sketch, native) = match operation {
+        Operation::Extrude(Extrude { profile, .. })
+        | Operation::Revolve(Revolve { profile, .. }) => match profile {
+            Profile::Sketch(sketch) => (Some(sketch), None),
+            Profile::Native(native) => (None, Some(native)),
+            Profile::Unread => return None,
+        },
+        Operation::Fill(FillBoundary::Sketch(sketch)) => (Some(sketch), None),
+        _ => return None,
+    };
+    exactly_one(sections.iter().filter(|section| match (sketch, native) {
+        (Some(sketch), _) => section.id == *sketch,
+        (None, native) => native.is_some() && section.native_ref.as_ref() == native,
+    }))
+}
+
+/// The features a section's definition record joins it to.
+struct Join {
+    /// The feature whose row holds the definition, or the one the copy gives
+    /// the section.
+    row: FeatureId,
+    /// The feature the definition names.
+    definition: Option<FeatureId>,
+}
+
+fn joins(scan: &ContainerScan) -> Result<BTreeMap<SketchId, Join>, CodecError> {
+    let mut joins = BTreeMap::new();
+    for definition in &scan.features.definitions {
+        if !feature_definition_has_sketch_design(definition) {
+            continue;
+        }
+        let Some(sketch) = model_sketch_id(scan, definition) else {
+            continue;
+        };
+        let Some(row) = section_owner_feature_id(scan, definition.identity.id(), &sketch) else {
+            continue;
+        };
+        let definition = definition
+            .identity
+            .owner_feature_id()
+            .map(|id| crate::identity::compose_checked(&crate::identity::MODEL_FEATURE, id))
+            .transpose()?;
+        joins.entry(sketch).or_insert(Join { row, definition });
+    }
+    Ok(joins)
+}
+
+/// States every section.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
     sections: &[Section],
+    timeline: &[&FeatureRecord],
+    owners: &Owners<'_>,
+    names: &Names,
     ir: &mut CadIr,
-) -> Result<BTreeMap<SketchId, FeatureId>, CodecError> {
-    let mut owners = owners(scan, ir);
-    owners.retain(|sketch, _| sections.iter().any(|section| section.id == *sketch));
+) -> Result<(), CodecError> {
     let kinds = ir
         .design
         .parameters
@@ -67,11 +256,25 @@ pub(super) fn project(
         .map(|parameter| (parameter.id.clone(), parameter.kind.clone()))
         .collect::<BTreeMap<_, _>>();
     for section in sections {
-        let Some(owner) = owners.get(&section.id) else {
+        let Some(owner) = owners.owner(&section.id) else {
             continue;
         };
+        let listed = owners
+            .listed_sketch(owner)
+            .and_then(|_| timeline.iter().find(|record| record.id == *owner));
+        let options = match listed {
+            Some(record) => options::options(record, names, owners)?,
+            None => NativeOptions::new(),
+        };
+        let at = if names.lists(owner) {
+            Anchor::Input
+        } else {
+            Anchor::Current
+        };
         ctx.charge_entities(1, "project Creo v11 sketch")?;
-        ir.design.sketches.push(project_sketch(section, owner));
+        ir.design
+            .sketches
+            .push(project_sketch(section, owner, at, options));
         let mut points = Points::new(section)?;
         let first = ir.design.sketch_entities.len();
         for curve in &section.curves {
@@ -106,7 +309,7 @@ pub(super) fn project(
             }
         }
     }
-    Ok(owners)
+    Ok(())
 }
 
 /// The native record an entity names: a saved entity is a part of its
@@ -125,37 +328,12 @@ fn record(section: &Section, native_ref: Option<&String>) -> Option<String> {
     }
 }
 
-/// The feature the decoder joins each section to, where the model lists it.
-fn owners(scan: &ContainerScan, ir: &CadIr) -> BTreeMap<SketchId, FeatureId> {
-    let features = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| &feature.id)
-        .collect::<BTreeSet<_>>();
-    let mut owners = BTreeMap::new();
-    for definition in &scan.features.definitions {
-        if !crate::decode::sketch_ids::feature_definition_has_sketch_design(definition) {
-            continue;
-        }
-        let Some(sketch) = crate::decode::sketch_ids::model_sketch_id(scan, definition) else {
-            continue;
-        };
-        let Some(owner) = crate::decode::sketch_ids::section_owner_feature_id(
-            scan,
-            definition.identity.id(),
-            &sketch,
-        ) else {
-            continue;
-        };
-        if features.contains(&owner) {
-            owners.entry(sketch).or_insert(owner);
-        }
-    }
-    owners
-}
-
-fn project_sketch(section: &Section, owner: &FeatureId) -> Sketch {
+fn project_sketch(
+    section: &Section,
+    owner: &FeatureId,
+    at: Anchor,
+    native_options: NativeOptions,
+) -> Sketch {
     let resolved = section.frame.as_ref().and_then(|frame| {
         let z_axis = UnitVector3::normalized(frame.normal.get())?;
         let x_axis = UnitVector3::normalized(frame.u_axis.get())?;
@@ -173,7 +351,7 @@ fn project_sketch(section: &Section, owner: &FeatureId) -> Sketch {
         vec![ConstructionInput {
             role: None,
             reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
+                at,
                 picks: Picks::Unread,
                 native: None,
             })),
@@ -197,7 +375,7 @@ fn project_sketch(section: &Section, owner: &FeatureId) -> Sketch {
             state: None,
             status: EvaluationStatus::Current,
         },
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
         native_ref: section.native_ref.clone(),
     }

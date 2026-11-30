@@ -1,43 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Typed operations from the operands the v10 projection reads.
+//! Operations from the records the decoder reads.
 //!
-//! An operation is typed where the v10 operation carries operands that map
-//! directly onto its §6 arm; every operand the v10 projection does not read
-//! stays unstated. An operation of which no operand is read stays
-//! `Unresolved` under its family.
+//! An operation is typed where the record establishes its kind. An operand the
+//! record does not read has the unread form of its field, or is absent, and
+//! then the operation is partial.
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
-use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::features::{FeatureId, FeatureOperation as LegacyOperation};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::sketches::SketchId;
 
-use super::names::Names;
+use crate::decode::feature_record::{FeatureRecord, RowClass};
+use crate::decode::operation::{CoordinateFrame, Operation, TreeNode};
 
+use super::names::Names;
+use super::options;
+use super::sketches::Owners;
+
+mod curves;
 mod datums;
 mod dressup;
-mod selections;
+pub(super) mod selections;
 mod surfacing;
 mod swept;
 
-/// What a typed operation reads besides its own operands: the v11 sketches
-/// the projection states, with their resolved frames, and the names its
-/// picks take.
+/// What an operation reads beside its own record: the sketches the design
+/// states, with their owners and resolved frames, and the names its picks
+/// take.
 pub(super) struct Stated<'a> {
-    pub(super) sketches: BTreeMap<&'a SketchId, Option<&'a FrameValue>>,
+    pub(super) frames: BTreeMap<&'a SketchId, Option<&'a FrameValue>>,
+    pub(super) owners: &'a Owners<'a>,
     pub(super) names: &'a Names,
 }
 
 impl<'a> Stated<'a> {
     pub(super) fn new(
         sketches: &'a [cadmpeg_ir::design::ops::sketch::Sketch],
+        owners: &'a Owners<'a>,
         names: &'a Names,
     ) -> Self {
         use cadmpeg_ir::design::ops::sketch::SketchPlane;
         Self {
+            owners,
             names,
-            sketches: sketches
+            frames: sketches
                 .iter()
                 .map(|sketch| {
                     let frame = match &sketch.plane {
@@ -50,30 +60,112 @@ impl<'a> Stated<'a> {
         }
     }
 
-    fn frame(&self, sketch: &SketchId) -> Option<&FrameValue> {
-        self.sketches.get(sketch).copied().flatten()
+    /// The resolved frame of the section the operation of `holder` names.
+    fn profile_frame(&self, holder: &FeatureId) -> Option<&FrameValue> {
+        self.frames
+            .get(self.owners.profile(holder)?)
+            .copied()
+            .flatten()
     }
 }
 
-/// The typed operation of feature `holder`'s v10 operation, where its
-/// operands map onto one.
-pub(super) fn typed(
-    operation: &LegacyOperation,
-    holder: &FeatureId,
-    stated: &Stated<'_>,
-) -> Option<FeatureOperation> {
-    match operation {
-        LegacyOperation::Extrude { .. } => swept::extrude(operation, stated),
-        LegacyOperation::Revolve { .. } => swept::revolve(operation, stated),
-        LegacyOperation::DatumPlane { .. } | LegacyOperation::DatumCoordinateSystem { .. } => {
-            datums::datum(operation)
+/// An operation, and whether its record holds no value for an operand of its
+/// kind.
+pub(super) struct Projected {
+    pub(super) operation: FeatureOperation,
+    pub(super) partial: bool,
+}
+
+impl Projected {
+    fn whole(operation: FeatureOperation) -> Self {
+        Self {
+            operation,
+            partial: false,
         }
-        LegacyOperation::Fillet { .. }
-        | LegacyOperation::Chamfer { .. }
-        | LegacyOperation::Hole { .. } => dressup::operation(operation, holder, stated),
-        LegacyOperation::FilledSurface { .. } => surfacing::operation(operation, stated),
-        _ => None,
     }
+}
+
+fn native(kind: &str, native_options: NativeOptions) -> Result<Projected, CodecError> {
+    Ok(Projected::whole(FeatureOperation::Native {
+        kind: options::key(kind)?,
+        native_options,
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+fn unresolved(family: OperationFamily, native_options: NativeOptions) -> Projected {
+    Projected::whole(FeatureOperation::Unresolved {
+        family,
+        native_options,
+        source_settings: NativeOptions::new(),
+    })
+}
+
+fn frame_value(frame: &CoordinateFrame) -> FrameValue {
+    FrameValue {
+        origin: frame.origin,
+        x_axis: frame.x_axis,
+        y_axis: frame.y_axis,
+        z_axis: frame.z_axis,
+    }
+}
+
+/// The operation of `record`. The options of a sketch feature are its
+/// sketch's.
+pub(super) fn operation(
+    record: &FeatureRecord,
+    stated: &Stated<'_>,
+) -> Result<Projected, CodecError> {
+    let mut options = options::options(record, stated.names, stated.owners)?;
+    Ok(match &record.operation {
+        Operation::Sketch(_) | Operation::Section(_) => {
+            match stated.owners.listed_sketch(&record.id) {
+                Some(sketch) => Projected::whole(FeatureOperation::Sketch(sketch.clone())),
+                None => unresolved(OperationFamily::Sketch, options),
+            }
+        }
+        Operation::DatumPlane(frame) => datums::plane(frame.as_ref(), options),
+        Operation::CoordinateSystem(frame) => datums::frame(frame.as_ref(), options),
+        Operation::StoredGeometry => native("stored_geometry", options)?,
+        Operation::Extrude(extrude) => swept::extrude(extrude, &record.id, stated, options),
+        Operation::Revolve(revolve) => swept::revolve(revolve, &record.id, stated, options),
+        Operation::Hole(hole) => dressup::hole(hole, &record.id, stated, options)?,
+        Operation::Round(round) => dressup::round(round, &record.id, stated, options),
+        Operation::Chamfer(chamfer) => dressup::chamfer(chamfer, &record.id, stated, options),
+        Operation::Draft { neutral } => dressup::draft(neutral, &record.id, stated, options),
+        Operation::Thicken(thicken) => dressup::thicken(thicken, &record.id, stated, options),
+        // A Creo merge is a knit in join mode and a mutual split in intersect
+        // mode; its role codes are not read, so it stays native (§6.6 Knit).
+        Operation::Merge { faces } => {
+            if let Some(faces) = selections::faces(faces, &record.id, stated) {
+                options.insert(options::key("faces")?, NativeOption::Selection(faces));
+            }
+            native("merge", options)?
+        }
+        Operation::Fill(_) => surfacing::fill(&record.id, stated, options),
+        Operation::BoundaryBlend => unresolved(OperationFamily::Loft, options),
+        Operation::Intersect => curves::intersection(options),
+        Operation::Mirror => unresolved(OperationFamily::Pattern, options),
+        Operation::TreeNode(node) => native(
+            match node {
+                TreeNode::Annotations => "annotations",
+                TreeNode::CrossSections => "cross_sections",
+                TreeNode::SolidBodies => "solid_bodies",
+                TreeNode::SurfaceBodies => "surface_bodies",
+            },
+            options,
+        )?,
+        Operation::Helix(helix) => curves::helix(helix, options),
+        Operation::CurveEquation { frame, .. } => {
+            curves::equation(frame.as_ref(), record.native_ref.as_deref(), options)
+        }
+        Operation::Native { .. } => match &record.class {
+            RowClass::One(class) => native(&class.to_string(), options)?,
+            RowClass::Unstated | RowClass::Several(_) => {
+                native(record.family.as_deref().unwrap_or("feature"), options)?
+            }
+        },
+    })
 }
 
 #[cfg(test)]

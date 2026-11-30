@@ -5342,16 +5342,17 @@ mod nurbs_write_tests {
     fn pmi_without_its_baseline_is_dropped_and_named_and_an_edit_of_it_is_named() {
         let mut ir = CadIr::empty();
         ir.model.pmi.push(cadmpeg_ir::PmiAnnotation {
+            unstated: None,
             id: cadmpeg_ir::ids::PmiId::mint("sldprt:model:pmi#A1").expect("identity grammar"),
             name: Some("datum A".into()),
             visible: None,
-            targets: vec![cadmpeg_ir::PmiTarget::ShapeAspect {
-                source_id: cadmpeg_core::text::NonBlankString::new("F1")
-                    .expect("nonempty source identity"),
-            }
+            targets: vec![cadmpeg_ir::PmiTarget::unresolved(
+                cadmpeg_ir::codec_id!("sldprt"),
+                cadmpeg_core::text::NonBlankString::new("F1").expect("nonempty source identity"),
+            )
             .into()],
             definition: cadmpeg_ir::PmiDefinition::Datum {
-                identification: "A".into(),
+                identification: cadmpeg_core::text::NonBlankString::new("A"),
             },
             native_ref: None,
             native_options: cadmpeg_ir::design::options::NativeOptions::new(),
@@ -5372,7 +5373,7 @@ mod nurbs_write_tests {
         else {
             panic!("datum definition");
         };
-        *identification = "B".into();
+        *identification = cadmpeg_core::text::NonBlankString::new("B");
         let losses =
             super::reduce::unwritable_content(&mut ir, true, &digests).expect("PMI digest");
         assert_eq!(losses.len(), 1);

@@ -31,7 +31,39 @@
                   "limits": [],
                   "transitions": []
                 },
-                "native_options": {},
+                "native_options": {
+                  "creo:affected_edge_ids": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 10
+                        }
+                      },
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 11
+                        }
+                      }
+                    ]
+                  },
+                  "creo:affected_geometry_ids": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 99
+                        }
+                      }
+                    ]
+                  }
+                },
                 "sets": [
                   {
                     "edges": {
@@ -90,7 +122,8 @@
             }
           },
           "id": "creo:model:feature#4",
-          "name": "Round id 4"
+          "name": "Round id 4",
+          "unstated": "members"
         }
       ],
       "names": [

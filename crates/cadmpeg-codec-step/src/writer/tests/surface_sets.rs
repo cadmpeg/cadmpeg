@@ -323,6 +323,7 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
         GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiValue,
     };
     PmiAnnotation {
+        unstated: None,
         id: PmiId::mint("test:surface-set:pmi#profile").unwrap(),
         name: Some("profile".into()),
         visible: None,
@@ -337,6 +338,7 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
             modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,

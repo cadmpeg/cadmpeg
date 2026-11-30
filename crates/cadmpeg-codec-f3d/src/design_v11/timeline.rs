@@ -139,11 +139,6 @@ pub(super) fn project_ordered(
         types,
     } = *sources;
     let tail_flags = scope_inputs.tail_flags;
-    let scopes = scope_inputs
-        .records
-        .iter()
-        .map(|scope| (scope.id.as_str(), scope))
-        .collect::<HashMap<_, _>>();
     let companion_suppressed = scope_inputs
         .records
         .iter()
@@ -220,7 +215,7 @@ pub(super) fn project_ordered(
                         };
                         // discarded-value: a feature id is listed once however often it is taken.
                         let _ = consumed.insert(feature.id.as_str());
-                        resolved_item(feature, bodies, &scopes, flags, companion, losses)
+                        resolved_item(feature, bodies, flags, companion, losses)
                     }
                     Entry::Item(record) => {
                         let owned = order.owned(record);
@@ -252,7 +247,7 @@ pub(super) fn project_ordered(
                             Some(feature) => {
                                 // discarded-value: a feature id is listed once however often it is taken.
                                 let _ = consumed.insert(feature.id.as_str());
-                                resolved_item(feature, bodies, &scopes, flags, companion, losses)
+                                resolved_item(feature, bodies, flags, companion, losses)
                             }
                             None => unprojected_item(
                                 stream,
@@ -496,7 +491,6 @@ fn item_feature<'a>(
 fn resolved_item(
     feature: &LegacyFeature,
     bodies: &BTreeSet<&str>,
-    scopes: &HashMap<&str, &crate::records::feature::scope::DesignParameterScope>,
     flags: Option<DesignScopeTailFlags>,
     companion: Option<bool>,
     losses: &mut Vec<LossNote>,
@@ -508,17 +502,6 @@ fn resolved_item(
         flags.map(|flags| flags.suppressed()).or(companion)
     });
     let operation = feature.evaluation.definition().operation();
-    let typed_pattern = |losses: &mut Vec<LossNote>| {
-        let scope = scopes.get(feature.native_ref.as_deref()?)?;
-        scope.rectangular_pattern_construction()?;
-        let projected = super::pattern::project(operation, scope, losses);
-        if projected.is_none() {
-            losses.push(F3dLossCode::FeatureRectangularPatternDesignNative.note(format!(
-                "feature {} retains its rectangular pattern in its native record: its direction, seeds, or run cannot be transferred to a v11 linear layout.", feature.id
-            )));
-        }
-        projected
-    };
     let operation = super::datum::project(feature, losses)
         .or_else(|| stored(operation, bodies))
         .or_else(|| {
@@ -531,7 +514,6 @@ fn resolved_item(
             }
             projected
         })
-        .or_else(|| typed_pattern(losses))
         .or_else(|| super::split::project(operation, feature.native_ref.as_deref()?))
         .unwrap_or_else(|| match family(operation) {
             Family::Typed(family) => FeatureOperation::unresolved(family),

@@ -26,7 +26,7 @@ use serde::Serialize;
 use crate::annotations::Removed;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
-use crate::design::refs::{EntityRef, RecordRef};
+use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::report::loss::LossNote;
@@ -1561,6 +1561,7 @@ fn release(
             }
             let kept = clear_native_refs(ir, &mut holder)
                 || keep_topology(ir, &holder)
+                || keep_pmi(ir, &holder)
                 || restate(ir, &holder, here)
                 || keep_feature(ir, &holder, here);
             if kept {
@@ -2151,6 +2152,215 @@ fn keep_topology(ir: &mut CadIr, holder: &Holder) -> bool {
             true
         }
         _ => false,
+    }
+}
+
+/// Paths at which a PMI annotation may lose a record and remain. A datum
+/// reference and a nominal parameter are absent: those losses drop the
+/// annotation.
+const PMI_CLEARABLE: &[&str] = &[
+    "targets",
+    "definition.basis",
+    "definition.zones",
+    "definition.composite_of",
+    "definition.datum_system",
+    "definition.semantics",
+    "definition.curves",
+    "definition.assets",
+    "definition.placement",
+    "definition.measured",
+    "definition.dimension",
+];
+
+/// Removes each member of `holder` that names a lost record and can be
+/// removed, marks the annotation, and returns whether it then names none of
+/// them. An annotation that names a lost record where no member can be
+/// removed is dropped.
+fn keep_pmi(ir: &mut CadIr, holder: &Holder) -> bool {
+    if holder.arena
+        != (Arena::Home {
+            home: "model",
+            field: "pmi",
+        })
+        || !holder.names_only_under(PMI_CLEARABLE)
+    {
+        return false;
+    }
+    let lost: BTreeSet<&str> = holder.names.iter().map(|(_, id)| id.as_str()).collect();
+    for annotation in records_mut(&mut ir.model.pmi, &holder.id) {
+        scrub_lost_pmi(annotation, &lost);
+    }
+    let lookup = |text: &str| lost.get(text).copied();
+    records(&ir.model.pmi, &holder.id).iter().all(|annotation| {
+        Holder::named(
+            NativeLinks::Unread,
+            &holder.arena,
+            &holder.id,
+            annotation,
+            lookup,
+        )
+        .is_none()
+    })
+}
+
+fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&str>) {
+    let before = annotation.targets.len();
+    annotation
+        .targets
+        .retain(|target| !instance_lost(target, lost));
+    let targets_lost = annotation.targets.len() != before;
+    let mut changed = targets_lost;
+    match &mut annotation.definition {
+        crate::pmi::PmiDefinition::GeometricTolerance {
+            composite_of,
+            datum_system,
+            zones,
+            ..
+        } => {
+            changed |= clear_lost_id(composite_of, lost);
+            changed |= clear_lost_id(datum_system, lost);
+            for zone in zones.iter_mut() {
+                let projections = zone.projections.len();
+                zone.projections
+                    .retain(|projection| !instance_lost(&projection.end, lost));
+                changed |= zone.projections.len() != projections;
+                for projection in &mut zone.projections {
+                    let boundaries = projection.boundaries.len();
+                    projection
+                        .boundaries
+                        .retain(|target| !instance_lost(target, lost));
+                    changed |= projection.boundaries.len() != boundaries;
+                }
+            }
+        }
+        crate::pmi::PmiDefinition::DatumTarget { basis, .. } => {
+            let count = basis.len();
+            basis.retain(|target| !instance_lost(target, lost));
+            changed |= basis.len() != count;
+        }
+        crate::pmi::PmiDefinition::Dimension(dimension) => {
+            if targets_lost {
+                dimension.first_side = None;
+            }
+            if let Some(crate::pmi::MeasuredIn::View(view)) = &dimension.measured {
+                if lost.contains(view.as_str()) {
+                    dimension.measured = None;
+                    changed = true;
+                }
+            }
+            if let crate::pmi::PmiDimensionKind::CurveLength { path } = &mut dimension.dimension {
+                let count = path.len();
+                path.retain(|target| !instance_lost(target, lost));
+                changed |= path.len() != count;
+            }
+        }
+        crate::pmi::PmiDefinition::Presentation(presentation) => {
+            changed |= retain_lost(&mut presentation.semantics, lost, |id| id.as_str());
+            changed |= retain_lost(&mut presentation.curves, lost, |id| id.as_str());
+            changed |= retain_lost(&mut presentation.assets, lost, |id| id.as_str());
+            if presentation
+                .placement
+                .as_ref()
+                .is_some_and(|placement| placement_lost(placement, lost))
+            {
+                presentation.placement = None;
+                changed = true;
+            }
+        }
+        crate::pmi::PmiDefinition::Datum { .. } | crate::pmi::PmiDefinition::DatumSystem { .. } => {
+        }
+    }
+    if changed {
+        annotation.unstated = Some(crate::topology::Unstated::Members);
+    }
+}
+
+fn clear_lost_id(id: &mut Option<crate::ids::PmiId>, lost: &BTreeSet<&str>) -> bool {
+    if id.as_ref().is_some_and(|id| lost.contains(id.as_str())) {
+        *id = None;
+        true
+    } else {
+        false
+    }
+}
+
+fn retain_lost<T>(items: &mut Vec<T>, lost: &BTreeSet<&str>, id: impl Fn(&T) -> &str) -> bool {
+    let before = items.len();
+    items.retain(|item| !lost.contains(id(item)));
+    items.len() != before
+}
+
+fn instance_lost(
+    target: &crate::references::InstanceTarget<crate::pmi::PmiTarget>,
+    lost: &BTreeSet<&str>,
+) -> bool {
+    pmi_target_lost(&target.entity, lost)
+        || target
+            .path
+            .as_ref()
+            .is_some_and(|path| path.0.iter().any(|step| step_lost(step, lost)))
+        || target
+            .state
+            .as_ref()
+            .is_some_and(|state| state_lost(state, lost))
+}
+
+fn pmi_target_lost(target: &crate::pmi::PmiTarget, lost: &BTreeSet<&str>) -> bool {
+    match target {
+        crate::pmi::PmiTarget::Body { body } => lost.contains(body.as_str()),
+        crate::pmi::PmiTarget::Face { face } => lost.contains(face.as_str()),
+        crate::pmi::PmiTarget::Edge { edge } => lost.contains(edge.as_str()),
+        crate::pmi::PmiTarget::Vertex { vertex } => lost.contains(vertex.as_str()),
+        crate::pmi::PmiTarget::Point { point } => lost.contains(point.as_str()),
+        crate::pmi::PmiTarget::Curve { curve } => lost.contains(curve.as_str()),
+        crate::pmi::PmiTarget::Product { product } => lost.contains(product.as_str()),
+        crate::pmi::PmiTarget::Occurrence { occurrence } => lost.contains(occurrence.as_str()),
+        crate::pmi::PmiTarget::Surface { surface } => lost.contains(surface.as_str()),
+        crate::pmi::PmiTarget::Subd { subd } => lost.contains(subd.as_str()),
+        crate::pmi::PmiTarget::Feature { feature } => lost.contains(feature.as_str()),
+        crate::pmi::PmiTarget::ViewElement { view, .. } => lost.contains(view.as_str()),
+        crate::pmi::PmiTarget::External { .. } | crate::pmi::PmiTarget::Unresolved { .. } => false,
+    }
+}
+
+fn step_lost(step: &crate::design::selection::PathStep, lost: &BTreeSet<&str>) -> bool {
+    let occurrence = match &step.occurrence {
+        crate::design::selection::StepRef::Occurrence(id) => lost.contains(id.as_str()),
+        crate::design::selection::StepRef::Native(_) => false,
+    };
+    let configuration = match &step.configuration {
+        Some(crate::design::refs::ConfigurationRef::Local(id)) => lost.contains(id.as_str()),
+        Some(crate::design::refs::ConfigurationRef::Named(_)) | None => false,
+    };
+    occurrence || configuration
+}
+
+fn state_lost(state: &crate::design::refs::StateRef, lost: &BTreeSet<&str>) -> bool {
+    state
+        .configuration
+        .as_ref()
+        .is_some_and(|id| lost.contains(id.as_str()))
+        || match &state.of {
+            crate::design::refs::Evaluated::Tool(feature) => lost.contains(feature.as_str()),
+            crate::design::refs::Evaluated::State(position) => position_lost(position, lost),
+        }
+}
+
+fn position_lost(position: &crate::design::refs::Position, lost: &BTreeSet<&str>) -> bool {
+    match position {
+        crate::design::refs::Position::Start(container) => lost.contains(container.as_str()),
+        crate::design::refs::Position::After(member) => match member {
+            Member::Feature(feature) => lost.contains(feature.as_str()),
+            Member::Container(container) => lost.contains(container.as_str()),
+        },
+    }
+}
+
+fn placement_lost(placement: &crate::pmi::Placement, lost: &BTreeSet<&str>) -> bool {
+    match placement {
+        crate::pmi::Placement::Drawing { on, .. } => lost.contains(on.as_str()),
+        crate::pmi::Placement::Annotation { on, .. } => lost.contains(on.as_str()),
+        crate::pmi::Placement::Point(_) | crate::pmi::Placement::Plane { .. } => false,
     }
 }
 
