@@ -339,6 +339,52 @@ fn every_lister_places_its_items_and_an_unlisted_position_is_an_option() {
 }
 
 #[test]
+fn a_view_shows_the_occurrence_of_an_object_in_a_group() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="App::DocumentObjectGroup" name="Group" id="1"/>
+ <Object type="Part::Feature" name="Grouped" id="2"/>
+ <Object type="Part::Feature" name="Single" id="3"/>
+ <Object type="TechDraw::DrawViewPart" name="View" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Group"><Properties Count="1">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Grouped"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Grouped"><Properties Count="0"/></Object>
+ <Object name="Single"><Properties Count="0"/></Object>
+ <Object name="View"><Properties Count="1">
+  <Property name="Source" type="App::PropertyLinkList"><LinkList count="3"><Link value="Grouped"/><Link value="Single"/><Link value="Gone"/></LinkList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("a view of grouped objects");
+    let occurrence = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.native_ref.as_deref() == Some("fcstd:native:object#Grouped"))
+        .expect("an occurrence");
+    assert_eq!(
+        definition(&result, "View")["shows"],
+        cadmpeg_core::json!([
+            {"entity": {"kind": "occurrence", "occurrence": occurrence.id.as_str()}},
+            {"entity": {"kind": "feature", "feature": "fcstd:design:feature#Single"}},
+            {"entity": {
+                "kind": "unresolved",
+                "native": {"codec": "fcstd", "value": {"kind": "text", "value": "Gone"}}
+            }}
+        ])
+    );
+    assert_valid_document(result.ir());
+}
+
+#[test]
 fn local_links_name_the_records_their_members_hold() {
     use cadmpeg_ir::references::DrawingPart;
     use cadmpeg_ir::ReferenceTarget;

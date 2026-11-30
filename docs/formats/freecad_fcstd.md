@@ -1665,9 +1665,9 @@ record that no lister lists keeps the three as options. A link that a record can
 an anchor the group does not list.
 
 `Source`, `XSource`, and `Sources` are what a view or a group shows, in that order. A link to another
-document is an external object. A local one is the feature, product, or occurrence that is that
-object, where exactly one is, and an unresolved name otherwise; a sub-element selection stays the
-name `Object.Element`. `Anchor` is the group's anchor, and each other item of the group is projected
+document is an external object. A local one is the one occurrence that is that object, since a view
+draws an object where it stands, else the one product definition, else the one feature, and an
+unresolved name otherwise; a sub-element selection stays the name `Object.Element`. `Anchor` is the group's anchor, and each other item of the group is projected
 from it. `BaseView` is the view a section or a detail is derived from. A section's mark is
 `SectionSymbol`, and its plane `SectionOrigin` and `SectionNormal`; a complex section cuts along a
 profile and states no plane. A detail's mark is `Reference`, its radius `Radius`, and its centre

@@ -147,37 +147,57 @@ pub(crate) fn transfer(
     Ok(losses)
 }
 
-/// States the model object of each `shows` entry that names one object whole,
-/// where exactly one product definition, occurrence, or feature is that
-/// object.
+/// States the model object of each `shows` entry that names one object whole.
+/// A view draws an object where it stands, so that is the object's one
+/// occurrence, else its one product definition, else its one feature.
 pub(crate) fn resolve_shows(ir: &mut CadIr) {
-    let mut objects = HashMap::<String, Option<PmiTarget>>::new();
-    let mut claim = |native: Option<&str>, target: PmiTarget| {
-        if let Some(native) = native {
-            objects
-                .entry(id_key(native).to_owned())
-                .and_modify(|claimed| *claimed = None)
-                .or_insert(Some(target));
+    fn claim<'a>(
+        objects: &mut HashMap<String, Option<PmiTarget>>,
+        stated: impl Iterator<Item = (Option<&'a str>, PmiTarget)>,
+    ) {
+        let mut own = HashMap::new();
+        for (native, target) in stated {
+            if let Some(native) = native {
+                own.entry(id_key(native).to_owned())
+                    .and_modify(|claimed| *claimed = None)
+                    .or_insert(Some(target));
+            }
         }
-    };
-    for product in &ir.model.product_definitions {
-        let target = PmiTarget::Product {
-            product: product.id.clone(),
-        };
-        claim(product.native_ref.as_deref(), target);
+        for (object, target) in own {
+            objects
+                .entry(object)
+                .and_modify(|claimed| *claimed = claimed.take().or_else(|| target.clone()))
+                .or_insert(target);
+        }
     }
-    for occurrence in &ir.model.occurrences {
-        let target = PmiTarget::Occurrence {
-            occurrence: occurrence.id.clone(),
-        };
-        claim(occurrence.native_ref.as_deref(), target);
-    }
-    for feature in &ir.design.features {
-        let target = PmiTarget::Feature {
-            feature: feature.id.clone(),
-        };
-        claim(feature.native_ref.as_deref(), target);
-    }
+    let mut objects = HashMap::new();
+    claim(
+        &mut objects,
+        ir.model.occurrences.iter().map(|occurrence| {
+            let target = PmiTarget::Occurrence {
+                occurrence: occurrence.id.clone(),
+            };
+            (occurrence.native_ref.as_deref(), target)
+        }),
+    );
+    claim(
+        &mut objects,
+        ir.model.product_definitions.iter().map(|product| {
+            let target = PmiTarget::Product {
+                product: product.id.clone(),
+            };
+            (product.native_ref.as_deref(), target)
+        }),
+    );
+    claim(
+        &mut objects,
+        ir.design.features.iter().map(|feature| {
+            let target = PmiTarget::Feature {
+                feature: feature.id.clone(),
+            };
+            (feature.native_ref.as_deref(), target)
+        }),
+    );
     for drawing in &mut ir.model.drawings {
         for target in drawing.shows_mut().into_iter().flatten() {
             let PmiTarget::Unresolved { native } = &target.entity else {
