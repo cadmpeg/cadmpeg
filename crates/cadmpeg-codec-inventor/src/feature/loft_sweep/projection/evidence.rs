@@ -5,6 +5,7 @@ use crate::feature::history_views::{
     ResultStates, StateLimit, StateModel, LEGACY_CAP_CLASS, LEGACY_SIDE_CLASS,
 };
 use crate::feature::profile::selection::PathCurve;
+use crate::loss::InventorLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -15,6 +16,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, Face};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
@@ -401,17 +403,24 @@ fn side_surface_is_loft(geometry: &Topology, surface: &SurfaceGeometry) -> Optio
         .then_some(())
 }
 
-/// Whether the final model contradicts a loft that its history state proves:
-/// it does not hold the complete result, and a face that it names for the loft
-/// is one that no later feature produces (spec section 13.2).
-pub(in crate::feature::loft_sweep) fn loft_contradicted(
+/// The loss of a loft that its history state proves and the final model
+/// contradicts: the final model does not hold the complete result, and a face
+/// that it names for the loft is one that no later feature produces (spec
+/// section 13.2).
+pub(in crate::feature::loft_sweep) fn final_model_loss(
     ir: &CadIr,
+    loft: &str,
     generator: u32,
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
-) -> bool {
-    loft_result(ir, generator, sections, &section_curves).is_none()
-        && !loft_owned_consistent(ir, generator, sections, &section_curves)
+) -> Option<LossNote> {
+    let contradicted = loft_result(ir, generator, sections, &section_curves).is_none()
+        && !loft_owned_consistent(ir, generator, sections, &section_curves);
+    contradicted.then(|| {
+        InventorLossCode::FeatureLoftFinalModelContradicts.note(format!(
+            "Loft {loft} reads the history state that proves it; the final model names a face of the loft that its sections and curves do not give."
+        ))
+    })
 }
 
 /// Whether no generator-owned face of `ir` contradicts the loft. A later

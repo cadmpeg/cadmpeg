@@ -745,8 +745,19 @@ fn a_failed_state_is_its_own_refusal() {
     ));
 }
 
+fn reported(model: &CadIr, generator: u32, sections: [u32; 2]) -> bool {
+    let loss = final_model_loss(model, "synthetic-loft", generator, sections, legacy_curves);
+    if let Some(loss) = &loss {
+        assert_eq!(
+            loss.code.local_code(),
+            InventorLossCode::FeatureLoftFinalModelContradicts.code()
+        );
+    }
+    loss.is_some()
+}
+
 fn contradicted(model: &CadIr) -> bool {
-    loft_contradicted(model, 17, [19, 23], legacy_curves)
+    reported(model, 17, [19, 23])
 }
 
 #[test]
@@ -782,18 +793,8 @@ fn an_owned_face_that_the_sections_do_not_give_contradicts_the_loft() {
 #[test]
 fn a_final_model_that_holds_no_face_of_the_loft_does_not_contradict_it() {
     // Generator 18 names no face: every face of the loft is gone.
-    assert!(!loft_contradicted(
-        &legacy_model(),
-        18,
-        [19, 23],
-        legacy_curves
-    ));
-    assert!(loft_contradicted(
-        &legacy_model(),
-        17,
-        [19, 19],
-        legacy_curves
-    ));
+    assert!(!reported(&legacy_model(), 18, [19, 23]));
+    assert!(reported(&legacy_model(), 17, [19, 19]));
 }
 
 #[test]

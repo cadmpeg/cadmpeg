@@ -338,15 +338,14 @@ fn loft(
         .ok_or(NativeReason::Profile)?;
     let arena = operation.arena().ok_or(NativeReason::Profile)?;
     index.note_operation(&source.id(), operation);
-    if index.result_model.is_some_and(|model| {
-        evidence::loft_contradicted(model, source.header.source_index, section_sources, curves)
-    }) {
-        losses.push(
-            crate::loss::InventorLossCode::FeatureLoftFinalModelContradicts.note(format!(
-                "Loft {} reads the history state that proves it; the final model names a face of the loft that its sections and curves do not give.",
-                source.id()
-            )),
-        );
+    if let Some(model) = index.result_model {
+        losses.extend(evidence::final_model_loss(
+            model,
+            &source.id(),
+            source.header.source_index,
+            section_sources,
+            curves,
+        ));
     }
     Ok(arena)
 }

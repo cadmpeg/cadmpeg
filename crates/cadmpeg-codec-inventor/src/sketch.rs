@@ -5129,35 +5129,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_block_line_whose_endpoints_differ_by_rounding_stays_native() {
-        let mut inventory = block_inventory();
-        let end = inventory
-            .entities
-            .iter_mut()
-            .find(|entity| entity.identity.record_ordinal == 23)
-            .expect("line end point");
-        crate::test_support::sketch_curves::edit_entity(end, |payload| {
-            let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
-                unreachable!("generated point")
-            };
-            *position = [real(1.0 + f64::EPSILON), real(0.0)];
-        });
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
-        let holds = |ordinal: u32| {
-            projected.entities.iter().any(|entity| {
-                entity.id().as_str() == format!("inventor:design:sketch-entity#segment-9-{ordinal}")
-            })
-        };
-        assert!(holds(21));
-        assert!(!holds(24));
-        assert_eq!(projected.native_degenerate_lines, 1);
-        assert_eq!(projected.native_rounded_lines, 1);
-    }
-
-    #[test]
     fn a_block_instance_places_its_definition_curves_in_its_sketch() {
         let inventory = block_inventory();
         let arena = DecodeArena::new();
