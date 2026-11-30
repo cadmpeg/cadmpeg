@@ -23,6 +23,9 @@ use crate::native::ObjectRecord;
 /// The distance within which two stored coordinates agree.
 const COORDINATE: f64 = 1e-6;
 
+/// The difference within which two terms of a stored rotation agree.
+const ROTATION: f64 = 1e-9;
+
 /// The properties of a clone that place or build its shape, whose result is
 /// the stored placement and shape.
 const CLONE: [&str; 14] = [
@@ -239,8 +242,9 @@ fn solid(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
 fn moved(ir: &CadIr, workpieces: &Workpieces<'_>, placement: Transform) -> bool {
     let rows = placement.affine_rows();
     let identity = Transform::identity().affine_rows();
-    let turned = (0..3)
-        .any(|row| (0..3).any(|column| (rows[row][column] - identity[row][column]).abs() > 1e-9));
+    let turned = (0..3).any(|row| {
+        (0..3).any(|column| (rows[row][column] - identity[row][column]).abs() > ROTATION)
+    });
     if turned {
         return true;
     }

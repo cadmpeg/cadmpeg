@@ -5,9 +5,10 @@
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_core::json;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
@@ -76,7 +77,8 @@ impl Read {
     fn of(version: &'static str, ir: &CadIr, decoded: &DecodeResult) -> Self {
         Self {
             version,
-            process: serde_json::to_value(&ir.process).expect("process records"),
+            process: cadmpeg_core::serde_erase::json::to_value(&ir.process)
+                .expect("process records"),
             losses: decoded
                 .report()
                 .losses

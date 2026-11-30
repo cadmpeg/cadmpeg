@@ -13,10 +13,6 @@ use cadmpeg_ir::transform::Transform;
 use crate::native::{id_key, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
 use crate::placement::placement_matrix_unreported;
 
-/// The most points a stored vector list gives.
-// resource-cap: MAX_POINTS = 24
-const MAX_POINTS: usize = 1 << 20;
-
 /// The class of a Python proxy.
 #[derive(Clone, Copy)]
 pub(super) struct Class<'a> {
@@ -187,9 +183,6 @@ impl<'a> Graph<'a> {
         let entry = self.entries.iter().find(|entry| entry.name() == name)?;
         let mut view = View::over_retained(entry.data());
         let count = usize::try_from(view.u32_le()?).ok()?;
-        if count > MAX_POINTS {
-            return None;
-        }
         view.counted(cadmpeg_core::decode::u64_from_index(count), 24)?;
         (0..count)
             .map(|_| FinitePoint3::new(Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?)))
