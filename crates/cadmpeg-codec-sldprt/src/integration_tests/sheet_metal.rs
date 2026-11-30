@@ -20,10 +20,13 @@ fn template_defaults_reference_the_projected_parameters_and_keep_the_native_oper
     assert_eq!(rule.scope.as_str(), ROOT);
     assert!(rule.allowance.is_none());
     assert!(rule.bend.radius_side.is_none());
-    for (dimension, name) in [(&rule.thickness, "Thickness"), (&rule.bend.radius, "D1")] {
-        let Some(Dimension::Parameter(id)) = dimension else {
-            panic!("parameter reference");
-        };
+    let Some(Dimension::Parameter(thickness)) = &rule.thickness else {
+        panic!("parameter reference");
+    };
+    let Some(Dimension::Parameter(radius)) = &rule.bend.radius else {
+        panic!("parameter reference");
+    };
+    for (id, name) in [(thickness, "Thickness"), (radius, "D1")] {
         let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
         assert!(parameter
             .name
