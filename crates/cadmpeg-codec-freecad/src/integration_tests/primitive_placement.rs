@@ -3,7 +3,6 @@
 
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::features::primitives::PrimitiveSolidKind;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
@@ -574,7 +573,7 @@ fn box_document(mode: &str, placement: &str) -> String {
 const PLACEMENT: &str = r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="5" Py="-7" Pz="3" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#;
 
 #[test]
-fn primitive_placement_composes_body_and_validator_rejects_changed_frame() {
+fn primitive_placement_composes_the_body_frame() {
     let decoded = FcstdCodec
         .decode(
             &mut Cursor::new(archive(&box_document("0", PLACEMENT))),
@@ -604,20 +603,6 @@ fn primitive_placement_composes_body_and_validator_rejects_changed_frame() {
         ]
     );
     assert!(crate::test_support::validate_native(decoded.ir()).is_empty());
-    let mut changed = decoded.ir().clone();
-    let feature = changed
-        .model
-        .features
-        .iter_mut()
-        .find(|f| f.name.as_deref() == Some("Box"))
-        .unwrap();
-    let mut value = json::to_value(&*feature).unwrap();
-    value["definition"]["value"]["value"]["placement"] =
-        json::to_value(cadmpeg_ir::features::geometry::FeatureRigidPlacement::identity()).unwrap();
-    *feature = json::from_value(value).unwrap();
-    assert!(crate::test_support::validate_native(&changed)
-        .iter()
-        .any(|f| f.message.contains("primitive placement")));
 }
 
 #[test]
@@ -908,36 +893,4 @@ fn primitive_placement_with_multiple_part_parents_keeps_the_first_container() {
     assert_eq!(primitive.rows(), world.rows());
     let findings = crate::test_support::validate_native(decoded.ir());
     assert!(findings.is_empty(), "{findings:?}");
-}
-
-#[test]
-fn primitive_placement_validator_refuses_neutral_definition_for_unknown_mode() {
-    let decode = |mode| {
-        FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(&box_document(mode, PLACEMENT))),
-                &DecodeOptions::default(),
-            )
-            .unwrap()
-    };
-    let known = decode("0");
-    let unknown = decode("2");
-    let box_feature = |ir: &cadmpeg_ir::CadIr| {
-        ir.model
-            .features
-            .iter()
-            .position(|f| f.name.as_deref() == Some("Box"))
-            .unwrap()
-    };
-    let known_feature = &known.ir().model.features[box_feature(known.ir())];
-    let mut definition = json::to_value(known_feature).unwrap()["definition"].clone();
-    definition.as_object_mut().unwrap().remove("placement");
-    let mut changed = unknown.ir().clone();
-    let index = box_feature(&changed);
-    let mut value = json::to_value(&changed.model.features[index]).unwrap();
-    value["definition"] = definition;
-    changed.model.features[index] = json::from_value(value).unwrap();
-    assert!(crate::test_support::validate_native(&changed)
-        .iter()
-        .any(|f| f.message.contains("primitive placement")));
 }

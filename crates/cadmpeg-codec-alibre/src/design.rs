@@ -793,7 +793,7 @@ impl Projection<'_> {
             owner,
             position: None,
             name: NonBlankString::new(parameter.name.clone()),
-            kind,
+            kind: Some(kind),
             unit,
             definition: ParameterDefinition::Expression(definition),
             value: Some(match parameter.kind {

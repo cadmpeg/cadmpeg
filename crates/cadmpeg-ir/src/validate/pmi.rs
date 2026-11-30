@@ -3,7 +3,7 @@
 
 mod context;
 
-pub use context::{datum_target_contexts, general_tolerance_contexts};
+pub use context::PmiContexts;
 mod nominals;
 mod tolerances;
 

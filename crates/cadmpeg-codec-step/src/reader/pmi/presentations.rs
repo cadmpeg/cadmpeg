@@ -701,7 +701,7 @@ impl Reader<'_, '_> {
                     for id in held {
                         self.charge(
                             id,
-                            "has other axes than the annotation on it, whose plane the presentation states",
+                            "has another normal than the annotation on it, whose plane the presentation states",
                         );
                     }
                 }
@@ -1165,7 +1165,8 @@ pub(in crate::reader) fn is_callout_name(name: &str) -> bool {
 fn is_dimension_callout(name: &str) -> bool {
     matches!(
         name,
-        "LINEAR_DIMENSION"
+        "DIMENSION_CALLOUT"
+            | "LINEAR_DIMENSION"
             | "ANGULAR_DIMENSION"
             | "RADIUS_DIMENSION"
             | "DIAMETER_DIMENSION"

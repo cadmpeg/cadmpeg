@@ -100,7 +100,7 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
 
     let wall = parameter_named(&ir, "wall");
     assert_eq!(wall.owner, None);
-    assert_eq!(wall.kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(wall.kind, Some(ValueKind::Quantity(Quantity::REAL)));
     assert_eq!(
         wall.value,
         Some(ParameterValue::Number(5.0.try_into().unwrap()))
@@ -119,7 +119,7 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
             .id
             .as_str()
     );
-    assert_eq!(d1.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         d1.value,
         Some(ParameterValue::Number(12.5.try_into().unwrap()))
@@ -134,7 +134,7 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     ));
 
     let d4 = parameter_named(&ir, "D4");
-    assert_eq!(d4.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(d4.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert_eq!(expression_json(d4)["value"]["text"], "90[deg]");
     assert!(matches!(
         d4.value,
@@ -143,7 +143,7 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     ));
 
     let d2 = parameter_named(&ir, "D2");
-    assert_eq!(d2.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(d2.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         d2.value,
         Some(ParameterValue::Number(10.0.try_into().unwrap()))
@@ -162,7 +162,9 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     assert_eq!(d5.value, None);
 
     let d6 = parameter_named(&ir, "D6");
-    assert!(matches!(&d6.kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension"));
+    assert!(
+        matches!(&d6.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
+    );
     assert_eq!(d6.value, None);
     assert_eq!(expression_json(d6)["value"]["tokens"][0]["value"], "25");
     assert_no_design_findings(&ir);
@@ -209,7 +211,7 @@ fn a_bare_display_is_no_cache() {
         Some(cadmpeg_ir::features::parameters::ParameterValue::Length(length)) if length.get() == 25.0
     ));
     let d1 = parameter_named(&ir, "D1");
-    assert_eq!(d1.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(d1.value, None);
     assert_eq!(expression_json(d1)["kind"], "source");
     assert_eq!(expression_json(d1)["value"]["tokens"][0]["value"], "25");
@@ -422,7 +424,7 @@ fn a_dimension_caches_the_stored_value_not_its_display() {
         let parameter = named(feature, "D1");
         assert_eq!(
             parameter.kind,
-            ValueKind::Quantity(Quantity::LENGTH),
+            Some(ValueKind::Quantity(Quantity::LENGTH)),
             "{feature}"
         );
         let value = match parameter.value {
@@ -434,10 +436,12 @@ fn a_dimension_caches_the_stored_value_not_its_display() {
     }
     assert_eq!(named("Round", "D1").display, Some(DimensionDisplay::Radius));
     let count = named("Pattern", "D1");
-    assert_eq!(count.kind, ValueKind::Integer);
+    assert_eq!(count.kind, Some(ValueKind::Integer));
     assert_eq!(count.value, Some(ParameterValue::Integer(4)));
     let unread = named("Pattern", "D2");
-    assert!(matches!(&unread.kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension"));
+    assert!(
+        matches!(&unread.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
+    );
     assert_eq!(unread.value, None);
     assert!(
         note_of(&notes, SldprtLossCode::DesignParameterDisplayRounded).is_none(),
@@ -507,7 +511,7 @@ fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
     ] {
         let parameter = named(name);
         assert!(
-            matches!(&parameter.kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension"),
+            matches!(&parameter.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension"),
             "{name}"
         );
         assert_eq!(parameter.value, value, "{name}");
@@ -585,7 +589,7 @@ fn a_length_display_is_a_literal_in_the_part_length_unit() {
         let parameter = named(feature);
         assert_eq!(
             parameter.kind,
-            ValueKind::Quantity(Quantity::LENGTH),
+            Some(ValueKind::Quantity(Quantity::LENGTH)),
             "{feature}"
         );
         let expression = expression_json(parameter);
@@ -706,26 +710,26 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
         _ => None,
     };
     let unread = |parameter: &cadmpeg_ir::design::parameter::DesignParameter| {
-        matches!(&parameter.kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension")
+        matches!(&parameter.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
             && parameter.value.is_none()
     };
 
     let (_, parameters, notes) = read(Some(UnitSymbol::Mm));
     let d1 = named_in(&parameters, "D1");
-    assert_eq!(d1.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number(&d1).unwrap() - 17.0).abs() <= 1e-9);
     assert_eq!(expression_json(&d1)["value"]["text"], "17[mm]");
     let d3 = named_in(&parameters, "D3");
-    assert_eq!(d3.kind, ValueKind::Integer);
+    assert_eq!(d3.kind, Some(ValueKind::Integer));
     assert_eq!(d3.value, Some(ParameterValue::Integer(6)));
     let d6 = named_in(&parameters, "D6");
-    assert_eq!(d6.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(d6.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert!((number(&d6).unwrap() - 30f64.to_radians()).abs() <= 1e-12);
     let d7 = named_in(&parameters, "D7");
-    assert_eq!(d7.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(d7.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number(&d7).unwrap() - 8.0).abs() <= 1e-9);
     let d8 = named_in(&parameters, "D8");
-    assert_eq!(d8.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(d8.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number(&d8).unwrap() - 240.0).abs() <= 1e-9);
     for name in ["D2", "D4", "D5", "D9"] {
         assert!(unread(&named_in(&parameters, name)), "{name}");
@@ -763,7 +767,7 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
 
     let (_, parameters, notes) = read(None);
     let d1 = named_in(&parameters, "D1");
-    assert_eq!(d1.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number(&d1).unwrap() - 17.0).abs() <= 1e-9);
     assert_eq!(expression_json(&d1)["kind"], "source");
     let d2 = named_in(&parameters, "D2");
@@ -839,7 +843,7 @@ fn a_contested_bound_scalar_gives_no_value() {
     for name in ["D1", "D2"] {
         let parameter = named(name);
         assert!(
-            matches!(&parameter.kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension"),
+            matches!(&parameter.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension"),
             "{name}: {parameter:#?}"
         );
         assert_eq!(parameter.value, None, "{name}");
@@ -921,11 +925,14 @@ fn an_archive_class_that_differs_from_the_stated_class_gives_no_value() {
     };
     let d1 = named("D1");
     assert!(
-        matches!(&d1.kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension"),
+        matches!(&d1.kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension"),
         "{d1:#?}"
     );
     assert_eq!(d1.value, None);
-    assert_eq!(named("D2").kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(
+        named("D2").kind,
+        Some(ValueKind::Quantity(Quantity::LENGTH))
+    );
     assert!(named("D2").value.is_some());
     let unvalued = note_of(&notes, SldprtLossCode::DesignParameterValueUnread)
         .expect("the dimension with no value is named");
@@ -992,10 +999,10 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
             })
             .unwrap_or_else(|| panic!("{name}: {parameters:#?}"));
         match (&parameter.kind, &parameter.value) {
-            (ValueKind::Quantity(quantity), Some(ParameterValue::Number(value))) => {
+            (Some(ValueKind::Quantity(quantity)), Some(ParameterValue::Number(value))) => {
                 Some((*quantity, value.get()))
             }
-            (ValueKind::Native(kind), None) if kind.as_str() == "sldprt:dimension" => None,
+            (Some(ValueKind::Native(kind)), None) if kind.as_str() == "sldprt:dimension" => None,
             other => panic!("{name}: {other:?}"),
         }
     };
@@ -1106,11 +1113,11 @@ fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
             })
             .unwrap_or_else(|| panic!("{name}: {parameters:#?}"));
         match (&parameter.kind, &parameter.value) {
-            (ValueKind::Quantity(Quantity::LENGTH), Some(ParameterValue::Number(value))) => {
+            (Some(ValueKind::Quantity(Quantity::LENGTH)), Some(ParameterValue::Number(value))) => {
                 assert!((value.get() - 6.418_3).abs() <= 1e-9, "{name}: {value:?}");
                 true
             }
-            (ValueKind::Native(kind), _) if kind.as_str() == "sldprt:dimension" => false,
+            (Some(ValueKind::Native(kind)), _) if kind.as_str() == "sldprt:dimension" => false,
             other => panic!("{name}: {other:?}"),
         }
     };
@@ -1240,7 +1247,10 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         })
     };
     let wall = named("wall").id.clone();
-    assert_eq!(named("D1").kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(
+        named("D1").kind,
+        Some(ValueKind::Quantity(Quantity::LENGTH))
+    );
     assert_eq!(
         named("D1").definition,
         neutral_definition("$0 * 1[mm]", &[&wall])
@@ -1252,24 +1262,30 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
     ] {
         assert_eq!(
             named(name).kind,
-            ValueKind::Quantity(Quantity::ANGLE),
+            Some(ValueKind::Quantity(Quantity::ANGLE)),
             "{name}"
         );
         assert_eq!(named(name).definition, text(whole), "{name}");
     }
-    assert_eq!(named("D5").kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(
+        named("D5").kind,
+        Some(ValueKind::Quantity(Quantity::LENGTH))
+    );
     assert_eq!(named("D5").definition, text("\"wall\""));
     // A global set to a count is one reference, stated with no value to test
     // it against, as an equation-manager line that is one reference is.
-    assert_eq!(named("count").kind, ValueKind::Quantity(Quantity::REAL));
-    assert_eq!(named("D6").kind, ValueKind::Integer);
+    assert_eq!(
+        named("count").kind,
+        Some(ValueKind::Quantity(Quantity::REAL))
+    );
+    assert_eq!(named("D6").kind, Some(ValueKind::Integer));
     assert_eq!(
         named("count").definition,
         neutral_definition("$0", &[&named("D6").id])
     );
     // Two dimensions of the one unread kind, one set to the other.
     assert!(
-        matches!(&named("D7").kind, ValueKind::Native(_)),
+        matches!(&named("D7").kind, Some(ValueKind::Native(_))),
         "{:?}",
         named("D7").kind
     );
@@ -1404,7 +1420,7 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
             .unwrap_or_else(|| panic!("{name}: {parameters:#?}"))
     };
     let d1 = parameter("D1");
-    assert_eq!(d1.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(d1.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!(
         matches!(&d1.value, Some(ParameterValue::Number(value)) if value.get() == 0.0375 * 1000.0),
         "the first counted scalar's value: {d1:#?}"
@@ -1545,7 +1561,7 @@ fn parameters_with_manager(
 fn kind_and_number(
     parameters: &[cadmpeg_ir::design::parameter::DesignParameter],
     name: &str,
-) -> (cadmpeg_ir::design::units::ValueKind, Option<f64>) {
+) -> (Option<cadmpeg_ir::design::units::ValueKind>, Option<f64>) {
     let parameter = parameters
         .iter()
         .find(|parameter| {
@@ -1582,11 +1598,11 @@ fn a_pmi_bound_dimension_takes_no_length_the_manager_stores_beside_its_display()
         None,
     );
     let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number.unwrap() - 44.0).abs() < 1e-9, "{number:?}");
     let (kind, number) = kind_and_number(&parameters, "D2");
     assert!(
-        matches!(&kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension")
+        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
             && number.is_none(),
         "{kind:?} {number:?}"
     );
@@ -1612,11 +1628,11 @@ fn a_pmi_bound_dimension_takes_no_length_its_line_gives() {
         Some(2),
     );
     let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number.unwrap() - 1.3 / 3.0).abs() < 1e-12, "{number:?}");
     let (kind, number) = kind_and_number(&parameters, "D2");
     assert!(
-        matches!(&kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension")
+        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
             && number.is_none(),
         "{kind:?} {number:?}"
     );
@@ -1638,16 +1654,16 @@ fn a_line_confirms_a_rounded_length_only_at_the_stored_precision() {
     let manager = [("Sketch1", "D1", 0.007_823), ("Sketch1", "D2", 0.02)];
     let (parameters, _) = parameters_with_manager(keywords, &manager, true, &[], &[], Some(0));
     let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number.unwrap() - 7.823).abs() < 1e-9, "{number:?}");
 
     let (parameters, notes) = parameters_with_manager(keywords, &manager, true, &[], &[], Some(2));
     let (kind, number) = kind_and_number(&parameters, "D2");
-    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number.unwrap() - 20.0).abs() < 1e-9, "{number:?}");
     let (kind, number) = kind_and_number(&parameters, "D1");
     assert!(
-        matches!(&kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension")
+        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
             && number.is_none(),
         "{kind:?} {number:?}"
     );
@@ -1725,7 +1741,7 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
     );
     let id = |name: &str| {
         let (kind, number) = kind_and_number(&parameters, name);
-        assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH), "{name}");
+        assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)), "{name}");
         assert!(number.is_some(), "{name}");
         parameters
             .iter()
@@ -1787,14 +1803,14 @@ fn the_manager_length_decides_a_dimension_whose_classes_disagree() {
         Some(2),
     );
     let (kind, number) = kind_and_number(&parameters, "D1");
-    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number.unwrap() - 44.0).abs() < 1e-9, "{number:?}");
     let (kind, number) = kind_and_number(&parameters, "D3");
-    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert!((number.unwrap() - 1.3 / 3.0).abs() < 1e-12, "{number:?}");
     let (kind, number) = kind_and_number(&parameters, "D2");
     assert!(
-        matches!(&kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension")
+        matches!(&kind, Some(ValueKind::Native(kind)) if kind.as_str() == "sldprt:dimension")
             && number.is_none(),
         "{kind:?} {number:?}"
     );

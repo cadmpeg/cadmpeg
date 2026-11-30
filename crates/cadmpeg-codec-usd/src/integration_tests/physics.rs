@@ -639,7 +639,6 @@ fn a_collider_of_a_brep_body_is_written_on_its_mesh_and_read_back() {
         shape: cadmpeg_ir::physics::ColliderShape::ConvexHull,
         enabled: true,
         material: None,
-        native_ref: None,
     });
     let (written, _) = encode(&ir);
     let mesh = written.split("def Mesh \"Mesh\"").nth(1).expect("a mesh");
@@ -1352,7 +1351,6 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
             ),
             inertia: None,
             material: None,
-            native_ref: None,
         });
     ir
 }

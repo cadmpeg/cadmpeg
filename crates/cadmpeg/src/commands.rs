@@ -265,6 +265,7 @@ pub(crate) fn inspect(
                     error,
                 ));
             }
+            Err(error) => return Err(anyhow::Error::new(error).into()),
         };
         let selection = InputSelection::from(selection);
         let payload = InspectPayload {

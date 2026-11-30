@@ -7,6 +7,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, PmiId};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::pmi::{DimensionDisplay, Placement, PmiDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
@@ -86,16 +87,23 @@ fn plane_coordinates(plane: Transform, point: [f64; 3]) -> Option<FiniteVector<2
     FiniteVector::new([dot(offset, column(plane, 0)), dot(offset, column(plane, 1))])
 }
 
-/// `carrier` as a point of `plane`, moved along its normal to the carrier.
-/// `None` where their axes differ.
+/// `carrier` as a point of `plane`, moved along its normal to the carrier, and
+/// its rotation in the plane. `None` where their normals differ.
 pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement> {
-    let agree = (0..3).all(|axis| {
+    let agree = |axis| {
         let difference = difference(column(plane, axis), column(carrier, axis));
         dot(difference, difference).sqrt() <= AGREEMENT
-    });
-    if !agree {
+    };
+    if !agree(2) {
         return None;
     }
+    let rotation = if agree(0) {
+        None
+    } else {
+        let x = column(carrier, 0);
+        let sine = dot(x, column(plane, 1));
+        Angle::new(sine.portable_atan2(dot(x, column(plane, 0))))
+    };
     let normal = column(plane, 2);
     let point = column(carrier, 3);
     let height = dot(difference(point, column(plane, 3)), normal);
@@ -110,7 +118,7 @@ pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement
     Some(Placement::Plane {
         plane: moved,
         at: Some(plane_coordinates(moved, point)?),
-        rotation: None,
+        rotation,
     })
 }
 

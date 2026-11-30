@@ -74,7 +74,7 @@ fn assert_display_rounded(
             .unwrap_or_else(|| panic!("{feature}: {parameters:#?}"));
         assert_eq!(
             parameter.kind,
-            ValueKind::Quantity(Quantity::LENGTH),
+            Some(ValueKind::Quantity(Quantity::LENGTH)),
             "{feature}"
         );
         assert_eq!(

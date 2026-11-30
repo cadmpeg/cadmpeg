@@ -30,9 +30,9 @@
 //! distinguish derived, inferred, and unknown values. Native namespaces and
 //! unknown records retain source-specific data outside the neutral model.
 //!
-//! Product components, occurrence instancing, and assembly joints have neutral arenas.
-//! Product prototypes and occurrence trees retain assembly identity and
-//! placement. Joint and mate constraints are reserved.
+//! Product definitions and occurrences have neutral arenas.
+//! Product definitions and occurrence trees retain assembly identity and
+//! placement. A joint is a design feature.
 
 extern crate self as cadmpeg_ir;
 
@@ -153,6 +153,7 @@ pub use subd::{
     SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdVertex, SubdVertexGripLayout, SubdVertexTag,
 };
 pub use unknown::{NativeUnknownRecord, UnknownRecord};
+#[doc(hidden)]
 pub use validate::admit::{
     admit, admit_with_additional_native_identities, admit_with_annotations, Admission,
     CATIA_ADMISSION, DRAFT_CORE, HISTORY_BODY_ADMISSION, RHINO_DRAFT, RHINO_INSTANCE,

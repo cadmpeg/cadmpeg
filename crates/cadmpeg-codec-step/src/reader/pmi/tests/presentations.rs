@@ -178,6 +178,25 @@ fn an_annotation_plane_with_other_axes_does_not_place_its_text() {
 }
 
 #[test]
+fn a_text_that_is_turned_in_its_annotation_plane_states_the_rotation() {
+    let result = decode(
+        "#50=DIRECTION('',(0.,1.,0.));
+#51=AXIS2_PLACEMENT_3D('',#12,#5,#50);
+#52=PLANE('',#51);
+#53=ANNOTATION_PLANE('',(),#52,(#24));
+#54=DRAUGHTING_MODEL('',(#24,#53),#2);",
+    );
+    let placement = presentation(&result, 24).placement.as_ref();
+    let placement = placement.expect("placement");
+    assert_eq!(origin(placement), ([10., 20., 35.], Some([4., -3.])));
+    let Placement::Plane { rotation, .. } = placement else {
+        panic!("{placement:?}");
+    };
+    let rotation = rotation.expect("rotation").get();
+    assert!((rotation + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+}
+
+#[test]
 fn a_plane_name_that_the_presentation_does_not_hold_stays_with_its_record() {
     let result = decode(
         "#50=ANNOTATION_PLANE('A1',(),#30,(#24));

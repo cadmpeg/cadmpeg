@@ -152,13 +152,14 @@ fn a_saved_part_writes_an_edited_dimension_as_its_decode_does() {
         .len();
     let mut from_saved = Vec::new();
     SldprtCodec
-        .plan(EncodeInput {
-            limits: cadmpeg_core::decode::ResourceLimits {
-                max_input_bytes: cadmpeg_core::decode::u64_from_index(image_len),
-                ..cadmpeg_core::decode::ResourceLimits::desktop()
-            },
-            ..EncodeInput::new(&read, Some(decoded.source_fidelity()))
-        })
+        .plan(
+            EncodeInput::new(&read, Some(decoded.source_fidelity())).with_limits(
+                cadmpeg_core::decode::ResourceLimits {
+                    max_input_bytes: cadmpeg_core::decode::u64_from_index(image_len),
+                    ..cadmpeg_core::decode::ResourceLimits::desktop()
+                },
+            ),
+        )
         .expect("the edited part writes within one image length")
         .write_to(&mut from_saved)
         .unwrap();
@@ -206,10 +207,7 @@ fn the_native_patch_and_history_comparison_share_the_partition() {
         ..ResourceLimits::desktop()
     };
     let plan = SldprtCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(&ir, Some(decoded.source_fidelity()))
-        })
+        .plan(EncodeInput::new(&ir, Some(decoded.source_fidelity())).with_limits(limits))
         .expect("one partition decode fits");
     assert!(matches!(
         plan.report().write_path(),

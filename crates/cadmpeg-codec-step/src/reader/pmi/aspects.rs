@@ -88,12 +88,19 @@ pub(super) struct Aspects<'a> {
     losses: Vec<LossNote>,
 }
 
+/// The component of an assembly that a resolution is in.
+struct Place {
+    location: u64,
+    path: OccurrencePath,
+}
+
 /// What one resolution found, in the order that the source states it.
 #[derive(Default)]
 struct Found {
     targets: Vec<InstanceTarget<PmiTarget>>,
-    items: BTreeSet<u64>,
-    visited: BTreeSet<u64>,
+    /// The items and the aspects found, each with the location that it has.
+    items: BTreeSet<(u64, Option<u64>)>,
+    visited: BTreeSet<(u64, Option<u64>)>,
     unresolved: Vec<u64>,
     /// Whether a datum that only datum targets establish has no items.
     without_targets: bool,
@@ -292,17 +299,18 @@ impl<'a> Aspects<'a> {
         );
     }
 
-    /// Collects the items of `aspect`, each in the instance that `path` names.
+    /// Collects the items of `aspect`, each in the instance that `place` names.
     /// Returns whether datum targets establish `aspect` or a part of it and
     /// `found` is without them.
     fn collect(
         &mut self,
         aspect: u64,
-        path: Option<&OccurrencePath>,
+        place: Option<&Place>,
         found: &mut Found,
         ctx: &DecodeContext<'_>,
     ) -> Result<bool, CodecError> {
-        if !found.visited.insert(aspect) {
+        let location = place.map(|place| place.location);
+        if !found.visited.insert((aspect, location)) {
             return Ok(false);
         }
         let _depth = ctx.enter_nested("step_pmi_composite_aspect_walk")?;
@@ -312,8 +320,11 @@ impl<'a> Aspects<'a> {
             return Ok(false);
         };
         if let Some(component) = component_path(record) {
-            let path = self.occurrence_path(component.location);
-            let by_targets = self.collect(component.aspect, Some(&path), found, ctx)?;
+            let place = Place {
+                location: component.location,
+                path: self.occurrence_path(component.location),
+            };
+            let by_targets = self.collect(component.aspect, Some(&place), found, ctx)?;
             self.claims.insert(aspect);
             if self.has_partial(component.location, |name| {
                 name == "MULTI_LEVEL_REFERENCE_DESIGNATOR"
@@ -324,10 +335,17 @@ impl<'a> Aspects<'a> {
         }
         if let Some(link) = self.target_features.get(&aspect).copied() {
             self.claims.insert(link.id);
-            return self.collect(link.aspect, path, found, ctx);
+            return self.collect(link.aspect, place, found, ctx);
         }
         let stated = found.targets.len() + found.unresolved.len();
-        self.own_items(aspect, path, found);
+        self.own_items(aspect, place, found);
+        if place.is_some() {
+            let added = found.targets.len() + found.unresolved.len() - stated;
+            ctx.charge_entities(
+                cadmpeg_core::decode::u64_from_index(added + 1),
+                "STEP shape aspect of a component",
+            )?;
+        }
         let mut parts = self.parts(aspect);
         if parts.is_empty() && !self.usages.contains_key(&aspect) {
             parts = self.assumed_parts(aspect);
@@ -347,7 +365,7 @@ impl<'a> Aspects<'a> {
         for link in parts {
             self.claims.insert(link.id);
             if !by_targets || !self.has_partial(link.aspect, is_datum_target_name) {
-                by_targets |= self.collect(link.aspect, path, found, ctx)?;
+                by_targets |= self.collect(link.aspect, place, found, ctx)?;
             }
         }
         if !by_targets && found.targets.len() + found.unresolved.len() == stated {
@@ -359,17 +377,18 @@ impl<'a> Aspects<'a> {
     }
 
     /// Adds the items that usages of `aspect` identify.
-    fn own_items(&mut self, aspect: u64, path: Option<&OccurrencePath>, found: &mut Found) {
+    fn own_items(&mut self, aspect: u64, place: Option<&Place>, found: &mut Found) {
         let usages = self.usages.remove(&aspect).unwrap_or_default();
         for usage in &usages {
-            self.usage(usage, path, found);
+            self.usage(usage, place, found);
         }
         if !usages.is_empty() {
             self.usages.insert(aspect, usages);
         }
     }
 
-    fn usage(&mut self, usage: &Usage, path: Option<&OccurrencePath>, found: &mut Found) {
+    fn usage(&mut self, usage: &Usage, place: Option<&Place>, found: &mut Found) {
+        let location = place.map(|place| place.location);
         let mut complete = !usage.items.is_empty();
         let first = !self.charged.contains(&usage.id);
         for &item in &usage.items {
@@ -384,12 +403,12 @@ impl<'a> Aspects<'a> {
                         usage.id
                     )));
                 }
-            } else if found.items.insert(item) {
+            } else if found.items.insert((item, location)) {
                 found
                     .targets
                     .extend(entities.into_iter().map(|entity| InstanceTarget {
                         entity,
-                        path: path.cloned(),
+                        path: place.map(|place| place.path.clone()),
                         state: None,
                     }));
             }
