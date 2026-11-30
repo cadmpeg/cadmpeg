@@ -497,6 +497,7 @@ fn project_history(
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: feature.native_ref.clone(),
         });
     }

@@ -1106,7 +1106,7 @@ pub(crate) fn note_blend_edge_generators(
 /// The selections of `selections` that are operands of their feature: those
 /// outside a `moPMarkRecord_c`, whose own edge references are the record's.
 /// A feature with no selection outside a record keeps them all.
-fn operand_selections<'a>(
+pub(crate) fn operand_selections<'a>(
     selections: &[&'a FeatureInputEdgeSelection],
 ) -> Vec<&'a FeatureInputEdgeSelection> {
     let operands = selections

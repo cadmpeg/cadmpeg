@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part 10, Products (§8.1): what an `External` definition holds, the
-//! instance-body paths and the placements an occurrence takes.
+//! representations occurrences and representations name, instance-body
+//! paths, generated members, and the placements an occurrence takes.
 
 use crate::report::check::Ruled;
+use std::collections::BTreeSet;
 
+use crate::design::edit::listed::ListedBodies;
 use crate::design::feature::{FeatureOperation, StoredOrigin};
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::design::units::{Quantity, UnitSystem};
 use crate::document::CadIr;
-use crate::products::Storage;
+use crate::products::{
+    GeneratedFrom, ListedContent, MemberAction, MemberRule, ProductDefinition,
+    RepresentationContent, RepresentationRef, Storage,
+};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::transform::Transform;
-use crate::validate::design::records::DesignRecords;
+use crate::validate::design::configurations::check_configuration_ref;
+use crate::validate::design::records::{DesignRecords, MemberKey};
 use crate::validate::design::selections::{check_path, check_unconfigured};
 use crate::validate::record_finding;
 
 pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let ir = records.ir;
     let moved = records.moved_occurrences();
+    let stored = ir.stored_listed_bodies();
     for definition in &ir.model.product_definitions {
         let id = definition.id.as_str();
         if matches!(definition.storage, Storage::External(_))
@@ -43,9 +51,25 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
         if let Some(units) = &definition.units {
             check_units(id, units, findings);
         }
+        check_representations(records, moved, &stored, definition, findings);
+        if let Some(shown) = &definition.default_representation {
+            check_representation(records, Some(id), shown, id, findings);
+        }
+        if let Some(generated) = &definition.generated_from {
+            check_generated_from(records, definition, generated, findings);
+        }
     }
     for occurrence in &ir.model.occurrences {
         let id = occurrence.id.as_str();
+        if let Some(shown) = &occurrence.representation {
+            check_representation(
+                records,
+                Some(occurrence.prototype.as_str()),
+                shown,
+                id,
+                findings,
+            );
+        }
         for nested in &occurrence.overrides {
             check_path(
                 records,
@@ -56,6 +80,15 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 findings,
             );
             check_unconfigured(&nested.path, id, "a nested override's path", findings);
+            if let Some(shown) = &nested.representation {
+                check_representation(
+                    records,
+                    settled_prototype(records, &nested.path),
+                    shown,
+                    id,
+                    findings,
+                );
+            }
         }
     }
     check_placements(ir, records, findings);
@@ -103,6 +136,322 @@ pub(in crate::validate) fn last_prototype<'a>(
     match &path.0.last()?.occurrence {
         StepRef::Occurrence(occurrence) => records.prototype(occurrence.as_str()),
         StepRef::Native(_) => None,
+    }
+}
+
+/// The prototype of a path's last occurrence, where no configuration
+/// replaces it.
+pub(in crate::validate) fn settled_prototype<'a>(
+    records: &DesignRecords<'a>,
+    path: &OccurrencePath,
+) -> Option<&'a str> {
+    match &path.0.last()?.occurrence {
+        StepRef::Occurrence(occurrence) if records.prototype_is_replaced(occurrence.as_str()) => {
+            None
+        }
+        _ => last_prototype(records, path),
+    }
+}
+
+/// The name of a `Named` representation is one of `prototype`'s
+/// representations.
+pub(in crate::validate) fn check_representation(
+    records: &DesignRecords<'_>,
+    prototype: Option<&str>,
+    shown: &RepresentationRef,
+    at: &str,
+    findings: &mut Vec<Finding>,
+) {
+    if let RepresentationRef::Named(name) = shown {
+        check_representation_name(records, prototype, name.as_str(), at, findings);
+    }
+}
+
+/// `name` is a representation of `prototype`. It is not checked where the
+/// document does not state the prototype's representations, or not each of
+/// them.
+fn check_representation_name(
+    records: &DesignRecords<'_>,
+    prototype: Option<&str>,
+    name: &str,
+    at: &str,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(definition) = prototype.and_then(|prototype| records.definitions.get(prototype))
+    else {
+        return;
+    };
+    let Some(representations) = &definition.representations else {
+        return;
+    };
+    let named = representations
+        .iter()
+        .any(|representation| representation.name.as_str() == name);
+    if !named && definition.unstated.is_none() {
+        error(
+            findings,
+            Check::ReferentialIntegrity,
+            at,
+            crate::rule!(
+                "products.representation-no-representation",
+                "representation `{name}` is no representation of {}",
+                definition.id.as_str()
+            ),
+        );
+    }
+}
+
+fn check_representations(
+    records: &DesignRecords<'_>,
+    moved: &BTreeSet<&str>,
+    stored: &ListedBodies,
+    definition: &ProductDefinition,
+    findings: &mut Vec<Finding>,
+) {
+    let id = definition.id.as_str();
+    let mut names = BTreeSet::new();
+    for representation in definition.representations.iter().flatten() {
+        let name = representation.name.as_str();
+        if !names.insert(name) {
+            error(
+                findings,
+                Check::Counts,
+                id,
+                crate::rule!(
+                    "products.representations-definition-name",
+                    "two representations of the definition are named `{name}`"
+                ),
+            );
+        }
+        match &representation.content {
+            Some(RepresentationContent::Listed(listed)) => {
+                check_listed(records, moved, stored, definition, name, listed, findings);
+            }
+            Some(RepresentationContent::Members(rule)) => {
+                check_member_rule(records, moved, id, name, rule, findings);
+            }
+            Some(RepresentationContent::Document(_)) | None => {}
+        }
+    }
+}
+
+/// The bodies, features, and occurrences a representation lists are the
+/// definition's. With `design` out of scope the scope rule reports the
+/// features (§2.1).
+fn check_listed(
+    records: &DesignRecords<'_>,
+    moved: &BTreeSet<&str>,
+    stored: &ListedBodies,
+    definition: &ProductDefinition,
+    name: &str,
+    listed: &ListedContent,
+    findings: &mut Vec<Finding>,
+) {
+    let id = definition.id.as_str();
+    for body in &listed.bodies {
+        if !definition.bodies.contains(body)
+            && !stored.contains(&(definition.id.clone(), body.clone()))
+        {
+            error(
+                findings,
+                Check::ReferentialIntegrity,
+                id,
+                crate::rule!(
+                    "products.representation-names-no-body-definition",
+                    "representation `{name}` names {}, which is no body of the definition",
+                    body.as_str()
+                ),
+            );
+        }
+    }
+    for occurrence in &listed.occurrences {
+        if !definition.occurrences.contains(occurrence) && !moved.contains(occurrence.as_str()) {
+            error(
+                findings,
+                Check::ReferentialIntegrity,
+                id,
+                crate::rule!(
+                    "products.representation-names-no-occurrence-definition",
+                    "representation `{name}` names {}, which is no occurrence of the definition",
+                    occurrence.as_str()
+                ),
+            );
+        }
+    }
+    if !records
+        .ir
+        .scope()
+        .holds(cadmpeg_core::decode::ArenaClass::Design)
+    {
+        return;
+    }
+    for feature in &listed.features {
+        let feature = feature.as_str();
+        let exists = records.features.contains_key(feature);
+        let scope = records.scope_of(MemberKey::Feature(feature));
+        let in_scope = match scope {
+            Some(scope) => scope == id || records.spanned_definitions(scope).contains(id),
+            None => records.members_unstated(),
+        };
+        if !exists || !in_scope {
+            error(
+                findings,
+                Check::ReferentialIntegrity,
+                id,
+                crate::rule!(
+                    "products.representation-names-no-feature-definition-scope",
+                    "representation `{name}` names {feature}, which is no feature of the definition's scope"
+                ),
+            );
+        }
+    }
+}
+
+fn check_member_rule(
+    records: &DesignRecords<'_>,
+    moved: &BTreeSet<&str>,
+    id: &str,
+    name: &str,
+    rule: &MemberRule,
+    findings: &mut Vec<Finding>,
+) {
+    if matches!(
+        rule.unlisted,
+        Some(MemberAction::Substitute(_) | MemberAction::ReplaceBy(_))
+    ) {
+        error(
+            findings,
+            Check::ReferentialIntegrity,
+            id,
+            crate::rule!(
+                "products.representation-applies-substitution-instances-no-member",
+                "representation `{name}` applies a substitution to the instances no member names"
+            ),
+        );
+    }
+    let mut paths = BTreeSet::new();
+    for member in &rule.members {
+        check_path(records, Some(id), &member.path, moved, id, findings);
+        check_unconfigured(&member.path, id, "a representation member's path", findings);
+        if !paths.insert(&member.path) {
+            error(
+                findings,
+                Check::Counts,
+                id,
+                crate::rule!(
+                    "products.representation-members-one-instance",
+                    "two members of representation `{name}` name one instance"
+                ),
+            );
+        }
+        match &member.action {
+            MemberAction::Substitute(substitute) => check_representation_name(
+                records,
+                settled_prototype(records, &member.path),
+                substitute.as_str(),
+                id,
+                findings,
+            ),
+            MemberAction::ReplaceBy(replacing) => {
+                if replacing.is_empty() {
+                    error(
+                        findings,
+                        Check::ReferentialIntegrity,
+                        id,
+                        crate::rule!(
+                            "products.representation-replaces-member-no-occurrence",
+                            "representation `{name}` replaces a member by no occurrence"
+                        ),
+                    );
+                }
+                for path in replacing {
+                    check_path(records, Some(id), path, moved, id, findings);
+                    check_unconfigured(path, id, "a replacing occurrence's path", findings);
+                    check_replacement(records, id, name, path, findings);
+                    if rule.members.iter().any(|other| &other.path == path) {
+                        error(
+                            findings,
+                            Check::ReferentialIntegrity,
+                            id,
+                            crate::rule!(
+                                "products.representation-replaces-member-member-own-path",
+                                "representation `{name}` replaces a member by a member's own path"
+                            ),
+                        );
+                    }
+                }
+            }
+            MemberAction::Include
+            | MemberAction::Exclude
+            | MemberAction::Detail(_)
+            | MemberAction::Native(_) => {}
+        }
+    }
+}
+
+/// An occurrence that replaces a member is out of the product elsewhere: its
+/// base state is suppressed.
+fn check_replacement(
+    records: &DesignRecords<'_>,
+    id: &str,
+    name: &str,
+    path: &OccurrencePath,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(StepRef::Occurrence(last)) = path.0.last().map(|step| &step.occurrence) else {
+        return;
+    };
+    let placed = records.occurrences.get(last.as_str());
+    if placed.is_some_and(|occurrence| occurrence.suppressed != Some(true)) {
+        error(
+            findings,
+            Check::ReferentialIntegrity,
+            id,
+            crate::rule!(
+                "products.representation-replaces-member-unsuppressed-occurrence",
+                "representation `{name}` replaces a member by {}, which is not suppressed",
+                last.as_str()
+            ),
+        );
+    }
+}
+
+/// A member states its factory, its row, or both. Its factory is another
+/// definition, and its row follows the `ConfigurationRef` rule.
+fn check_generated_from(
+    records: &DesignRecords<'_>,
+    definition: &ProductDefinition,
+    generated: &GeneratedFrom,
+    findings: &mut Vec<Finding>,
+) {
+    let holder = definition.id.as_str();
+    let factory = generated
+        .definition
+        .as_ref()
+        .map(crate::ids::ProductDefinitionId::as_str);
+    if factory == Some(holder) {
+        error(
+            findings,
+            Check::ReferentialIntegrity,
+            holder,
+            crate::rule!(
+                "products.definition-generated-itself",
+                "the definition is generated from itself"
+            ),
+        );
+    }
+    match &generated.configuration {
+        Some(row) => check_configuration_ref(records, row, factory, holder, findings),
+        None if factory.is_none() && definition.unstated.is_none() => error(
+            findings,
+            Check::ReferentialIntegrity,
+            holder,
+            crate::rule!(
+                "products.definition-generated-no-factory-no-row",
+                "the definition is generated from a factory and states neither it nor the row"
+            ),
+        ),
+        None => {}
     }
 }
 

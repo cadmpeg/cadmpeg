@@ -132,8 +132,13 @@ pub(crate) fn definitions(
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
             unstated: None,
+            active: None,
+            generated_from: None,
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),

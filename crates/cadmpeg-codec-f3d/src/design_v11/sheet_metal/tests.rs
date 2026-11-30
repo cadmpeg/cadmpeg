@@ -73,6 +73,7 @@ fn fixture(ctx: &DecodeContext<'_>, rule_thickness: Option<f64>) -> CadIr {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some(scope.id.clone()),
     });
     ir.native

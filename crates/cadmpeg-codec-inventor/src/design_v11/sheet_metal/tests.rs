@@ -470,6 +470,7 @@ fn sheet_metal_binds_projected_length_parameters() {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
@@ -660,6 +661,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         )),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -738,6 +740,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some(fixture.plate.id()),
     });
     for control in [false, true] {

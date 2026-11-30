@@ -1965,7 +1965,7 @@ An identity-representation object writes u16 `0`, then a `moFR_c` object written
 | Class | Bytes after the `moFR_c` object |
 | --- | --- |
 | `moSimpleSurfIdRep_c`, `moFromSktEntSurfIdRep_c`, `moFilletSurfIdRep_c`, `moThinOffsetSurfIdRep_c`, `moSimpleEdgeIdRep_c` | a little-endian u32 |
-| `moEndFaceSurfIdRep_c`, `moThinClosingSurfIdRep_c`, `moUnBendSurfIdRep_c`, `moBendEndSurfIdRep_c`, `moWzdHoleSurfIdRep_c`, `moSegmLeftTrimEdgeIdRep_c`, `moSegmRightTrimEdgeIdRep_c` | two little-endian u32 |
+| `moEndFaceSurfIdRep_c`, `moThinClosingSurfIdRep_c`, `moUnBendSurfIdRep_c`, `moBendEndSurfIdRep_c`, `moWzdHoleSurfIdRep_c`, `moSweepSideSurfIdRep_c`, `moSegmLeftTrimEdgeIdRep_c`, `moSegmRightTrimEdgeIdRep_c` | two little-endian u32 |
 | `moFromSktEnt3IntSurfIdRep_c`, `moEndFace3IntSurfIdRep_c`, `moSideFace3IntSurfIdRep_c` | three little-endian u32 |
 | `moSurfaceIdRep_c`, `moIndirectSurfIdRep_c` | none |
 | `moLPatternSurfIdRep_c`, `moCirPatternSurfIdRep_c`, `moCirPatternSurfIdRep2_c` | an object pointer to the hop it repeats, then little-endian u32 instance number and u32 `0` |
@@ -1974,6 +1974,10 @@ An identity-representation object writes u16 `0`, then a `moFR_c` object written
 The hop a pattern or mirror hop points to is written in place inside it, and so is not a separate entry of the list.
 
 A `moFR_c` object names the feature that produced the entity. It writes an object pointer to a `moExtObject_c` object (written in place on its first use, and referenced after), a little-endian u32, and a little-endian u32 time stamp in seconds since 1970-01-01 UTC. The u32 is the object identifier of the producing history feature, the identifier that `FACE_ID_2001` value 1 carries (§5).
+
+A hop whose `moFR_c` object is written with a class tag and refers to a document already written has a 14-byte head after its own class tag or declaration: u16 `0`, the u16 class tag of `moFR_c`, the u16 reference to the `moExtObject_c` object, the u32 object identifier of the producing feature, and the u32 time stamp. The bytes of its own class follow.
+
+The class of a hop written with a class tag follows from the declaration order (§2.2). In the sequence of the identity-representation classes that `Config-N` declares and then those that its `ResolvedFeatures` stream declares, each at its first declaration, the tags that open the stream's hops, ascending, name classes in order. A class that the stream itself declares is declared before the first use of its tag. A hop whose producer, time stamp and own words equal those of a `FACE_ID_2001` list (§5) has the class of that list. Where every assignment of tags to classes that these rules admit gives a tag one class, the tag names that class.
 
 A `moExtObject_c` object names a document. It writes two object pointers to `moCStringHandle_c` objects (the document's path and its name), little-endian u16 `2`, a byte, a little-endian u32, three Unicode `CString` values, 17 or 18 bytes, and a Unicode `CString` holding a configuration name; in a file whose `swVersion` is below 17000, 12 bytes follow the configuration name. A `moCStringHandle_c` object writes one Unicode `CString`. The other `moExtObject_c` forms are open item EV-14.
 

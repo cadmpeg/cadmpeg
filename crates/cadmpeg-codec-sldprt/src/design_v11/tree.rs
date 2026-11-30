@@ -226,6 +226,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         },
                         placement: None,
                         component: None,
+                        driven_by: None,
                         native_ref: Some(feature.id.clone()),
                     });
                 }

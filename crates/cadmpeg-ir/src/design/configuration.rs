@@ -25,7 +25,7 @@ use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, Picked, SetSelection};
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
-use crate::products::NestedOverride;
+use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
 
@@ -376,6 +376,14 @@ pub struct OccurrenceOverride {
         deserialize_with = "deserialize_visible"
     )]
     pub visible: Option<bool>,
+    /// The content of its prototype the occurrence shows. `None` changes
+    /// nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_representation"
+    )]
+    pub representation: Option<RepresentationRef>,
     /// The occurrence's placement.
     #[serde(
         default,
@@ -648,6 +656,7 @@ cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_part_number<T>, T, "part_number");
 cadmpeg_core::named_optional_field!(deserialize_title<T>, T, "title");
 cadmpeg_core::named_optional_field!(deserialize_prototype<T>, T, "prototype");
+cadmpeg_core::named_optional_field!(deserialize_representation<T>, T, "representation");
 cadmpeg_core::named_optional_field!(deserialize_source_name<T>, T, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_target<T>, T, "target");

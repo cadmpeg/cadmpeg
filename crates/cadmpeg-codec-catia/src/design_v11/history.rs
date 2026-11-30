@@ -430,6 +430,7 @@ fn feature(id: FeatureId, stated: Stated, native_ref: Option<String>) -> Feature
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref,
     }
 }
