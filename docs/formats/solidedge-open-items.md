@@ -40,21 +40,23 @@
 
 **Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
 
-### DR-1097. Body role values, construction display state and feature link
+### DR-1097. Body role values and the position of body records
 
-**Question.** Which role numbers other than 86 and 96 occur, which role number does a design sheet or wire body carry, which fields bind the display state of a construction to its body, where is the display state of a design body stored, and which field links a construction body to its `CLSID_JMConstruction` object?
+**Question.** Which role numbers other than 86 and 96 occur, which role number does a design sheet body or a design wire body carry, which field locates the first body record in a `CLSID_JMPartOwner` object, and what do the other bits of the flag word of a body entry state?
 
-**Known.** The role numbers 86 and 96 are stated in §13.1. Hiding a construction through its feature, and hiding it through its body, clear the same two stored values: bit `0x0800` of the flag word of the construction's entry in `PartsLiteData`, and one byte of a record in the `CLSID_JMPartOwner` object that holds the identifier of the `CLSID_JMConstruction` object. Both are set while the construction is shown. A document with one construction body holds one `CLSID_JMConstruction` object.
+**Known.** The role numbers 86 and 96 are stated in §13.1. Body records and body entries are stated in §13.2 and §13.3. The position of the first body record differs between objects of different content.
 
-**Need.** A part with two construction bodies of which one is hidden, a part with a design body hidden and shown, and a part with a design sheet body or a design wire body.
+**Need.** A part with a design sheet body and a part with a design wire body, and parts with a body in each state that changes bits of the flag word other than `0x0800`.
+
+**Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
 
 ### DR-1021. Topology proxy selections
 
-**Question.** Which faces does a `CLSID_JMTopologyProxy` object select, how does an edge proxy select a curved edge, what do the `f64` values after the axis of a circular-edge proxy store, which face of a two-setback chamfer is its reference face, where does a thin wall with several open faces store the faces after the first, and how does a proxy name the topology of its creating feature?
+**Question.** Which faces does a `CLSID_JMTopologyProxy` object select, how does an edge proxy select a curved edge, where does a thin wall with several open faces store the faces after the first, and how does a proxy name the topology of its creating feature?
 
-**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer or the open faces of a thin wall. A circular-edge proxy holds the center and the axis of the circle and then five `f64` values, the first of which is the radius in one read document. A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer or the open faces of a thin wall. A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
 
-**Need.** A round on a circular edge, a round on a circular edge of a second radius, a two-setback chamfer and its copy with the setbacks swapped, a thin wall with two open faces whose volume shows both, and a chamfer on an edge that a cut created.
+**Need.** A thin wall with two open faces whose volume shows both, and a chamfer on an edge that a cut created.
 
 ### DR-1025. Round set kinds
 
@@ -66,19 +68,21 @@
 
 ### DR-1027. Tapped hole with counterbore
 
-**Question.** What does the thread depth of a tapped hole store, and which stored value sizes the solid of a hole of type `3` that has a counterbore?
+**Question.** What does a hole of type `3` that has a counterbore remove, and which field stores the thread depth method?
 
-**Known.** A tapped M6 hole of type `3` with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm and the thread values of §7.2. Its solid removes about 200 mm³ more than a 5 mm bore with that counterbore. A plain hole with a 5 mm drill and M6 thread values removes exactly a 5 mm bore. A tapped hole with no selected thread and a thread depth of 8 mm stores `8` at offset 92 of its properties object in four documents with different counterbores.
+**Known.** A tapped M6 hole of type `3` with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm and the thread values of §7.2. Its solid removes about 200 mm³ more than a 5 mm bore with that counterbore. A tapping treatment without a selected thread does not change the stored type: a counterbore hole stores `2` and a plain hole stores `0`. Both store the thread depth at offset 92.
 
-**Need.** A tapped hole with a selected thread and a counterbore, and two copies of it that differ in the thread depth only.
+**Need.** A hole with a selected thread and a counterbore, and a copy with another counterbore depth, each with its removed volume. A tapped hole with each thread depth method, saved with the same thread depth.
 
 ### DR-1028. Lofted feature operands
 
-**Question.** Where does a lofted feature store its guide curves, its centreline and its closed and ruled options?
+**Question.** Where does a lofted feature store its centreline and its ruled option?
 
-**Known.** A lofted feature stores its section profiles at the §5.3 positions. After the section list it stores 12 bytes of reference words and then the identifier of a `CLSID_JMVertexMap` object.
+**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft.
 
-**Need.** A loft with one guide curve, a loft with a centreline, and a closed loft, each with a copy that moves the curve or changes the option.
+**Need.** A loft with a centreline, and a ruled loft, each with a copy that changes the option.
+
+**Note.** The Solid Edge automation interface has no argument or member for a ruled loft or a centreline, so a copy cannot be saved from it.
 
 ### DR-1034. Flange constants and options
 

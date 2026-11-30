@@ -23,7 +23,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSet, ChamferSize, Cone, Fillet,
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
-    StandardSize, StationAt, Stations, ThreadSpec, ValueStation,
+    StandardSize, StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
@@ -76,6 +76,7 @@ const SECTION_GAP: usize = 12;
 
 /// Bytes from the end of a function name to each chamfer slot (§7.4).
 const CHAMFER_TYPE_AFTER_NAME: usize = 68;
+/// The face on which the first setback lies (§7.4).
 const CHAMFER_REFERENCE_AFTER_NAME: usize = 96;
 const CHAMFER_EDGES_AFTER_NAME: usize = 128;
 const CHAMFER_FIRST_AFTER_NAME: usize = 156;
@@ -220,6 +221,7 @@ fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
     };
     let minor = diameter(hole_thread::MINOR_DIAMETER)?;
     let major = diameter(hole_thread::MAJOR_DIAMETER)?;
+    let depth = diameter(hole_prop_data::THREAD_DEPTH);
     let units = usize::try_from(View::u32_le_at(bytes, hole_thread::DESIGNATION_LENGTH)?).ok()?;
     let size = units.checked_mul(UNIT_BYTES)?;
     if size > bytes.len().checked_sub(DESIGNATION_AT)? {
@@ -246,7 +248,7 @@ fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
         pitch_diameter: None,
         pitch: None,
         hand: None,
-        length: None,
+        length: depth.map(ThreadLength::Blind),
         modeled: None,
     })
 }

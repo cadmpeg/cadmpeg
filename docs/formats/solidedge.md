@@ -383,6 +383,26 @@ list ends at the first entry whose identifier does not name a
 `CLSID_JProfile` object. Each section lies on the frame of its profile
 (§5.1), and its curves are in that frame (§5.2).
 
+The section count `n` is the `u32` 64 bytes after the end of the function
+name. The `u32` `0x80000010` is 60 bytes after that end, and the `u32`
+`0x80000000` is 68 bytes after it. After the section list a loft stores 12
+bytes of reference words and the identifier of a `CLSID_JMVertexMap` object at
+84 + 20·`n` bytes after the end of the function name.
+
+The guide count `g` is the `u32` 440 + 20·`n` bytes after the end of the
+function name. The `u32` `0x80000010` is 4 bytes before it and the `u32`
+`0x80000000` is 4 bytes after it. The identifiers of the guide curves follow
+in the same entry form as the sections: the first is 8 bytes after the count,
+and each later one is 20 bytes after the one before it. Each names a
+`CLSID_JProfile` object. A loft with no guide curve stores `0`. A guide
+profile lies on its own frame (§5.1), and its curves are in that frame
+(§5.2).
+
+Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
+after the end of the function name. Both store `44` for an open loft and both
+store `47` for a closed loft. A closed loft has one periodic face through the
+sections.
+
 ## 6. Feature extents
 
 ### 6.1 Parameter slots
@@ -472,21 +492,27 @@ A `CLSID_JMHolePropData` object stores:
 | 28 | `f64` counterbore depth |
 | 36 | `f64` countersink angle, in degrees |
 | 72 | `f64` hole depth |
+| 92 | `f64` thread depth, in millimetres |
 | 1053 | `f64` thread minor diameter, in millimetres |
 | 1061 | `f64` thread major diameter, in millimetres |
 | 1069 | `u32` thread designation length `k`, in UTF-16 code units |
 | 1073 | `k` UTF-16LE code units: the thread designation |
 
 A hole of type `3` is threaded with the stored thread. A hole of another
-type can keep thread values from an earlier type; they do not apply.
+type can keep thread values from an earlier type; they do not apply. The
+thread depth at offset 92 is stored for every hole type. It does not change
+the solid.
+
+A hole of type `0` can store a counterbore diameter and depth at offsets 20
+and 28. They do not apply, and the hole removes a bore only.
 
 A hole of type `2` removes a bore of the diameter at offset 12 and a
 counterbore of the diameter at offset 20. The depth of the counterbore is the
 dimension of slot 124, or the `f64` at offset 28 when the slot is `0`. Both
 start at the profile plane. The depth of the hole is measured from the
 profile plane and includes the counterbore depth. A tapped hole with no
-selected thread is of type `2`, and it stores `-1` at offsets 1053 and 1061.
-Its thread depth does not change the solid.
+selected thread has the type of its hole shape, `2` with a counterbore and `0`
+without one, and it stores `-1` at offsets 1053 and 1061.
 
 ### 7.3 Rounds
 
@@ -530,6 +556,11 @@ Chamfer type `41` has one setback on both faces. Type `43` has two setbacks;
 the first setback is on the reference face. Type `42` has a setback on the
 reference face and an angle from it.
 
+In a chamfer of type `43`, the reference slot selects the planar face on which
+the first setback is measured. The second setback is measured on the other face
+at the edge. The slot selects the same face when the two setbacks exchange
+values.
+
 ### 7.5 Thin walls
 
 A `CLSID_JMPart` feature with function `JMThinwallAssocFunctionNew` stores
@@ -557,8 +588,14 @@ bytes of the identifier give the geometry class:
 | `74 0C 54 25 15 3A` | straight edge | `u8` `3`, `f64` start point (3), `f64` unit direction (3), `f64` `0`, `f64` length |
 | `76 E3 FE 7C 16 3A` | planar face | `u8` `14`, `f64` point (3), `f64` unit normal (3), `f64` unit vector (3) |
 | `72 C7 D4 1D 15 3A` | vertex | `f64` point (3) |
-| `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3) |
+| `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
+| `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+The start vector of a circle or an arc is perpendicular to the axis, and its
+length is the radius. The point of the arc at angle `t` is the center plus the
+start vector turned by `t` radians about the axis in the right-handed sense.
+The arc starts at `t` = `0` and ends at the end angle.
 
 The end point of a straight edge is the start point plus the length times the
 direction. The unit normal of a planar face points out of the material.
@@ -1170,10 +1207,71 @@ when they do not, and a wire body (type 2) when it holds only edges. Converting
 a closed construction body to a design body changes the role number from 96 to
 86 and leaves the body type 1.
 
+The `fields` list of the attribute holds one REAL_VALUES node of two values.
+The first value is a whole number, the body identifier. The second value is
+the entry ordinal of §13.2.
+
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
+
+### 13.2 Body entries of PartsLiteData
+
+The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
+bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
+are little-endian.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | ASCII `QQQQ` |
+| 4 | `u32` `8` |
+| 8 | `u32` flag word |
+| 12 | `u32` |
+| 16 | `u32` entry kind: `1` design body, `2` construction body |
+| 20 | `u32` body identifier |
+| 24 | `u32` entry ordinal |
+| 28 | `u32` name count `n` |
+| 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
+
+The entry kind agrees with the role number of §13.1: kind 1 for role number
+86 and kind 2 for role number 96. The body identifier equals the first value
+of the REAL_VALUES node of the body's role attribute. The entry ordinal equals
+the second value of that node. An entry of another kind, and an entry whose
+name does not fit in the stream, is not a body entry.
+
+Bit `0x0800` of the flag word is set while the body is displayed and clear
+while it is hidden. No other bit of the flag word changes with the display
+state. The state is the same for a construction body and for a design body.
+
+### 13.3 Body records of CLSID_JMPartOwner
+
+A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `c`, then `c`
+body records of 41 bytes each. A record whose byte 3 is `0x84` has this
+layout. All integers are little-endian.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u8` display: `1` displayed, `0` hidden |
+| 1 | `u8` `0` |
+| 2 | `u8` kind: `1` design body, `2` construction body |
+| 3 | `u8` `0x84` |
+| 4 | `u32` with bit 31 set |
+| 8 | 8 zero bytes |
+| 16 | `u32` body identifier |
+| 20 | `u32` `0` |
+| 24 | `u8` `1` |
+| 25 | `u32` identifier of the feature object |
+| 29 | `u32` `1` |
+| 33 | `u32` identifier of the feature object, as at offset 25 |
+| 37 | `u32` entry ordinal |
+
+The body identifier and the entry ordinal equal those of the entry of §13.2
+with the same kind. The feature object is the object that created the body:
+of class `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for
+kind 1. A document with `k` construction bodies holds `k` such objects. The
+display byte and bit `0x0800` of the flag word of the entry with the same body
+identifier hold the same state.
 
 ## 14. Document version declarations
 
