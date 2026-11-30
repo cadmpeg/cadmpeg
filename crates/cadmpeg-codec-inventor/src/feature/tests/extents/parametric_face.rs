@@ -86,13 +86,10 @@ fn a_parametric_face_target_is_a_native_face_termination() {
         assert_eq!(*native, parametric_surface(21, form).id());
         let definition = feature.evaluation.definition();
         assert_eq!(
-            crate::feature::extrusion::native_selected_face_targets(definition),
+            super::face_targets::native_selected_face_targets(definition),
             1
         );
-        assert_eq!(
-            crate::feature::extrusion::native_face_targets(definition),
-            0
-        );
+        assert_eq!(super::face_targets::native_face_targets(definition), 0);
     }
 }
 

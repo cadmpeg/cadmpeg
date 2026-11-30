@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::feature::maps::BodyOperand;
 use crate::feature::operation::{PatternLaw, Seed};
 use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -18,10 +19,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::super::{selections, swept, Projected};
 
-pub(super) fn plane(
-    origin: FinitePoint3,
-    normal: FeatureDirection3,
-) -> Projected<Construction<kinds::Plane>> {
+fn plane(origin: FinitePoint3, normal: FeatureDirection3) -> Projected<Construction<kinds::Plane>> {
     let normal = swept::direction(normal)?
         .resolved
         .ok_or("the mirror normal is absent")?;
@@ -148,6 +146,38 @@ pub(in crate::design_v11::operations) fn from_record(
         seeds,
         layout,
         instances: new::PatternInstances::Implicit(overrides),
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+    })
+}
+
+/// Bodies mirrored across a plane. The record does not say whether the source
+/// stays, so the pattern states no join. `named` is the plane's own record,
+/// where it has one.
+pub(in crate::design_v11::operations) fn mirrored_bodies(
+    source: &BodyOperand,
+    origin: FinitePoint3,
+    normal: UnitVector3,
+    named: Option<&str>,
+) -> Projected<new::Pattern> {
+    let mut plane = plane(origin, FeatureDirection3::from(normal))?;
+    if let Some(named) = named {
+        plane
+            .inputs
+            .push(swept::reference(selections::selection(vec![
+                selections::named(named, None)?,
+            ])?));
+    }
+    Ok(new::Pattern {
+        seeds: new::PatternSeeds::Bodies {
+            bodies: selections::set(selections::state_body(Some(source))?)?,
+            join: None,
+        },
+        layout: PatternLayout::Mirror(MirrorLayout {
+            plane,
+            stitch_tolerance: None,
+        }),
+        instances: new::PatternInstances::Implicit(Vec::new()),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })

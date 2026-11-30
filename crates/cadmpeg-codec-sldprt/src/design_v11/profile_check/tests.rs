@@ -6,10 +6,10 @@ use std::f64::consts::PI;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse};
+use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::{check as compare, needed, whole_chains, Difference, Unchecked};
+use super::{check as compare, needed, whole_chains, Difference, LoopUse, Unchecked};
 
 fn id(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{key}")).unwrap()
@@ -60,7 +60,7 @@ fn check(
         .iter()
         .map(|uses| {
             uses.iter()
-                .map(|(key, reversed)| SketchEntityUse {
+                .map(|(key, reversed)| LoopUse {
                     entity: id(key),
                     reversed: *reversed,
                 })
@@ -334,7 +334,7 @@ fn stored_regions_keep_holes_with_their_nearest_outer_boundary() {
         .iter()
         .rev()
         .map(|(id, _)| {
-            vec![SketchEntityUse {
+            vec![LoopUse {
                 entity: id.clone(),
                 reversed: false,
             }]

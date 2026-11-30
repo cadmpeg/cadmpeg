@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
+use cadmpeg_ir::references::InstanceTarget;
 
 /// Fields supplied before the source record ID is minted for the IR arena.
 pub(super) struct AnnotationDraft {
     pub(super) name: Option<String>,
-    pub(super) targets: Vec<PmiTarget>,
+    pub(super) targets: Vec<InstanceTarget<PmiTarget>>,
     pub(super) visible: Option<bool>,
     pub(super) definition: PmiDefinition,
 }
@@ -44,11 +45,7 @@ impl Annotations {
             unstated: None,
             id: super::pmi_id(id),
             name: draft.name.filter(|value| !value.is_empty()),
-            targets: draft
-                .targets
-                .into_iter()
-                .map(cadmpeg_ir::references::InstanceTarget::new)
-                .collect(),
+            targets: draft.targets,
             visible: draft.visible,
             definition: draft.definition,
             native_ref: None,

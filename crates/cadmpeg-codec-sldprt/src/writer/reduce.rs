@@ -898,7 +898,6 @@ mod tests {
                 VertexId::mint(END).unwrap(),
             )),
             tolerance: None,
-            native_ref: None,
         };
         let geometry = SolvedCurveGeometry::Circle(
             CircleCurve::try_new(

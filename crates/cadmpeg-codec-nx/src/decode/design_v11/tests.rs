@@ -9,14 +9,14 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::check::Check;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 use super::*;
 use crate::native::features::FeatureBooleanKind;
 use crate::native::operation::{
     ArrangementRecord, BodyOperand, DatumKind, Extrude, ExtrudeForm, Operation, ParameterUse,
-    SketchRecord, WaveSource,
+    SketchEntityKind, SketchEntityRecord, SketchRecord, WaveSource,
 };
 
 /// The operation `key` of a feature history.
@@ -31,13 +31,23 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
     }
 }
 
-fn sketch(key: &str) -> Operation {
+pub(super) fn sketch(key: &str) -> Operation {
     let record = SketchRecord {
         id: SketchId::mint(format!("nx:feature-history:sketch#{key}")).expect("id"),
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         entities: Vec::new(),
     };
     operation(key, "SKETCH", Definition::Sketch(record))
+}
+
+/// A native entity of a sketch.
+pub(super) fn entity(key: &str) -> SketchEntityRecord {
+    SketchEntityRecord {
+        id: SketchEntityId::mint(format!("nx:feature-history:sketch-entity#{key}")).expect("id"),
+        kind: SketchEntityKind::CoordinatePair,
+        native_ref: format!("nx:feature-history:point#{key}"),
+        source_offset: 0,
+    }
 }
 
 fn native(key: &str, label: &str) -> Operation {
@@ -96,7 +106,7 @@ fn stated(operation: Operation) -> CadIr {
     ir
 }
 
-fn arrangement(ordinal: u32, name: &str, active: bool) -> ArrangementRecord {
+pub(super) fn arrangement(ordinal: u32, name: &str, active: bool) -> ArrangementRecord {
     ArrangementRecord {
         id: ArrangementId::mint(format!("nx:arrangements:arrangement#{ordinal}")).expect("id"),
         name: name.to_owned(),
@@ -113,7 +123,6 @@ fn body(key: &str) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     }
 }
@@ -548,10 +557,16 @@ fn an_unnamed_record_charges_a_loss_naming_it() {
         .collect::<Vec<_>>();
     assert_eq!(
         charged,
-        [(
-            NxLossCode::ParameterUnnamed.kind(),
-            "NX expression nx:om-entry-0:parameter#p2 stores a blank name and has no design record."
-        )]
+        [
+            (
+                NxLossCode::ParameterUnnamed.kind(),
+                "NX expression nx:om-entry-0:parameter#p2 stores a blank name and has no design record."
+            ),
+            (
+                NxLossCode::ConfigurationStateUnresolved.kind(),
+                "The decoder reads no component suppression and no positioning of the 3 NX arrangement(s)."
+            ),
+        ]
     );
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
@@ -619,6 +634,14 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
         .all(|arrangement| arrangement.kind.is_none()
             && arrangement.overrides == Overrides::default()));
     assert_eq!(
+        ir.design
+            .arrangements
+            .iter()
+            .map(|arrangement| arrangement.unstated)
+            .collect::<Vec<_>>(),
+        [Some(Unstated::Members), None]
+    );
+    assert_eq!(
         ir.design.scopes[0]
             .active_arrangements
             .iter()
@@ -627,6 +650,51 @@ fn arrangements_are_positional_and_the_active_one_is_in_force() {
         ["nx:arrangements:arrangement#1"]
     );
     assert_eq!(design_findings(&ir), Vec::<String>::new());
+}
+
+/// An occurrence under the arrangement in force holds its base placement.
+#[test]
+fn an_occurrence_under_the_arrangement_in_force_has_its_stored_placement() {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    use cadmpeg_ir::ids::OccurrenceId;
+    use cadmpeg_ir::products::{Occurrence, Storage};
+    use cadmpeg_ir::transform::Transform;
+
+    let mut ir = CadIr::empty();
+    root_definition(&mut ir).expect("root definition");
+    let child = ProductDefinitionId::mint("nx:test:product-definition#child").expect("id");
+    let placed = OccurrenceId::mint("nx:test:occurrence#0").expect("id");
+    let placement = Transform::affine([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 20.0],
+        [0.0, 0.0, 1.0, 30.0],
+    ])
+    .expect("placement");
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(placed.clone());
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(child.clone(), Storage::Embedded));
+    ir.model
+        .occurrences
+        .push(Occurrence::new(placed.clone(), child, Some(placement)));
+    let history = History {
+        arrangements: vec![
+            arrangement(0, "Default", true),
+            arrangement(1, "Open", false),
+        ],
+        ..History::default()
+    };
+    project_history(&mut ir, &history);
+    let path = OccurrencePath(vec![PathStep {
+        occurrence: StepRef::Occurrence(placed),
+        configuration: None,
+    }]);
+    assert_eq!(
+        ir.effective_transform(&path).expect("stated placement"),
+        Some(placement)
+    );
 }
 
 /// Each arrangement restates the configuration it is minted from, except
@@ -731,6 +799,49 @@ fn an_operation_of_unread_dimensions_is_typed_and_marked() {
     }
 }
 
+/// Text states its characters and font and no placement, and the part charges
+/// its unread operands.
+#[test]
+fn a_text_operation_is_a_text_curve_of_unread_placement() {
+    use cadmpeg_ir::design::ops::surface::CurveDefinition;
+
+    let text = || {
+        operation(
+            "text",
+            "TEXT",
+            Definition::TextCurve {
+                content: cadmpeg_core::nonblank_literal!("plate label"),
+                font: Some(cadmpeg_core::nonblank_literal!("Arial")),
+            },
+        )
+    };
+    let (FeatureOperation::Curve(curve), true) = operation_of(text()) else {
+        panic!("a marked curve");
+    };
+    let CurveDefinition::Text(curve) = curve.definition else {
+        panic!("a text curve");
+    };
+    assert_eq!(curve.text.content.as_str(), "plate label");
+    assert_eq!(
+        curve.text.font,
+        Some(cadmpeg_core::nonblank_literal!("Arial"))
+    );
+    assert!(curve.text.height.is_none());
+    assert_eq!(curve.placement, None);
+
+    let mut ir = CadIr::empty();
+    let losses = project_history(&mut ir, &history(vec![text()]));
+    assert!(ir.model.pmi.is_empty());
+    let [incomplete] = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::FeatureConstructionIncomplete.kind())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one operation of unread operands: {losses:?}");
+    };
+    assert!(incomplete.message.contains("TEXT"), "{incomplete:?}");
+}
+
 #[test]
 fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
     for (definition, family) in [
@@ -753,6 +864,8 @@ fn stored_geometry_whose_bodies_are_unread_is_marked() {
         bodies,
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
     };
     let mut brep = operation("brep", "BREP", Definition::StoredBrep);
     brep.outputs = vec![body("1").id];
@@ -777,6 +890,7 @@ fn a_wave_face_link_is_a_linked_stored_copy() {
         bodies: Some(bodies),
         tessellations,
         origin: StoredOrigin::Linked(link),
+        ..
     } = operation
     else {
         panic!("a linked stored copy");
@@ -851,13 +965,10 @@ fn a_symbolic_thread_states_its_nominal_size() {
             NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("Cut")))
         )])
     );
-    assert!(!marked);
-    let (_, marked) = operation_of(operation(
-        "thread",
-        "SYMBOLIC_THREAD",
-        Definition::SymbolicThread(crate::native::operation::SymbolicThread::default()),
-    ));
-    assert!(marked, "an unread designation");
+    assert_eq!(thread.start, None);
+    assert_eq!(thread.spec.hand, None);
+    assert_eq!(thread.spec.length, None);
+    assert!(marked, "an unread start, hand, and length");
 }
 
 /// A Boolean that a later operation follows picks its bodies in the state

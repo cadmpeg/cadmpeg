@@ -80,6 +80,9 @@ pub(crate) enum ExportLossCode {
     FitRestated,
     /// A fit is written without a tolerance (§5.12).
     FitDropped,
+    /// A dimension that states a general tolerance is written without that
+    /// tolerance (§8.1).
+    GeneralToleranceDropped,
     /// A feature is written as an equivalent construction of the target's own
     /// features (§3.4, Lowering a typed operation).
     FeatureLowered,
@@ -120,6 +123,7 @@ impl ExportLossCode {
             Self::DefinitionPlaced => "definition.placed",
             Self::FitRestated => "fit.restated",
             Self::FitDropped => "fit.dropped",
+            Self::GeneralToleranceDropped => "general_tolerance.dropped",
             Self::FeatureLowered => "feature.lowered",
             Self::DependencyCycleBroken => "dependency.cycle-broken",
             Self::OutputUnwritten => "output.unwritten",
@@ -144,6 +148,7 @@ impl ExportLossCode {
             | Self::SourceDropped
             | Self::DefinitionPlaced
             | Self::FitDropped
+            | Self::GeneralToleranceDropped
             | Self::DependencyCycleBroken
             | Self::RecordUnheld => Severity::Warning,
             Self::ParameterRenamed
@@ -186,6 +191,7 @@ impl ExportLossCode {
             | Self::ValueQuantized
             | Self::FitRestated
             | Self::FitDropped
+            | Self::GeneralToleranceDropped
             | Self::FeatureLowered
             | Self::DependencyCycleBroken => return LossTaxonomy::ParametricRecordOmitted,
         };
@@ -477,6 +483,24 @@ where
     S: Into<String>,
 {
     listed(ExportLossCode::FitDropped, format, reason, ids)
+}
+
+/// `export:general_tolerance.dropped`: the annotation is written without the
+/// general tolerance of its context definition (§8.1).
+///
+/// `definition` is that definition's id where the targets name one.
+#[must_use]
+pub fn general_tolerance_dropped(
+    format: &str,
+    annotation: &str,
+    definition: Option<&str>,
+) -> LossNote {
+    ExportLossCode::GeneralToleranceDropped.note(match definition {
+        Some(definition) => {
+            format!("{format} writes {annotation} without the general tolerance of {definition}")
+        }
+        None => format!("{format} writes {annotation} without its general tolerance"),
+    })
 }
 
 /// `export:feature.lowered`: the writer writes these features as equivalent

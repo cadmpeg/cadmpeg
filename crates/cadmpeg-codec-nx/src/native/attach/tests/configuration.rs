@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::labeled;
-use crate::native::attach::attach_current_feature_states;
 use crate::native::attach::attach_sketch_graph;
 use crate::native::attach::body_selection::boolean_target_output;
 use crate::native::attach::extrude_definition;
@@ -20,14 +19,9 @@ use crate::native::attach::sketch_id;
 use crate::native::attach::AnnotationBuilder;
 use crate::native::attach::BodyId;
 use crate::native::attach::CadIr;
-use crate::native::attach::Feature;
-use crate::native::attach::FeatureDefinition;
 use crate::native::attach::FeatureId;
-use crate::native::attach::FeatureOperation;
-use crate::native::attach::FeatureTreeNodeRole;
 use crate::native::attach::RmSourceColorBinding;
 use crate::native::attach::SketchSources;
-use crate::native::history::active_feature_closure;
 use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
     BodyOperand, ChamferSize, Definition, Extrude, ExtrudeForm, HolePosition, SketchEntityKind,
@@ -455,81 +449,6 @@ fn hole_package_projection_counts_uses_and_templates_over_many_packages() {
         accepted.iter().copied().flat_map(members).collect()
     );
     assert!(projection.placements.is_empty());
-}
-
-#[test]
-fn current_body_writers_close_false_suppression_without_a_configuration() {
-    let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
-    let feature = |id: &str, ordinal, dependencies: Vec<FeatureId>, outputs: Vec<BodyId>| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(dependencies)
-            .unwrap(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::History,
-                children: cadmpeg_ir::features::tree::TreeChildren::default(),
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(outputs).unwrap(),
-        ),
-        native_ref: None,
-    };
-    let mut ir = CadIr::empty();
-    let mut body_record = cadmpeg_ir::examples::unit_cube()
-        .expect("unit cube fixture is admitted")
-        .geometry
-        .bodies
-        .remove(0);
-    body_record.id = body.clone();
-    ir.geometry.bodies.push(body_record);
-    ir.model.features = vec![
-        feature("synthetic:test:id#dependency", 1, Vec::new(), Vec::new()),
-        feature(
-            "synthetic:test:id#writer",
-            2,
-            vec![FeatureId::mint("synthetic:test:id#dependency").expect("identity grammar")],
-            vec![body],
-        ),
-        feature("synthetic:test:id#unrelated", 3, Vec::new(), Vec::new()),
-    ];
-    let mut annotations = AnnotationBuilder::new();
-
-    attach_current_feature_states(&mut ir, &mut annotations).expect("valid exactness fields");
-
-    assert_eq!(ir.model.features[0].suppressed, Some(false));
-    assert_eq!(ir.model.features[1].suppressed, Some(false));
-    assert_eq!(ir.model.features[2].suppressed, None);
-
-    ir.model.features[0].ordinal = 2;
-    assert!(active_feature_closure(
-        &ir,
-        &[BodyId::mint("test:model:entity#body").expect("identity grammar")]
-    )
-    .is_err());
-    ir.model.features[0].ordinal = 1;
-    ir.model.features[2].id =
-        FeatureId::mint("synthetic:test:id#writer").expect("identity grammar");
-    assert!(active_feature_closure(
-        &ir,
-        &[BodyId::mint("test:model:entity#body").expect("identity grammar")]
-    )
-    .is_err());
-    ir.model.features[2].id =
-        FeatureId::mint("synthetic:test:id#unrelated").expect("identity grammar");
-    ir.model.features[1].suppressed = Some(true);
-    assert!(active_feature_closure(
-        &ir,
-        &[BodyId::mint("test:model:entity#body").expect("identity grammar")]
-    )
-    .is_err());
 }
 
 #[test]

@@ -1922,21 +1922,13 @@ fn project_dimension(
         nominal.map(|value| Dimension::Literal(PmiValue::from_parts(value, quantity)));
     dimension.tolerance = tolerance;
     let places = entity.integers.get("BlockToleranceDecimalPlaces").copied();
-    dimension.decimals = places
-        .filter(|_| nominal.is_some())
-        .and_then(|places| u8::try_from(places).ok());
+    dimension.decimals = places.and_then(|places| u8::try_from(places).ok());
     let mut annotation = PmiAnnotation::new(
         id,
         targets.into_iter().map(InstanceTarget::new).collect(),
         PmiDefinition::Dimension(dimension),
     );
     annotation.name = object_name(entity);
-    if let Some(places) = places.filter(|_| nominal.is_none()) {
-        annotation.native_options.insert(
-            cadmpeg_ir::codec_name!("sldprt:block_tolerance_decimal_places"),
-            NativeOption::Integer(Dimension::Literal(i64::from(places))),
-        );
-    }
     if let Some(Deviations { lower, upper }) = equal_deviations {
         for (key, value) in [
             (cadmpeg_ir::codec_name!("sldprt:lower_deviation"), lower),
@@ -3504,6 +3496,8 @@ enum PmiTargetKey {
     Occurrence(String),
     Surface(String),
     Subd(String),
+    Tessellation(String),
+    Annotation(String),
     Feature(String),
     ViewElement(String, String),
     External(String, String),
@@ -3525,6 +3519,12 @@ impl PmiTargetKey {
             }
             PmiTarget::Surface { surface } => Self::Surface(surface.as_str().to_owned()),
             PmiTarget::Subd { subd } => Self::Subd(subd.as_str().to_owned()),
+            PmiTarget::Tessellation { tessellation } => {
+                Self::Tessellation(tessellation.as_str().to_owned())
+            }
+            PmiTarget::Annotation { annotation } => {
+                Self::Annotation(annotation.as_str().to_owned())
+            }
             PmiTarget::Feature { feature } => Self::Feature(feature.as_str().to_owned()),
             PmiTarget::ViewElement { view, element } => Self::ViewElement(
                 view.as_str().to_owned(),

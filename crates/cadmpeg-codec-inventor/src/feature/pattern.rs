@@ -1209,12 +1209,21 @@ pub(crate) fn matches_source(
 
 pub(crate) fn native_losses<'a>(
     sources: impl Iterator<Item = &'a PmDcPatternFeature>,
-    features: &[Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let projected = features
-        .iter()
-        .filter(|feature| is_linear_pattern(feature))
-        .filter_map(|feature| feature.native_ref.as_deref())
+    use super::operation::{Operation, PatternLaw};
+    let projected = nodes
+        .stated()
+        .filter(|(_, operation)| {
+            matches!(
+                operation,
+                Operation::Pattern {
+                    law: PatternLaw::Linear { .. },
+                    ..
+                }
+            )
+        })
+        .map(|(node, _)| node.record.as_str())
         .collect::<HashSet<_>>();
     sources
         .filter(|source| {

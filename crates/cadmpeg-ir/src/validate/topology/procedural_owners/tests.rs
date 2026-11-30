@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::geometry::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition};
+use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::ExactSurfacePayload;
 use crate::geometry::{ProceduralSurface, SurfaceGeometry};
 use crate::ids::ProceduralSurfaceId;
@@ -17,12 +17,7 @@ fn cube_with_procedural(users: &[usize]) -> crate::CadIr {
         };
     }
     let definition = ProceduralSurfaceDefinition::Exact(
-        ExactSurfacePayload::try_new(ExactSpline::Legacy {
-            ranges: [[0.0, 1.0], [0.0, 1.0]],
-            extension: 0,
-            cache: None,
-        })
-        .unwrap(),
+        ExactSurfacePayload::try_new(Some([[0.0, 1.0], [0.0, 1.0]]), None).unwrap(),
     );
     ir.geometry
         .procedural_surfaces

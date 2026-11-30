@@ -301,7 +301,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
             id: mint(VertexId::mint, "vertex", &part),
             point: mint(PointId::mint, "point", &part),
             tolerance: None,
-            native_ref: None,
         });
         geometry.curves.push(Curve {
             parameter_range: None,
@@ -316,7 +315,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
                 .expect("a circle"),
             )),
             source_object: None,
-            native_ref: None,
         });
         geometry.edges.push(closed_edge(&part, &part, &part));
     }
@@ -328,7 +326,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
             LineCurve::try_new(Point3::new(seam[0], seam[1], 0.0), axis).expect("a line"),
         )),
         source_object: None,
-        native_ref: None,
     });
     geometry.edges.push(Edge {
         id: mint(EdgeId::mint, "edge", &seam_key),
@@ -342,7 +339,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
             mint(VertexId::mint, "vertex", &name("top")),
         )),
         tolerance: None,
-        native_ref: None,
     });
     let side = name("side");
     geometry.surfaces.push(Surface {
@@ -357,7 +353,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
             .expect("a cylinder"),
         )),
         source_object: None,
-        native_ref: None,
     });
     // (coedge, loop, edge, sense, radial partner). The side face faces the
     // axis; each cap's inner loop runs its circle opposite to the side.
@@ -402,7 +397,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
             sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     let loops = [
@@ -427,7 +421,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
                 )
                 .expect("a ring"),
             ),
-            native_ref: None,
         });
     }
     geometry.faces.push(Face {
@@ -439,7 +432,6 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
         name: Some(side.clone()),
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     for (face, inner) in [(&bottom, "cap-bottom"), (&top, "cap-top")] {
         let face = geometry

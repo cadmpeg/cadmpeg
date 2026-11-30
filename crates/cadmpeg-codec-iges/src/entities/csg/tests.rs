@@ -60,7 +60,6 @@ fn profile_closure_rejects_conflicting_edge_occurrences() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.points.extend([
         Point::new(
@@ -81,25 +80,21 @@ fn profile_closure_rejects_conflicting_edge_occurrences() {
             id: VertexId::mint("test:model:vertex#closed-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#closed-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#open-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#open-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#open-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.extend([
@@ -115,7 +110,6 @@ fn profile_closure_rejects_conflicting_edge_occurrences() {
                 VertexId::mint("test:model:vertex#closed-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#open-occurrence").expect("identity grammar"),
@@ -126,7 +120,6 @@ fn profile_closure_rejects_conflicting_edge_occurrences() {
                 VertexId::mint("test:model:vertex#open-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 

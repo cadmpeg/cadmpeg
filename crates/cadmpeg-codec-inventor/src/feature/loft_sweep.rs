@@ -18,55 +18,32 @@ pub(crate) mod slots;
 pub(crate) mod sweep;
 pub(crate) mod validation;
 
-pub(crate) fn retained_control_losses<'a>(
-    features: impl IntoIterator<Item = (&'a cadmpeg_ir::features::FeatureDefinition, Option<&'a str>)>,
+pub(crate) fn retained_control_losses(
+    nodes: super::node::Nodes<'_>,
     refused_surface_lofts: &std::collections::HashSet<String>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
     use slots::Family;
 
     let mut sweeps = 0_usize;
-    let mut native_paths = 0_usize;
     let mut lofts = 0_usize;
     let mut surface_lofts = 0_usize;
-    for (definition, native_ref) in features {
-        if matches!(
-            definition,
-            FeatureDefinition::Operation(FeatureOperation::Sweep {
-                path: Some(PathRef::Native(_)),
-                ..
-            })
-        ) {
-            native_paths += 1;
-        }
-        if let FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Other(kind),
-            ..
-        }) = definition
+    for (node, kind) in nodes.native() {
+        if kind == Family::Sweep.native_name() {
+            sweeps += 1;
+        } else if kind == Family::SolidLoft.native_name() {
+            lofts += 1;
+        } else if kind == Family::SurfaceLoft.native_name()
+            && !refused_surface_lofts.contains(&node.record)
         {
-            if kind == Family::Sweep.native_name() {
-                sweeps += 1;
-            } else if kind == Family::SolidLoft.native_name() {
-                lofts += 1;
-            } else if kind == Family::SurfaceLoft.native_name()
-                && !native_ref.is_some_and(|id| refused_surface_lofts.contains(id))
-            {
-                // A surface loft that the wrapper guard refused has its own
-                // operation loss, so it is not counted here.
-                surface_lofts += 1;
-            }
+            // A surface loft that the wrapper guard refused has its own
+            // operation loss, so it is not counted here.
+            surface_lofts += 1;
         }
     }
     let mut losses = Vec::new();
     if sweeps != 0 {
         losses.push(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.note(format!(
             "Retained {sweeps} native Inventor sweep feature(s): the operands, controls, or complete per-feature result topology do not close the neutral sweep construction."
-        )));
-    }
-    if native_paths != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
-            "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
         )));
     }
     if lofts != 0 {
@@ -80,6 +57,33 @@ pub(crate) fn retained_control_losses<'a>(
         )));
     }
     losses
+}
+
+/// The loss for sweeps whose path stays a native reference: the selected
+/// wire needs a complete directed sketch curve or input body edge join.
+pub(crate) fn native_path_losses<'a>(
+    operations: impl IntoIterator<Item = &'a super::operation::Operation>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use super::operation::{Operation, PathRead};
+
+    let native_paths = operations
+        .into_iter()
+        .filter(|operation| {
+            matches!(
+                operation,
+                Operation::Sweep {
+                    path: PathRead::Native(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    if native_paths == 0 {
+        return Vec::new();
+    }
+    vec![crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
+        "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
+    ))]
 }
 
 pub(super) const SECTION_LIST_TYPE: [u8; 16] = [

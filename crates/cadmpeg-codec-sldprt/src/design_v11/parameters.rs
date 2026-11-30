@@ -697,7 +697,7 @@ struct Entry<'a> {
 }
 
 /// What the decoder read beside a parameter's text: its own parameters and
-/// scalar classes, the definition's length unit, and the quantity of each
+/// scalar classes, the definition's length unit, and the kind of each
 /// dimension that binds a parameter.
 pub(super) struct Readings<'a> {
     pub(super) decoded: Decoded<'a>,
@@ -705,7 +705,7 @@ pub(super) struct Readings<'a> {
     /// The number of decimal places at which the part shows lengths, where
     /// its units tables state one (the largest, where they differ).
     pub(super) length_places: Option<u32>,
-    pub(super) bound: HashMap<ParameterId, Quantity>,
+    pub(super) bound: HashMap<ParameterId, ValueKind>,
     /// The parameters a radius or diameter dimension binds, by what it
     /// measures: such a parameter states no display of that measure.
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
@@ -719,6 +719,27 @@ pub(super) struct Readings<'a> {
     pub(super) confirmed: HashSet<ParameterId>,
 }
 
+impl<'a> Readings<'a> {
+    /// What the decoder read before an operand binds a parameter.
+    pub(super) fn new(
+        decoded: Decoded<'a>,
+        length_unit: Option<UnitSymbol>,
+        length_places: Option<u32>,
+        manager: HashMap<ParameterId, f64>,
+    ) -> Self {
+        Self {
+            decoded,
+            length_unit,
+            length_places,
+            bound: HashMap::new(),
+            measured: HashMap::new(),
+            driven: HashSet::new(),
+            manager,
+            confirmed: HashSet::new(),
+        }
+    }
+}
+
 /// The parameters of the timeline's features and of the equations folders,
 /// before their expressions are read.
 pub(super) struct Entries<'a> {
@@ -728,6 +749,9 @@ pub(super) struct Entries<'a> {
     outside: Vec<Outside>,
     by_owner: HashMap<(FeatureId, String), ParameterId>,
     ids: HashSet<ParameterId>,
+    /// The kind of each parameter before an operand binds it, and its value
+    /// where it is a number.
+    held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
 }
 
 /// A decoder's parameter of a feature outside the timeline that is no
@@ -763,7 +787,28 @@ impl<'a> Entries<'a> {
             outside,
             by_owner,
             ids,
+            held: HashMap::new(),
         })
+    }
+
+    /// Read each parameter from `readings`, which hold what no operand states.
+    pub(super) fn hold(&mut self, readings: &Readings<'_>) {
+        let aliases = Aliases::new(&self.list);
+        let held = self.list.iter().map(|entry| {
+            let reading = read(entry, &aliases, readings, None);
+            let value = reading.value.and_then(|value| match value {
+                ParameterValue::Number(number) => Some(number.get()),
+                ParameterValue::Integer(integer) => exact_integer_f64(integer),
+                _ => None,
+            });
+            (entry.id.clone(), (reading.kind, value))
+        });
+        self.held = held.collect();
+    }
+
+    /// What `parameter` holds before an operand binds it.
+    pub(super) fn held(&self, parameter: &ParameterId) -> Option<&(ValueKind, Option<f64>)> {
+        self.held.get(parameter)
     }
 
     /// The notes naming the decoder's parameters, of `decoded`, that a
@@ -1049,6 +1094,7 @@ fn parameter(
         value: reading.value,
         display: reading.display,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -1208,7 +1254,11 @@ fn read(
                 | cadmpeg_ir::features::parameters::ParameterValue::Real(_)
         )
     });
-    let bound = readings.bound.get(&entry.id).copied();
+    let bound = readings.bound.get(&entry.id);
+    let count = bare
+        .filter(|_| bound == Some(&ValueKind::Integer))
+        .and_then(cadmpeg_core::convert::truncate_f64_to_u32)
+        .map(i64::from);
     let managed = readings
         .manager
         .get(&entry.id)
@@ -1224,6 +1274,7 @@ fn read(
             (kind, Some(value))
         }
         None if user => (ValueKind::Quantity(Quantity::REAL), None),
+        None if count.is_some() => (ValueKind::Integer, count.map(ParameterValue::Integer)),
         None => match decoded
             .dimension(
                 &entry.id,
@@ -1251,7 +1302,11 @@ fn read(
             unvalued => {
                 unread = unvalued.and_then(Result::err);
                 let manager = shown
-                    .filter(|_| !references && bound.is_none_or(|q| q == Quantity::LENGTH))
+                    .filter(|_| {
+                        !references
+                            && bound
+                                .is_none_or(|kind| *kind == ValueKind::Quantity(Quantity::LENGTH))
+                    })
                     .zip(managed)
                     .and_then(|(shown, stored)| {
                         manager_length(shown.number, *stored, readings.length_unit)
@@ -1261,8 +1316,8 @@ fn read(
                     (ValueKind::Quantity(Quantity::LENGTH), Some(value))
                 } else if native_parameter_is_length(feature, name, Some(text)) {
                     (ValueKind::Quantity(Quantity::LENGTH), None)
-                } else if let Some(quantity) = bound {
-                    (ValueKind::Quantity(quantity), None)
+                } else if let Some(kind) = bound {
+                    (kind.clone(), None)
                 } else {
                     (
                         ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),

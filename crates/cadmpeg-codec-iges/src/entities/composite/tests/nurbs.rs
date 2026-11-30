@@ -227,7 +227,6 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.points.extend([
             Point::new(
@@ -248,13 +247,11 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
                 id: start_vertex.clone(),
                 point: start_id,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_id,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.edges.push(Edge {
@@ -266,7 +263,6 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         let (carrier, _) =

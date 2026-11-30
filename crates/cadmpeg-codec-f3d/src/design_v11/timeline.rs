@@ -532,6 +532,7 @@ fn resolved_item(
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: feature.native_ref.clone(),
     }
 }
@@ -626,6 +627,8 @@ fn stored(operation: &LegacyOperation, bodies: &BTreeSet<&str>) -> Option<Featur
             bodies: Some(named),
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         }
     })
 }
@@ -668,6 +671,7 @@ fn unprojected_item(
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some(timeline.id().clone()),
     })
 }

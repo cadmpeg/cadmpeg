@@ -947,6 +947,7 @@ mod tests {
             value: Some(ParameterValue::Number(FiniteReal::new(value).unwrap())),
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::from([(
@@ -1124,6 +1125,7 @@ mod tests {
                 },
                 placement: None,
                 component: None,
+                driven_by: None,
                 native_ref: None,
             }];
             let mut losses = Vec::new();
@@ -1338,6 +1340,7 @@ mod tests {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         }];
         let mut losses = Vec::new();

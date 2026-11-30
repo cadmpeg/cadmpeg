@@ -488,7 +488,11 @@ fn transfers_stored_and_external_part_feature_families() {
         .features
         .iter()
         .all(|feature| feature.name.as_deref() != Some("PlanarExtension")));
-    assert!(result.report().losses.is_empty());
+    // An import of the design holds no path.
+    assert!(result.report().losses.iter().all(|loss| {
+        loss.code.local_code() == "feature.native-value-omitted"
+            && loss.message.contains("FileName")
+    }));
     assert_valid_document(result.ir());
 }
 

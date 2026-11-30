@@ -35,7 +35,6 @@ mod blend;
 mod build;
 mod design_v11;
 pub(crate) mod emit;
-pub(crate) mod feature_completeness;
 mod geometry_work;
 pub(crate) mod ids;
 pub(crate) mod jpeg;

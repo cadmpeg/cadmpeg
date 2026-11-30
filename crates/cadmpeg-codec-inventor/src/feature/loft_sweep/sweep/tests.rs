@@ -576,11 +576,12 @@ mod proof {
         assert!(native.spans.is_empty());
         assert_eq!(circular(SolidSweepOperation::NewBody, &native), Ok(()));
         // The typed sweep keeps the native path and reports it.
-        let definition = definition();
-        let losses = super::super::super::retained_control_losses(
-            [(&definition, None)],
-            &std::collections::HashSet::new(),
-        );
+        let operation = crate::feature::operation::Operation::Sweep {
+            profile: crate::feature::maps::ProfileRead::Native("synthetic:profile#p".into()),
+            path: crate::feature::operation::PathRead::Native("synthetic:path#p".into()),
+            op: SolidSweepOperation::NewBody,
+        };
+        let losses = super::super::super::native_path_losses([&operation]);
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,

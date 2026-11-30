@@ -274,7 +274,6 @@ fn cube_with_face_pcurves(position: Point3, axis: Vector3) -> (CadIr, Annotation
                 .unwrap(),
             },
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         coedge.pcurves.push(PcurveUse {
             pcurve,

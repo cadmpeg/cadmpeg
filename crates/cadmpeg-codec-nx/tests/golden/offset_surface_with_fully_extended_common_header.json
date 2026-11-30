@@ -117,12 +117,6 @@
           {
             "definition": {
               "distance": 2.5,
-              "extension": {
-                "flags": {
-                  "kind": "absent"
-                },
-                "kind": "legacy"
-              },
               "kind": "offset",
               "linear_support_extension": true,
               "support": "nx:s0:surf#0"

@@ -8,17 +8,30 @@ use cadmpeg_ir::ids::IdentityKey;
 
 #[test]
 fn retained_features_report_unresolved_construction_controls_by_family() {
+    use crate::feature::node::{Node, NodeKind, Nodes};
     use crate::loss::InventorLossCode;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
 
-    let definitions = ["Sweep", "Loft", "LoftSurface", "Sweep", "Revolve"].map(|kind| {
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Other(kind.into()),
-            parameters: std::collections::BTreeMap::new(),
-        })
-    });
+    let nodes = |kinds: &[&str], record: &str| Nodes {
+        nodes: Box::leak(
+            kinds
+                .iter()
+                .map(|kind| Node {
+                    id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#native")
+                        .expect("feature"),
+                    record: record.to_owned(),
+                    ordinal: 0,
+                    name: None,
+                    suppressed: None,
+                    below_end: false,
+                    flat_pattern: false,
+                    kind: NodeKind::Feature((*kind).to_owned()),
+                })
+                .collect(),
+        ),
+        ..Nodes::EMPTY
+    };
     let losses = retained_control_losses(
-        definitions.iter().map(|definition| (definition, None)),
+        nodes(&["Sweep", "Loft", "LoftSurface", "Sweep", "Revolve"], "any"),
         &std::collections::HashSet::new(),
     );
     assert_eq!(losses.len(), 3);
@@ -49,16 +62,14 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
         .starts_with("Retained 1 native Inventor surface loft"));
     // A surface loft the wrapper guard refused is charged elsewhere.
     let refused = std::collections::HashSet::from(["surface".to_owned()]);
-    assert!(retained_control_losses([(&definitions[2], Some("surface"))], &refused).is_empty());
+    assert!(retained_control_losses(nodes(&["LoftSurface"], "surface"), &refused).is_empty());
     assert_eq!(
-        retained_control_losses([(&definitions[2], Some("other"))], &refused).len(),
+        retained_control_losses(nodes(&["LoftSurface"], "other"), &refused).len(),
         1
     );
-    assert!(
-        retained_control_losses(std::iter::empty(), &std::collections::HashSet::new()).is_empty()
-    );
+    assert!(retained_control_losses(Nodes::EMPTY, &std::collections::HashSet::new()).is_empty());
     assert!(retained_control_losses(
-        definitions[4..].iter().map(|definition| (definition, None)),
+        nodes(&["Revolve"], "any"),
         &std::collections::HashSet::new()
     )
     .is_empty());
@@ -66,42 +77,25 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
 
 #[test]
 fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
-    use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use cadmpeg_ir::sketches::SketchId;
+    use crate::feature::maps::ProfileRead;
+    use crate::feature::operation::{Operation, PathRead};
+    use cadmpeg_ir::features::sweeps::SolidSweepOperation;
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
-    let definition = |path: PathRef| {
-        let operation: FeatureOperation =
-            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "kind": "sweep",
-                "value": {
-                    "shape": {
-                        "kind": "solid", "op": "new_body",
-                        "section": {"kind": "profile", "value": {
-                            "kind": "native", "value": "test:pmdc:profile#section"
-                        }},
-                        "sections": []
-                    },
-                    "path": path,
-                    "path_tangent": false,
-                    "linearize": false
-                }
-            }))
-            .expect("sweep operands");
-        FeatureDefinition::Operation(operation)
+    let sweep = |path: PathRead| Operation::Sweep {
+        profile: ProfileRead::Native("test:pmdc:profile#section".to_owned()),
+        path,
+        op: SolidSweepOperation::NewBody,
     };
-    let definitions = [
-        definition(PathRef::Native("test:pmdc:path#first".to_owned())),
-        definition(PathRef::Native("test:pmdc:path#second".to_owned())),
-        definition(PathRef::Sketch(
-            SketchId::mint("test:design:sketch#path").expect("sketch"),
-        )),
+    let operations = [
+        sweep(PathRead::Native("test:pmdc:path#first".to_owned())),
+        sweep(PathRead::Native("test:pmdc:path#second".to_owned())),
+        sweep(PathRead::Curves {
+            sketch: SketchId::mint("test:design:sketch#path").expect("sketch"),
+            curves: vec![SketchEntityId::mint("test:design:entity#curve").expect("entity")],
+        }),
     ];
-    let refused = std::collections::HashSet::new();
-    let losses = retained_control_losses(
-        definitions.iter().map(|definition| (definition, None)),
-        &refused,
-    );
+    let losses = native_path_losses(&operations);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -110,11 +104,7 @@ fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
     assert!(losses[0]
         .message
         .starts_with("Retained 2 native Inventor sweep path"));
-    assert!(retained_control_losses(
-        definitions[2..].iter().map(|definition| (definition, None)),
-        &refused
-    )
-    .is_empty());
+    assert!(native_path_losses(&operations[2..]).is_empty());
 }
 
 fn header(version: u8) -> Vec<u8> {

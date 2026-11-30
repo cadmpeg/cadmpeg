@@ -71,6 +71,7 @@ mod decode;
 mod dialect;
 mod double_xar;
 mod feature;
+mod general_tolerance;
 mod identity;
 mod interpolation_grid;
 mod lane_refusal;

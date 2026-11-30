@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::indexing_slicing)]
 use super::*;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::json;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 fn edge(name: &str, geometry: Value) -> Edge {
@@ -134,12 +134,50 @@ fn isolation_projections_keep_roundoff_near_translated_contacts_unproven() {
     }
 }
 
-fn frame_model() -> Model {
-    stored_frame_model(false)
+fn point2(value: &Value) -> cadmpeg_ir::math::Point2 {
+    cadmpeg_ir::math::Point2 {
+        u: value["u"].as_f64().unwrap(),
+        v: value["v"].as_f64().unwrap(),
+    }
 }
 
-fn stored_frame_model(clockwise: bool) -> Model {
-    let mut model = cadmpeg_ir::CadIr::empty().model;
+fn geometry_from_json(g: &Value) -> super::super::sketch::SolvedGeometry {
+    match g["kind"].as_str() {
+        Some("line") => super::super::sketch::SolvedGeometry::Line {
+            start: point2(&g["start"]),
+            end: point2(&g["end"]),
+        },
+        Some("circle") => super::super::sketch::SolvedGeometry::Circle {
+            center: point2(&g["center"]),
+            radius: g["radius"].as_f64().unwrap(),
+        },
+        Some("arc") => super::super::sketch::SolvedGeometry::Arc {
+            center: point2(&g["center"]),
+            radius: g["radius"].as_f64().unwrap(),
+            start_angle: g["start_angle"].as_f64().unwrap(),
+            end_angle: g["end_angle"].as_f64().unwrap(),
+        },
+        Some("ellipse") => super::super::sketch::SolvedGeometry::Ellipse {
+            center: point2(&g["center"]),
+            major_angle: g["major_angle"].as_f64().unwrap(),
+            major_radius: g["major_radius"].as_f64().unwrap(),
+            minor_radius: g["minor_radius"].as_f64().unwrap(),
+            bounds: g.get("bounds").and_then(|bounds| {
+                let values = bounds.as_array()?;
+                Some([values[0].as_f64()?, values[1].as_f64()?])
+            }),
+        },
+        _ => panic!("{g}"),
+    }
+}
+
+fn frame_sketches() -> Vec<super::super::sketch::SolvedSketch> {
+    stored_frame_sketches(false)
+}
+
+fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSketch> {
+    use super::super::sketch::{SketchFrame, SolvedEntity, SolvedSketch};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
     let corners = if clockwise {
         [[-4.0, -1.0], [-4.0, 1.0], [-2.0, 1.0], [-2.0, -1.0]]
     } else {
@@ -155,19 +193,35 @@ fn stored_frame_model(clockwise: bool) -> Model {
     geometries.push(json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}));
     let half = half_ring(false, 0.0, PI, false);
     geometries.extend(half.edges.into_iter().map(|(e, _)| e.geometry));
-    for (i, g) in geometries.into_iter().enumerate() {
-        model.sketch_entities.push(
-            json::from_value(json!({"id":format!("synthetic:model:sketch-entity#{i}"),
-            "sketch":"synthetic:model:sketch#frame","construction":false,"endpoint_refs":[],"geometry":g}))
-            .unwrap(),
-        );
-    }
-    model
+    let entities: Vec<_> = geometries
+        .into_iter()
+        .enumerate()
+        .map(|(i, g)| SolvedEntity {
+            id: SketchEntityId::mint(format!("synthetic:model:sketch-entity#{i}")).unwrap(),
+            construction: false,
+            endpoint_refs: Vec::new(),
+            geometry: geometry_from_json(&g),
+        })
+        .collect();
+    vec![SolvedSketch {
+        id: SketchId::mint("synthetic:model:sketch#frame").unwrap(),
+        owner: "synthetic:model:feature#frame".into(),
+        name: None,
+        frame: SketchFrame {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            u_axis: [1.0, 0.0, 0.0],
+        },
+        entities,
+        carriers: Vec::new(),
+        relations: Vec::new(),
+        unread: false,
+    }]
 }
 
 #[test]
 fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
-    let model = frame_model();
+    let sketches = frame_sketches();
     let witness = edge(
         "synthetic:model:sketch-entity#4",
         json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
@@ -176,7 +230,7 @@ fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
     let region = exterior_region(
         "synthetic:model:sketch#frame",
         &[witness],
-        &model,
+        &sketches,
         &mut Recovery::default(),
     )
     .unwrap();
@@ -186,13 +240,12 @@ fn unrelated_semicircle_does_not_enclose_the_rectangle_hole_witness() {
 
 #[test]
 fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
-    let mut model = frame_model();
-    let mut wire = json::to_value(&model.sketch_entities[0]).unwrap();
-    wire["id"] = json!(format!(
+    let mut sketches = frame_sketches();
+    sketches[0].entities[0].id = cadmpeg_ir::sketches::SketchEntityId::mint(format!(
         "synthetic:model:sketch-entity#{}",
         "quoted\"".repeat(512)
-    ));
-    model.sketch_entities[0] = json::from_value(wire).unwrap();
+    ))
+    .unwrap();
     let witness = edge(
         "synthetic:model:sketch-entity#4",
         json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
@@ -203,7 +256,7 @@ fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
         exterior_region(
             "synthetic:model:sketch#frame",
             &[witness],
-            &model,
+            &sketches,
             &mut recovery
         )
         .unwrap_err(),
@@ -220,7 +273,7 @@ fn long_escaped_ids_exhaust_bytes_before_boundary_expansion() {
 #[test]
 fn cached_topology_still_charges_cumulative_output_and_work() {
     for output_limited in [false, true] {
-        let model = frame_model();
+        let sketches = frame_sketches();
         let witness = edge(
             "synthetic:model:sketch-entity#4",
             json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
@@ -234,7 +287,7 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
         exterior_region(
             "synthetic:model:sketch#frame",
             std::slice::from_ref(&witness),
-            &model,
+            &sketches,
             &mut recovery,
         )
         .unwrap();
@@ -242,7 +295,7 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
         exterior_region(
             "synthetic:model:sketch#frame",
             std::slice::from_ref(&witness),
-            &model,
+            &sketches,
             &mut recovery,
         )
         .unwrap();
@@ -262,7 +315,7 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
             if let Err(reason) = exterior_region(
                 "synthetic:model:sketch#frame",
                 std::slice::from_ref(&witness),
-                &model,
+                &sketches,
                 &mut recovery,
             ) {
                 assert_eq!(reason, BUDGET_LOSS);
@@ -275,15 +328,14 @@ fn cached_topology_still_charges_cumulative_output_and_work() {
 }
 
 /// Twice the signed area of a boundary made of line uses and one full circle.
-fn signed_area(model: &Model, boundary: &Value) -> f64 {
+fn signed_area(sketches: &[super::super::sketch::SolvedSketch], boundary: &Value) -> f64 {
     let uses = boundary.as_array().unwrap();
     let find = |id: &Value| {
-        model
-            .sketch_entities
+        sketches
             .iter()
-            .map(|e| json::to_value(e).unwrap())
-            .find(|e| e["id"] == *id)
-            .map(|e| e["geometry"].clone())
+            .flat_map(|sketch| sketch.entities.iter())
+            .find(|entity| entity.id.as_str() == id.as_str().unwrap())
+            .map(|entity| entity.geometry.json())
             .unwrap()
     };
     if let [one] = uses.as_slice() {
@@ -312,7 +364,7 @@ fn signed_area(model: &Model, boundary: &Value) -> f64 {
 #[test]
 fn exterior_region_orients_the_outer_ring_counterclockwise_and_the_hole_clockwise() {
     for clockwise in [false, true] {
-        let model = stored_frame_model(clockwise);
+        let sketches = stored_frame_sketches(clockwise);
         let witness = edge(
             "synthetic:model:sketch-entity#4",
             json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}),
@@ -320,13 +372,13 @@ fn exterior_region_orients_the_outer_ring_counterclockwise_and_the_hole_clockwis
         let region = exterior_region(
             "synthetic:model:sketch#frame",
             &[witness],
-            &model,
+            &sketches,
             &mut Recovery::default(),
         )
         .unwrap();
-        let outer = signed_area(&model, &region["outer_boundary"]);
+        let outer = signed_area(&sketches, &region["outer_boundary"]);
         assert!((outer - 8.0).abs() < 1e-9, "outer {outer}");
-        let hole = signed_area(&model, &region["hole_boundaries"][0]);
+        let hole = signed_area(&sketches, &region["hole_boundaries"][0]);
         assert!(hole < 0.0, "hole {hole}");
         assert_eq!(region["hole_boundaries"][0][0]["reversed"], json!(true));
     }
@@ -407,20 +459,32 @@ fn line_contact_far_past_an_endpoint_is_separate() {
     assert!(separated(&first, &second).unwrap());
 }
 
-fn tangent_model(sketch: &str, active: Option<bool>, driving: Option<bool>) -> Model {
-    let mut model = cadmpeg_ir::CadIr::empty().model;
-    let mut row = json!({"id":"synthetic:model:sketch-constraint#0","sketch":sketch,
-        "definition":{"kind":"tangent","first":"synthetic:model:sketch-entity#0","second":"synthetic:model:sketch-entity#1"}});
-    if let Some(active) = active {
-        row["active"] = json!(active);
-    }
-    if let Some(driving) = driving {
-        row["driving"] = json!(driving);
-    }
-    model
-        .sketch_constraints
-        .push(json::from_value(row).unwrap());
-    model
+fn tangent_sketches(sketch: &str) -> Vec<super::super::sketch::SolvedSketch> {
+    use super::super::sketch::{Relation, SketchFrame, SolvedRelation, SolvedSketch};
+    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+    let entity = |id: &str| SketchEntityId::mint(id).unwrap();
+    vec![SolvedSketch {
+        id: SketchId::mint(sketch).unwrap(),
+        owner: "synthetic:model:feature#tangent".into(),
+        name: None,
+        frame: SketchFrame {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            u_axis: [1.0, 0.0, 0.0],
+        },
+        entities: Vec::new(),
+        carriers: Vec::new(),
+        relations: vec![SolvedRelation {
+            id: SketchConstraintId::mint("synthetic:model:sketch-constraint#0").unwrap(),
+            constraint_type: "TANGENT".into(),
+            relation: Relation::Tangent {
+                first: entity("synthetic:model:sketch-entity#0"),
+                second: entity("synthetic:model:sketch-entity#1"),
+            },
+            operands: Vec::new(),
+        }],
+        unread: false,
+    }]
 }
 
 fn tangent_edges() -> Vec<Edge> {
@@ -431,20 +495,17 @@ fn tangent_edges() -> Vec<Edge> {
 }
 
 #[test]
-fn only_an_applied_constraint_of_the_region_sketch_states_a_contact() {
-    for (constraint_sketch, active, driving, attached) in [
-        ("synthetic:model:sketch#a", None, None, true),
-        ("synthetic:model:sketch#a", Some(true), Some(true), true),
-        ("synthetic:model:sketch#b", None, None, false),
-        ("synthetic:model:sketch#a", Some(false), None, false),
-        ("synthetic:model:sketch#a", None, Some(false), false),
+fn only_a_constraint_of_the_region_sketch_states_a_contact() {
+    for (constraint_sketch, attached) in [
+        ("synthetic:model:sketch#a", true),
+        ("synthetic:model:sketch#b", false),
     ] {
-        let model = tangent_model(constraint_sketch, active, driving);
+        let sketches = tangent_sketches(constraint_sketch);
         let mut edges = tangent_edges();
         attach_tangencies(
             "synthetic:model:sketch#a",
             &mut edges,
-            &model,
+            &sketches,
             &mut Recovery::default().budget,
         )
         .unwrap();
@@ -453,7 +514,7 @@ fn only_an_applied_constraint_of_the_region_sketch_states_a_contact() {
                 .tangent_peers
                 .contains("synthetic:model:sketch-entity#1"),
             attached,
-            "{constraint_sketch} {active:?} {driving:?}"
+            "{constraint_sketch}"
         );
     }
 }

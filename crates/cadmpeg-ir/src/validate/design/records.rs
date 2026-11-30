@@ -148,6 +148,8 @@ pub(in crate::validate) struct DesignRecords<'a> {
     empty_spanned: Rc<BTreeSet<&'a str>>,
     /// Memoized `moved_occurrences(ir)`.
     moved: OnceCell<BTreeSet<&'a str>>,
+    /// The occurrences whose prototype a configuration replaces.
+    replaced: OnceCell<BTreeSet<&'a str>>,
     /// Memoized body ids in `ir.geometry.bodies` with `transform.is_some()`.
     transformed_bodies: OnceCell<HashSet<&'a str>>,
     /// Memoized evaluation ids with content keyed by `scope` then position.
@@ -285,6 +287,7 @@ impl<'a> DesignRecords<'a> {
             spanned: RefCell::new(HashMap::new()),
             empty_spanned: Rc::new(BTreeSet::new()),
             moved: OnceCell::new(),
+            replaced: OnceCell::new(),
             transformed_bodies: OnceCell::new(),
             evaluations_by_scope_position: OnceCell::new(),
             sketches_by_owner: OnceCell::new(),
@@ -725,6 +728,22 @@ impl<'a> DesignRecords<'a> {
                 .map(crate::ids::OccurrenceId::as_str)
                 .collect()
         })
+    }
+
+    /// Whether a configuration replaces the prototype of `occurrence`.
+    pub(in crate::validate) fn prototype_is_replaced(&self, occurrence: &str) -> bool {
+        self.replaced
+            .get_or_init(|| {
+                self.ir
+                    .design
+                    .configurations
+                    .iter()
+                    .flat_map(|configuration| &configuration.overrides.occurrences)
+                    .filter(|(_, value)| value.prototype.is_some())
+                    .map(|(occurrence, _)| occurrence.as_str())
+                    .collect()
+            })
+            .contains(occurrence)
     }
 
     /// Whether any occurrence of the model places `definition`.

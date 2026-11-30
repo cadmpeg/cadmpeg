@@ -189,27 +189,42 @@ fn a_span_without_a_joined_curve_keeps_only_the_radius_check() {
 
 #[test]
 fn loft_result_requires_two_positional_sections_without_support_or_guidance() {
-    let base = loft_payload();
+    let mut revision = loft_payload();
+    revision["layout"] = json!({
+        "kind": "revision",
+        "closures": [{"kind": "open"}, {"kind": "open"}],
+        "form": {
+            "revision": 1,
+            "flags": [false, false, false, false],
+            "ints": [0, 0],
+            "cache": {"kind": "solved_cache", "fit_tolerance": 0.0},
+            "discontinuities": [[], [], [], [], [], []],
+            "tail_flag": false
+        }
+    });
     let admitted = |value| {
         json::from_value::<cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload>(value)
             .expect("synthetic loft payload")
     };
-    assert!(unconstrained_loft(&admitted(base.clone())));
-    for field in ["surface", "direction", "first_flag"] {
-        let mut value = base.clone();
-        value["sections"][0]["entries"][0]["profile"][0]["form"][field] = match field {
-            "surface" => json!("test:model:surface#support"),
-            "direction" => json!({"x":0.0,"y":0.0,"z":1.0}),
-            _ => json!(true),
-        };
-        assert!(!unconstrained_loft(&admitted(value)));
+    for base in [loft_payload(), revision] {
+        assert!(unconstrained_loft(&admitted(base.clone())));
+        for field in ["surface", "direction", "first_flag"] {
+            let mut value = base.clone();
+            value["sections"][0]["entries"][0]["profile"][0]["form"][field] = match field {
+                "surface" => json!("test:model:surface#support"),
+                "direction" => json!({"x":0.0,"y":0.0,"z":1.0}),
+                _ => json!(true),
+            };
+            assert!(!unconstrained_loft(&admitted(value)));
+        }
+        let mut guided = base;
+        guided["sections"][0]["entries"][0]["path"]["path"] =
+            json!({"curve":"test:model:curve#guide"});
+        assert!(!unconstrained_loft(&admitted(guided)));
     }
-    let mut closed = base.clone();
-    closed["closures"] = json!([0, 1]);
+    let mut closed = loft_payload();
+    closed["layout"]["closures"][1] = json!({"kind": "closed"});
     assert!(!unconstrained_loft(&admitted(closed)));
-    let mut guided = base;
-    guided["sections"][0]["entries"][0]["path"]["path"] = json!({"curve":"test:model:curve#guide"});
-    assert!(!unconstrained_loft(&admitted(guided)));
 }
 
 fn loft_payload() -> serde_json::Value {
@@ -221,8 +236,7 @@ fn loft_payload() -> serde_json::Value {
     let entry = json!({"parameter":0.0, "profile":[member], "path":{"auxiliaries":[], "flag":-1}});
     json!({
         "sections":[{"entries":[entry,entry]}, {"entries":[]}],
-        "parameters":{"kind":"ordered_ranges", "ranges":[[0.0,1.0],[0.0,1.0]]},
-        "closures":[0,0],"singularities":[0,0],"mode":0,"bridge":[],"cache":{"kind":"legacy"}
+        "layout":{"kind":"legacy","ranges":[[0.0,1.0],[0.0,1.0]],"closures":[{"kind":"open"},{"kind":"open"}],"singularities":[0,0],"mode":0,"bridge":[]}
     })
 }
 

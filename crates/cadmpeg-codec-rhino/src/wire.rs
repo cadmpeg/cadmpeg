@@ -4,7 +4,6 @@
 use std::fmt;
 use std::hash::Hash;
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -13,20 +12,6 @@ use crate::chunks::{checked_count_bytes, BoundedReader, FramingError};
 use crate::curves::GeometryError;
 use crate::layout::uuid_wire_form as uuid_wire;
 use crate::settings::MillimeterScale;
-
-/// Serializes `value` as compact JSON.
-pub(crate) fn json(value: &impl serde::Serialize) -> Result<String, CodecError> {
-    cadmpeg_core::serde_erase::to_json_string(value)
-        .map_err(|error| CodecError::malformed(error.to_string()))
-}
-
-/// Serializes `value` through `serde_json::Value`, which writes object keys in
-/// sorted order.
-pub(crate) fn canonical_json(value: &impl serde::Serialize) -> Result<String, CodecError> {
-    let value = cadmpeg_core::serde_erase::to_json_value(value)
-        .map_err(|error| CodecError::malformed(error.to_string()))?;
-    json(&value)
-}
 
 /// A UUID in canonical textual byte order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
