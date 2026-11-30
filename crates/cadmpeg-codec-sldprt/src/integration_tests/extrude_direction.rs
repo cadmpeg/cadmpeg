@@ -81,19 +81,9 @@ fn uncontradicted_travel_preserves_native_and_mirrored_controls() {
     }
 }
 
-/// The decoded direction, whether the decoder left the reversal flag
-/// unread, and the loss codes and messages of an extrusion of `operation`
-/// and `attributes` over a start cap at `z = 0` facing `-z` and an end cap
-/// at `z = side` facing `side`.
-fn cap_pair(
-    side: f64,
-    operation: &str,
-    attributes: &str,
-) -> (
-    ExtrudeDirection,
-    bool,
-    Vec<(cadmpeg_ir::report::loss::LossKind, String)>,
-) {
+/// An extrusion of `operation` and `attributes` over a start cap at `z = 0`
+/// facing `-z` and an end cap at `z = side` facing `side`.
+fn cap_part(side: f64, operation: &str, attributes: &str) -> Vec<u8> {
     use crate::test_support::history::sldprt_with_nested_sketch_profile;
     let mut body = cap(0, 700, 0.0, 1.0);
     body.extend(cap(200, 701, side, side));
@@ -107,12 +97,21 @@ fn cap_pair(
         keywords.as_bytes(),
     ));
     add_solidworks_version(&mut source, 18000);
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .expect("synthetic cap pair");
+    native_envelope_fixture(&source)
+}
+
+/// The decoded direction, whether the decoder left the reversal flag
+/// unread, and the loss codes and messages of the [`cap_part`].
+fn cap_pair(
+    side: f64,
+    operation: &str,
+    attributes: &str,
+) -> (
+    ExtrudeDirection,
+    bool,
+    Vec<(cadmpeg_ir::report::loss::LossKind, String)>,
+) {
+    let decoded = decode(cap_part(side, operation, attributes));
     let (direction, unread) = decoded
         .ir()
         .model
@@ -551,6 +550,54 @@ fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
 
     let (_, _, word) = extrusion_state(decode(written).ir(), anchor);
     assert_eq!(word, [0, 0, 0, 0]);
+}
+
+/// The stored caps contradict a travel only at the depth of their distance.
+/// An edit of the depth is written, and the part reads back the travel its
+/// record states.
+#[test]
+fn a_depth_edited_off_its_stored_caps_is_written() {
+    use cadmpeg_ir::design::edit::Literal;
+    use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+
+    let travel = |ir: &cadmpeg_ir::CadIr| {
+        let mut features = ir.design.features.iter();
+        let feature = features.find(|feature| feature.name.as_deref() == Some("Extrude"));
+        match &feature.expect("the extrusion").definition.operation {
+            DesignOperation::Extrude(extrude) => extrude.direction.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let decoded = decode(cap_part(-1.0, "Join", r#" DissectableChildren="1""#));
+    assert_eq!(travel(decoded.ir()), None);
+    let mut parameters = decoded.ir().design.parameters.iter();
+    let depth = parameters.find(|parameter| {
+        let name = parameter.name.as_ref();
+        name.is_some_and(|name| *name == "Depth")
+    });
+    let depth = depth.expect("the depth").id.clone();
+    let (written, losses) = edit_and_write(decoded, |ir| {
+        let value = cadmpeg_ir::scalar::FiniteReal::new(1500.0).expect("a finite depth");
+        let unit = Unit(vec![UnitFactor {
+            symbol: UnitSymbol::Mm,
+            power: std::num::NonZeroI8::new(1).expect("a power"),
+        }]);
+        ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
+            .expect("the design edits")
+            .set_dimension(&depth, Literal::Number { value, unit })
+            .expect("the depth is set");
+    })
+    .expect("the depth writes");
+    assert!(
+        losses
+            .iter()
+            .all(|(code, _)| !crate::test_support::is_edit_dropped(code)),
+        "{losses:?}"
+    );
+    assert_eq!(
+        travel(decode(written).ir()),
+        Some(DesignDirection::ProfileNormal { reversed: None })
+    );
 }
 
 /// The direction of `Extrude` in the inactive configuration `Alternate`.

@@ -91,6 +91,7 @@ fn timeline_features() -> Vec<Feature> {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: Some(format!("record-{name}")),
         })
         .collect()
@@ -207,6 +208,7 @@ fn replayed(
             ctx,
             names: &names,
             definition: &definition,
+            features,
         };
         let at = after(&features[2]);
         let latest = named("fillet");

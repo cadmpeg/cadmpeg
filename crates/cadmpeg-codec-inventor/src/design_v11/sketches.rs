@@ -13,17 +13,15 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
-use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::math::{portable::Portable, Point2};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
-#[cfg(test)]
-use cadmpeg_ir::sketches::{SketchEntity as LegacyEntity, SketchGeometryDefinition as Geometry};
+use crate::feature::node::NodeKind;
 
 #[cfg(test)]
-mod constraints;
+use cadmpeg_ir::sketches::SketchGeometryDefinition as Geometry;
 
 /// Curve ends by sketch, endpoint record and placement.
 type EndpointRoles<'a> =
@@ -32,8 +30,13 @@ type EndpointRoles<'a> =
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    reads: &crate::sketch::read::SketchReads,
+    reads: super::Reads<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let super::Reads {
+        sketches: reads,
+        nodes,
+        ..
+    } = reads;
     let mut losses = Vec::new();
     let roles = endpoint_roles(&reads.entities);
     let stored_points = unique_index(reads.entities.iter().filter_map(|entity| {
@@ -48,21 +51,19 @@ pub(super) fn project(
         .map(|entity| entity.id.clone())
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
-    for feature in &ir.model.features {
-        let (id, block) = match feature.evaluation.definition().operation() {
-            LegacyOperation::Sketch { sketch } => (sketch.id(), false),
-            LegacyOperation::SketchBlockDefinition { sketch } => (sketch.as_ref(), true),
-            _ => continue,
-        };
-        let Some(source) = id.and_then(|id| reads.sketches.iter().find(|item| &item.id == id))
-        else {
+    for source in &reads.sketches {
+        if !nodes
+            .nodes
+            .iter()
+            .any(|node| node.id == source.owner && node.kind == NodeKind::Sketch)
+        {
             continue;
-        };
+        }
         let Some(target) = ir
             .design
             .features
             .iter_mut()
-            .find(|item| item.id == feature.id)
+            .find(|item| item.id == source.owner)
         else {
             continue;
         };
@@ -85,20 +86,16 @@ pub(super) fn project(
         };
         ir.design.sketches.push(Sketch {
             id: source.id.clone(),
-            owner: feature.id.clone(),
+            owner: source.owner.clone(),
             name: source.name.clone(),
-            plane: if block {
-                SketchPlane::Block
-            } else {
-                SketchPlane::Placed(Box::new(Construction {
-                    inputs,
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved,
-                    resolved_in: BTreeMap::default(),
-                }))
-            },
+            plane: SketchPlane::Placed(Box::new(Construction {
+                inputs,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved,
+                resolved_in: BTreeMap::default(),
+            })),
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

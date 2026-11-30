@@ -1,20 +1,18 @@
-use crate::decode::feature_completeness::combine_definition_is_incomplete;
-
 use crate::native::attach::attach_initial_segment_bodies;
 use crate::native::attach::body_selection::boolean_participant_writer;
 use crate::native::attach::body_selection::boolean_target_writer;
 use crate::native::attach::body_selection::feature_body_selection;
 use crate::native::attach::body_selection::feature_body_selection_with_offset_blocks;
-use crate::native::attach::boolean_feature_definition;
+use crate::native::attach::boolean_operation_definition;
 use crate::native::attach::feature_body_outputs;
 use crate::native::attach::native_primary_body_references;
 use crate::native::attach::AnnotationBuilder;
 use crate::native::attach::CadIr;
 use crate::native::attach::FeatureId;
 use crate::native::history::BodyWriterHistory;
+use crate::native::operation::{BodyOperand, Definition};
 use crate::native::segments::BooleanOffsetStoreResolution;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::ids::BodyId;
 use std::collections::BTreeMap;
 
@@ -29,15 +27,14 @@ fn feature_body_selection_retains_complete_input_local_identities_atomically() {
             &BTreeMap::new(),
             "nx:om-object-indices#94,122".to_string()
         )
-        .into_selection(),
-        BodySelection::local(
+        .into_operand(),
+        BodyOperand::local(
             vec![
                 "nx:om-body-object#94".to_string(),
                 "nx:om-body-object#122".to_string(),
             ],
             "nx:om-object-indices#94,122".to_string(),
         )
-        .unwrap()
     );
     assert!(matches!(
         feature_body_selection(
@@ -46,8 +43,8 @@ fn feature_body_selection_retains_complete_input_local_identities_atomically() {
             &BTreeMap::new(),
             "nx:om-object-indices#94,123".to_string()
         )
-        .into_selection(),
-        BodySelection::Native(_)
+        .into_operand(),
+        BodyOperand::Native(_)
     ));
     let aliases = BTreeMap::from([(94, 94), (150, 94)]);
     assert_eq!(
@@ -57,12 +54,11 @@ fn feature_body_selection_retains_complete_input_local_identities_atomically() {
             &BTreeMap::new(),
             "nx:om-object-indices#94,150".to_string()
         )
-        .into_selection(),
-        BodySelection::local(
+        .into_operand(),
+        BodyOperand::local(
             vec!["nx:om-body-object#94".to_string()],
             "nx:om-object-indices#94,150".to_string(),
         )
-        .unwrap()
     );
     let bindings = BTreeMap::from([(94, vec![first.clone()])]);
     let segment_binding = |id: &str, stream_ordinal, body_object_index, alias| {
@@ -85,14 +81,11 @@ fn feature_body_selection_retains_complete_input_local_identities_atomically() {
             &bindings,
             "nx:om-object-index#94".to_string()
         )
-        .into_selection(),
-        BodySelection::Resolved {
-            bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                vec![first.clone()],
-            )
-            .expect("distinct bodies"),
-            native: "nx:om-object-index#94".to_string(),
-        }
+        .into_operand(),
+        BodyOperand::resolved(
+            vec![("nx:om-body-object#94".to_string(), first.clone())],
+            "nx:om-object-index#94".to_string()
+        )
     );
     assert_eq!(
         feature_body_outputs(94, &segment_bindings, &bindings),
@@ -116,8 +109,6 @@ fn feature_body_selection_retains_complete_input_local_identities_atomically() {
 
 #[test]
 fn feature_body_selection_uses_complete_offset_store_proof_for_colliding_index() {
-    use cadmpeg_ir::features::selections::BodySelection;
-
     let selection = feature_body_selection_with_offset_blocks(
         &[94],
         &BTreeMap::from([(94, 94)]),
@@ -126,12 +117,11 @@ fn feature_body_selection_uses_complete_offset_store_proof_for_colliding_index()
         "nx:om-object-index#94".to_string(),
     );
     assert_eq!(
-        selection.into_selection(),
-        BodySelection::local(
+        selection.into_operand(),
+        BodyOperand::local(
             vec!["nx:om-data-blocks-3:block#94".to_string()],
             "nx:om-object-index#94".to_string(),
         )
-        .unwrap()
     );
 }
 #[test]
@@ -286,7 +276,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
         Body {
@@ -296,7 +285,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
     ]);
@@ -337,18 +325,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             },
         })
     );
-    assert_eq!(
-        crate::evaluation::saved_body_census_evidence(&ir),
-        crate::evaluation::BodyCensusEvaluation::mismatch(
-            vec![bound],
-            ir.geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect()
-        )
-        .unwrap()
-    );
 }
 
 #[test]
@@ -367,7 +343,6 @@ fn segment_bound_bodies_match_bindings_by_exact_stream_prefix() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     }));
     let bindings = (0..256_u32)
@@ -453,10 +428,6 @@ fn body_write_does_not_materialize_missing_neutral_geometry() {
 
 #[test]
 fn nx_boolean_retains_disjoint_current_and_input_local_bodies() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-
     let operation = crate::native::features::FeatureBooleanOperation {
         id: "boolean#0".to_string(),
         operation_label: "operation#0".to_string(),
@@ -468,66 +439,31 @@ fn nx_boolean_retains_disjoint_current_and_input_local_bodies() {
         source_offset: 0,
     };
     let body = BodyId::mint("nx:s18:body#3".to_string()).expect("identity grammar");
-    let definition = boolean_feature_definition(
+    let definition = boolean_operation_definition(
         &operation,
         &BTreeMap::from([(94, 94), (122, 122)]),
         &BooleanOffsetStoreResolution::None,
         &BTreeMap::from([(94, vec![body.clone()])]),
-    )
-    .unwrap();
+    );
 
     assert_eq!(
         definition,
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                        body.clone()
-                    ],)
-                    .expect("distinct bodies"),
-                    native: "nx:om-object-index#94".to_string(),
-                },
-                BodySelection::local(
-                    vec!["nx:om-body-object#122".to_string()],
-                    "nx:om-object-indices#122".to_string(),
-                )
-                .unwrap(),
+        Definition::Combine {
+            kind: crate::native::features::FeatureBooleanKind::Subtract,
+            target: BodyOperand::resolved(
+                vec![("nx:om-body-object#94".to_string(), body)],
+                "nx:om-object-index#94".to_string()
+            ),
+            tools: BodyOperand::local(
+                vec!["nx:om-body-object#122".to_string()],
+                "nx:om-object-indices#122".to_string(),
             )
-            .unwrap(),
-
-            op: BooleanKind::Cut,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        })
+        }
     );
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature".to_string()).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-            definition,
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body]).unwrap(),
-        ),
-        native_ref: None,
-    };
-    assert!(!combine_definition_is_incomplete(&feature));
 }
 
 #[test]
 fn nx_boolean_projects_unique_offset_store_body_blocks_as_local_bodies() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     let operation = crate::native::features::FeatureBooleanOperation {
         id: "boolean#offset".to_string(),
         operation_label: "operation#offset".to_string(),
@@ -546,44 +482,32 @@ fn nx_boolean_projects_unique_offset_store_body_blocks_as_local_bodies() {
     ]);
 
     assert_eq!(
-        boolean_feature_definition(
+        boolean_operation_definition(
             &operation,
             &BTreeMap::new(),
             &BooleanOffsetStoreResolution::Complete(blocks.clone()),
             &BTreeMap::new(),
-        )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::local(
-                    vec!["nx:om-data-blocks-3:block#401".to_string()],
-                    "nx:om-object-index#401".to_string(),
-                )
-                .unwrap(),
-                BodySelection::local(
-                    vec![
-                        "nx:om-data-blocks-3:block#402".to_string(),
-                        "nx:om-data-blocks-3:block#403".to_string(),
-                    ],
-                    "nx:om-object-indices#402,403".to_string(),
-                )
-                .unwrap(),
+        ),
+        Definition::Combine {
+            kind: crate::native::features::FeatureBooleanKind::Unite,
+            target: BodyOperand::local(
+                vec!["nx:om-data-blocks-3:block#401".to_string()],
+                "nx:om-object-index#401".to_string(),
+            ),
+            tools: BodyOperand::local(
+                vec![
+                    "nx:om-data-blocks-3:block#402".to_string(),
+                    "nx:om-data-blocks-3:block#403".to_string(),
+                ],
+                "nx:om-object-indices#402,403".to_string(),
             )
-            .unwrap(),
-
-            op: BooleanKind::Join,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        })
+        }
     );
 }
 
 #[test]
 fn nx_boolean_writers_follow_selected_identity_namespace() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+    use cadmpeg_ir::features::FeatureId;
 
     let operation = crate::native::features::FeatureBooleanOperation {
         id: "boolean#writer-namespace".to_string(),
@@ -599,19 +523,15 @@ fn nx_boolean_writers_follow_selected_identity_namespace() {
         (401, "nx:om-data-blocks-3:block#401".to_string()),
         (402, "nx:om-data-blocks-3:block#402".to_string()),
     ]);
-    let definition = boolean_feature_definition(
+    let definition = boolean_operation_definition(
         &operation,
         &BTreeMap::new(),
         &BooleanOffsetStoreResolution::Complete(blocks.clone()),
         &BTreeMap::new(),
-    )
-    .unwrap();
-    let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) = &definition
-    else {
+    );
+    let Definition::Combine { target, tools, .. } = &definition else {
         panic!("Boolean definition");
     };
-    let target = operands.target();
-    let tools = operands.tools();
 
     let native_prior =
         FeatureId::mint("synthetic:test:id#native-prior".to_string()).expect("identity grammar");
@@ -635,18 +555,11 @@ fn nx_boolean_writers_follow_selected_identity_namespace() {
         (None, Some("nx:om-data-blocks-3:block#401"))
     );
 
-    let native_definition = FeatureDefinition::Operation(FeatureOperation::Combine {
-        operands: cadmpeg_ir::features::CombineOperands::new(
-            BodySelection::Native("nx:om-object-index#401".to_string()),
-            BodySelection::Native("nx:om-object-indices#402".to_string()),
-        )
-        .unwrap(),
-
-        op: BooleanKind::Join,
-        keep_tools: false,
-
-        destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-    });
+    let native_definition = Definition::Combine {
+        kind: crate::native::features::FeatureBooleanKind::Unite,
+        target: BodyOperand::Native("nx:om-object-index#401".to_string()),
+        tools: BodyOperand::Native("nx:om-object-indices#402".to_string()),
+    };
     assert_eq!(
         boolean_target_writer(&native_definition, 401),
         (Some(401), None)

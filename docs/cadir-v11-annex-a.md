@@ -141,7 +141,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
   "oneOf": [
     {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "description": "The construction states its own solved-cache tolerance.",
       "type": "object",
       "properties": {
         "kind": {
@@ -149,13 +149,14 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "legacy"
         },
         "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "description": "Solved-cache fit contract.",
           "$ref": "#/$defs/LegacyCache"
         }
       },
       "additionalProperties": false,
       "required": [
-        "kind"
+        "kind",
+        "cache"
       ]
     },
     {
@@ -181,53 +182,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `CacheContract_LoftRevisionForm`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/LoftRevisionForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
 ### `CacheContract_RevisionSurfaceForm_VariableFlags_Real`
 
 ```json
@@ -235,7 +189,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
   "oneOf": [
     {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "description": "The construction states its own solved-cache tolerance.",
       "type": "object",
       "properties": {
         "kind": {
@@ -243,13 +197,14 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "legacy"
         },
         "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "description": "Solved-cache fit contract.",
           "$ref": "#/$defs/LegacyCache"
         }
       },
       "additionalProperties": false,
       "required": [
-        "kind"
+        "kind",
+        "cache"
       ]
     },
     {
@@ -282,7 +237,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
   "oneOf": [
     {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "description": "The construction states its own solved-cache tolerance.",
       "type": "object",
       "properties": {
         "kind": {
@@ -290,13 +245,14 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "legacy"
         },
         "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "description": "Solved-cache fit contract.",
           "$ref": "#/$defs/LegacyCache"
         }
       },
       "additionalProperties": false,
       "required": [
-        "kind"
+        "kind",
+        "cache"
       ]
     },
     {
@@ -329,7 +285,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
   "oneOf": [
     {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
+      "description": "The construction states its own solved-cache tolerance.",
       "type": "object",
       "properties": {
         "kind": {
@@ -337,13 +293,14 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "legacy"
         },
         "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
+          "description": "Solved-cache fit contract.",
           "$ref": "#/$defs/LegacyCache"
         }
       },
       "additionalProperties": false,
       "required": [
-        "kind"
+        "kind",
+        "cache"
       ]
     },
     {
@@ -1246,7 +1203,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "$ref": "#/$defs/DeformableSurfaceData"
     },
     "cache": {
-      "description": "Cache contract: the revision-gated fields surrounding the support and\nshared surface tail, or the legacy solved-cache tolerance this\nconstruction states instead.",
+      "description": "Cache contract: the revision-gated fields surrounding the support and\nshared surface tail, or the legacy solved-cache tolerance this\nconstruction states instead. Absent: it states neither.",
       "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
     },
     "discontinuities": {
@@ -1271,7 +1228,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "required": [
     "support",
     "data",
-    "cache",
     "discontinuities",
     "discontinuity_flag"
   ]
@@ -1817,30 +1773,15 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "description": "Mutually exclusive legacy and revision-gated exact-spline layouts.",
   "oneOf": [
     {
-      "description": "Legacy solved-cache layout with ordered U/V ranges.",
+      "description": "Pre-revision record. Its U and V ranges are the construction's\n`parameter_ranges`.",
       "type": "object",
       "properties": {
         "kind": {
           "type": "string",
           "const": "legacy"
         },
-        "ranges": {
-          "description": "Ordered U and V parameter ranges.",
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "double"
-            },
-            "minItems": 2,
-            "maxItems": 2
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
         "extension": {
-          "description": "Native ASM extension integer following the ranges.",
+          "description": "ASM integer after the parameter ranges.",
           "type": "integer",
           "format": "int64"
         },
@@ -1852,7 +1793,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "additionalProperties": false,
       "required": [
         "kind",
-        "ranges",
         "extension"
       ]
     },
@@ -1865,7 +1805,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "revision"
         },
         "intervals": {
-          "description": "Two optional-bound parameter intervals in wire order.",
+          "description": "Unextended U and V parameter intervals with optional bounds. A\nreversed pair states no interval.",
           "type": "array",
           "items": {
             "type": "array",
@@ -2438,7 +2378,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "maxItems": 2
     },
     "discontinuities": {
-      "description": "Ordered discontinuity arrays.",
+      "description": "Discontinuity arrays a reader took. Absent when the source did not state them.",
       "type": "array",
       "items": {
         "type": "array",
@@ -2454,8 +2394,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "additionalProperties": false,
   "required": [
     "sides",
-    "parameter_range",
-    "discontinuities"
+    "parameter_range"
   ]
 }
 ```
@@ -2477,6 +2416,25 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     }
   },
   "additionalProperties": false
+}
+```
+
+### `IntersectionAsm`
+
+```json
+{
+  "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
+  "type": "object",
+  "properties": {
+    "discontinuity_flag": {
+      "description": "Native boolean following the discontinuity arrays.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "discontinuity_flag"
+  ]
 }
 ```
 
@@ -3289,6 +3247,179 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
+### `LoftClosure`
+
+```json
+{
+  "description": "Closure of a loft surface in one parameter direction.",
+  "oneOf": [
+    {
+      "description": "The surface is open.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "open"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "The surface is closed.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "closed"
+        },
+        "interval": {
+          "description": "Parameter interval of the closed direction, an ordered `[lo, hi]`\npair. A null bound is one the record leaves open. Stated by a\nrevision record only.",
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    {
+      "description": "The surface is closed and its parameter is periodic.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "periodic"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    }
+  ]
+}
+```
+
+### `LoftLayout`
+
+```json
+{
+  "description": "ASM loft record, filled only by a reader of one. Every pair is U, then V.",
+  "oneOf": [
+    {
+      "description": "Pre-revision loft record.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "ranges": {
+          "description": "Ordered U and V parameter intervals.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "closures": {
+          "description": "Closure of the U and V directions, with no interval.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LoftClosure"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "singularities": {
+          "description": "ASM singularity codes of the U and V directions.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "mode": {
+          "description": "ASM loft mode code.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "bridge": {
+          "description": "Native bridge tokens in source order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LoftBridgeToken"
+          }
+        },
+        "cache": {
+          "description": "Solved-cache fit contract, absent when the record states none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "ranges",
+        "closures",
+        "singularities",
+        "mode",
+        "bridge"
+      ]
+    },
+    {
+      "description": "Revision-gated loft record. It holds no singularity codes, mode or\nbridge.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "closures": {
+          "description": "Closure of the U and V directions. A closed direction states its\ninterval. The record does not state whether it is periodic.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LoftClosure"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "form": {
+          "description": "Revision-gated form.",
+          "$ref": "#/$defs/LoftRevisionForm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "closures",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
 ### `LoftMemberForm`
 
 ```json
@@ -4085,19 +4216,29 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `OffsetExtension`
+### `OffsetAsm`
 
 ```json
 {
   "description": "Mutually exclusive pre-revision and revision-gated offset layouts.",
   "oneOf": [
     {
-      "description": "Pre-revision conditional flag sequence.",
+      "description": "Pre-revision record.",
       "type": "object",
       "properties": {
         "kind": {
           "type": "string",
           "const": "legacy"
+        },
+        "u_sense": {
+          "description": "ASM code of the U sense slot.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "v_sense": {
+          "description": "ASM code of the V sense slot.",
+          "type": "integer",
+          "format": "int64"
         },
         "flags": {
           "description": "Conditional flag sequence in its positional wire form.",
@@ -4111,11 +4252,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "additionalProperties": false,
       "required": [
         "kind",
+        "u_sense",
+        "v_sense",
         "flags"
       ]
     },
     {
-      "description": "Revision-gated fields with the required four-boolean carrier run.",
+      "description": "Revision-gated record with the required four-boolean carrier run, whose\nfirst two booleans take the place of the sense codes.",
       "type": "object",
       "properties": {
         "kind": {
@@ -5247,9 +5390,9 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Shared surfaces, UV curves, interval, and discontinuity metadata.",
           "$ref": "#/$defs/IntcurveSupportContext"
         },
-        "discontinuity_flag": {
-          "description": "Native boolean following the discontinuity arrays.",
-          "type": "boolean"
+        "asm": {
+          "description": "ASM intersection record, absent when the source states none.",
+          "$ref": "#/$defs/IntersectionAsm"
         },
         "cache": {
           "description": "Solved-cache fit contract this construction states itself.",
@@ -5258,8 +5401,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       },
       "required": [
         "kind",
-        "context",
-        "discontinuity_flag"
+        "context"
       ]
     },
     {
@@ -5319,7 +5461,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       ]
     },
     {
-      "description": "Surface-related curve whose native subtype has no tail beyond the shared prefix.",
+      "description": "Surface-related curve. An ASM record fills the family's cache-first tail.\nA fit tolerance stated apart from that record is the scalar.",
       "type": "object",
       "properties": {
         "kind": {
@@ -5327,8 +5469,12 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "surface_curve"
         },
         "family": {
-          "description": "Native family, support context, and optional cache-first tail.",
+          "description": "Native family, support context, and optional ASM cache-first tail.",
           "$ref": "#/$defs/SurfaceCurveFamily"
+        },
+        "fit_tolerance": {
+          "description": "Fit tolerance of a solved cache, absent when the source states none\nand absent when `family` holds a cache-first tail.",
+          "$ref": "#/$defs/FitTolerance"
         }
       },
       "required": [
@@ -5434,7 +5580,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "maxItems": 2
         },
         "cache": {
-          "description": "Cache contract: the cache-first shared-context fields, or the legacy\nsolved-cache tolerance the context-first layout states instead.",
+          "description": "Cache contract: the cache-first shared-context fields, or the legacy\nsolved-cache tolerance the context-first layout states instead.\nAbsent: it states neither.",
           "$ref": "#/$defs/CacheContract_CacheFirstCurveForm"
         },
         "distance": {
@@ -5463,7 +5609,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "base",
         "base_range",
         "base_endpoints",
-        "cache",
         "distance",
         "shift",
         "scale"
@@ -5853,15 +5998,33 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "string",
           "const": "exact"
         },
-        "spline": {
-          "description": "Exact spline surface.",
+        "parameter_ranges": {
+          "description": "Active U and V parameter rectangle of the spline, each an ordered\n`[lo, hi]` pair. Absent where `asm` is a revision record, which states\nits own intervals; required elsewhere.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "cache": {
+          "description": "Solved-cache fit contract stated apart from an ASM record.",
+          "$ref": "#/$defs/LegacyCache"
+        },
+        "asm": {
+          "description": "ASM exact-spline record, when a reader took one.",
           "$ref": "#/$defs/ExactSpline"
         }
       },
       "additionalProperties": false,
       "required": [
-        "kind",
-        "spline"
+        "kind"
       ]
     },
     {
@@ -5956,7 +6119,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/TaperSurfaceKind"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
+          "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.",
           "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
@@ -5966,12 +6129,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "support",
         "reference",
         "parameter",
-        "taper",
-        "cache"
+        "taper"
       ]
     },
     {
-      "description": "Native loft defined by two section graphs and closure contracts.",
+      "description": "Native loft defined by two section graphs and an ASM loft record.",
       "type": "object",
       "properties": {
         "kind": {
@@ -5987,57 +6149,16 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "minItems": 2,
           "maxItems": 2
         },
-        "parameters": {
-          "description": "Spline surface parameters.",
-          "$ref": "#/$defs/SplineSurfaceParameters"
-        },
-        "closures": {
-          "description": "Native closure codes of the two parameter directions.",
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "singularities": {
-          "description": "Native singularity codes of the two parameter directions.",
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "mode": {
-          "description": "Native loft mode code.",
-          "type": "integer",
-          "format": "int64"
-        },
-        "bridge": {
-          "description": "Native bridge tokens in source order.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LoftBridgeToken"
-          }
-        },
-        "cache": {
-          "description": "Cache contract: the revision-gated loft form, or the legacy solved-cache tolerance this construction states instead.",
-          "$ref": "#/$defs/CacheContract_LoftRevisionForm"
+        "layout": {
+          "description": "ASM loft record.",
+          "$ref": "#/$defs/LoftLayout"
         }
       },
       "additionalProperties": false,
       "required": [
         "kind",
         "sections",
-        "parameters",
-        "closures",
-        "singularities",
-        "mode",
-        "bridge",
-        "cache"
+        "layout"
       ]
     },
     {
@@ -6284,7 +6405,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/Point3"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe directrix parameter interval is `parameter_interval`.",
+          "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.\nThe directrix parameter interval is `parameter_interval`.",
           "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
@@ -6292,8 +6413,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "required": [
         "kind",
         "directrix",
-        "direction",
-        "cache"
+        "direction"
       ]
     },
     {
@@ -6375,7 +6495,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "boolean"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe profile curve's optional endpoints are `reference_endpoints`.",
+          "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.\nThe profile curve's optional endpoints are `reference_endpoints`.",
           "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
@@ -6386,8 +6506,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "axis_origin",
         "axis_direction",
         "angular_interval",
-        "transposed",
-        "cache"
+        "transposed"
       ]
     },
     {
@@ -6440,7 +6559,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/Vector3"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
+          "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.",
           "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
@@ -6449,8 +6568,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "kind",
         "first",
         "second",
-        "basepoint",
-        "cache"
+        "basepoint"
       ]
     },
     {
@@ -6553,32 +6671,24 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "number",
           "format": "double"
         },
-        "u_sense": {
-          "description": "Native U parameter-direction sense enum, when carried.",
-          "type": "integer",
-          "format": "int64"
-        },
-        "v_sense": {
-          "description": "Native V parameter-direction sense enum, when carried.",
-          "type": "integer",
-          "format": "int64"
-        },
         "linear_support_extension": {
-          "description": "Whether the support continues as ruled linear strips outside its\nactive NURBS rectangle.",
+          "description": "Whether a B-spline support continues outside its active knot rectangle\nin its boundary tangent planes. `true`: each parameter outside the\nrectangle is clamped to the nearest boundary value, and the support is\n`S(u, v) = S(uc, vc) + (u - uc) Su(uc, vc) + (v - vc) Sv(uc, vc)` with\nthe normal of `(uc, vc)`. `false`: the source states that the support\ndoes not continue. Absent: the source states neither.",
           "type": "boolean"
         },
-        "extension": {
-          "description": "Legacy conditional extension flags or the revision-gated form.",
-          "$ref": "#/$defs/OffsetExtension"
+        "cache": {
+          "description": "Solved-cache fit contract stated apart from an ASM offset record.",
+          "$ref": "#/$defs/LegacyCache"
+        },
+        "asm": {
+          "description": "ASM offset record, when a reader took one.",
+          "$ref": "#/$defs/OffsetAsm"
         }
       },
       "additionalProperties": false,
       "required": [
         "kind",
         "support",
-        "distance",
-        "linear_support_extension",
-        "extension"
+        "distance"
       ]
     },
     {
@@ -6803,7 +6913,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/BlendCrossSection"
         },
         "cache": {
-          "description": "Cache contract: the native rolling-ball construction, which states its\nown cache form, or the legacy solved-cache tolerance stated instead.",
+          "description": "Cache contract: the native rolling-ball construction, which states its\nown cache form, or the legacy solved-cache tolerance stated instead.\nAbsent: it states neither.",
           "$ref": "#/$defs/CacheContract_RollingBallConstruction"
         }
       },
@@ -6812,8 +6922,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "kind",
         "supports",
         "radius",
-        "cross_section",
-        "cache"
+        "cross_section"
       ]
     },
     {
@@ -9404,79 +9513,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `SplineSurfaceParameters`
-
-```json
-{
-  "description": "Parameter fields carried by exact and loft spline-surface constructions.",
-  "oneOf": [
-    {
-      "description": "Ordered semantic U and V intervals in the legacy layout.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "ordered_ranges"
-        },
-        "ranges": {
-          "description": "Ordered U and V intervals.",
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "double"
-            },
-            "minItems": 2,
-            "maxItems": 2
-          },
-          "minItems": 2,
-          "maxItems": 2
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "ranges"
-      ]
-    },
-    {
-      "description": "Two parameter intervals in a revision-gated layout, each stored as an\nordered `[lo, hi]` pair of optional bounds. For exact and t-spline\nsurfaces these are the surface's unextended (pre-extension) parameter\nranges; for loft surfaces they are wrap ranges, where a reversed pair\n(`lo > hi`) encodes an empty interval (no wrap). `None` is a false\nbound-presence flag.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision_ranges"
-        },
-        "intervals": {
-          "description": "Two parameter intervals in serialized field order.",
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": {
-              "type": [
-                "number",
-                "null"
-              ],
-              "format": "double"
-            },
-            "minItems": 2,
-            "maxItems": 2
-          },
-          "minItems": 2,
-          "maxItems": 2
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "intervals"
-      ]
-    }
-  ]
-}
-```
-
 ### `SpringLayout`
 
 ```json
@@ -10003,7 +10039,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "format": "int64"
     },
     "cache": {
-      "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead.",
+      "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. Absent: it states neither.",
       "$ref": "#/$defs/CacheContract_SweepRevisionForm"
     },
     "layout": {
@@ -10031,7 +10067,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "additionalProperties": false,
   "required": [
     "primary_kind",
-    "cache",
     "layout",
     "discontinuities",
     "discontinuity_flag"
@@ -10706,7 +10741,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "type": "boolean"
     },
     "cache": {
-      "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. The revision layout stores\nthe shared tail first, then four optional parameter values\n(`support_bounds`), the type code as an enum, the nested subtransform\nscope, and the trailing integer.",
+      "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. Absent: it states\nneither. The revision layout stores the shared tail first, then four\noptional parameter values (`support_bounds`), the type code as an enum,\nthe nested subtransform scope, and the trailing integer.",
       "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
     }
   },
@@ -10717,8 +10752,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "subtransform",
     "trailing_value",
     "discontinuities",
-    "discontinuity_flag",
-    "cache"
+    "discontinuity_flag"
   ]
 }
 ```

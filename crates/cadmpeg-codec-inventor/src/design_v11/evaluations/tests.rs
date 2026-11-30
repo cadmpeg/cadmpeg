@@ -12,7 +12,7 @@ use cadmpeg_ir::features::{
     Feature as LegacyFeature, FeatureContent, FeatureDefinition, FeatureOperation,
     SketchFeatureBinding, UnresolvedFamily,
 };
-use cadmpeg_ir::history_body::{BodyTopology, HistoryStateRef};
+use cadmpeg_ir::history_body::{BodyTopology, HistoryBody, HistoryStateRef};
 use cadmpeg_ir::topology::Body;
 
 use super::*;
@@ -58,6 +58,49 @@ fn split(key: &str, ordinal: u64) -> LegacyFeature {
         }
     })).expect("split");
     feature(key, ordinal, operation)
+}
+
+/// The splits and stored bodies these fixtures build, as the records the
+/// decoder notes.
+fn records(ir: &CadIr) -> BTreeMap<String, crate::feature::operation::Operation> {
+    use cadmpeg_ir::features::direct_edit::SplitBodyTool;
+    use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
+    let mut operations = BTreeMap::new();
+    for feature in &ir.model.features {
+        if let FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}) =
+            feature.evaluation.definition()
+        {
+            operations.insert(
+                feature.native_ref.clone().expect("native ref"),
+                crate::feature::operation::Operation::Stored {
+                    keys: Vec::new(),
+                    bodies: feature.evaluation.outputs().clone(),
+                },
+            );
+        }
+        let FeatureDefinition::Operation(FeatureOperation::SplitBody {
+            targets: BodySelection::Native(target),
+            tool: SplitBodyTool::Faces(FaceSelection::Native(surface)),
+            extend_tool,
+        }) = feature.evaluation.definition()
+        else {
+            continue;
+        };
+        let Some(key) = feature.native_ref.clone() else {
+            continue;
+        };
+        operations.insert(
+            key,
+            crate::feature::operation::Operation::SplitBody {
+                targets: crate::feature::maps::BodyOperand::one(target.clone()),
+                tool: crate::feature::operation::SplitTool::Surface {
+                    native: surface.clone(),
+                },
+                extend: *extend_tool,
+            },
+        );
+    }
+    operations
 }
 
 fn sketch(key: &str, ordinal: u64) -> LegacyFeature {
@@ -156,38 +199,6 @@ fn project_part(ir: &mut CadIr, states: &BTreeMap<u32, StateRecords>) -> Vec<Los
     project_retaining(ir, states).0
 }
 
-fn no_sketches() -> crate::sketch::SketchInventory {
-    crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    }
-}
-
-/// The messages of the findings of the check that re-projects the design of
-/// `ir` from its admitted source operands.
-fn validate_operations_findings(ir: &CadIr) -> Vec<String> {
-    assert!(ir.model.omitted_arenas_held(), "the check runs");
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::validate_operations(
-        &ctx,
-        ir,
-        &crate::feature::FeatureInventory::default(),
-        &no_sketches(),
-        super::super::ParameterRecords::default(),
-    )
-    .expect("check")
-    .into_iter()
-    .map(|finding| finding.message)
-    .collect()
-}
-
 /// Project `ir` and return the losses and the undecoded records that the
 /// stated states reference.
 fn project_retaining(
@@ -208,12 +219,35 @@ fn project_over(
     project_with_evidence(
         ir,
         Evidence {
+            bodies: &[],
             active: None,
             features: &[],
             states,
         },
         document,
     )
+}
+
+/// The held bodies that the history bodies of `ir` copy.
+fn held(ir: &CadIr) -> Vec<HeldBody> {
+    ir.model
+        .history_bodies
+        .iter()
+        .map(|nest| {
+            let (feature, role) = match (&nest.produced_by, &nest.consumed_by) {
+                (Some(feature), None) => (feature, Role::Base),
+                (None, Some(feature)) => (feature, Role::Split),
+                _ => panic!("one feature holds the body"),
+            };
+            HeldBody {
+                id: nest.id.clone(),
+                feature: feature.clone(),
+                role,
+                ordinal: nest.state.ordinal,
+                identifier: nest.state.identifier,
+            }
+        })
+        .collect()
 }
 
 fn project_with_evidence(
@@ -226,13 +260,17 @@ fn project_with_evidence(
     let (ctx, root) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
     let mut losses = Vec::new();
+    let operations = records(ir);
+    let reads = super::super::Reads {
+        nodes: crate::test_support::records::read_with(&ir.model.features, &operations),
+        ..super::super::Reads::EMPTY
+    };
     super::super::project(
         &ctx,
         ir,
         &crate::feature::FeatureInventory::default(),
-        &no_sketches(),
         super::super::ParameterRecords::default(),
-        super::super::Reads::EMPTY,
+        reads,
         &mut losses,
     )
     .expect("projection");
@@ -240,6 +278,11 @@ fn project_with_evidence(
         .attach_native_unknown_records(ir, "inventor", document, &ctx)
         .expect("document records");
     let mut retained = Vec::new();
+    let bodies = held(ir);
+    let history = Evidence {
+        bodies: &bodies,
+        ..history
+    };
     super::project(&ctx, ir, history, &fidelity, &mut retained, &mut losses).expect("evaluations");
     (losses, retained)
 }
@@ -403,6 +446,7 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: Some(StateRef {
                 ordinal: 0,
                 state_id: 12,
@@ -421,7 +465,6 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     let (omitted, read) = write(&ir);
     assert_stated(&omitted, &nest);
     assert_eq!(read.design.scopes, ir.design.scopes);
-    assert_eq!(validate_operations_findings(&ir), Vec::<String>::new());
 }
 
 /// A Split rolled back to the end of part enters the current state, so the
@@ -445,6 +488,7 @@ fn a_rolled_back_split_enters_the_current_state() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: Some(StateRef {
                 ordinal: 0,
                 state_id: 12,
@@ -481,6 +525,7 @@ fn a_base_followed_only_by_sketches_holds_the_current_state() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: Some(StateRef {
                 ordinal: 0,
                 state_id: 12,
@@ -543,7 +588,6 @@ fn a_base_at_the_current_position_cannot_share_different_spline_bytes() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry = geometry.clone();
     state.unknowns = vec![spline(&[4, 5, 6])];
@@ -854,7 +898,6 @@ fn a_consumed_base_names_its_result_in_the_earlier_two_body_state() {
     let mut bodies = resolved.records().bodies.clone();
     bodies.sort_by(|left, right| left.id.cmp(&right.id));
     assert_eq!(bodies, vec![body(7), body(8)]);
-    assert!(validate_operations_findings(&ir).is_empty());
 }
 
 #[test]
@@ -893,6 +936,7 @@ fn the_active_body_state_ref_survives_an_omitted_legacy_nest() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: Some(StateRef {
                 ordinal: u32::try_from(cap + 1).expect("ordinal"),
                 state_id: 33,
@@ -933,6 +977,7 @@ fn a_split_cannot_enter_a_state_older_than_its_predecessors_bound_result() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: None,
             features: &[
                 bound_history("a", "extrude", 1, None),

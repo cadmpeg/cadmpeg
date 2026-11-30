@@ -378,6 +378,8 @@ fn a_typed_operation_with_fewer_operands_leaves_out_its_definition_and_dependenc
         bodies: Some(bodies.iter().map(|key| body(key)).collect()),
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     let dependency = FeatureId::mint("test:design:feature#sketch").expect("valid id");
     let fewer = project_fillet(base(), Vec::new(), vec![dependency.clone()], stored(&["a"]));
@@ -420,6 +422,8 @@ fn the_outputs_of_a_feature_are_carried_by_its_stored_geometry_or_state() {
             bodies: Some(vec![body("elsewhere")]),
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
         },
     );
     assert_eq!(cut_by_itself(&stored, FILLET), Some(Vec::new()));
@@ -543,7 +547,10 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::Dependencies,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component | FeatureField::Unstated => &[],
+        FeatureField::Placement
+        | FeatureField::Component
+        | FeatureField::DrivenBy
+        | FeatureField::Unstated => &[],
     }
 }
 
@@ -563,6 +570,7 @@ fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
         ParameterField::NativeRef => &[ModelParameterField::NativeRef],
         ParameterField::Scope
         | ParameterField::Tolerance
+        | ParameterField::Decimals
         | ParameterField::Comment
         | ParameterField::NativeOptions
         | ParameterField::SourceSettings => &[],

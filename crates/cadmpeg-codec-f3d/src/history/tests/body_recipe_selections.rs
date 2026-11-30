@@ -143,7 +143,6 @@ fn face_geometry() -> (
         name: None,
         color: None,
         visible: Some(true),
-        native_ref: None,
         unstated: None,
     };
     let region = Region::new(
@@ -245,7 +244,6 @@ fn linked_body() -> Option<cadmpeg_ir::ids::BodyId> {
         name: None,
         color: None,
         visible: Some(true),
-        native_ref: None,
         unstated: None,
     };
     let recipe = ConstructionRecipe {

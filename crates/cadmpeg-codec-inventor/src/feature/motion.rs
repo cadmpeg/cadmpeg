@@ -5,10 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::direct_edit::{AxisAngle, FaceMotion};
 use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
+use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::math::Vector3;
@@ -16,6 +15,8 @@ use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::maps::BodyOperand;
+use super::operation::{operands::FaceRead, Operation, Turn};
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
@@ -53,7 +54,7 @@ type PropertyIndex<'a> = HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>
 type TransformIndex<'a> = HashMap<(&'a str, u32), Option<&'a PmDcTransform>>;
 
 struct Motion<'a> {
-    operation: FeatureOperation,
+    operation: Operation,
     selection: &'a PmDcFeatureProperty,
     bodies: Vec<String>,
 }
@@ -164,8 +165,8 @@ fn decode<'a>(
             let matrix = transform(source, *reference, transforms)?;
             let (translation, rotation) = rigid_motion(matrix)?;
             Some(Motion {
-                operation: FeatureOperation::MoveBody {
-                    bodies: BodySelection::local(bodies.clone(), selection.id()).ok()?,
+                operation: Operation::MoveBody {
+                    bodies: BodyOperand::local(selection.id(), bodies.clone()),
                     translation,
                     rotation,
                     copies: 0,
@@ -245,12 +246,10 @@ fn decode<'a>(
                 UnitVector3::normalized(vector)?
             };
             Some(Motion {
-                operation: FeatureOperation::MoveFace {
-                    faces: FaceSelection::Native(faces.id()),
-                    motion: FaceMotion::Translate {
-                        direction: FeatureDirection3::from(direction),
-                        distance: cadmpeg_ir::scalar::Length::new(distance)?,
-                    },
+                operation: Operation::MoveFaces {
+                    faces: FaceRead::Native(faces.id()),
+                    direction,
+                    distance: cadmpeg_ir::scalar::Length::new(distance)?,
                 },
                 selection,
                 bodies,
@@ -260,7 +259,7 @@ fn decode<'a>(
     }
 }
 
-fn rigid_motion(matrix: [[f64; 4]; 4]) -> Option<(FiniteVector3, Option<AxisAngle>)> {
+fn rigid_motion(matrix: [[f64; 4]; 4]) -> Option<(FiniteVector3, Option<Turn>)> {
     if matrix[3] != [0.0, 0.0, 0.0, 1.0] {
         return None;
     }
@@ -320,7 +319,7 @@ fn rigid_motion(matrix: [[f64; 4]; 4]) -> Option<(FiniteVector3, Option<AxisAngl
     let angle = Angle::new(2.0 * sine.atan2(w))?;
     Some((
         translation,
-        Some(AxisAngle {
+        Some(Turn {
             origin: FinitePoint3::ZERO,
             direction: FeatureDirection3::from(direction),
             angle,
@@ -338,6 +337,7 @@ pub(super) fn project(
         return None;
     }
     let motion = decode(source, &index.properties, &index.transforms)?;
+    let copied = motion.operation.arena()?;
     let members = FeatureResultMembers::new(
         motion
             .bodies
@@ -365,7 +365,7 @@ pub(super) fn project(
         feature.id = id;
         feature.source_properties = super::boolean_properties(source, &[11], index);
         feature.source_tag = Some(
-            if matches!(motion.operation, FeatureOperation::MoveFace { .. }) {
+            if matches!(motion.operation, Operation::MoveFaces { .. }) {
                 "move_face"
             } else {
                 "move_body"
@@ -373,8 +373,9 @@ pub(super) fn project(
             .into(),
         );
         feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(motion.operation),
+            FeatureDefinition::Operation(copied),
         );
+        index.note_operation(&source.id(), motion.operation);
         Ok((feature, result))
     })())
 }
@@ -418,7 +419,9 @@ impl<'a> ValidationIndex<'a> {
         bodies: &HashMap<String, cadmpeg_ir::ids::BodyId>,
     ) -> bool {
         decode(source, &self.properties, &self.transforms).is_some_and(|motion| {
-            let mut expected = motion.operation;
+            let Some(mut expected) = motion.operation.arena() else {
+                return false;
+            };
             // A historical face selection keeps its native collection; the
             // face join is checked by `face_selection::valid`.
             if let (

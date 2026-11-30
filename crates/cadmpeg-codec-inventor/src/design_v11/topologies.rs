@@ -10,8 +10,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
@@ -21,40 +19,31 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Sele
 use cadmpeg_ir::features::evaluation::{
     FeatureInputTopology, FeatureResultTopology, HistoricalEdgeGeometry,
 };
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{Feature as LegacyFeature, FeatureOperation as LegacyOperation};
-use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
+use cadmpeg_ir::ids::FeatureInputTopologyId;
 use cadmpeg_ir::CadIr;
+
+use crate::feature::node::Nodes;
+use crate::feature::operation::operands::{EdgeRead, FaceRead};
+use crate::feature::operation::Operation;
 
 /// State the restatement of each input and result topology record that a
 /// design feature of `ir` restates. `properties` holds the identities of the
 /// native feature property records.
-///
-/// # Errors
-///
-/// Returns a codec error where the decode's resource policy refuses the
-/// visit of a feature's references.
-pub(super) fn restate(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    properties: &BTreeSet<String>,
-) -> Result<(), CodecError> {
-    let typed = ir
-        .model
-        .features
-        .iter()
-        .filter_map(|feature| {
+pub(super) fn restate(ir: &mut CadIr, nodes: Nodes<'_>, properties: &BTreeSet<String>) {
+    let typed = nodes
+        .stated()
+        .filter_map(|(node, recorded)| {
             let index = ir
                 .design
                 .features
-                .binary_search_by(|item| item.id.cmp(&feature.id))
+                .binary_search_by(|item| item.id.cmp(&node.id))
                 .ok()?;
             let operation = &ir.design.features[index].definition.operation;
             (!matches!(
                 operation,
                 FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
             ))
-            .then_some((&feature.id, (feature, operation)))
+            .then_some((&node.id, (recorded, operation)))
         })
         .collect::<BTreeMap<_, _>>();
     let mut inputs = BTreeMap::new();
@@ -66,15 +55,10 @@ pub(super) fn restate(
     }
     let mut restated = Vec::new();
     for input in &ir.model.feature_input_topologies {
-        let Some(&(feature, operation)) = typed.get(&input.input_of) else {
+        let Some(&(recorded, operation)) = typed.get(&input.input_of) else {
             continue;
         };
-        let mut referenced = false;
-        feature.visit_identity_references(ctx, &mut |id| {
-            referenced |= id == input.id.as_str();
-            Ok(())
-        })?;
-        if !referenced {
+        if !selects_from(recorded, &input.id) {
             continue;
         }
         let operands = if inputs.get(&input.input_of) == Some(&true) {
@@ -90,7 +74,7 @@ pub(super) fn restate(
     }
     let picked: BTreeSet<(&str, &str)> = typed
         .values()
-        .flat_map(|(feature, _)| generated_edges(feature))
+        .flat_map(|(recorded, _)| generated_edges(recorded))
         .collect();
     for result in &ir.model.feature_result_topologies {
         if ir
@@ -112,7 +96,18 @@ pub(super) fn restate(
             .restated_mut()
             .record(&legacy, Restater::Record(feature), cut);
     }
-    Ok(())
+}
+
+/// Whether an edge or face operand of `operation` joins the input state `state`.
+fn selects_from(operation: &Operation, state: &FeatureInputTopologyId) -> bool {
+    operation
+        .edges()
+        .into_iter()
+        .any(|edges| matches!(edges, EdgeRead::Historical { state: of, .. } if of == state))
+        || matches!(
+            operation.faces(),
+            Some(FaceRead::Historical { state: of, .. }) if of == state
+        )
 }
 
 /// Selectors stated by an operation's geometry operands in its input state.
@@ -292,29 +287,17 @@ fn result_cut(
 }
 
 /// The (feature, local edge) pairs that the generated-edge selections of
-/// `feature` pick.
-fn generated_edges(feature: &LegacyFeature) -> Vec<(&str, &str)> {
-    let selections: Vec<&EdgeSelection> = match feature.evaluation.definition().operation() {
-        LegacyOperation::Fillet { groups } => groups.iter().map(|group| &group.edges).collect(),
-        LegacyOperation::Chamfer { groups, .. } => {
-            groups.iter().map(|group| &group.edges).collect()
-        }
-        LegacyOperation::SheetMetalAttachedPlate { attachment, .. }
-        | LegacyOperation::SheetMetalBend { attachment, .. } => vec![attachment],
-        _ => Vec::new(),
-    };
-    selections
+/// `operation` pick.
+fn generated_edges(operation: &Operation) -> impl Iterator<Item = (&str, &str)> {
+    operation
+        .edges()
         .into_iter()
         .filter_map(|selection| match selection {
-            EdgeSelection::Generated { edges, .. } => Some(edges),
+            EdgeRead::Generated { edges, .. } => Some(edges),
             _ => None,
         })
-        .flat_map(|edges| {
-            edges
-                .iter()
-                .map(|edge| (edge.feature.as_str(), edge.local_id.as_str()))
-        })
-        .collect()
+        .flatten()
+        .map(|edge| (edge.feature.as_str(), edge.local_id.as_str()))
 }
 
 /// The witness of an edge as a feature's stored input state samples it: its

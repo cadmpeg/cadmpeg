@@ -91,6 +91,7 @@ fn parameter(
         value: value.map(|value| ParameterValue::Number(crate::test_support::real(value))),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -116,6 +117,7 @@ fn feature(id: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }

@@ -11,7 +11,7 @@ use super::{
     profile_roster_construction_axis, profile_roster_origin_axis_endpoints,
     profile_roster_principal_axis_endpoints, revolution_axis_off_profile_plane_note,
     revolution_line_reference_inputs as typed_revolution_line_reference_inputs,
-    temporary_axis_reference as typed_temporary_axis_reference,
+    temporary_axis_reference as typed_temporary_axis_reference, PlacedProfile,
 };
 use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
@@ -20,10 +20,12 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, SketchInputEntity,
     SketchInputKind, SketchRelationKind,
 };
+use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::sketches::{Sketch, SketchId};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, HashSet};
 
 fn compact_line_reference_directions_test(
@@ -58,7 +60,18 @@ fn profile_roster_construction_axis_test(
     sketch: &Sketch,
     surfaces: &[Surface],
 ) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
-    profile_roster_construction_axis(lane, profile_native, sketch, surfaces, &[])
+    let profile = PlacedProfile {
+        record: profile_native,
+        sketch: &sketch.id,
+        frame: sketch.resolved_placement()?,
+        local: false,
+    };
+    let axis = profile_roster_construction_axis(lane, &profile, surfaces)?;
+    Some(cadmpeg_ir::features::revolve::RevolutionAxis {
+        origin: axis.origin,
+        direction: axis.direction.into(),
+        reference: None,
+    })
 }
 
 fn temporary_axis_reference(
@@ -1101,7 +1114,6 @@ fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let first = cylinder("first", Point3::new(0.0, 0.0, 0.0));
     let second = cylinder("second", Point3::new(10.0, 0.0, 0.0));
@@ -1112,14 +1124,10 @@ fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
     );
     assert_eq!(
         common_generated_surface_axis(&[first.clone(), second]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
+        Some(AxisValue {
             origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
+            direction: UnitVector3::X_AXIS,
         })
     );
     assert_eq!(

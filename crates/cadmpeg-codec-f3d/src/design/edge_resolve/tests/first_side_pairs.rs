@@ -130,7 +130,7 @@ fn treatment_group_charges_the_first_side_pair_assumption() {
     let feature = FeatureId::mint("f3d:model:feature#first-side-pairs").unwrap();
     let mut losses = Vec::new();
     let selection = crate::test_support::with_decode_context(|ctx| {
-        crate::design::edge_resolve::resolved_edge_treatment_group_with_corners(
+        crate::design::edge_resolve::arena::resolved_edge_treatment_group_with_corners(
             &selection_group,
             EdgeTreatmentInputs {
                 groups: std::slice::from_ref(&selection_group),

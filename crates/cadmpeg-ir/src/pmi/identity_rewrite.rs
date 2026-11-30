@@ -4,7 +4,7 @@
 use super::{
     DatumReference, DatumReferences, DatumTargetForm, DimensionDisplay, DimensionModifier,
     FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
+    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
     PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 
@@ -12,14 +12,15 @@ rewrite_record!(DatumReference, []; {datum, precedence, common_group, modifiers}
 rewrite_record!(DatumReferences, []; (field0));
 rewrite_enum!(DatumTargetForm, []; {
     Point,
-    Line,
-    Rectangle,
-    Circle,
-    CircularCurve,
+    Line {length},
+    Rectangle {length, width},
+    Circle {diameter},
+    CircularCurve {diameter},
     Area,
     Curve,
     Other(field0),
 });
+rewrite_record!(Movable, []; {direction});
 rewrite_enum!(PmiDimensionKind, []; {
     Size,
     Location,
@@ -42,6 +43,8 @@ rewrite_enum!(DimensionModifier, []; {
     Reference,
     Statistical,
     ControlledRadius,
+    Envelope,
+    Independency,
     Other(field0),
 });
 rewrite_enum!(GeometricToleranceKind, []; {
@@ -73,7 +76,7 @@ rewrite_record!(PmiAnnotation, []; {id, name, visible, targets, unstated, defini
 rewrite_enum!(PmiDefinition, []; {
     Datum {identification},
     DatumSystem {references},
-    DatumTarget {form, identification, basis},
+    DatumTarget {form, identification, datum, placement, movable, basis},
     GeometricTolerance {tolerance, magnitude, defined_unit, defined_area_unit, defined_area_second_unit, datum_system, modifiers, displacement, maximum_upper, composite_of, zones},
     Dimension(field0),
     Presentation(field0),
@@ -92,6 +95,8 @@ rewrite_enum!(PmiTarget, []; {
     Occurrence {occurrence},
     Surface {surface},
     Subd {subd},
+    Tessellation {tessellation},
+    Annotation {annotation},
     Feature {feature},
     ViewElement {view, element},
     External {document, object},

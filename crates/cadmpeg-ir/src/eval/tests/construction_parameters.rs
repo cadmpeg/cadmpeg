@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::geometry::legacy_cache::CacheContract;
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::ExtrusionSurfaceConstruction;
@@ -27,7 +26,6 @@ fn line_in_nurbs_carrier() -> (CadIr, CurveId) {
         id: curve_id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
         source_object: None,
-        native_ref: None,
     });
     (ir, curve_id)
 }
@@ -68,13 +66,7 @@ fn extrusion_partials_preserve_zero_acceleration_at_large_parameter_scale() {
     let index = crate::index::ModelIndex::build(&ir);
     let direction = Vector3::new(0.0, 0.0, 1.0);
     let extrusion = |direction| {
-        ExtrusionSurfaceConstruction::try_new(
-            id.clone(),
-            Some([0.0, 1e200]),
-            direction,
-            None,
-            CacheContract::from_form(None),
-        )
+        ExtrusionSurfaceConstruction::try_new(id.clone(), Some([0.0, 1e200]), direction, None, None)
     };
     let partials = super::super::model_native_extrusion_jet(
         crate::eval::admission::EvaluationAdmission::Standard,
@@ -119,7 +111,6 @@ fn extrusion_breaks_lie_at_the_directrix_knots_inside_the_domain_past_an_unknown
         id: directrix.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(square)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: surface.clone(),
@@ -128,7 +119,6 @@ fn extrusion_breaks_lie_at_the_directrix_knots_inside_the_domain_past_an_unknown
             cache: Some(SolvedSurfaceGeometry::Unknown { record: None }),
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
@@ -138,7 +128,7 @@ fn extrusion_breaks_lie_at_the_directrix_knots_inside_the_domain_past_an_unknown
                 None,
                 Vector3::new(0.0, 0.0, -1.0),
                 None,
-                CacheContract::from_form(None),
+                None,
             )
             .unwrap(),
         ),

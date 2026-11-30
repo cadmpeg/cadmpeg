@@ -107,6 +107,7 @@ fn blank_parameter(key: u32) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -127,6 +128,7 @@ fn native_feature(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         unstated: None,
         native_ref: None,
     }

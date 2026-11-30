@@ -1936,12 +1936,12 @@ fn project_joint_origin_operand(
         scope_record_index,
         &crate::records::feature::scope::DesignFeatureKind::JointOrigin,
     )?;
-    crate::design::feature_project::joint_origin_frame(target_scope).map(|_| {
-        JointOperand::root(
-            crate::ids::neutral_feature_id(target_scope).into_string(),
-            Vec::new(),
-        )
-    })
+    crate::design::datum::Frame::from(target_scope.joint_origin_transform()?)
+        .coordinate_system()?;
+    Some(JointOperand::root(
+        crate::ids::neutral_feature_id(target_scope).into_string(),
+        Vec::new(),
+    ))
 }
 
 fn unique_scope<'a>(

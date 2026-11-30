@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Format-neutral drawing sheets, resources, views, and annotations.
+//! A drawing is a structure: a set of sheets, a sheet, a template, a view,
+//! a projection group, a clip, or a record whose meaning has no arm.
+//!
+//! Positions live on the record that lists an item. A view states what it
+//! shows and how it was derived. Lengths are millimetres. Angles are
+//! radians. A direction is not a unit vector.
 
 use crate::math::portable::Portable;
 use cadmpeg_core::text::NonBlankString;
@@ -9,248 +14,530 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::design::options::NativeOptions;
+use crate::features::geometry::FinitePoint3;
+use crate::geometry::pcurve::PcurveNurbs;
+use crate::ids::Identity;
+use crate::pmi::PmiTarget;
+use crate::references::InstanceTarget;
+use crate::scalar::{Angle, PositiveLength, PositiveReal};
+use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
+
 crate::ids::id_type!(
-    /// Stable identity of one neutral drawing entity.
+    /// Stable identity of one neutral drawing record.
     DrawingId, compose
 );
 
-/// Semantic role of a drawing entity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, DeserializeName)]
+/// What one drawing record is.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[serde(deny_unknown_fields)]
-pub enum DrawingKind {
-    /// Sheet containing ordered views.
-    Page,
-    /// Page template or border resource.
-    Template,
-    /// Model-derived drawing view.
-    View,
-    /// Projected child view.
-    Projection,
-    /// Section or detail view.
-    Section,
-    /// Enlarged detail view.
-    Detail,
-    /// Measured drawing dimension.
-    Dimension,
-    /// Text annotation placed on a drawing.
-    Annotation,
-    /// Balloon or callout annotation.
-    Balloon,
-    /// Reusable drawing symbol.
-    Symbol,
-    /// Raster image placed on a drawing.
-    Image,
-    /// Leader geometry or annotation.
-    Leader,
-    /// Extension-defined drawing object.
-    Other,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DrawingDefinition {
+    /// One revision of a drawing and the sheets issued with it.
+    Set(DrawingSet),
+    /// One sheet. Its frame has its origin at the lower-left corner, x to
+    /// the right, y up, in millimetres.
+    Sheet(Sheet),
+    /// A border and title block a sheet names.
+    Template(Template),
+    /// One view. Its view frame has its origin at the view's origin, x to
+    /// the right and y up, in millimetres before `scale` and before the
+    /// rotation of the listing that places it.
+    View(Box<View>),
+    /// Views issued together, each placed from the group's origin. Its
+    /// sheet frame has its origin there, the axes of the sheet, and sheet
+    /// millimetres.
+    ProjectionGroup(ProjectionGroup),
+    /// A window on a sheet. Its sheet frame has its origin at the clip's
+    /// origin, the axes of the sheet, and sheet millimetres.
+    Clip(Clip),
+    /// A drawing record whose meaning has no arm, or the stand-in of a
+    /// record the reader gave up.
+    Native {
+        /// The source's name of the record's type. Absent on a stand-in and
+        /// when the source names no type.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_native_type"
+        )]
+        native_type: Option<NonBlankString>,
+    },
 }
 
-/// A page, template, view, projection, section, or drawing annotation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// One revision of a drawing: the sheets issued together.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct Drawing {
-    /// Stable drawing identity.
-    pub id: DrawingId,
-    /// Application object persisting this drawing entity.
-    pub object: crate::ids::Identity,
-    /// Format-neutral semantic role.
-    pub kind: DrawingKind,
-    /// Exact runtime type for extension-safe classification.
+pub struct DrawingSet {
+    /// The drawing number, as the source spells it. Absent when the source
+    /// states none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_runtime_type"
+        deserialize_with = "deserialize_number"
     )]
-    pub runtime_type: Option<String>,
-    /// Whether the source explicitly displays this drawing entity.
+    pub number: Option<NonBlankString>,
+    /// The drawing type, as the source spells it. Absent when the source
+    /// states none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_visible"
+        deserialize_with = "deserialize_drawing_type"
     )]
-    pub visible: Option<bool>,
-    /// Ordered relationships grouped by exact source-property role.
-    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
-    pub relationships: BTreeMap<NonBlankString, Vec<crate::references::ReferenceSelection>>,
-    /// Page template drawing identity.
+    pub drawing_type: Option<NonBlankString>,
+    /// This revision's identifier, as the source spells it. Absent when the
+    /// source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_revision"
+    )]
+    pub revision: Option<NonBlankString>,
+    /// The scale the drawing is meant for, as the source's text. It is not
+    /// the scale of any view. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_intended_scale"
+    )]
+    pub intended_scale: Option<NonBlankString>,
+    /// The sheets of this revision, in source order, or in identity order
+    /// where the source's list is a set.
+    pub sheets: Vec<SetSheet>,
+}
+
+/// One sheet of a drawing revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SetSheet {
+    /// The sheet record.
+    pub sheet: DrawingId,
+    /// The sheet's number in the set, as the source spells it. Absent when
+    /// the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_number"
+    )]
+    pub number: Option<NonBlankString>,
+}
+
+/// One sheet.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Sheet {
+    /// The identifier of this sheet's own revision, as the source spells it.
+    /// Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_revision"
+    )]
+    pub revision: Option<NonBlankString>,
+    /// Width and height in the sheet frame, millimetres. Absent when the
+    /// source states no size. A sheet that names a template which states a
+    /// size states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_sheet_size"
+    )]
+    pub size: Option<SheetSize>,
+    /// The template this sheet uses. Absent when the source names none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_template"
     )]
     pub template: Option<DrawingId>,
-    /// The drawing records a page shows or a view collection holds, in
-    /// source order, or in id order where the source's list is a set.
-    pub views: Vec<DrawingId>,
-    /// The view a section or detail view is cut or magnified from.
+    /// The views, groups, and clips the source places on the sheet itself,
+    /// in source order, or in identity order where the source's list is a
+    /// set. An item a group or a clip of the sheet lists is not listed here.
+    pub items: Vec<Placed>,
+    /// The scale a view of this sheet takes when its `scale_from` is
+    /// `Sheet`: sheet length over view-frame length, with no unit. Absent
+    /// when the source states none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_base_view"
+        deserialize_with = "deserialize_scale"
     )]
-    pub base_view: Option<DrawingId>,
-    /// Origin in millimetres from the page lower-left corner, x right and y up.
-    /// Absent where the source origin is relative to another record.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(deserialize_with = "deserialize_position")]
-    pub position: Option<crate::units::FiniteVector<2>>,
-    /// Positive view scale.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(deserialize_with = "deserialize_scale")]
-    pub scale: Option<crate::scalar::PositiveReal>,
-    /// Nonzero direction from the model toward the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(deserialize_with = "deserialize_direction")]
-    pub direction: Option<crate::units::NonzeroVector<3>>,
-    /// Counterclockwise view rotation on the page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(deserialize_with = "deserialize_rotation")]
-    pub rotation: Option<crate::scalar::Angle>,
-    /// Sheet dimensions in millimetres and ordered title-block fields.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_sheet"
-    )]
-    pub sheet: Option<DrawingSheet>,
-    /// Curves in source order. Origin is the view origin; X points right and Y points up.
-    /// Coordinates are millimetres before view scale and rotation.
-    pub curves: Vec<DrawingCurve>,
-    /// Page-space template primitives and positioned text; template owners only.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_template_geometry"
-    )]
-    pub template_geometry: Option<TemplateGeometry>,
-    /// Explicit horizontal model axis; view owners only.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_x_direction"
-    )]
-    pub x_direction: Option<crate::units::NonzeroVector<3>>,
-    /// Where a view's scale comes from.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scale_from"
-    )]
-    pub scale_from: Option<ScaleFrom>,
-    /// A sheet's or a projection group's projection angle; a group with
-    /// `None` takes its sheet's.
+    pub scale: Option<PositiveReal>,
+    /// The sheet's projection angle. Absent when the source states none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_projection"
     )]
     pub projection: Option<ProjectionAngle>,
-    /// The focus distance of a perspective view.
+}
+
+/// Width and height on a sheet, in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SheetSize {
+    /// Positive width in millimetres.
+    pub width: PositiveLength,
+    /// Positive height in millimetres.
+    pub height: PositiveLength,
+}
+
+/// A view, group, or clip placed on the sheet, group, or clip that lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Placed {
+    /// The listed view, group, or clip.
+    pub drawing: DrawingId,
+    /// The item's origin in the lister's sheet frame, millimetres. Absent
+    /// when the source states no position.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_position"
+    )]
+    pub position: Option<FiniteVector<2>>,
+    /// Counterclockwise rotation of the item about its origin, radians.
+    /// Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rotation"
+    )]
+    pub rotation: Option<Angle>,
+}
+
+/// A border and title block.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Template {
+    /// The size of a sheet that names this template, millimetres. Absent
+    /// when the source states no size.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_sheet_size"
+    )]
+    pub size: Option<SheetSize>,
+    /// Title-block fields, in the order the source stores them. A name
+    /// occurs once.
+    pub fields: Vec<TitleBlockField>,
+    /// Border curves and text in the frame of the sheet that names the
+    /// template, millimetres. Absent when the reader reads none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_template_geometry"
+    )]
+    pub geometry: Option<TemplateGeometry>,
+}
+
+/// One view of a model.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct View {
+    /// How the view is derived from another view. Absent when the source
+    /// states no derivation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_derivation"
+    )]
+    pub derivation: Option<ViewDerivation>,
+    /// What the view shows, in source order, or in identity order where the
+    /// source's list is a set. Empty when the source names nothing here. An
+    /// entry is not a view element.
+    pub shows: Vec<InstanceTarget<PmiTarget>>,
+    /// The view's scale: sheet length over view-frame length, with no unit.
+    /// A point of the view frame reaches the lister's sheet frame by this
+    /// scale, then the listing's rotation, then its position. Absent when
+    /// the source states none; a view that a group lists then takes the
+    /// group's.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scale"
+    )]
+    pub scale: Option<PositiveReal>,
+    /// Where the source takes `scale` from. Absent when the source does not
+    /// state it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scale_from"
+    )]
+    pub scale_from: Option<ScaleFrom>,
+    /// Direction from the model toward the viewer, in model space. The
+    /// components have no unit and need not be a unit vector. Absent when
+    /// the source states no direction.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_direction"
+    )]
+    pub direction: Option<NonzeroVector<3>>,
+    /// The view frame's x axis in model space. The components have no unit
+    /// and need not be a unit vector. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_x_direction"
+    )]
+    pub x_direction: Option<NonzeroVector<3>>,
+    /// The model point at the view frame's origin, in model space,
+    /// millimetres. The view plane passes through it, across `direction`.
+    /// Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_origin"
+    )]
+    pub origin: Option<FinitePoint3>,
+    /// The distance of a perspective view's eye from the view plane, in
+    /// view-frame millimetres: before `scale`. The eye lies over the view
+    /// frame's origin, along `direction`. Absent for a parallel view and
+    /// when the source states no such eye.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_perspective"
     )]
-    pub perspective: Option<crate::scalar::PositiveLength>,
-    /// How a view's hidden-line projection computes its curves.
+    pub perspective: Option<PositiveLength>,
+    /// How the source computes the view's curves. Absent when the source
+    /// states no method.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_hidden_line"
     )]
     pub hidden_line: Option<HiddenLineMethod>,
-    /// Remaining typed or exactly framed parameters by source name.
+    /// For each class the source states, whether the view draws its edges.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
-    pub parameters: BTreeMap<NonBlankString, String>,
-    /// Template, image, symbol, or other retained assets.
-    pub assets: Vec<crate::ids::Identity>,
-    /// Native drawing record supplying this entity.
+    pub edge_classes: BTreeMap<EdgeClass, bool>,
+    /// How many iso-parameter curves the view draws of each face in each
+    /// parameter direction. Absent when the source states none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
+        deserialize_with = "deserialize_iso_count"
     )]
-    pub native_ref: Option<String>,
+    pub iso_count: Option<u32>,
+    /// The text the source shows under the view. Absent when the source
+    /// states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_caption"
+    )]
+    pub caption: Option<NonBlankString>,
+    /// The view's curves, in source order, or in identity order where the
+    /// source's list is a set. An annotation names one by its index here.
+    pub curves: Vec<DrawingCurve>,
 }
 
-impl Drawing {
-    /// Construct a record with absent optional content and empty collections.
-    #[must_use]
-    pub fn new(
-        id: DrawingId,
-        object: crate::ids::Identity,
-        kind: DrawingKind,
-        runtime_type: Option<String>,
-        native_ref: Option<String>,
-    ) -> Self {
-        Self {
-            id,
-            object,
-            kind,
-            runtime_type,
-            native_ref,
-            visible: None,
-            relationships: BTreeMap::new(),
-            template: None,
-            views: Vec::new(),
-            base_view: None,
-            position: None,
-            scale: None,
-            direction: None,
-            rotation: None,
-            template_geometry: None,
-            x_direction: None,
-            scale_from: None,
-            projection: None,
-            perspective: None,
-            hidden_line: None,
-            sheet: None,
-            curves: Vec::new(),
-            parameters: BTreeMap::new(),
-            assets: Vec::new(),
-        }
+/// How a view is derived from another. An arm with no `of` is a view whose
+/// parent the source does not name or the document does not hold.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ViewDerivation {
+    /// Projected from another view.
+    Projected {
+        /// The view this one is projected from.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_of"
+        )]
+        of: Option<DrawingId>,
+    },
+    /// A section.
+    Section {
+        /// The view this section is cut from.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_of"
+        )]
+        of: Option<DrawingId>,
+        /// The section mark the source stores. Absent when it stores none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_mark"
+        )]
+        mark: Option<NonBlankString>,
+        /// A point on the section plane, model space, millimetres. Absent
+        /// when the source states no plane.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_origin"
+        )]
+        origin: Option<FinitePoint3>,
+        /// The normal of the section plane, in model space. It points to
+        /// the side whose material the section removes. The components have
+        /// no unit and need not be a unit vector. Absent when the source
+        /// states no plane.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_normal"
+        )]
+        normal: Option<NonzeroVector<3>>,
+    },
+    /// An enlarged detail of a circle in the parent view.
+    Detail {
+        /// The view this detail enlarges.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_of"
+        )]
+        of: Option<DrawingId>,
+        /// The detail mark the source stores. Absent when it stores none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_mark"
+        )]
+        mark: Option<NonBlankString>,
+        /// Centre of the detail circle in the parent's view frame,
+        /// millimetres before the parent's scale and rotation. Absent when
+        /// the source states no centre.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_center"
+        )]
+        center: Option<FiniteVector<2>>,
+        /// Radius of the detail circle in the parent's view frame,
+        /// millimetres before the parent's scale. Absent when the source
+        /// states no radius.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<PositiveLength>,
+    },
+}
+
+/// Views projected together.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionGroup {
+    /// The views of the group, placed from its origin, in source order.
+    pub items: Vec<Placed>,
+    /// The view the other items are projected from, one of `items`. Absent
+    /// when the source names none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_anchor"
+    )]
+    pub anchor: Option<DrawingId>,
+    /// What every view of the group shows, where the source states it for
+    /// the group. Empty when the source names nothing here.
+    pub shows: Vec<InstanceTarget<PmiTarget>>,
+    /// The group's scale: sheet length over view-frame length, with no unit.
+    /// A view of the group that states a scale states it in place of this
+    /// one. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scale"
+    )]
+    pub scale: Option<PositiveReal>,
+    /// Where the source takes `scale` from. Absent when the source does not
+    /// state it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scale_from"
+    )]
+    pub scale_from: Option<ScaleFrom>,
+    /// The group's projection angle. Absent when the source states none, or
+    /// states that the group takes its sheet's.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_projection"
+    )]
+    pub projection: Option<ProjectionAngle>,
+}
+
+/// A clip window.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Clip {
+    /// The views, groups, and clips inside the clip, placed from its origin,
+    /// in source order.
+    pub items: Vec<Placed>,
+    /// Width and height of the window, millimetres. The window is centred
+    /// on the clip's origin. Absent when the source states no size.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_sheet_size"
+    )]
+    pub size: Option<SheetSize>,
+}
+
+/// A class of model edge that a view draws or omits. Visible hard edges are
+/// always drawn and have no class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum EdgeClass {
+    /// A visible edge at which the surfaces meet with tangent planes.
+    VisibleSmooth,
+    /// A visible seam of one surface.
+    VisibleSeam,
+    /// A visible iso-parameter curve.
+    VisibleIso,
+    /// A hidden edge at which the tangent plane breaks.
+    HiddenHard,
+    /// A hidden smooth edge.
+    HiddenSmooth,
+    /// A hidden seam.
+    HiddenSeam,
+    /// A hidden iso-parameter curve.
+    HiddenIso,
+}
+
+impl std::fmt::Display for EdgeClass {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::VisibleSmooth => "visible_smooth",
+            Self::VisibleSeam => "visible_seam",
+            Self::VisibleIso => "visible_iso",
+            Self::HiddenHard => "hidden_hard",
+            Self::HiddenSmooth => "hidden_smooth",
+            Self::HiddenSeam => "hidden_seam",
+            Self::HiddenIso => "hidden_iso",
+        })
     }
 }
 
-cadmpeg_core::named_optional_field!(
-    deserialize_position,
-    crate::units::FiniteVector<2>,
-    "position"
-);
-
-cadmpeg_core::named_optional_field!(deserialize_scale, crate::scalar::PositiveReal, "scale");
-
-cadmpeg_core::named_optional_field!(
-    deserialize_direction,
-    crate::units::NonzeroVector<3>,
-    "direction"
-);
-
-cadmpeg_core::named_optional_field!(deserialize_rotation, crate::scalar::Angle, "rotation");
-cadmpeg_core::named_optional_field!(deserialize_scale_from, ScaleFrom, "scale_from");
-cadmpeg_core::named_optional_field!(deserialize_projection, ProjectionAngle, "projection");
-cadmpeg_core::named_optional_field!(
-    deserialize_perspective,
-    crate::scalar::PositiveLength,
-    "perspective"
-);
-cadmpeg_core::named_optional_field!(deserialize_hidden_line, HiddenLineMethod, "hidden_line");
-cadmpeg_core::named_optional_field!(deserialize_runtime_type, String, "runtime_type");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
-/// Where a view's scale comes from.
+/// Where the source takes a scale from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScaleFrom {
     /// The sheet's scale.
     Sheet,
-    /// A scale chosen to fit the sheet.
+    /// A scale computed so that the view fits the sheet.
     Fit,
-    /// The view's own `scale`.
+    /// A scale of the view's or the group's own.
     Own,
 }
 
@@ -277,209 +564,203 @@ pub enum HiddenLineMethod {
     Polygonal,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Drawing, DrawingId};
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn template_text_round_trips_without_a_font_height() {
-        let wire = cadmpeg_core::json!({"text": "label", "position": [10.0, 9.0]});
-        let text: super::TemplateText = json::from_value(wire.clone()).unwrap();
-        assert!(text.height.is_none());
-        assert_eq!(json::to_value(text).unwrap(), wire);
-        for invalid in [
-            cadmpeg_core::json!(null),
-            cadmpeg_core::json!(0),
-            cadmpeg_core::json!(-1),
-        ] {
-            let mut rejected = wire.clone();
-            rejected["height"] = invalid;
-            assert!(json::from_value::<super::TemplateText>(rejected).is_err());
-        }
-    }
-
-    #[test]
-    fn sheet_and_curves_wire_admission() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "native_ref": "native",
-        "sheet": {"width_mm": 210.0, "height_mm": 297.0, "fields": [{"name": "Title", "value": "Test"}]},
-        "curves": [
-            {"geometry": {"kind": "line", "start": [0.0, 1.0], "end": [2.0, 3.0]}, "visibility": "hidden", "source": "projected_model_edge"},
-            {"geometry": {"kind": "circle", "center": [0.0, 0.0], "radius": 2.0}, "visibility": "visible", "source": "cosmetic"},
-            {"geometry": {"kind": "arc", "center": [0.0, 0.0], "radius": 2.0, "start": [2.0, 0.0], "middle": [0.0, 2.0], "end": [-2.0, 0.0]}, "visibility": "visible", "source": "center_line"}
-        ], "relationships": {}, "parameters": {}, "views": [], "assets": []});
-        let drawing: Drawing = json::from_value(wire.clone()).unwrap();
-        assert!(drawing.sheet.as_ref().unwrap().is_valid());
-        assert!(drawing.curves.iter().all(super::DrawingCurve::is_valid));
-        assert_eq!(json::to_value(drawing).unwrap(), wire);
-        let mut rejected = wire.clone();
-        rejected["sheet"]["width_mm"] = cadmpeg_core::json!(0);
-        assert!(json::from_value::<Drawing>(rejected)
-            .unwrap_err()
-            .to_string()
-            .contains("sheet"));
-        let mut rejected = wire.clone();
-        rejected["curves"][1]["geometry"]["radius"] = cadmpeg_core::json!(-1);
-        assert!(json::from_value::<Drawing>(rejected).is_err());
-        let mut rejected = wire.clone();
-        rejected["curves"][0]["geometry"]["start"] = cadmpeg_core::json!([0, null]);
-        assert!(json::from_value::<Drawing>(rejected).is_err());
-        let mut rejected = wire;
-        rejected["curves"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("visibility");
-        assert!(json::from_value::<Drawing>(rejected)
-            .unwrap_err()
-            .to_string()
-            .contains("visibility"));
-    }
-
-    #[test]
-    fn template_reference_preserves_string_wire_and_rejects_invalid_ids() {
-        let value = cadmpeg_core::json!({"id": "synthetic:test:drawing#page", "object": "test:source:object#source", "kind": "page", "runtime_type": "Page", "template": "synthetic:test:drawing#template", "native_ref": "native", "relationships": {}, "curves": [], "parameters": {}, "views": [], "assets": []});
-        let drawing: Drawing = json::from_value(value.clone()).expect("valid drawing");
-        assert_eq!(
-            drawing.template.as_ref().map(DrawingId::as_str),
-            Some("synthetic:test:drawing#template")
-        );
-        assert_eq!(json::to_value(drawing).expect("serialize drawing"), value);
-        for invalid in ["", "bad id"] {
-            let mut invalid_value = value.clone();
-            invalid_value["template"] = cadmpeg_core::json!(invalid);
-            assert!(json::from_value::<Drawing>(invalid_value).is_err());
-        }
-    }
-    #[test]
-    fn views_are_required_and_a_base_view_is_written_only_where_stated() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#section", "object": "test:source:object#source", "kind": "section", "runtime_type": "Section", "relationships": {}, "views": ["synthetic:test:drawing#a", "synthetic:test:drawing#b"], "base_view": "synthetic:test:drawing#front",
-            "curves": [], "parameters": {}, "assets": []});
-        let drawing: Drawing = json::from_value(wire.clone()).expect("valid drawing");
-        assert_eq!(drawing.views.len(), 2);
-        assert_eq!(
-            drawing.base_view.as_ref().map(DrawingId::as_str),
-            Some("synthetic:test:drawing#front")
-        );
-        assert_eq!(json::to_value(drawing).expect("serialize"), wire);
-        let mut missing = wire.clone();
-        missing.as_object_mut().unwrap().remove("views");
-        let error = json::from_value::<Drawing>(missing).expect_err("views are required");
-        assert!(error.to_string().contains("views"), "{error}");
-        for invalid in [serde_json::Value::Null, cadmpeg_core::json!("bad id")] {
-            let mut rejected = wire.clone();
-            rejected["base_view"] = invalid;
-            let error = json::from_value::<Drawing>(rejected).expect_err("invalid base view");
-            assert!(error.to_string().contains("base_view"), "{error}");
-        }
-        for invalid in [serde_json::Value::Null, cadmpeg_core::json!(["bad id"])] {
-            let mut rejected = wire.clone();
-            rejected["views"] = invalid;
-            assert!(json::from_value::<Drawing>(rejected).is_err());
-        }
-    }
-
-    #[test]
-    fn numeric_admission_names_fields_and_preserves_valid_values() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "native_ref": "native", "position": [-2.0, 0.0], "scale": 0.5, "direction": [0.0, 0.0, 2.0], "rotation": -0.5, "relationships": {}, "curves": [], "parameters": {}, "views": [], "assets": []});
-        let drawing: Drawing = json::from_value(wire.clone()).expect("valid drawing");
-        assert_eq!(json::to_value(drawing).expect("serialize"), wire);
-        for (field, invalid) in [
-            ("scale", cadmpeg_core::json!(0)),
-            ("direction", cadmpeg_core::json!([0, 0, 0])),
-            ("position", cadmpeg_core::json!([0, null])),
-        ] {
-            let mut rejected = wire.clone();
-            rejected[field] = invalid;
-            let error = json::from_value::<Drawing>(rejected).expect_err("invalid numeric field");
-            assert!(error.to_string().contains(field));
-        }
-    }
-
-    #[test]
-    fn view_projection_fields_round_trip_and_name_their_fields() {
-        let wire = cadmpeg_core::json!({"id": "synthetic:test:drawing#view", "object": "test:source:object#source", "kind": "view", "runtime_type": "View", "scale_from": "fit", "projection": "third", "perspective": 250.0, "hidden_line": "polygonal",
-            "relationships": {}, "curves": [], "parameters": {}, "views": [], "assets": []});
-        let drawing: Drawing = json::from_value(wire.clone()).expect("valid drawing");
-        assert!(drawing.native_ref.is_none());
-        assert_eq!(drawing.scale_from, Some(super::ScaleFrom::Fit));
-        assert_eq!(json::to_value(drawing).expect("serialize"), wire);
-        for (field, invalid) in [
-            ("scale_from", serde_json::Value::Null),
-            ("projection", cadmpeg_core::json!("second")),
-            ("perspective", cadmpeg_core::json!(0.0)),
-            ("hidden_line", serde_json::Value::Null),
-            ("native_ref", serde_json::Value::Null),
-        ] {
-            let mut rejected = wire.clone();
-            rejected[field] = invalid;
-            let error = json::from_value::<Drawing>(rejected).expect_err("invalid field");
-            assert!(error.to_string().contains(field), "{field}: {error}");
-        }
-        let mut rejected = wire;
-        rejected["rotation_degrees"] = cadmpeg_core::json!(90.0);
-        assert!(json::from_value::<Drawing>(rejected).is_err());
-    }
-
-    #[test]
-    fn a_free_form_map_refuses_a_blank_key() {
-        let wire = cadmpeg_core::json!({
-            "id": "synthetic:test:drawing#view",
-            "object": "test:source:object#source",
-            "kind": "view",
-            "runtime_type": "View",
-            "native_ref": "native",
-            "parameters": {"   ": "value"}, "relationships": {}, "curves": [], "views": [], "assets": []
-        });
-        let error = json::from_value::<Drawing>(wire).expect_err("blank parameter role");
-        assert!(error.to_string().contains("must not be blank"), "{error}");
-
-        let relationships = cadmpeg_core::json!({
-            "id": "synthetic:test:drawing#view",
-            "object": "test:source:object#source",
-            "kind": "view",
-            "runtime_type": "View",
-            "native_ref": "native",
-            "relationships": {"": []}, "curves": [], "parameters": {}, "views": [], "assets": []
-        });
-        let error =
-            json::from_value::<Drawing>(relationships).expect_err("blank relationship role");
-        assert!(error.to_string().contains("must not be blank"), "{error}");
-
-        let named = cadmpeg_core::json!({
-            "id": "synthetic:test:drawing#view",
-            "object": "test:source:object#source",
-            "kind": "view",
-            "runtime_type": "View",
-            "native_ref": "native",
-            "parameters": {" scale ": "value"}, "relationships": {}, "curves": [], "views": [], "assets": []
-        });
-        let drawing: Drawing = json::from_value(named).expect("a named role is kept verbatim");
-        assert!(drawing.parameters.contains_key(" scale "));
-    }
-}
-
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
-cadmpeg_core::named_optional_field!(deserialize_template, DrawingId, "template");
-cadmpeg_core::named_optional_field!(deserialize_base_view, DrawingId, "base_view");
-
-mod identity_rewrite;
-
-/// Sheet size and editable title-block content.
+/// One drawing record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct DrawingSheet {
-    /// Positive sheet width in millimetres.
-    pub width_mm: crate::scalar::PositiveLength,
-    /// Positive sheet height in millimetres.
-    pub height_mm: crate::scalar::PositiveLength,
-    /// Ordered name/value pairs; names are unique.
-    pub fields: Vec<TitleBlockField>,
+pub struct Drawing {
+    /// Stable drawing identity.
+    pub id: DrawingId,
+    /// The source's display name. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_name"
+    )]
+    pub name: Option<String>,
+    /// Whether the source shows this record. Absent when the source does
+    /// not state it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_visible"
+    )]
+    pub visible: Option<bool>,
+    /// What this record is.
+    pub definition: DrawingDefinition,
+    /// The records of the embedded files the source record names, in source
+    /// order: a template's file, a section's hatch patterns.
+    pub assets: Vec<Identity>,
+    /// The native record this drawing was read from. Absent when the
+    /// document holds none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_native_ref"
+    )]
+    pub native_ref: Option<Identity>,
+    /// The source lists or links more than this record states. Absent when
+    /// the record states every such member.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
+    /// Source facts whose meaning is not established, keyed `codec:name`.
+    /// Each value states its own unit.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub native_options: NativeOptions,
+    /// Source facts with no design meaning, keyed `codec:name`. Each value
+    /// states its own unit.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub source_settings: NativeOptions,
+}
+
+impl Drawing {
+    /// A record that states its definition and nothing else.
+    #[must_use]
+    pub fn new(id: DrawingId, definition: DrawingDefinition) -> Self {
+        Self {
+            id,
+            name: None,
+            visible: None,
+            definition,
+            assets: Vec::new(),
+            native_ref: None,
+            unstated: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    }
+
+    /// Whether the record is a sheet, or a record of unread kind.
+    #[must_use]
+    pub fn accepts_sheet(&self) -> bool {
+        matches!(
+            self.definition,
+            DrawingDefinition::Sheet(_) | DrawingDefinition::Native { .. }
+        )
+    }
+
+    /// Whether the record is a template, or a record of unread kind.
+    #[must_use]
+    pub fn accepts_template(&self) -> bool {
+        matches!(
+            self.definition,
+            DrawingDefinition::Template(_) | DrawingDefinition::Native { .. }
+        )
+    }
+
+    /// Whether the record is a view, or a record of unread kind.
+    #[must_use]
+    pub fn accepts_view(&self) -> bool {
+        matches!(
+            self.definition,
+            DrawingDefinition::View(_) | DrawingDefinition::Native { .. }
+        )
+    }
+
+    /// Whether a sheet or a clip can list the record: a view, a projection
+    /// group, a clip, or a record of unread kind.
+    #[must_use]
+    pub fn accepts_listing(&self) -> bool {
+        matches!(
+            self.definition,
+            DrawingDefinition::View(_)
+                | DrawingDefinition::ProjectionGroup(_)
+                | DrawingDefinition::Clip(_)
+                | DrawingDefinition::Native { .. }
+        )
+    }
+
+    /// Whether the record has a frame to place in: a sheet or a record a
+    /// sheet can list.
+    #[must_use]
+    pub fn accepts_placement(&self) -> bool {
+        self.accepts_sheet() || self.accepts_listing()
+    }
+
+    /// Whether the record has a curve at `index`. A record of unread kind
+    /// may have any.
+    #[must_use]
+    pub fn accepts_curve(&self, index: u32) -> bool {
+        match &self.definition {
+            DrawingDefinition::View(view) => {
+                usize::try_from(index).is_ok_and(|index| index < view.curves.len())
+            }
+            DrawingDefinition::Native { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Curves of a view. Another record has none.
+    #[must_use]
+    pub fn curves(&self) -> &[DrawingCurve] {
+        match &self.definition {
+            DrawingDefinition::View(view) => view.curves.as_slice(),
+            _ => &[],
+        }
+    }
+
+    /// What a view or a group shows. Another record shows nothing here.
+    #[must_use]
+    pub fn shows(&self) -> &[InstanceTarget<PmiTarget>] {
+        match &self.definition {
+            DrawingDefinition::View(view) => view.shows.as_slice(),
+            DrawingDefinition::ProjectionGroup(group) => group.shows.as_slice(),
+            _ => &[],
+        }
+    }
+
+    /// The `shows` list of a view or a group.
+    pub fn shows_mut(&mut self) -> Option<&mut Vec<InstanceTarget<PmiTarget>>> {
+        match &mut self.definition {
+            DrawingDefinition::View(view) => Some(&mut view.shows),
+            DrawingDefinition::ProjectionGroup(group) => Some(&mut group.shows),
+            _ => None,
+        }
+    }
+
+    /// Drawing ids this record lists.
+    #[must_use]
+    pub fn listed(&self) -> Vec<&DrawingId> {
+        match &self.definition {
+            DrawingDefinition::Set(set) => set.sheets.iter().map(|sheet| &sheet.sheet).collect(),
+            DrawingDefinition::Sheet(sheet) => {
+                sheet.items.iter().map(|placed| &placed.drawing).collect()
+            }
+            DrawingDefinition::ProjectionGroup(group) => {
+                group.items.iter().map(|placed| &placed.drawing).collect()
+            }
+            DrawingDefinition::Clip(clip) => {
+                clip.items.iter().map(|placed| &placed.drawing).collect()
+            }
+            DrawingDefinition::Template(_)
+            | DrawingDefinition::View(_)
+            | DrawingDefinition::Native { .. } => Vec::new(),
+        }
+    }
+
+    /// The view a derivation names, when it names one.
+    #[must_use]
+    pub fn derivation_of(&self) -> Option<&DrawingId> {
+        let DrawingDefinition::View(view) = &self.definition else {
+            return None;
+        };
+        match &view.derivation {
+            Some(
+                ViewDerivation::Projected { of }
+                | ViewDerivation::Section { of, .. }
+                | ViewDerivation::Detail { of, .. },
+            ) => of.as_ref(),
+            None => None,
+        }
+    }
 }
 
 /// One editable title-block field.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TitleBlockField {
@@ -505,32 +786,41 @@ pub enum CurveVisibility {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CurveSource {
-    /// Projected model edge.
-    ProjectedModelEdge,
     /// Added drawing geometry.
     Cosmetic,
     /// Center line.
     CenterLine,
 }
 
-/// Ordered view curve with mandatory visibility and source classes.
+/// One curve of a view, in the view frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DrawingCurve {
-    /// Geometry in the owning view frame.
+    /// Geometry in the view frame, millimetres before scale and rotation.
     pub geometry: DrawingCurveGeometry,
-    /// Hidden-line class.
-    pub visibility: CurveVisibility,
-    /// Explicit presentation visibility, separate from hidden-line class.
+    /// Hidden-line class. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_visibility"
+    )]
+    pub visibility: Option<CurveVisibility>,
+    /// Whether the source draws the curve. Absent when the source does not
+    /// state it. Separate from the hidden-line class.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_displayed"
     )]
     pub displayed: Option<bool>,
-    /// Geometry source class.
-    pub source: CurveSource,
+    /// Where the curve comes from. Absent when the source states no source.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_curve_source"
+    )]
+    pub source: Option<CurveSource>,
 }
 
 /// Analytic two-dimensional geometry in the frame specified by its owner.
@@ -541,49 +831,70 @@ pub enum DrawingCurveGeometry {
     /// Finite line segment.
     Line {
         /// Start point.
-        start: crate::units::FiniteVector<2>,
+        start: FiniteVector<2>,
         /// End point.
-        end: crate::units::FiniteVector<2>,
+        end: FiniteVector<2>,
     },
     /// Complete circle.
     Circle {
         /// Center point.
-        center: crate::units::FiniteVector<2>,
+        center: FiniteVector<2>,
         /// Positive radius in millimetres.
-        radius: crate::scalar::PositiveLength,
+        radius: PositiveLength,
     },
     /// Circular arc from start through middle to end, with distinct points.
     Arc {
         /// Center point.
-        center: crate::units::FiniteVector<2>,
+        center: FiniteVector<2>,
         /// Positive radius in millimetres.
-        radius: crate::scalar::PositiveLength,
+        radius: PositiveLength,
         /// Start point.
-        start: crate::units::FiniteVector<2>,
+        start: FiniteVector<2>,
         /// Interior point selecting the sweep.
-        middle: crate::units::FiniteVector<2>,
+        middle: FiniteVector<2>,
         /// End point.
-        end: crate::units::FiniteVector<2>,
+        end: FiniteVector<2>,
+    },
+    /// Line segments that join three or more points in order. Two points
+    /// are a `Line`.
+    Polyline {
+        /// The points, in order.
+        points: Vec<FiniteVector<2>>,
+    },
+    /// An ellipse, or an arc of one. Its point at the parameter `t` is
+    /// `center` plus `radii[0]` times `cos t` along `major`, plus `radii[1]`
+    /// times `sin t` along `major` turned a quarter counterclockwise.
+    Ellipse {
+        /// Center point.
+        center: FiniteVector<2>,
+        /// Direction of the major axis.
+        major: UnitVector2,
+        /// Major and minor radius in millimetres. The major one is not the
+        /// smaller.
+        radii: [PositiveLength; 2],
+        /// The parameters at which the arc starts and ends, radians, at most
+        /// a turn apart. The arc runs through the parameters between them;
+        /// from a greater to a smaller one it is clockwise. Absent for the
+        /// complete ellipse.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_ellipse_range"
+        )]
+        range: Option<[Angle; 2]>,
+    },
+    /// A complete NURBS curve. Its poles are in millimetres.
+    Nurbs {
+        /// Checked plane NURBS payload.
+        #[serde(flatten)]
+        #[cfg_attr(feature = "schema", schemars(flatten))]
+        nurbs: PcurveNurbs,
     },
 }
 
-impl DrawingSheet {
-    /// Check dimensions and unique field names.
-    #[must_use]
-    pub fn is_valid(&self) -> bool {
-        let mut names = std::collections::BTreeSet::new();
-        self.width_mm.get().is_finite()
-            && self.width_mm.get() > 0.0
-            && self.height_mm.get().is_finite()
-            && self.height_mm.get() > 0.0
-            && self
-                .fields
-                .iter()
-                .all(|field| names.insert(field.name.as_str()))
-    }
-}
-
 const CURVE_RADIAL_RELATIVE_TOLERANCE: f64 = 1e-9;
+/// How far past a complete turn rounding can take an ellipse's sweep.
+const ELLIPSE_TURN_TOLERANCE: f64 = 1e-12;
 
 impl DrawingCurve {
     /// Check numeric and arc-form invariants.
@@ -597,11 +908,19 @@ impl DrawingCurveGeometry {
     /// Check finite geometry and circular arc form in the caller's frame.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        let finite =
-            |point: crate::units::FiniteVector<2>| point.get().iter().all(|v| v.is_finite());
-        let positive =
-            |radius: crate::scalar::PositiveLength| radius.get().is_finite() && radius.get() > 0.0;
+        let finite = |point: FiniteVector<2>| point.get().iter().all(|value| value.is_finite());
+        let positive = |radius: PositiveLength| radius.get().is_finite() && radius.get() > 0.0;
         match *self {
+            DrawingCurveGeometry::Polyline { ref points } => points.len() > 2,
+            DrawingCurveGeometry::Ellipse { radii, range, .. } => {
+                radii[0].get() >= radii[1].get()
+                    && range.is_none_or(|[start, end]| {
+                        let sweep = (end.get() - start.get()).abs();
+                        sweep > 0.0
+                            && sweep <= std::f64::consts::TAU * (1.0 + ELLIPSE_TURN_TOLERANCE)
+                    })
+            }
+            DrawingCurveGeometry::Nurbs { .. } => true,
             DrawingCurveGeometry::Line { start, end } => finite(start) && finite(end),
             DrawingCurveGeometry::Circle { center, radius } => finite(center) && positive(radius),
             DrawingCurveGeometry::Arc {
@@ -630,16 +949,12 @@ impl DrawingCurveGeometry {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_sheet, DrawingSheet, "sheet");
-
-cadmpeg_core::named_optional_field!(deserialize_displayed, bool, "displayed");
-
-/// Ordered template geometry and baseline-positioned text in page millimetres.
+/// Ordered template geometry and baseline-positioned text in sheet millimetres.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TemplateGeometry {
-    /// Curves in source order.
+    /// Curves in source order, in the sheet frame.
     pub curves: Vec<DrawingCurveGeometry>,
     /// Text in source order.
     pub texts: Vec<TemplateText>,
@@ -647,6 +962,7 @@ pub struct TemplateGeometry {
 
 impl TemplateGeometry {
     /// Shared admission gate for curve populations.
+    #[must_use]
     pub fn is_valid(&self) -> bool {
         self.curves.iter().all(DrawingCurveGeometry::is_valid)
     }
@@ -659,50 +975,264 @@ impl TemplateGeometry {
 pub struct TemplateText {
     /// Resolved Unicode string.
     pub text: String,
-    /// Left baseline position in page millimetres.
-    pub position: crate::units::FiniteVector<2>,
-    /// Font em size in millimetres, when specified.
+    /// Left baseline position in the sheet frame, millimetres.
+    pub position: FiniteVector<2>,
+    /// Font em size in millimetres, when the source states one.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_template_text_height"
     )]
-    pub height: Option<crate::scalar::PositiveLength>,
+    pub height: Option<PositiveLength>,
 }
 
-cadmpeg_core::named_optional_field!(
-    deserialize_template_text_height,
-    crate::scalar::PositiveLength,
-    "height"
-);
+mod identity_rewrite;
 
-cadmpeg_core::named_optional_field!(
-    deserialize_template_geometry,
-    TemplateGeometry,
-    "template_geometry"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_x_direction,
-    crate::units::NonzeroVector<3>,
-    "x_direction"
-);
+cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
+cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
+cadmpeg_core::named_optional_field!(deserialize_native_type, NonBlankString, "native_type");
+cadmpeg_core::named_optional_field!(deserialize_number, NonBlankString, "number");
+cadmpeg_core::named_optional_field!(deserialize_drawing_type, NonBlankString, "drawing_type");
+cadmpeg_core::named_optional_field!(deserialize_revision, NonBlankString, "revision");
+cadmpeg_core::named_optional_field!(deserialize_intended_scale, NonBlankString, "intended_scale");
+cadmpeg_core::named_optional_field!(deserialize_sheet_size, SheetSize, "size");
+cadmpeg_core::named_optional_field!(deserialize_template, DrawingId, "template");
+cadmpeg_core::named_optional_field!(deserialize_scale, PositiveReal, "scale");
+cadmpeg_core::named_optional_field!(deserialize_projection, ProjectionAngle, "projection");
+cadmpeg_core::named_optional_field!(deserialize_position, FiniteVector<2>, "position");
+cadmpeg_core::named_optional_field!(deserialize_rotation, Angle, "rotation");
+cadmpeg_core::named_optional_field!(deserialize_template_geometry, TemplateGeometry, "geometry");
+cadmpeg_core::named_optional_field!(deserialize_derivation, ViewDerivation, "derivation");
+cadmpeg_core::named_optional_field!(deserialize_scale_from, ScaleFrom, "scale_from");
+cadmpeg_core::named_optional_field!(deserialize_direction, NonzeroVector<3>, "direction");
+cadmpeg_core::named_optional_field!(deserialize_x_direction, NonzeroVector<3>, "x_direction");
+cadmpeg_core::named_optional_field!(deserialize_perspective, PositiveLength, "perspective");
+cadmpeg_core::named_optional_field!(deserialize_hidden_line, HiddenLineMethod, "hidden_line");
+cadmpeg_core::named_optional_field!(deserialize_iso_count, u32, "iso_count");
+cadmpeg_core::named_optional_field!(deserialize_caption, NonBlankString, "caption");
+cadmpeg_core::named_optional_field!(deserialize_of, DrawingId, "of");
+cadmpeg_core::named_optional_field!(deserialize_mark, NonBlankString, "mark");
+cadmpeg_core::named_optional_field!(deserialize_origin, FinitePoint3, "origin");
+cadmpeg_core::named_optional_field!(deserialize_normal, NonzeroVector<3>, "normal");
+cadmpeg_core::named_optional_field!(deserialize_center, FiniteVector<2>, "center");
+cadmpeg_core::named_optional_field!(deserialize_radius, PositiveLength, "radius");
+cadmpeg_core::named_optional_field!(deserialize_ellipse_range, [Angle; 2], "range");
+cadmpeg_core::named_optional_field!(deserialize_anchor, DrawingId, "anchor");
+cadmpeg_core::named_optional_field!(deserialize_visibility, CurveVisibility, "visibility");
+cadmpeg_core::named_optional_field!(deserialize_displayed, bool, "displayed");
+cadmpeg_core::named_optional_field!(deserialize_curve_source, CurveSource, "source");
+cadmpeg_core::named_optional_field!(deserialize_template_text_height, PositiveLength, "height");
 
-impl Drawing {
-    /// Check ownership and geometry of physical template and view fields.
-    #[must_use]
-    pub fn physical_content_is_valid(&self) -> bool {
-        (self.template_geometry.is_none() || self.kind == DrawingKind::Template)
-            && self
-                .template_geometry
+#[cfg(test)]
+mod tests {
+    use super::{Drawing, DrawingDefinition, DrawingId};
+    use cadmpeg_core::serde_erase::json;
+
+    fn record(definition: &serde_json::Value) -> serde_json::Value {
+        cadmpeg_core::json!({
+            "id": "synthetic:test:drawing#record",
+            "definition": definition,
+            "assets": [],
+            "native_options": {},
+            "source_settings": {}
+        })
+    }
+
+    #[test]
+    fn each_curve_arm_reads_back_and_states_its_own_conditions() {
+        let valid = |wire: &serde_json::Value| {
+            let curve: super::DrawingCurveGeometry = json::from_value(wire.clone()).unwrap();
+            assert_eq!(json::to_value(&curve).unwrap(), *wire);
+            curve.is_valid()
+        };
+        let polyline =
+            |points: &[[f64; 2]]| cadmpeg_core::json!({"kind": "polyline", "points": points});
+        assert!(valid(&polyline(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]])));
+        assert!(!valid(&polyline(&[[0.0, 0.0], [1.0, 0.0]])));
+        let ellipse = |radii: [f64; 2], range: Option<[f64; 2]>| {
+            let mut wire = cadmpeg_core::json!({
+                "kind": "ellipse", "center": [1.0, 2.0], "major": [0.0, 1.0], "radii": radii
+            });
+            if let Some(range) = range {
+                wire["range"] = cadmpeg_core::json!(range);
+            }
+            wire
+        };
+        assert!(valid(&ellipse([4.0, 3.0], None)));
+        assert!(valid(&ellipse([4.0, 3.0], Some([1.0, -1.0]))));
+        assert!(!valid(&ellipse([3.0, 4.0], None)));
+        assert!(!valid(&ellipse([4.0, 3.0], Some([1.0, 1.0]))));
+        assert!(!valid(&ellipse([4.0, 3.0], Some([0.0, 7.0]))));
+        assert!(valid(&cadmpeg_core::json!({
+            "kind": "nurbs",
+            "degree": 1,
+            "knots": [0.0, 0.0, 1.0, 1.0],
+            "poles": {"kind": "polynomial", "points": [
+                {"u": 0.0, "v": 0.0}, {"u": 1.0, "v": 2.0}
+            ]},
+            "periodic": false
+        })));
+    }
+
+    #[test]
+    fn a_view_round_trips_and_a_curve_omits_what_the_source_does_not_state() {
+        let wire = record(&cadmpeg_core::json!({
+            "kind": "view",
+            "shows": [],
+            "edge_classes": {"hidden_hard": false},
+            "curves": [{
+                "geometry": {"kind": "line", "start": [0.0, 1.0], "end": [2.0, 3.0]}
+            }]
+        }));
+        let drawing: Drawing = json::from_value(wire.clone()).unwrap();
+        assert!(drawing.curves().iter().all(super::DrawingCurve::is_valid));
+        assert_eq!(json::to_value(&drawing).unwrap(), wire);
+        let mut stated_wire = wire.clone();
+        stated_wire["definition"]["curves"][0]["visibility"] = cadmpeg_core::json!("hidden");
+        stated_wire["definition"]["curves"][0]["source"] = cadmpeg_core::json!("cosmetic");
+        let stated: Drawing = json::from_value(stated_wire.clone()).unwrap();
+        assert_eq!(json::to_value(&stated).unwrap(), stated_wire);
+        let mut rejected = wire;
+        rejected["definition"]["curves"][0]["visibility"] = serde_json::Value::Null;
+        let error = json::from_value::<Drawing>(rejected).unwrap_err();
+        assert!(error.to_string().contains("visibility"), "{error}");
+    }
+
+    #[test]
+    fn a_stand_in_states_native_and_no_type() {
+        let wire = record(&cadmpeg_core::json!({"kind": "native"}));
+        let drawing: Drawing = json::from_value(wire.clone()).unwrap();
+        assert!(matches!(
+            drawing.definition,
+            DrawingDefinition::Native { native_type: None }
+        ));
+        assert_eq!(json::to_value(drawing).unwrap(), wire);
+        let typed =
+            record(&cadmpeg_core::json!({"kind": "native", "native_type": "TechDraw::DrawHatch"}));
+        let drawing: Drawing = json::from_value(typed.clone()).unwrap();
+        assert_eq!(json::to_value(drawing).unwrap(), typed);
+        let mut rejected = record(&cadmpeg_core::json!({"kind": "native"}));
+        rejected["definition"]["native_type"] = serde_json::Value::Null;
+        let error = json::from_value::<Drawing>(rejected).unwrap_err();
+        assert!(error.to_string().contains("native_type"), "{error}");
+    }
+
+    #[test]
+    fn a_parent_link_that_does_not_resolve_keeps_its_kind() {
+        let wire = record(&cadmpeg_core::json!({
+            "kind": "view",
+            "derivation": {"kind": "detail", "center": [1.0, 2.0], "radius": 4.0},
+            "shows": [],
+            "edge_classes": {},
+            "curves": []
+        }));
+        let drawing: Drawing = json::from_value(wire.clone()).unwrap();
+        let DrawingDefinition::View(view) = &drawing.definition else {
+            panic!("view");
+        };
+        let Some(super::ViewDerivation::Detail {
+            of: None,
+            center,
+            radius,
+            ..
+        }) = view.derivation
+        else {
+            panic!("detail");
+        };
+        assert!(center.is_some() && radius.is_some());
+        assert_eq!(json::to_value(drawing).unwrap(), wire);
+    }
+
+    #[test]
+    fn optional_members_name_themselves_when_refused() {
+        let wire = record(&cadmpeg_core::json!({
+            "kind": "view",
+            "shows": [],
+            "scale": 0.5,
+            "direction": [0.0, 0.0, 1.0],
+            "edge_classes": {},
+            "curves": []
+        }));
+        let mut with_ref = wire.clone();
+        with_ref["native_ref"] = cadmpeg_core::json!("test:source:object#drawing");
+        let drawing: Drawing = json::from_value(with_ref.clone()).unwrap();
+        assert_eq!(
+            drawing
+                .native_ref
                 .as_ref()
-                .is_none_or(TemplateGeometry::is_valid)
-            && (self.x_direction.is_none()
-                || matches!(
-                    self.kind,
-                    DrawingKind::View
-                        | DrawingKind::Projection
-                        | DrawingKind::Section
-                        | DrawingKind::Detail
-                ))
+                .map(crate::ids::Identity::as_str),
+            Some("test:source:object#drawing")
+        );
+        assert_eq!(json::to_value(drawing).unwrap(), with_ref);
+        for (field, invalid) in [
+            ("scale", cadmpeg_core::json!(0)),
+            ("direction", cadmpeg_core::json!([0.0, 0.0, 0.0])),
+            ("native_ref", cadmpeg_core::json!("not an identity")),
+            ("native_ref", serde_json::Value::Null),
+        ] {
+            let mut rejected = wire.clone();
+            if field == "native_ref" {
+                rejected[field] = invalid;
+            } else {
+                rejected["definition"][field] = invalid;
+            }
+            let error = json::from_value::<Drawing>(rejected).unwrap_err();
+            assert!(error.to_string().contains(field), "{field}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_sheet_lists_an_item_at_its_position() {
+        let wire = record(&cadmpeg_core::json!({
+            "kind": "sheet",
+            "template": "synthetic:test:drawing#border",
+            "items": [{
+                "drawing": "synthetic:test:drawing#front",
+                "position": [20.0, 30.0],
+                "rotation": 1.25
+            }]
+        }));
+        let drawing: Drawing = json::from_value(wire.clone()).unwrap();
+        assert_eq!(
+            drawing.definition,
+            json::from_value::<Drawing>(wire.clone())
+                .unwrap()
+                .definition
+        );
+        assert_eq!(json::to_value(drawing).unwrap(), wire);
+        assert_eq!(
+            DrawingId::mint("synthetic:test:drawing#front")
+                .unwrap()
+                .as_str(),
+            "synthetic:test:drawing#front"
+        );
+    }
+
+    #[test]
+    fn template_text_round_trips_without_a_font_height() {
+        let wire = cadmpeg_core::json!({"text": "label", "position": [10.0, 9.0]});
+        let text: super::TemplateText = json::from_value(wire.clone()).unwrap();
+        assert!(text.height.is_none());
+        assert_eq!(json::to_value(text).unwrap(), wire);
+        for invalid in [
+            serde_json::Value::Null,
+            cadmpeg_core::json!(0),
+            cadmpeg_core::json!(-1),
+        ] {
+            let mut rejected = wire.clone();
+            rejected["height"] = invalid;
+            assert!(json::from_value::<super::TemplateText>(rejected).is_err());
+        }
+    }
+
+    #[test]
+    fn an_option_map_refuses_a_blank_key() {
+        let mut wire = record(&cadmpeg_core::json!({
+            "kind": "view", "shows": [], "edge_classes": {}, "curves": []
+        }));
+        wire["native_options"] = cadmpeg_core::json!({"": {"kind": "text", "value": "x"}});
+        assert!(json::from_value::<Drawing>(wire).is_err());
     }
 }

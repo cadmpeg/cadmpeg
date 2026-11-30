@@ -308,7 +308,6 @@ impl Brep {
             let wire_edges = qualified_ids(shell.wire_edges(), &tail)?;
             let free_vertices = qualified_ids(shell.free_vertices(), &tail)?;
             *shell = Shell {
-                native_ref: shell.native_ref.take(),
                 unstated: shell.unstated,
                 ..Shell::with_members(id, region, wire_edges, free_vertices)
             };
@@ -469,6 +468,7 @@ impl Brep {
             procedural.edit_definition(|definition| {
                 if let ProceduralCurveDefinition::SurfaceCurve {
                     family: SurfaceCurveFamily::Parametric { context, .. },
+                    ..
                 } = definition
                 {
                     for side in 0..context.sides().len() {
@@ -1074,14 +1074,9 @@ fn emit_offset_surface(
         u64_from_index(offset.offset),
         Some("00_3c"),
     );
-    let payload = cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+    let payload = cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
         support,
         offset.distance,
-        None,
-        None,
-        false,
-        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-        None,
     );
     let procedural = ProceduralSurface::new(
         construction.clone(),
@@ -1099,7 +1094,6 @@ fn emit_offset_surface(
         id: surface,
         source_object: None,
         geometry,
-        native_ref: None,
     });
     Ok(())
 }
@@ -1171,7 +1165,6 @@ fn emit_sweep_support(
             construction,
             cache: None,
         },
-        native_ref: None,
     });
     Ok(Some(surface))
 }
@@ -1248,7 +1241,6 @@ fn ensure_surface_support(
                     id: id.clone(),
                     source_object: None,
                     geometry,
-                    native_ref: None,
                 });
             }
             Ok(Some(id))
@@ -1324,7 +1316,6 @@ fn ensure_surface_support(
                     geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                         record: None,
                     }),
-                    native_ref: None,
                 });
             }
             Ok(Some(surface))
@@ -2153,12 +2144,11 @@ fn attach_surface_curve(
             id: curve_id,
             source_object: None,
             geometry,
-            native_ref: None,
         });
         return Ok(());
     }
     let context = surface.and_then(|surface| {
-        IntcurveSupportContext::try_new(
+        IntcurveSupportContext::without_discontinuities(
             [
                 IntcurveSupportSide {
                     surface: Some(surface),
@@ -2170,7 +2160,6 @@ fn attach_surface_curve(
                 },
             ],
             parameter_range,
-            [Vec::new(), Vec::new(), Vec::new()],
         )
         .ok()
     });
@@ -2188,7 +2177,6 @@ fn attach_surface_curve(
             id: curve_id,
             source_object: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            native_ref: None,
         });
         return Ok(());
     };
@@ -2230,8 +2218,12 @@ fn attach_surface_curve(
     let definition = ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric {
             context,
-            tail: cache.as_ref().and_then(|_| fitted_cache_tail()),
+            tail: None,
         },
+        fit_tolerance: cache.as_ref().and_then(|_| {
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(super::fit::FIT_TOLERANCE_MM)
+                .ok()
+        }),
     };
     admit_brep_entity(ctx)?;
     out.procedural_curves
@@ -2245,38 +2237,8 @@ fn attach_surface_curve(
             construction,
             cache,
         },
-        native_ref: None,
     });
     Ok(())
-}
-
-/// The solved-cache tail stating [`super::fit::FIT_TOLERANCE_MM`], with
-/// neutral values in its other fields.
-fn fitted_cache_tail() -> Option<
-    cadmpeg_ir::geometry::surface_curves::SurfaceCurveCacheFirst<
-        cadmpeg_ir::geometry::surface_curves::ParametricSurfaceCurveFlags,
-    >,
-> {
-    let fit_tolerance =
-        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(super::fit::FIT_TOLERANCE_MM)
-            .ok()?;
-    let form = cadmpeg_ir::geometry::surface_curves::SurfaceCurveTail::try_new(
-        0,
-        cadmpeg_ir::scalar::PositiveI64::new(1)?,
-        cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache { fit_tolerance },
-        [[None; 4]; 2],
-        [None, None],
-    )
-    .ok()?;
-    Some(
-        cadmpeg_ir::geometry::surface_curves::SurfaceCurveCacheFirst {
-            form,
-            flags: cadmpeg_ir::geometry::surface_curves::ParametricSurfaceCurveFlags {
-                flag: false,
-                second_flag: None,
-            },
-        },
-    )
 }
 
 /// The boundary of a face: its vertices (the ends of its edges), and the
@@ -3991,7 +3953,6 @@ fn decode_graph_inner(
                     })
                 })
                 .transpose()?,
-            native_ref: None,
         });
     }
 
@@ -4079,7 +4040,6 @@ fn decode_graph_inner(
                 id: vertex_id.clone(),
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
             (vertex_id.clone(), vertex_id)
         } else {
@@ -4272,7 +4232,6 @@ fn decode_graph_inner(
                             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                                 record: None,
                             }),
-                            native_ref: None,
                         });
                     }
                     curve = Some(id_curve(curve_attr));
@@ -4319,7 +4278,6 @@ fn decode_graph_inner(
             .chain(tolerant_edge_tolerance_mm.get(&e).copied())
             .reduce(f64::max)
             .and_then(cadmpeg_ir::scalar::PositiveLength::new),
-            native_ref: None,
         });
         edge_set.insert(e);
     }
@@ -4496,7 +4454,6 @@ fn decode_graph_inner(
                                 Some(finite_range),
                                 Some(fit_tolerance),
                             ),
-                            native_ref: None,
                         });
                         Ok(Some(
                             cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
@@ -4542,7 +4499,6 @@ fn decode_graph_inner(
                     sense,
                     use_curve: None,
                     pcurves,
-                    native_ref: None,
                 });
             }
         }
@@ -4573,7 +4529,6 @@ fn decode_graph_inner(
                 id: id_loop(*loop_attr),
                 face: id_face(f.bridge_attr),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
         }
         for (loop_attr, vertex_use) in &f.vertex_loops {
@@ -4595,7 +4550,6 @@ fn decode_graph_inner(
                     vertex: id_vertex(*vertex_use),
                     pcurves: Vec::new(),
                 },
-                native_ref: None,
             });
             kept_loops.insert(*loop_attr);
         }
@@ -4812,7 +4766,6 @@ fn decode_graph_inner(
                     id: id_surf(f.bridge_attr),
                     source_object: None,
                     geometry,
-                    native_ref: None,
                 });
             }
             _ => {
@@ -5185,7 +5138,7 @@ fn decode_graph_inner(
                                 spine,
                                 radius,
                                 BlendCrossSection::Circular,
-                                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                                None,
                             )
                         })
                         .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -5230,7 +5183,6 @@ fn decode_graph_inner(
                         id: id_surf(f.bridge_attr),
                         source_object: None,
                         geometry,
-                        native_ref: None,
                     });
                 } else if let Some(SweepSurfaceResolution {
                     geometry,
@@ -5270,7 +5222,6 @@ fn decode_graph_inner(
                         id: id_surf(f.bridge_attr),
                         source_object: None,
                         geometry: SurfaceGeometry::Solved(geometry),
-                        native_ref: None,
                     });
                 } else if !face_has_exact_boundary(f, t, &exact_boundary_edges)
                     || emit_sweep_support(
@@ -5298,7 +5249,6 @@ fn decode_graph_inner(
                         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                             record: None,
                         }),
-                        native_ref: None,
                     });
                 }
             }
@@ -5344,7 +5294,6 @@ fn decode_graph_inner(
                 })
                 .map(|entry| entry.value.color),
             tolerance: None,
-            native_ref: None,
         });
     }
     for attr in surface_curve_attrs {
@@ -5588,7 +5537,6 @@ fn decode_graph_inner(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }
@@ -5952,7 +5900,6 @@ fn derive_planar_pcurves(
             id: id.clone(),
             geometry,
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-            native_ref: None,
         };
         derived.push((coedge.id.clone(), id, pcurve));
     }
@@ -6331,7 +6278,6 @@ fn derive_cylindrical_pcurves(
                     parameter_range,
                     None,
                 ),
-                native_ref: None,
             },
         ));
     }
@@ -6865,7 +6811,6 @@ fn derive_revolved_circle_pcurves(
                     },
                 ),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             },
         ));
     }
@@ -7235,7 +7180,6 @@ fn derive_spherical_pcurves(
                     id,
                     geometry,
                     metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                    native_ref: None,
                 },
                 range,
             ));
@@ -7444,7 +7388,6 @@ fn derive_nurbs_isoparametric_pcurves(
                     parameter_range,
                     fit_tolerance,
                 ),
-                native_ref: None,
             },
             cache,
         ));
@@ -9451,7 +9394,6 @@ fn synthesize_cylinder_seams(
                     Err(_) => continue,
                 },
             )),
-            native_ref: None,
         });
         for vertex in [&vertex_a, &vertex_b] {
             vertex_edges
@@ -9466,7 +9408,6 @@ fn synthesize_cylinder_seams(
                 .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex_a, vertex_b)),
             tolerance: None,
-            native_ref: None,
         });
         coedge_indices.insert(seam_a.clone(), out.coedges.len());
         admit_brep_entity(ctx)?;
@@ -9478,7 +9419,6 @@ fn synthesize_cylinder_seams(
             sense: Sense::Forward,
             use_curve: None,
             pcurves: Vec::new(),
-            native_ref: None,
         });
         coedge_indices.insert(seam_b.clone(), out.coedges.len());
         admit_brep_entity(ctx)?;
@@ -9490,7 +9430,6 @@ fn synthesize_cylinder_seams(
             sense: Sense::Reversed,
             use_curve: None,
             pcurves: Vec::new(),
-            native_ref: None,
         });
         let ring_ids = [circle_a.clone(), seam_a, circle_b.clone(), seam_b];
         let mut ring_members = Vec::new();
@@ -9656,7 +9595,6 @@ fn synthesize_sphere_seams(
             id: curve_id.clone(),
             source_object: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate)),
-            native_ref: None,
         });
         out.edges[edge_index]
             .set_curve(Some(curve_id))
@@ -9825,7 +9763,6 @@ fn synthesize_sphere_seams(
                     id: vertex_id.clone(),
                     point: point_id,
                     tolerance: None,
-                    native_ref: None,
                 });
                 vertex_id
             }
@@ -9862,7 +9799,6 @@ fn synthesize_sphere_seams(
             id: curve_id.clone(),
             source_object: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate)),
-            native_ref: None,
         });
         admit_brep_entity(ctx)?;
         out.edges.push(Edge {
@@ -9873,7 +9809,6 @@ fn synthesize_sphere_seams(
                 pole_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
         let Some(full_turn) = cadmpeg_ir::units::FiniteVector::new([0.0, std::f64::consts::TAU])
         else {
@@ -9888,7 +9823,6 @@ fn synthesize_sphere_seams(
                 Some(full_turn),
                 None,
             ),
-            native_ref: None,
         });
         ring.insert(after_pole, coedge_id.clone());
         coedge_indices.insert(coedge_id.clone(), out.coedges.len());
@@ -9912,7 +9846,6 @@ fn synthesize_sphere_seams(
             sense: Sense::Forward,
             use_curve: None,
             pcurves: pcurve_uses,
-            native_ref: None,
         });
         let ring = cadmpeg_ir::topology::LoopRing::new(ring, Vec::new()).map_err(|error| {
             cadmpeg_core::CodecError::malformed(format_args!(
@@ -9937,7 +9870,6 @@ fn emit_curve(
         id: id_curve(carrier.attr),
         source_object: None,
         geometry: carrier.geometry.clone(),
-        native_ref: None,
     });
     Ok(())
 }
@@ -11204,7 +11136,6 @@ mod tests {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             }],
             procedural_surfaces: vec![ProceduralSurface::new(
                 ProceduralSurfaceId::mint("test:model:entity#blend").expect("identity grammar"),
@@ -11214,7 +11145,7 @@ mod tests {
                         Some(spine.clone()),
                         BlendRadiusLaw::constant(0.5).unwrap(),
                         BlendCrossSection::Circular,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),
@@ -11773,7 +11704,6 @@ mod tests {
                     ),
                 ),
                 source_object: None,
-                native_ref: None,
             }],
             curves: vec![Curve {
                 parameter_range: None,
@@ -11791,7 +11721,6 @@ mod tests {
                     ),
                 )),
                 source_object: None,
-                native_ref: None,
             }],
             faces: vec![Face {
                 id: FaceId::mint("test:model:entity#face").expect("identity grammar"),
@@ -11803,7 +11732,6 @@ mod tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             }],
             loops: vec![Loop {
                 id: loop_id.clone(),
@@ -11812,7 +11740,6 @@ mod tests {
                     cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
                         .expect("valid loop ring"),
                 ),
-                native_ref: None,
             }],
             coedges: vec![Coedge {
                 id: coedge_id,
@@ -11823,7 +11750,6 @@ mod tests {
                 sense: Sense::Forward,
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             }],
             edges: vec![Edge {
                 id: edge_id,
@@ -11833,20 +11759,17 @@ mod tests {
                     end_vertex.clone(),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             vertices: vec![
                 Vertex {
                     id: start_vertex,
                     point: start_point.clone(),
                     tolerance: None,
-                    native_ref: None,
                 },
                 Vertex {
                     id: end_vertex,
                     point: end_point.clone(),
                     tolerance: None,
-                    native_ref: None,
                 },
             ],
             points: vec![

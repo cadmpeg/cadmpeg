@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::FcstdCodec;
-use cadmpeg_ir::drawings::{DrawingCurveGeometry, DrawingKind};
+use cadmpeg_ir::drawings::{DrawingCurveGeometry, DrawingDefinition};
 use cadmpeg_ir::semantic_annotations::{
     AnnotationDimensionKind as DimensionKind, SemanticAnnotationKind,
 };
@@ -21,30 +21,33 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
         model
             .drawings
             .iter()
-            .find(|d| d.object.as_str().ends_with(&format!("#{name}")))
+            .find(|d| d.id.as_str().ends_with(&format!("#{name}:entity")))
             .unwrap()
     };
-    for (name, kind) in [
-        ("Page", DrawingKind::Page),
-        ("Template", DrawingKind::Template),
-        ("View", DrawingKind::View),
-        ("Dimension", DrawingKind::Dimension),
-        ("Note", DrawingKind::Annotation),
-        ("Symbol", DrawingKind::Symbol),
-    ] {
-        assert_eq!(drawing(name).kind, kind);
-    }
-    let page = drawing("Page");
+    // The dimension, note, and symbol are semantic annotations.
+    assert_eq!(model.drawings.len(), 3);
+    let DrawingDefinition::Sheet(page) = &drawing("Page").definition else {
+        panic!("sheet")
+    };
     assert_eq!(page.template.as_ref(), Some(&drawing("Template").id));
-    assert_eq!(
-        page.views,
-        ["View", "Dimension", "Note", "Symbol"].map(|name| drawing(name).id.clone())
-    );
-    assert!(page.relationships.is_empty());
+    let [placed] = page.items.as_slice() else {
+        panic!("one placed view")
+    };
+    assert_eq!(placed.drawing, drawing("View").id);
+    let [x, y] = placed.position.unwrap().get();
+    assert!((x - 105.0).abs() < LENGTH_TOLERANCE);
+    assert!((y - 148.5).abs() < LENGTH_TOLERANCE);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "drawing.fact-unstated"
+            && loss.message.contains("the listed Dimension, Note, Symbol")
+    }));
     let template = drawing("Template");
-    let sheet = template.sheet.as_ref().unwrap();
-    assert!((sheet.width_mm.get() - 210.0).abs() < LENGTH_TOLERANCE);
-    assert!((sheet.height_mm.get() - 297.0).abs() < LENGTH_TOLERANCE);
+    let DrawingDefinition::Template(stated) = &template.definition else {
+        panic!("template")
+    };
+    let sheet = stated.size.as_ref().unwrap();
+    assert!((sheet.width.get() - 210.0).abs() < LENGTH_TOLERANCE);
+    assert!((sheet.height.get() - 297.0).abs() < LENGTH_TOLERANCE);
     assert!(template
         .assets
         .iter()
@@ -61,7 +64,7 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
         .find(|entry| entry.name() == "cc0_template.svg")
         .unwrap();
     assert_eq!(svg.data(), br#"<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297"><rect x="5" y="5" width="200" height="287" fill="none" stroke="black"/><text x="10" y="288">cadmpeg CC0</text></svg>"#);
-    let geometry = template.template_geometry.as_ref().unwrap();
+    let geometry = stated.geometry.as_ref().unwrap();
     assert_eq!(geometry.curves.len(), 4);
     let [label] = geometry.texts.as_slice() else {
         panic!("one template label")
@@ -91,12 +94,19 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
             assert!((actual - expected).abs() < LENGTH_TOLERANCE);
         }
     }
-    let view = drawing("View");
-    let [x, y] = view.position.unwrap().get();
-    assert!((x - 105.0).abs() < LENGTH_TOLERANCE);
-    assert!((y - 148.5).abs() < LENGTH_TOLERANCE);
+    let DrawingDefinition::View(view) = &drawing("View").definition else {
+        panic!("view")
+    };
     assert!((view.scale.unwrap().get() - 1.0).abs() < SCALE_TOLERANCE);
-    assert_eq!(view.relationships["Source"][0].native_text(), Some("Model"));
+    let model_box = model
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Model"))
+        .unwrap();
+    assert!(view.shows.iter().any(|shown| matches!(
+        &shown.entity,
+        cadmpeg_ir::pmi::PmiTarget::Feature { feature } if feature == &model_box.id
+    )));
     let dim = model
         .semantic_annotations
         .iter()

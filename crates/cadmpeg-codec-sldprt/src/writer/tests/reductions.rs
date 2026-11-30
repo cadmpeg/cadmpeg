@@ -156,7 +156,6 @@ fn appearance_fields_beside_name_and_colour_are_named() {
             base_color: cadmpeg_ir::topology::Color::new(0.5, 0.5, 0.5, 1.0),
             properties: std::collections::BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     let losses = plan_losses(&ir);
     let note = loss(&losses, "writer.appearance-fields-omitted").unwrap();
@@ -297,6 +296,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         value: Some(ParameterValue::Boolean(true)),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),
@@ -341,7 +341,6 @@ fn a_generated_units_member_is_named() {
         target: AttributeTarget::Document.into(),
         name: "source_linear_unit_code".into(),
         values: vec![Some(AttributeValue::Integer(0))],
-        native_ref: None,
     });
     let losses = plan_losses(&ir);
     let note = loss(&losses, "writer.units-member-generated").unwrap();
@@ -413,7 +412,6 @@ fn validation_errors_outside_the_geometry_and_history_arenas_and_without_a_recor
         target: AttributeTarget::Document.into(),
         name: "a".into(),
         values: Vec::new(),
-        native_ref: None,
     });
     let mut validation = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
     validation.findings.clear();

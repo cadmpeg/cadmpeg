@@ -31,8 +31,8 @@ use crate::geometry::revision_forms::{
 };
 use crate::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use crate::geometry::{
-    CurveGeometry, LegacyExtensionFlags, OffsetExtension, ProceduralSurface, RecordBounds,
-    SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, ProceduralSurface, RecordBounds, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
 };
 use crate::ids::{CurveId, EdgeId, PointId, ProceduralSurfaceId, SurfaceId, VertexId};
 use crate::math::{Point2, Point3, Vector3};
@@ -1105,13 +1105,13 @@ fn recursive_offsets_use_exact_support_normals_at_large_parameters() {
     ir.geometry.procedural_surfaces = vec![
         procedural_surface! {
             id: first_construction,
-            definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(support_id, 2.0, None, None, false, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+            definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(support_id, crate::scalar::FiniteReal::new(2.0).unwrap())),
             cache_fit_tolerance: None,
             record_bounds: None,
         },
         procedural_surface! {
             id: second_construction,
-            definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(first_id, -5.0, None, None, false, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+            definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(first_id, crate::scalar::FiniteReal::new(-5.0).unwrap())),
             cache_fit_tolerance: None,
             record_bounds: None,
         },
@@ -1201,7 +1201,7 @@ fn linear_offset_support_extension_uses_the_boundary_tangent_plane() {
     ];
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction,
-        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(support_id, 0.0, None, None, true, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(support_id, crate::scalar::FiniteReal::new(0.0).unwrap()).with_linear_support_extension(true)),
         cache_fit_tolerance: None,
         record_bounds: None,
     });
@@ -1265,7 +1265,7 @@ fn offset_uses_the_nurbs_carrier_normal_orientation() {
     ];
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction,
-        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(support_id, 2.0, None, None, false, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(support_id, crate::scalar::FiniteReal::new(2.0).unwrap())),
         cache_fit_tolerance: None,
         record_bounds: None,
     });
@@ -1324,7 +1324,7 @@ fn offset_of_reversed_subset_uses_the_local_surface_normal() {
     ir.geometry
         .add_procedural_surface(&offset_id, procedural_surface! {
                 id: offset_construction,
-                definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(subset_id, 2.0, None, None, false, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+                definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(subset_id, crate::scalar::FiniteReal::new(2.0).unwrap())),
                 cache_fit_tolerance: None,
                 record_bounds: None,
             })
@@ -1695,7 +1695,7 @@ fn revolution_surface_maps_its_angular_parameter_interval() {
     ir.geometry
         .add_procedural_surface(&surface_id, procedural_surface! {
                 id: ProceduralSurfaceId::mint("test:model:entity#mapped-revolution-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::PI], Some([10.0, 14.0]), None, false, crate::geometry::legacy_cache::CacheContract::from_form(None)).unwrap()),
+                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::PI], Some([10.0, 14.0]), None, false, None).unwrap()),
                 cache_fit_tolerance: None,
                 record_bounds: None,
             }).unwrap();
@@ -1750,7 +1750,7 @@ fn revolution_over_wide_angular_parameter_interval_maps_interior_angle() {
                     Some([-f64::MAX, f64::MAX]),
                     None,
                     false,
-                    crate::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 ).unwrap()
             ),
             cache_fit_tolerance: None,
@@ -1815,13 +1815,11 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
             id: start_vertex_id.clone(),
             point: start_point_id,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex_id.clone(),
             point: end_point_id,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.push(Edge {
@@ -1833,7 +1831,6 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
             end_vertex_id,
         )),
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(bare_surface(
         surface_id.clone(),
@@ -1842,7 +1839,7 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
     ir.geometry
         .add_procedural_surface(&surface_id, procedural_surface! {
                 id: ProceduralSurfaceId::mint("test:model:entity#normalized-revolution-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, crate::geometry::legacy_cache::CacheContract::from_form(None)).unwrap()),
+                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::features::geometry::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::TAU], None, Some([0.0, 1.0]), false, None).unwrap()),
                 cache_fit_tolerance: None,
                 record_bounds: Some(RecordBounds::try_new([
                     Some(0.0),
@@ -1961,7 +1958,6 @@ fn bare_surface(
         id,
         geometry,
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -1974,6 +1970,5 @@ fn bare_curve(
         id,
         geometry,
         source_object: None,
-        native_ref: None,
     }
 }

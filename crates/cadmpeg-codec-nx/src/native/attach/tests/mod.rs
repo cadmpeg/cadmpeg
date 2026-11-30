@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::attach::feature_projection::hole_body_projection;
-use crate::native::attach::feature_projection::simple_hole_operations;
+use crate::native::attach::feature_projection::{
+    label_definition, simple_hole_operations, LabelSources,
+};
+use crate::native::operation::Definition;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::Length;
@@ -35,6 +38,14 @@ fn simple_hole_diameters(
         return BTreeMap::new();
     };
     hole_diameters_for_operations(ir, &operations, outputs)
+}
+
+fn labeled(label: &str) -> Definition {
+    label_definition(label, LabelSources::default())
+}
+
+fn body_written() -> BTreeMap<String, String> {
+    BTreeMap::from([("body_write.0".to_owned(), "witness".to_owned())])
 }
 
 mod blend;

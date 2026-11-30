@@ -65,6 +65,12 @@ impl FullFidelityReference for String {
     }
 }
 
+impl FullFidelityReference for crate::ids::Identity {
+    fn rewrite(self, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
+        map.identity_value(self.as_str())
+    }
+}
+
 impl<T: FullFidelityReference> FullFidelityReference for Option<T> {
     fn rewrite(self, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
         self.map(|value| value.rewrite(map)).transpose()

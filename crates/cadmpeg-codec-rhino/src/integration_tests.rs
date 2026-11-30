@@ -1392,7 +1392,10 @@ fn native_retentions_are_charged_and_excluded_from_the_decoded_census() {
 
     // The hatch loop curve is a real neutral carrier even though the fill is not.
     assert!(!result.ir().geometry.curves.is_empty());
-    assert_eq!(result.ir().model.features.len(), 2);
+    assert!(result.ir().model.features.is_empty());
+    for kind in ["hatch", "polyedge_reference"] {
+        crate::test_support::native_feature(result.ir(), kind);
+    }
     assert!(result.report().geometry_transferred());
     assert_valid(&result);
 }

@@ -760,6 +760,7 @@ fn mint(
             value,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: line.comment.clone(),
             native_options: cadmpeg_ir::design::options::NativeOptions::new(),
             source_settings: cadmpeg_ir::design::options::NativeOptions::new(),

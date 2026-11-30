@@ -1016,13 +1016,11 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
 
     let native = crate::native::CatiaNative::decode(&bytes);
     let mut excluded_ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::Annotations::default();
     let excluded = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
             &mut excluded_ir,
             &native,
-            &mut annotations,
             &crate::decode::ModelingGraphScope::Unresolved,
         )
     })
@@ -1052,7 +1050,6 @@ fn formula_parameter_entity_limit_refuses_before_model_extend() {
         &ctx,
         &mut ir,
         &native,
-        &mut cadmpeg_ir::Annotations::default(),
         &crate::decode::ModelingGraphScope::Unscoped,
     ) else {
         panic!("two parameters exceed one entity");
@@ -1086,7 +1083,6 @@ fn formula_candidate_entity_limit_refuses_before_first_candidate() {
         &ctx,
         &mut ir,
         &native,
-        &mut cadmpeg_ir::Annotations::default(),
         &crate::decode::ModelingGraphScope::Unscoped,
     ) else {
         panic!("first candidate must exceed the zero entity limit");
@@ -1121,7 +1117,6 @@ fn standalone_definition_chain_does_not_charge_a_parameter_entity() {
         &ctx,
         &mut ir,
         &native,
-        &mut cadmpeg_ir::Annotations::default(),
         &crate::decode::ModelingGraphScope::Unscoped,
     )
     .expect("an unowned scalar chain creates no parameter or entity charge");
@@ -1172,7 +1167,6 @@ fn formula_relation_program_output_limit_refuses_before_candidate_creation() {
         &ctx,
         &mut ir,
         &native,
-        &mut cadmpeg_ir::Annotations::default(),
         &crate::decode::ModelingGraphScope::Unscoped,
     ) else {
         panic!("relation-program output must exceed the two-candidate limit");
@@ -1530,7 +1524,6 @@ fn unresolved_graph_scope_transfers_no_formula_parameters() {
             ctx,
             &mut ir,
             &native,
-            &mut cadmpeg_ir::Annotations::default(),
             &crate::decode::ModelingGraphScope::Unresolved,
         )
     })
@@ -1636,7 +1629,6 @@ fn formula_output_expression_charges_its_retained_text() {
                 ctx,
                 &mut ir,
                 &native,
-                &mut cadmpeg_ir::Annotations::default(),
                 &crate::decode::ModelingGraphScope::Unscoped,
             )
         })
