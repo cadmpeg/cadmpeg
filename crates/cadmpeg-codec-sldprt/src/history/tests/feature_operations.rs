@@ -60,7 +60,11 @@ fn decode_resolves_feature_topology_selections() {
         </Keywords>"#
     );
     let mut source = sldprt_with_body(&body_bytes);
-    source.extend(make_block(0x42, "Contents/Keywords", keywords.as_bytes()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -222,7 +226,7 @@ fn decode_reports_unresolved_feature_output_scope() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Scoped" Type="Custom" id="1" Scope="MissingBody"/></Keywords>"#,
     ));
 
@@ -251,7 +255,7 @@ fn decode_dispatches_typed_features_by_xml_family() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="Profile" Type="CustomSketch" id="51"/>
             <ReferencePoint Name="Origin" Type="CustomDatum" id="52" Position="1mm,2mm,3mm"/>
@@ -386,7 +390,7 @@ fn decode_retains_compact_combine_with_unresolved_semantics_as_native() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Compact" Type="Localized" id="119"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -471,7 +475,7 @@ fn decode_does_not_globalize_configuration_local_combine_selection() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Alternate"/><Feature Name="Combine" Type="Localized" id="119" Operation="Join"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -522,7 +526,7 @@ fn decode_does_not_globalize_configuration_local_combine_selection() {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Alternate"/><Feature Name="Combine" Type="Localized" id="119" Operation="Join"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -574,7 +578,7 @@ fn decode_projects_generic_revolution_with_explicit_operation() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Revolution Name="Generic" Type="GenericRevolution" id="43" Operation="Cut" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1"><Dimension Name="Angle">180deg</Dimension></Revolution></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -600,7 +604,7 @@ fn decode_projects_compact_solid_sweep_join_operation() {
     add_solidworks_version(&mut source, 17_000);
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Feature Name="Sweep" Type="Localized" id="137"/></Keywords>"#,
     ));
     let mut resolved = 15u32.to_le_bytes().to_vec();
@@ -644,7 +648,7 @@ fn decode_projects_compact_solid_sweep_general_curve_section() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Sweep" Type="Localized" id="137"/></Keywords>"#,
     ));
     let mut resolved = resolved_feature_classes_with_ids(&[("moSweep_c", "Sweep", 137)]);
@@ -691,7 +695,7 @@ fn decode_does_not_globalize_configuration_local_sweep_section() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Alternate"/><Feature Name="Sweep" Type="Localized" id="137"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -736,7 +740,7 @@ fn decode_projects_native_surface_sweep_class_without_localized_type() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Operacion1" Type="Personalizado" id="137"/></Keywords>"#,
     ));
     let mut resolved =
@@ -771,7 +775,7 @@ fn decode_projects_surface_sweep_reference_curve_path() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Helix1" Type="Helix/Spiral" id="119"/>
             <Feature Name="Surface-Sweep1" Type="Surface-Sweep" id="137"/>
@@ -900,7 +904,7 @@ fn decode_projects_generated_surface_sweep_profile_path() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Surface-Sweep1" Type="Surface-Sweep" id="137"/>
             <Feature Name="Surface-Sweep2" Type="Surface-Sweep" id="211"/>
@@ -1014,7 +1018,7 @@ fn decode_resolves_feature_input_operands_by_compatible_ordinal() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1064,7 +1068,7 @@ fn decode_projects_unambiguous_resolved_feature_parameter() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1142,7 +1146,7 @@ fn decode_does_not_project_ambiguous_resolved_feature_parameter() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     let mut payload = resolved_features_payload(&[0]);
@@ -1179,7 +1183,7 @@ fn decode_projects_unambiguous_resolved_sketch_parameter() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1232,7 +1236,7 @@ fn a_circular_pattern_reads_its_count_and_angle_from_the_dimensions_its_record_n
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Cut-Extrude2" Type="Cut" id="41"/><Feature Name="CirPattern1" Type="CirPattern" id="86" AxisOrigin="0mm,5mm,0mm" AxisDirection="0,0,1" Seeds="41" CountDimension="D1" AngleDimension="D3"><Dimension Name="D1">6</Dimension><Dimension Name="D3">360deg</Dimension></Feature></Keywords>"#,
     ));
     let decoded = SldprtCodec

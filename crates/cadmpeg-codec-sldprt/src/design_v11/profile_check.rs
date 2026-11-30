@@ -89,7 +89,7 @@ impl Difference {
 /// Why the check did not compare a `Sketch` pick's regions with the stored
 /// profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Unchecked {
+pub(crate) enum Unchecked {
     /// The sketch holds no curve other than points and construction curves,
     /// so the pick takes no region.
     NoProfileCurve,
@@ -118,7 +118,7 @@ impl Unchecked {
 
 /// The curve of each non-construction entity of `sketch` other than a
 /// point.
-pub(super) fn curves<'a>(
+pub(crate) fn curves<'a>(
     sketch: &SketchId,
     entities: &'a [SketchEntity<Planar>],
 ) -> Result<HashMap<&'a SketchEntityId, &'a PlanarCurve>, Unchecked> {
@@ -138,6 +138,58 @@ pub(super) fn curves<'a>(
         }
     }
     Ok(curves)
+}
+
+/// The closed chains of `curves`, where each curve is in one and no curve
+/// touches another between its ends: each chain by its curves in walking
+/// order, the chains by their first curve. `None` where the curves are no
+/// such set.
+pub(crate) fn whole_chains<'a>(
+    curves: &HashMap<&'a SketchEntityId, &PlanarCurve>,
+) -> Option<Vec<Vec<&'a SketchEntityId>>> {
+    let arrangement = Arrangement::new(curves, |_| false).ok()?;
+    let pieces = &arrangement.pieces;
+    if pieces.len() != arrangement.ids.len()
+        || pieces.iter().any(|piece| {
+            piece.repeats.is_some() || piece.joints.is_some_and(|[start, end]| start == end)
+        })
+    {
+        return None;
+    }
+    let mut at_joint = vec![Vec::new(); arrangement.joints.len()];
+    for (index, piece) in pieces.iter().enumerate() {
+        for joint in piece.joints.into_iter().flatten() {
+            at_joint[joint].push(index);
+        }
+    }
+    if at_joint.iter().any(|pieces| pieces.len() != 2) {
+        return None;
+    }
+    let mut walked = vec![false; pieces.len()];
+    let mut chains = Vec::new();
+    for first in 0..pieces.len() {
+        let mut chain = Vec::new();
+        let mut next = Some((first, pieces[first].joints.map(|[_, end]| end)));
+        while let Some((index, end)) = next.filter(|(index, _)| !walked[*index]) {
+            walked[index] = true;
+            chain.push(arrangement.ids[pieces[index].entity]);
+            next = end.and_then(|joint| {
+                let other = at_joint[joint]
+                    .iter()
+                    .copied()
+                    .find(|&other| other != index)?;
+                let far = pieces[other]
+                    .joints?
+                    .into_iter()
+                    .find(|&far| far != joint)?;
+                Some((other, Some(far)))
+            });
+        }
+        if !chain.is_empty() {
+            chains.push(chain);
+        }
+    }
+    Some(chains)
 }
 
 /// How the closed regions of the sketch whose curves are `curves` differ

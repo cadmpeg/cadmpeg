@@ -319,35 +319,53 @@ pub(super) fn decode(
         }
         let values = characteristic_values.get(&id);
         let limits = values.and_then(|values| values.limits);
-        let dimension = |kind: &PmiDimensionKind, limits: Option<(PmiValue, PmiValue)>| {
-            admit_dimension(
-                kind,
-                values.and_then(|values| values.nominal),
-                limits,
-                values.map_or(&[][..], |values| values.modifiers.as_slice()),
-            )
-        };
+        let dimension =
+            |kind: &PmiDimensionKind, limits: Option<(PmiValue, PmiValue)>, omit_nominal: bool| {
+                admit_dimension(
+                    kind,
+                    if omit_nominal {
+                        None
+                    } else {
+                        values.and_then(|values| values.nominal)
+                    },
+                    limits,
+                    values.map_or(&[][..], |values| values.modifiers.as_slice()),
+                )
+            };
         let entity_kind = PmiDimensionKind::Other(dimension_name.to_ascii_lowercase());
-        let replaceable = !matches!(kind, PmiDimensionKind::Other(_));
+        // An entity name that is itself a typed kind cannot be `Other`: normalize
+        // would spell it as that kind and keep a nominal the kind refuses.
+        let replaceable =
+            !matches!(kind, PmiDimensionKind::Other(_)) && !entity_kind.other_names_a_typed_kind();
         let attempts = [
-            (&kind, limits, false, false),
-            (&entity_kind, limits, true, false),
-            (&kind, None, false, true),
-            (&entity_kind, None, true, true),
+            (&kind, limits, false, false, false),
+            (&entity_kind, limits, true, false, false),
+            (&kind, None, false, true, false),
+            (&entity_kind, None, true, true, false),
+            (&kind, limits, false, false, true),
+            (&kind, None, false, true, true),
         ];
         let mut first_error = None;
         let mut definition = None;
-        for (attempt_kind, attempt_limits, replaces_kind, omits_limits) in attempts {
-            if (replaces_kind && !replaceable) || (omits_limits && limits.is_none()) {
+        for (attempt_kind, attempt_limits, replaces_kind, omits_limits, omits_nominal) in attempts {
+            if (replaces_kind && !replaceable)
+                || (omits_limits && limits.is_none())
+                || (omits_nominal && values.and_then(|values| values.nominal).is_none())
+            {
                 continue;
             }
-            match dimension(attempt_kind, attempt_limits) {
+            match dimension(attempt_kind, attempt_limits, omits_nominal) {
                 Ok(built) => {
                     let error = first_error.take().unwrap_or_default();
                     if replaces_kind {
                         losses.push(StepLossCode::PmiDimensionKindQuantityMismatch.note(format!(
                             "dimension #{id}: {error}; the dimension keeps the kind {} in place of {kind:?}",
                             dimension_name.to_ascii_lowercase()
+                        )));
+                    }
+                    if omits_nominal {
+                        losses.push(StepLossCode::PmiDimensionKindQuantityMismatch.note(format!(
+                            "dimension #{id}: {error}; the dimension keeps {kind:?} and no nominal"
                         )));
                     }
                     if omits_limits {

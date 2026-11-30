@@ -11255,7 +11255,7 @@
         },
         "display": {
           "description": "The source's diameter or radius presentation of the value, only where\nit differs from what the dimension that binds the parameter measures.",
-          "$ref": "#/$defs/DimensionDisplay2"
+          "$ref": "#/$defs/DimensionDisplay"
         },
         "tolerance": {
           "description": "The tolerance of the dimension that the parameter's value drives, in\nthe parameter's canonical unit. `None` is a tolerance not stated or not\nread.",
@@ -11440,36 +11440,6 @@
       ]
     },
     "DimensionDisplay": {
-      "description": "How a dimension is drawn.",
-      "type": "object",
-      "properties": {
-        "number_format": {
-          "description": "The format of the number. Its `decimals` is the places shown.",
-          "$ref": "#/$defs/NumberFormat"
-        },
-        "negated": {
-          "description": "Whether the display shows the negative of the value.",
-          "type": "boolean"
-        },
-        "line_directions": {
-          "description": "The directions of the dimension line and the extension lines.",
-          "$ref": "#/$defs/LineDirections"
-        },
-        "anchors": {
-          "description": "Where the extension lines start, in the placement's frame. At most two.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FiniteCoordinates2"
-          }
-        },
-        "line_at": {
-          "description": "A point of the dimension line or arc, in the placement's frame.",
-          "$ref": "#/$defs/FiniteCoordinates2"
-        }
-      },
-      "additionalProperties": false
-    },
-    "DimensionDisplay2": {
       "description": "A source's diameter or radius presentation of a value.",
       "oneOf": [
         {
@@ -34778,6 +34748,36 @@
         }
       ]
     },
+    "PmiDimensionDisplay": {
+      "description": "How a dimension is drawn.",
+      "type": "object",
+      "properties": {
+        "number_format": {
+          "description": "The format of the number. Its `decimals` is the places shown.",
+          "$ref": "#/$defs/NumberFormat"
+        },
+        "negated": {
+          "description": "Whether the display shows the negative of the value.",
+          "type": "boolean"
+        },
+        "line_directions": {
+          "description": "The directions of the dimension line and the extension lines.",
+          "$ref": "#/$defs/LineDirections"
+        },
+        "anchors": {
+          "description": "Where the extension lines start, in the placement's frame. At most two.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FiniteCoordinates2"
+          }
+        },
+        "line_at": {
+          "description": "A point of the dimension line or arc, in the placement's frame.",
+          "$ref": "#/$defs/FiniteCoordinates2"
+        }
+      },
+      "additionalProperties": false
+    },
     "PmiDimensionKind": {
       "description": "Semantic dimensional characteristic.",
       "oneOf": [
@@ -36153,7 +36153,7 @@
               "const": "dimension"
             },
             "value": {
-              "$ref": "#/$defs/DimensionDisplay"
+              "$ref": "#/$defs/PmiDimensionDisplay"
             }
           },
           "required": [
@@ -53671,13 +53671,11 @@
           "minimum": 0
         },
         "kind": {
-          "description": "Source channel-kind tag.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
+          "description": "Codec-qualified channel kind, `codec:name`.",
+          "$ref": "#/$defs/CodecName"
         },
         "flags": {
-          "description": "Source per-channel flag word.",
+          "description": "Source flag word. Absent when the source states none.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -53692,7 +53690,6 @@
         "addressing",
         "item_size",
         "kind",
-        "flags",
         "data"
       ]
     },

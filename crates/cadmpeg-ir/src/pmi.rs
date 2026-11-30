@@ -837,9 +837,8 @@ impl PmiDimension {
             .or_else(|| self.literal_nominal().map(|value| value.quantity))
     }
 
-    /// Whether a literal nominal's quantity disagrees with the kind: an
-    /// `Angular` dimension takes an angle, every other kind but `Other` a
-    /// length.
+    /// Whether a literal nominal's quantity disagrees with the kind.
+    /// `Other` takes its nominal's quantity.
     #[must_use]
     pub fn nominal_disagrees_with_kind(&self) -> bool {
         match (self.dimension.quantity(), self.literal_nominal()) {
@@ -963,6 +962,8 @@ pub enum PresentationForm {
 /// How a dimension is drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+// `DimensionDisplay` is already the parameter display enum's schema name.
+#[cfg_attr(feature = "schema", schemars(rename = "PmiDimensionDisplay"))]
 #[serde(deny_unknown_fields)]
 pub struct DimensionDisplay {
     /// The format of the number. Its `decimals` is the places shown.

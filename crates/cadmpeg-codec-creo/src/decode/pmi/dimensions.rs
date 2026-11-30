@@ -232,7 +232,6 @@ pub(super) fn transfer(
 
     let mut projected = Vec::new();
     let mut length_dimensions = 0usize;
-    let mut inferred_linear_kinds = 0usize;
     let mut assumed_length_kinds = 0usize;
     let mut surface_targets = 0usize;
     let mut edge_targets = 0usize;
@@ -267,7 +266,6 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        let is_linear_kind_inference = kind_text == "Linear";
         let dimension_kind = dimension_kind(kind_text);
         let is_unknown_kind = matches!(dimension_kind, DimensionKind::Other(_));
         let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
@@ -348,9 +346,6 @@ pub(super) fn transfer(
             definition,
             targets,
         });
-        if is_linear_kind_inference {
-            inferred_linear_kinds += 1;
-        }
         if is_unknown_kind {
             assumed_length_kinds += 1;
         }
@@ -433,11 +428,6 @@ pub(super) fn transfer(
     if edge_targets != 0 {
         losses.push(CreoLossCode::PmiDimensionTargetInferred.note(format!(
             "{edge_targets} dimension(s) referencing two edges use, for each edge, its face that the other edge does not bound."
-        )));
-    }
-    if inferred_linear_kinds != 0 {
-        losses.push(CreoLossCode::PmiDimensionKindInferred.note(format!(
-            "{inferred_linear_kinds} Creo linear dimension kind(s) use Location as the inferred semantic kind."
         )));
     }
     if assumed_length_kinds != 0 {
