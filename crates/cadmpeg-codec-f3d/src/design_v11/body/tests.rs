@@ -980,7 +980,11 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
 }
 
 /// The state `id` before `feature`, with `edges`.
-fn state(feature: &FeatureId, id: i64, edges: Vec<HistoricalEdgeGeometry>) -> FeatureInputTopology {
+pub(in crate::design_v11) fn state(
+    feature: &FeatureId,
+    id: i64,
+    edges: Vec<HistoricalEdgeGeometry>,
+) -> FeatureInputTopology {
     let prefix = crate::ids::feature_input_prefix(feature, id);
     FeatureInputTopology {
         id: crate::ids::history_input_state_id(&prefix),

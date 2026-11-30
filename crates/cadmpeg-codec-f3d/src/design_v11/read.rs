@@ -20,7 +20,9 @@ use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{BodyId, FeatureInputTopologyId, OccurrenceId, ProductDefinitionId, SubdId};
+use cadmpeg_ir::ids::{
+    BodyId, FeatureInputTopologyId, IdentityKey, OccurrenceId, ProductDefinitionId, SubdId,
+};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
@@ -51,6 +53,7 @@ use crate::records::topology::entity_selection::{
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
+use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 /// The stream, the record index of the scope, and the record index of an
@@ -74,6 +77,8 @@ pub(super) struct Read<'a> {
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
+    edge_records: BTreeSet<OperandKey<'a>>,
+    fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
     sketch_placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
@@ -224,6 +229,67 @@ impl<'a> Read<'a> {
         for bodies in meshes.values_mut() {
             bodies.sort_by_key(|body| body.scope_body_ordinal);
         }
+        let mut edges = HashMap::new();
+        for group in &records.design_construction_operand_groups {
+            let Some(stream) = native_stream(&group.id) else {
+                continue;
+            };
+            let Some(selected) = &group.selected_edges else {
+                continue;
+            };
+            for (member, slot) in group.members().iter().zip(&selected.member_edge_slots) {
+                if let Some(slot) = slot {
+                    edges
+                        .entry((stream, group.scope_record_index, member.value))
+                        .or_insert(Some((Some(selected.state_id), *slot)));
+                }
+            }
+        }
+        for (key, edge) in unique(
+            records
+                .design_edge_identity_operands
+                .iter()
+                .filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((
+                        (stream, operand.scope_record_index, operand.record_index()),
+                        (None, operand.resolved_edge_slot?),
+                    ))
+                })
+                .chain(records.design_edge_operands.iter().filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((
+                        (stream, operand.scope_record_index, operand.record_index()),
+                        (operand.recipe_state_id, operand.resolved_edge_slot?),
+                    ))
+                }))
+                .chain(
+                    records
+                        .design_entity_selection_operands
+                        .iter()
+                        .filter_map(|operand| {
+                            let stream = native_stream(&operand.id)?;
+                            Some((
+                                (stream, operand.scope_record_index, operand.record_index()),
+                                (None, operand.resolved_edge_slot?),
+                            ))
+                        }),
+                ),
+        ) {
+            edges.entry(key).or_insert(edge);
+        }
+        let mut fillet_radius_groups = HashMap::<_, Vec<_>>::new();
+        for group in &records.design_fillet_radius_groups {
+            if let Some(stream) = native_stream(&group.id) {
+                fillet_radius_groups
+                    .entry((stream, group.scope_record_index))
+                    .or_default()
+                    .push(group);
+            }
+        }
+        for groups in fillet_radius_groups.values_mut() {
+            groups.sort_by_key(|group| group.group_ordinal);
+        }
         Self {
             model,
             features,
@@ -259,37 +325,16 @@ impl<'a> Read<'a> {
                     ))
                 },
             )),
-            edges: unique(
-                records
-                    .design_edge_identity_operands
-                    .iter()
-                    .filter_map(|operand| {
-                        let stream = native_stream(&operand.id)?;
-                        Some((
-                            (stream, operand.scope_record_index, operand.record_index()),
-                            (None, operand.resolved_edge_slot?),
-                        ))
-                    })
-                    .chain(records.design_edge_operands.iter().filter_map(|operand| {
-                        let stream = native_stream(&operand.id)?;
-                        Some((
-                            (stream, operand.scope_record_index, operand.record_index()),
-                            (operand.recipe_state_id, operand.resolved_edge_slot?),
-                        ))
-                    }))
-                    .chain(
-                        records
-                            .design_entity_selection_operands
-                            .iter()
-                            .filter_map(|operand| {
-                                let stream = native_stream(&operand.id)?;
-                                Some((
-                                    (stream, operand.scope_record_index, operand.record_index()),
-                                    (None, operand.resolved_edge_slot?),
-                                ))
-                            }),
-                    ),
-            ),
+            edges,
+            edge_records: records
+                .design_edge_operands
+                .iter()
+                .filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((stream, operand.scope_record_index, operand.record_index()))
+                })
+                .collect(),
+            fillet_radius_groups,
             scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
                 let stream = native_stream(owner.id())?;
                 Some((
@@ -689,6 +734,65 @@ impl<'a> Read<'a> {
             .collect()
     }
 
+    /// The edges that the members of `group` select together, where they are
+    /// more than the edges that its members select each.
+    pub(super) fn group_edges(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> Vec<Picked> {
+        let Some(selected) = &group.selected_edges else {
+            return Vec::new();
+        };
+        let own = selected.member_edge_slots.iter().copied();
+        let together = selected.edge_slots.iter().copied().collect::<BTreeSet<_>>();
+        if own.collect::<BTreeSet<_>>() == together.into_iter().map(Some).collect() {
+            return Vec::new();
+        }
+        selected
+            .edge_slots
+            .iter()
+            .map(|slot| {
+                Some(Picked {
+                    witness: Some(self.edge_witness(scope, Some(selected.state_id), *slot)?),
+                    ..selections::picked(PickTarget::Native { within: None })
+                })
+            })
+            .collect::<Option<_>>()
+            .unwrap_or_default()
+    }
+
+    /// Whether the operand of `scope` at `record` is an edge recipe.
+    pub(super) fn is_edge(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        native_stream(&scope.id).is_some_and(|stream| {
+            self.edge_records
+                .contains(&(stream, scope.record_index, record))
+        })
+    }
+
+    /// The groups of the fillet `scope` whose law its owners give, in order.
+    pub(super) fn fillet_radius_groups(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> &[&'a DesignFilletRadiusGroup] {
+        native_stream(&scope.id)
+            .and_then(|stream| self.fillet_radius_groups.get(&(stream, scope.record_index)))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The record of the scalar owner of `scope` whose parameter is at
+    /// `parameter`.
+    pub(super) fn parameter_owner(
+        &self,
+        scope: &'a DesignParameterScope,
+        parameter: u32,
+    ) -> Option<u32> {
+        scope.reference_members().values().copied().find(|record| {
+            self.scalar_owner(scope, *record)
+                .is_some_and(|owner| owner.parameter_record_index() == parameter)
+        })
+    }
+
     /// Whether a definition that the scope spans lists `occurrence`.
     pub(super) fn places_occurrence(&self, occurrence: &OccurrenceId) -> bool {
         self.scope
@@ -877,19 +981,11 @@ impl<'a> Read<'a> {
     /// The geometry of the entity that the operand at `record` resolves to in
     /// the state before the feature.
     fn witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
-        let feature = crate::ids::neutral_feature_id(scope);
-        let state = |id: i64| {
-            let prefix = crate::ids::feature_input_prefix(&feature, id);
-            let state = self
-                .states
-                .get(&crate::ids::history_input_state_id(&prefix))?;
-            Some((*state, prefix))
-        };
         if let Some([slot]) = self
             .face(scope, record)
             .map(|operand| operand.resolved_face_slots.as_slice())
         {
-            let (state, prefix) = state(scope.previous_history_state_id()?)?;
+            let (state, prefix) = self.state(scope, scope.previous_history_state_id()?)?;
             let face = crate::ids::history_input_face_id(&prefix, *slot);
             return state
                 .face_geometry
@@ -899,13 +995,38 @@ impl<'a> Read<'a> {
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         let (recipe, slot) = (*self.edges.get(&key)?)?;
-        let (state, prefix) = state(recipe.or(scope.previous_history_state_id())?)?;
+        self.edge_witness(scope, recipe, slot)
+    }
+
+    /// The geometry of the edge `slot` in `state`, else in the state before the
+    /// feature.
+    fn edge_witness(
+        &self,
+        scope: &DesignParameterScope,
+        state: Option<i64>,
+        slot: i64,
+    ) -> Option<Witness> {
+        let (state, prefix) = self.state(scope, state.or(scope.previous_history_state_id())?)?;
         let edge = crate::ids::history_input_edge_id(&prefix, slot);
         state
             .edge_geometry
             .iter()
             .find(|sample| sample.edge == edge)
             .map(selections::edge_witness)
+    }
+
+    /// The history state `id` that `scope` reads, and the key of its entities.
+    fn state(
+        &self,
+        scope: &DesignParameterScope,
+        id: i64,
+    ) -> Option<(&'a FeatureInputTopology, IdentityKey)> {
+        let feature = crate::ids::neutral_feature_id(scope);
+        let prefix = crate::ids::feature_input_prefix(&feature, id);
+        let state = self
+            .states
+            .get(&crate::ids::history_input_state_id(&prefix))?;
+        Some((*state, prefix))
     }
 
     /// The profile that an extrusion or a revolution stores.

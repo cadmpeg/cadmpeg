@@ -11,7 +11,7 @@ use cadmpeg_ir::features::evaluation::{
     HistoricalEdgeGeometry, HistoricalFaceGeometry, HistoricalFaceSurface,
 };
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
+use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -68,94 +68,6 @@ pub(super) fn unread_empty<O: MemberOrder>() -> Selection<O> {
     }
 }
 
-pub(super) fn edges<O: MemberOrder>(
-    value: &EdgeSelection,
-    model: &cadmpeg_ir::document::Model,
-    feature: &cadmpeg_ir::features::FeatureId,
-    features: &BTreeSet<cadmpeg_ir::features::FeatureId>,
-) -> (Selection<O>, bool) {
-    let fallback =
-        |native: Option<&str>, lost| (unread(native).unwrap_or_else(|_| unread_empty()), lost);
-    let group = |mut selection: Selection<O>, native: &str| {
-        selection.native = vec![native.to_owned()].try_into().ok();
-        selection
-    };
-    match value {
-        EdgeSelection::Unresolved => fallback(None, false),
-        EdgeSelection::Native(native) => fallback(Some(native), false),
-        EdgeSelection::All
-            if {
-                let mut inputs = model
-                    .feature_input_topologies
-                    .iter()
-                    .filter(|input| &input.input_of == feature);
-                let first = inputs.next();
-                first.is_some_and(|input| input.bodies.len() == 1) && inputs.next().is_none()
-            } =>
-        {
-            (
-                Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Rule {
-                        terms: vec![cadmpeg_ir::design::selection::RuleTerm {
-                            rule: cadmpeg_ir::design::selection::SelectionRule::All {
-                                kind: cadmpeg_ir::design::names::NameKind::Edge,
-                            },
-                            seeds: Members::default(),
-                            propagation: None,
-                        }],
-                        excluded: Vec::new(),
-                        resolved: None,
-                    },
-                    native: None,
-                },
-                false,
-            )
-        }
-        EdgeSelection::All => fallback(None, true),
-        EdgeSelection::Generated { edges, native } => {
-            let picks = edges
-                .iter()
-                .map(|edge| {
-                    if !features.contains(&edge.feature) {
-                        return Err("edge producer absent");
-                    }
-                    named(
-                        edge.local_id.as_str(),
-                        Some(NativeOwner::Feature(edge.feature.clone())),
-                    )
-                })
-                .collect::<Projected<Vec<_>>>();
-            match picks.and_then(selection) {
-                Ok(selection) => (group(selection, native.as_str()), false),
-                Err(_) => fallback(Some(native.as_str()), true),
-            }
-        }
-        EdgeSelection::Historical {
-            state,
-            edges,
-            native,
-        } => historical_edges(state, edges.iter(), &[], native.as_str(), model, feature)
-            .unwrap_or_else(|| fallback(Some(native.as_str()), true)),
-        EdgeSelection::HistoricalPartial {
-            state,
-            edges,
-            unresolved,
-            native,
-        } => historical_edges(
-            state,
-            edges.iter(),
-            unresolved.as_slice(),
-            native.as_str(),
-            model,
-            feature,
-        )
-        .unwrap_or_else(|| fallback(Some(native.as_str()), true)),
-        EdgeSelection::Resolved { native, .. } => fallback(Some(native), true),
-        EdgeSelection::Edges(_) => fallback(None, true),
-    }
-}
-
 /// The geometry that an input state holds for an edge.
 pub(super) fn edge_witness(sample: &HistoricalEdgeGeometry) -> Witness {
     Witness {
@@ -183,48 +95,6 @@ pub(super) fn face_witness(sample: &HistoricalFaceGeometry) -> Witness {
         surface: Some(surface),
         ..Witness::default()
     }
-}
-
-fn historical_edges<'a, O: MemberOrder>(
-    state: &cadmpeg_ir::ids::FeatureInputTopologyId,
-    edges: impl Iterator<Item = &'a cadmpeg_ir::ids::HistoricalEdgeId>,
-    unresolved: &[String],
-    native: &str,
-    model: &cadmpeg_ir::document::Model,
-    feature: &cadmpeg_ir::features::FeatureId,
-) -> Option<(Selection<O>, bool)> {
-    let mut states = model
-        .feature_input_topologies
-        .iter()
-        .filter(|input| &input.id == state && &input.input_of == feature);
-    let input = states.next()?;
-    if states.next().is_some() {
-        return None;
-    }
-    let members = input.edges.iter().collect::<HashSet<_>>();
-    let mut samples = HashMap::new();
-    for sample in &input.edge_geometry {
-        samples
-            .entry(&sample.edge)
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(sample));
-    }
-    let mut picks = Vec::new();
-    for edge in edges {
-        if !members.contains(edge) {
-            return None;
-        }
-        let sample = samples.get(edge).copied().flatten()?;
-        let mut pick = picked(PickTarget::Native { within: None });
-        pick.witness = Some(edge_witness(sample));
-        picks.push(pick);
-    }
-    for text in unresolved {
-        picks.push(named(text, None).ok()?);
-    }
-    let mut selection = selection(picks).ok()?;
-    selection.native = Some(vec![native.to_owned()].try_into().ok()?);
-    Some((selection, false))
 }
 
 pub(super) fn faces(
@@ -562,67 +432,4 @@ pub(super) fn native_profile(
         &scope.id,
         Some(NativeOwner::Sketch(sketch.clone())),
     )?])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-    use cadmpeg_ir::features::geometry::FinitePoint3;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::math::Point3;
-
-    #[test]
-    fn historical_edge_keeps_its_input_state_witness() {
-        let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#test").unwrap();
-        let state =
-            cadmpeg_ir::ids::FeatureInputTopologyId::mint("f3d:history-input:state#test").unwrap();
-        let edge =
-            cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#test:7").unwrap();
-        let source =
-            EdgeSelection::historical(state.clone(), vec![edge.clone()], "f3d:group#test".into())
-                .unwrap();
-        let point = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
-        let mut model = cadmpeg_ir::document::Model::default();
-        model.feature_input_topologies.push(FeatureInputTopology {
-            id: state,
-            input_of: feature.clone(),
-            bodies: DistinctMembers::default(),
-            faces: DistinctMembers::default(),
-            edges: vec![edge.clone()].try_into().unwrap(),
-            vertices: DistinctMembers::default(),
-            edge_geometry: vec![HistoricalEdgeGeometry {
-                edge,
-                interior: point,
-                tangent: None,
-                start: None,
-                end: None,
-                faces: DistinctMembers::default(),
-                carrier: None,
-                supports: Vec::new(),
-            }],
-            face_owners: Vec::new(),
-            face_geometry: Vec::new(),
-            body_writers: Vec::new(),
-            native_ref: None,
-        });
-        let (selection, lost): (cadmpeg_ir::design::selection::OrderedSelection, _) =
-            edges(&source, &model, &feature, &BTreeSet::new());
-        assert!(!lost);
-        let Picks::Named(picks) = selection.picks else {
-            panic!("expected a witnessed edge")
-        };
-        assert_eq!(
-            picks.as_slice()[0].witness.as_ref().unwrap().point,
-            Some(point)
-        );
-        assert_eq!(
-            selection.native.as_ref().unwrap().as_slice(),
-            &["f3d:group#test"]
-        );
-        model.feature_input_topologies.clear();
-        let (_, lost): (cadmpeg_ir::design::selection::OrderedSelection, _) =
-            edges(&source, &model, &feature, &BTreeSet::new());
-        assert!(lost);
-    }
 }

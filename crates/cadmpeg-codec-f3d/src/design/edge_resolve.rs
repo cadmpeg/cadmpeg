@@ -14,6 +14,7 @@ use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) mod fragment_fallback;
+pub(crate) mod group_edges;
 mod surface_patch;
 use surface_patch::{surface_patch_grouped_recipe_edges, SurfacePatchRecipeEdges};
 

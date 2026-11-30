@@ -436,15 +436,6 @@ pub(crate) fn project(
             &places,
             losses,
         )?;
-        treatment::project(
-            &mut projected.features,
-            &ir.model,
-            &in_scope,
-            scope_records,
-            &records.design_construction_operand_groups,
-            &places,
-            losses,
-        );
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),

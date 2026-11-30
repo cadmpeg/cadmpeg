@@ -149,7 +149,7 @@ pub(super) fn untrim(
             },
         ),
     };
-    let edges = body::ruled(seeds, rule, None);
+    let edges = body::ruled(seeds, &rule, None);
     match stored {
         Some(stored) => {
             let loops = match stored.loops {

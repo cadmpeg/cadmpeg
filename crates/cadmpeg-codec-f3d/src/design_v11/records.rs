@@ -26,6 +26,7 @@ use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
+use crate::records::topology::fillet::DesignFilletRadiusGroup;
 use crate::records::xref::XrefReference;
 
 /// The native arena that holds the ASM histories.
@@ -86,6 +87,7 @@ declare_records! {
     design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;
     design_edge_identity_operands: DesignEdgeIdentityOperand, |record| &record.id;
     design_edge_operands: DesignEdgeOperand, |record| &record.id;
+    design_fillet_radius_groups: DesignFilletRadiusGroup, |record| &record.id;
     design_surface_trim_operations: DesignSurfaceTrimOperation, |record| &record.id;
     design_placement_constructions: DesignPlacementConstruction, |record| &record.id;
     design_sketch_placements: DesignSketchPlacement, |record| &record.id;

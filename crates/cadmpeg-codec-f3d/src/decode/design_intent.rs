@@ -964,6 +964,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_face_boundaries,
         &mut losses,
     );
+    crate::design::edge_resolve::group_edges::bind(
+        &mut design.design_construction_operand_groups,
+        &model.features,
+        &design.design_parameter_scopes,
+        &design.design_edge_operands,
+        &design.design_edge_identity_operands,
+    );
     model.feature_input_topologies =
         crate::history::input_topologies::project_feature_input_topologies_with_senses(
             &model.features,

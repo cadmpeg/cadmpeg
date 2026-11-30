@@ -25,8 +25,8 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Continuity, MemberOrder, OrderedSelection, Picked, Picks, Propagation, RuleTerm, Selection,
-    SelectionRule, SetSelection, Unordered,
+    Continuity, MemberOrder, Members, OrderedSelection, Picked, Picks, Propagation, RuleTerm,
+    Selection, SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::operation_settings::BooleanKind;
@@ -110,7 +110,28 @@ impl<'a> Source<'a> {
         operand: &'static str,
     ) -> Selection<O> {
         let picks = group.map_or_else(Vec::new, |group| self.read.members(self.scope, group));
-        self.selection(picks, operand)
+        let selection = self.selection(picks, operand);
+        let edges = group.map_or_else(Vec::new, |group| self.read.group_edges(self.scope, group));
+        match Members::new(edges) {
+            Ok(edges) if !edges.as_slice().is_empty() => Selection {
+                picks: match selection.picks {
+                    Picks::Named(seeds) => Picks::Rule {
+                        terms: vec![RuleTerm {
+                            rule: SelectionRule::Native(cadmpeg_ir::codec_name!(
+                                "f3d:operand_group"
+                            )),
+                            seeds,
+                            propagation: None,
+                        }],
+                        excluded: Vec::new(),
+                        resolved: Some(edges),
+                    },
+                    picks => picks,
+                },
+                ..selection
+            },
+            _ => selection,
+        }
     }
 
     /// The selection of the members of the groups at `records`, in that order.
@@ -225,6 +246,23 @@ impl<'a> Source<'a> {
     /// The parameter of `kind` with the stored role `role`.
     pub(super) fn role(&self, role: &str, kind: &ValueKind) -> Option<&'a DesignParameter> {
         self.parameter(kind, |parameter| pattern::has_role(parameter, role))
+    }
+
+    /// The parameters of `quantity` with a stored role of `roles`, in the order
+    /// of their owner records.
+    pub(super) fn ordered(&self, roles: &[&str], quantity: Quantity) -> Vec<&'a DesignParameter> {
+        let mut found = self
+            .owned_parameters(&ValueKind::Quantity(quantity))
+            .filter(|parameter| roles.iter().any(|role| pattern::has_role(parameter, role)))
+            .collect::<Vec<_>>();
+        found.sort_by_key(|parameter| {
+            parameter
+                .native_ref
+                .as_ref()
+                .and_then(|id| self.places.get(id))
+                .map(|place| place.ordinal)
+        });
+        found
     }
 
     /// The parameters of `kind` with the stored role `role`.
@@ -365,6 +403,8 @@ fn operation(
         DesignScopePayload::SplitFace(_) => split_face(source),
         DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
+        DesignScopePayload::Fillet(stored) => Some(super::treatment::fillet(stored, source)),
+        DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
         DesignScopePayload::Hole(stored) => super::hole::hole(stored, source, losses),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
         DesignScopePayload::Sweep(Some(stored)) => super::sweep::sweep(stored, source),
@@ -478,21 +518,28 @@ pub(super) fn input(
 /// The selection of what `rule` takes from the picks of `selection`.
 pub(super) fn ruled<O: MemberOrder>(
     selection: Selection<O>,
-    rule: SelectionRule,
-    propagation: Option<Propagation>,
+    rule: &SelectionRule,
+    propagation: Option<&Propagation>,
 ) -> Selection<O> {
-    let Picks::Named(seeds) = selection.picks else {
-        return selection;
+    let (terms, resolved) = match selection.picks {
+        Picks::Unread => return selection,
+        Picks::Named(seeds) => (vec![seeds], None),
+        Picks::Rule {
+            terms, resolved, ..
+        } => (terms.into_iter().map(|term| term.seeds).collect(), resolved),
     };
     Selection {
         picks: Picks::Rule {
-            terms: vec![RuleTerm {
-                rule,
-                seeds,
-                propagation,
-            }],
+            terms: terms
+                .into_iter()
+                .map(|seeds| RuleTerm {
+                    rule: rule.clone(),
+                    seeds,
+                    propagation: propagation.cloned(),
+                })
+                .collect(),
             excluded: Vec::new(),
-            resolved: None,
+            resolved,
         },
         ..selection
     }
@@ -510,7 +557,7 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
     } else {
         Propagation::Off
     };
-    ruled(selection, SelectionRule::Explicit, Some(propagation))
+    ruled(selection, &SelectionRule::Explicit, Some(&propagation))
 }
 
 /// The result of a solid operation that stores `operation`.
