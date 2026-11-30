@@ -8,11 +8,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
 use crate::container::{self, ContainerScan};
 use crate::loss::CreoLossCode;
 
+use super::super::section::{Section, SectionGeometry};
 use super::super::surfaces::brep::BrepTransferDiagnostics;
 use super::report_coverage::push_coverage_drop_losses;
 use super::report_losses::{
@@ -21,8 +21,7 @@ use super::report_losses::{
 };
 use cadmpeg_ir::codec::DecodeBody;
 
-pub(in super::super) fn has_transferred_geometry(ir: &CadIr) -> bool {
-    let model = &ir.model;
+pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section]) -> bool {
     let geometry = &ir.geometry;
     !geometry.points.is_empty()
         || !geometry.vertices.is_empty()
@@ -59,13 +58,11 @@ pub(in super::super) fn has_transferred_geometry(ir: &CadIr) -> bool {
                 ProceduralCurveDefinition::Unknown { .. }
             )
         })
-        || model.sketch_entities.iter().any(|entity| {
-            !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Native { .. }
-            )
-        })
-        || !model.tessellations.is_empty()
+        || sections
+            .iter()
+            .flat_map(|section| &section.curves)
+            .any(|curve| !matches!(curve.stored.geometry, SectionGeometry::Native { .. }))
+        || !ir.model.tessellations.is_empty()
 }
 
 /// Build the decode body from the entry point's one dialect classification.
@@ -75,6 +72,7 @@ pub(in super::super) fn build_report(
     ir: &CadIr,
     coverage: cadmpeg_ir::report::decode::Coverage,
     brep_diagnostics: &BrepTransferDiagnostics,
+    transferred_geometry: bool,
     container_only: bool,
 ) -> Result<DecodeBody, cadmpeg_core::CodecError> {
     struct OptionalCount<T>(Option<T>);
@@ -228,7 +226,7 @@ pub(in super::super) fn build_report(
         } else {
             cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
-                has_transferred_geometry(ir),
+                transferred_geometry,
             )
         },
         coverage,

@@ -1295,7 +1295,7 @@ fn geometry_signal_excludes_opaque_carriers() {
         native_ref: None,
     });
 
-    assert!(!has_transferred_geometry(&ir));
+    assert!(!has_transferred_geometry(&ir, &[]));
 
     let _attached = ir.geometry.add_procedural_surface(
         &surface_id,
@@ -1316,7 +1316,7 @@ fn geometry_signal_excludes_opaque_carriers() {
         ),
     );
 
-    assert!(has_transferred_geometry(&ir));
+    assert!(has_transferred_geometry(&ir, &[]));
 }
 
 #[test]
