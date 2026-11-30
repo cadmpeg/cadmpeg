@@ -90,11 +90,6 @@ wire_case!(
     json!([{"pattern":{"kind":"unresolved"}}])
 );
 wire_case!(
-    borrowed_datum_references_wire,
-    crate::pmi::DatumReferences,
-    json!([{"datum":"test:model:pmi#d","precedence":1,"modifiers":["native-modifier"]}])
-);
-wire_case!(
     borrowed_dimension_wire,
     crate::pmi::PmiDimension,
     json!({"dimension":{"kind":"other","value":"native-dimension"},"modifiers":[]})

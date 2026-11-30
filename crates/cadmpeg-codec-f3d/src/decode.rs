@@ -6386,6 +6386,7 @@ fn populate_annotations(
                 0,
                 Some(appearance.schema.as_deref().unwrap_or("appearance")),
             );
+            cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
         }
     }
     for binding in &ir.model.appearance_bindings {

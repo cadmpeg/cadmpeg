@@ -2886,8 +2886,9 @@ of those characteristic subtypes for each geometric tolerance. A Part 21
 complex instance uses the `GEOMETRIC_TOLERANCE` partial for inherited `name`,
 `description`, `magnitude`, and `toleranced_shape_aspect`; its exact
 characteristic leaf partial supplies the kind. `magnitude` is optional, and no
-measure of another partial stands for it: a tolerance with none is not
-transferred and is reported. CAx-IF AP242 PMI Recommended
+measure of another partial stands for it: a tolerance with none transfers
+without a magnitude. A magnitude that is stated and is not a measure of at least
+0 does not transfer, and `pmi.tolerance-magnitude-unread` reports it. CAx-IF AP242 PMI Recommended
 Practices 4.1 §6.9.3 shows the same complex form with
 `GEOMETRIC_TOLERANCE_WITH_MODIFIERS` and `POSITION_TOLERANCE` partials.
 `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` supplies the datum-system link and
@@ -3033,10 +3034,11 @@ annotation with no STEP spelling is not written and reports
 `pmi.annotation-not-written`. A part of a written annotation that has none, or a
 value that STEP requires and the document does not state, reports
 `pmi.annotation-reduced`: `angle_selection`, the name of a size that states a
-category, a target with no item in the file, a direction that a movable datum
-target does not state, the `unstated` mark, and the visibility of a semantic
-annotation are examples, and any `native_options` entry that the writer has no
-attribute for. A dimension whose characteristic is only the nearest one reports
+category, the deviations of a dimension whose quantity is not stated, a target
+with no item in the file, a direction that a movable datum target does not
+state, the `unstated` mark, and the visibility of a semantic annotation are
+examples, and any `native_options` entry that the writer has no attribute for. A
+dimension whose characteristic is only the nearest one reports
 `pmi.dimension-kind-assumed`. Each report names the annotations.
 
 An annotation is written to one product definition: the one that its targets

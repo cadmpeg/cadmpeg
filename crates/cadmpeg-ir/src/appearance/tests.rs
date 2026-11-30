@@ -38,13 +38,13 @@ fn appearance_asset_and_binding_round_trip() {
             mapping: TextureMap2d {
                 map_channel: Some(1),
                 uvw_source: Some(0),
-                u_offset: real(0.25),
-                v_offset: real(-0.5),
-                u_scale: real(2.0),
-                v_scale: real(3.0),
-                rotation: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-                repeat_u: true,
-                repeat_v: false,
+                u_offset: Some(real(0.25)),
+                v_offset: Some(real(-0.5)),
+                u_scale: Some(real(2.0)),
+                v_scale: Some(real(3.0)),
+                rotation: Some(Angle::new(std::f64::consts::FRAC_PI_2).unwrap()),
+                repeat_u: Some(true),
+                repeat_v: Some(false),
                 real_world_offset_x: Some(length(12.7)),
                 real_world_offset_y: Some(length(25.4)),
                 real_world_scale_x: Some(length(304.8)),
@@ -304,15 +304,19 @@ fn an_arrangement_appearance_states_its_precedence_with_its_appearance() {
 fn unstated_texture_controls_are_omitted_and_null_is_refused() {
     use crate::appearance::{BumpMap, TextureMap2d};
 
-    let mapping = cadmpeg_core::json!({
-        "u_offset": 0.0, "v_offset": 0.0, "u_scale": 1.0, "v_scale": 1.0,
-        "rotation": 0.0, "repeat_u": true, "repeat_v": true
-    });
+    let mapping = cadmpeg_core::json!({});
     let read = json::from_value::<TextureMap2d>(mapping.clone()).unwrap();
     assert_eq!(json::to_value(read).unwrap(), mapping);
     for key in [
         "map_channel",
         "uvw_source",
+        "u_offset",
+        "v_offset",
+        "u_scale",
+        "v_scale",
+        "rotation",
+        "repeat_u",
+        "repeat_v",
         "real_world_offset_x",
         "real_world_offset_y",
         "real_world_scale_x",
