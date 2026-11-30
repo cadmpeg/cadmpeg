@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History-module unit tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -146,7 +145,6 @@ fn direct_body_fixture() -> (
         name: None,
         color: None,
         visible: Some(true),
-        native_ref: None,
         unstated: None,
     };
     let region = Region::new(

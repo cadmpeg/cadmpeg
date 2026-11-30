@@ -385,7 +385,7 @@ fn stored_body_scope_uses_unique_complete_history_outputs() {
     use cadmpeg_ir::features::selections::BodySelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, scope, history, body) = native_base_feature();
-    super::super::feature_outputs::bind_feature_outputs(
+    let bound = super::super::feature_outputs::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
         &mut [history],
@@ -394,6 +394,7 @@ fn stored_body_scope_uses_unique_complete_history_outputs() {
         None,
     )
     .unwrap();
+    assert_eq!(bound.bodies[&scope.id], [body.id.clone()]);
     assert!(matches!(feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::BaseFeature {
             bodies: BodySelection::Resolved { bodies, native }
@@ -499,13 +500,14 @@ fn stored_body_scope_does_not_type_box_from_outputs() {
     feature.native_ref = Some(scope.id.clone());
     let active = [body];
     let index = super::super::stored_bodies::ActiveBodies::new(&active, None);
-    assert!(!super::super::stored_bodies::bind_history_outputs(
+    assert!(super::super::stored_bodies::bind_history_outputs(
         &mut feature,
         &scope,
         &[1],
         None,
         &index,
-    ));
+    )
+    .is_none());
     assert!(matches!(
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Native { .. })
@@ -1940,6 +1942,7 @@ mod edge_midpoints;
 mod saved_edges;
 mod split_plane;
 mod stored_results;
+mod unbound_states;
 
 mod transition_geometry;
 

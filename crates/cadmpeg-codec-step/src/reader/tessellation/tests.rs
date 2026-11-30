@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! AP242 indexed tessellation tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::fmt::Write as _;
@@ -480,7 +479,8 @@ fn repositioned_annotation_mesh_transfers_one_placement() {
         loss.code == StepLossCode::TessellationItemBodyUnresolved.kind()
             && loss.message.contains("tessellation item #7")
     }));
-    assert!(decoded
+    // The mesh and its placement are all that the set states.
+    assert!(!decoded
         .ir()
         .native_unknowns("step")
         .expect("STEP native namespace")
@@ -1008,7 +1008,7 @@ fn non_finite_tessellation_coordinates_omit_dependents_and_retain_source() {
     let result = cadmpeg_test_support::EditableDecodeResult::from(result);
     assert!(result.ir().model.tessellations.is_empty());
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             && loss.message.contains("finite binary64 range")
     }));
     let retained = result

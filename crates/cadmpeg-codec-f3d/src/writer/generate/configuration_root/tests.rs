@@ -7,6 +7,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::parameters::DesignConfiguration as Configuration;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
+use super::super::configuration_table::columns::Columns;
 use super::{plan, ID_WIDTH};
 use crate::records::configuration::{
     DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
@@ -66,18 +67,21 @@ fn id(row: &str) -> cadmpeg_ir::features::ConfigurationId {
 }
 
 /// Configured objects that name no record.
-const TARGETS: crate::design::configurations::ConfigurationTargets<'static> =
-    crate::design::configurations::ConfigurationTargets {
-        parameters: &[],
-        owners: &[],
-        scopes: &[],
-        neutral_parameters: &[],
-        neutral_features: &[],
-    };
+fn columns() -> Columns<'static> {
+    Columns::linked(
+        crate::design::configurations::ConfigurationTargets {
+            parameters: &[],
+            owners: &[],
+            scopes: &[],
+        },
+        Vec::new(),
+        Vec::new(),
+    )
+}
 
 /// The configurations the decoder states for `documents`, and their table.
 fn projection(documents: &[DesignConfiguration]) -> crate::design::configurations::Projection {
-    crate::design::configurations::project(documents, &TARGETS).unwrap_or_default()
+    columns().decoded(documents).unwrap()
 }
 
 /// The configurations the decoder states for `documents`.
@@ -97,7 +101,8 @@ fn planning(
         documents,
         &decoded,
         &ir.model.configurations,
-        &TARGETS,
+        &columns(),
+        None,
     )
     .unwrap();
     let mut plan = plan(
@@ -107,13 +112,12 @@ fn planning(
         &written,
         &ir.model.configurations,
     );
-    losses.extend(written.read_back(plan.active(), &TARGETS).unwrap());
     losses.append(&mut plan.losses);
     plan.losses = losses;
     (plan, written.documents.into_owned())
 }
 
-/// A document over `documents` whose earlier arena states `flagged` active
+/// A document over `documents` whose stored table names `flagged` active
 /// and whose design scopes state each of `scopes` active.
 fn document(
     documents: &[DesignConfiguration],
@@ -135,6 +139,7 @@ fn document(
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
     ir
@@ -219,18 +224,26 @@ fn an_active_configuration_with_no_written_row_is_charged() {
 }
 
 #[test]
-fn an_active_configuration_no_table_holds_is_charged_once() {
+fn an_active_configuration_of_an_empty_table_document_is_named_in_its_new_table() {
     let empty = vec![DesignConfiguration::try_new(
         TABLE.into(),
         DesignConfigurationKind::Table,
         serde_json::Map::new(),
     )
     .unwrap()];
-    let (root, losses) = planned(&document(&documents(), &[id("large")], &[]), &empty);
-    assert!(root.is_none());
-    assert_eq!(losses.len(), 1, "{losses:#?}");
-    assert_eq!(losses[0].0, "export/edit.dropped");
-    assert!(losses[0].1.contains(id("large").as_str()));
+    let (plan, written) = planning(&document(&documents(), &[id("large")], &[]), &empty);
+    let table = &written[0].tables()[0];
+    let root = plan.root.expect("a root record");
+    assert_eq!(
+        (root.table_id.as_str(), root.row_id.as_str()),
+        (table.id.as_str(), "large")
+    );
+    assert_eq!(plan.losses.len(), 1, "{:#?}", plan.losses);
+    assert_eq!(
+        plan.losses[0].code.to_string(),
+        "export/record.residual-unavailable"
+    );
+    assert!(plan.losses[0].message.contains("DR-1069"));
 }
 
 #[test]
@@ -258,11 +271,10 @@ fn a_row_id_cut_that_names_another_row_is_written_unique_with_a_charge() {
     assert!(losses[0].1.contains(id(&long).as_str()));
 
     let (plan, documents) = planning(&ir, &documents);
-    let written = plan.payload(0, &documents[0]).unwrap();
     let written = DesignConfiguration::try_new(
         TABLE.into(),
         DesignConfigurationKind::Table,
-        cadmpeg_core::serde_erase::json::from_slice(&written).unwrap(),
+        plan.payload(0, &documents[0]).into_owned(),
     )
     .unwrap();
     let rows = written.tables()[0]
@@ -304,8 +316,7 @@ fn written_by(
     DesignConfiguration::try_new(
         configuration.entry_name().clone(),
         DesignConfigurationKind::Table,
-        cadmpeg_core::serde_erase::json::from_slice(&plan.payload(index, configuration).unwrap())
-            .unwrap(),
+        plan.payload(index, configuration).into_owned(),
     )
     .unwrap()
 }

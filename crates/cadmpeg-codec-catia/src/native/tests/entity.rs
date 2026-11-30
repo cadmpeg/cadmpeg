@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
@@ -12,7 +12,6 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::Annotations;
 
 use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::standard_catpart;
@@ -927,7 +926,6 @@ fn definition_chain_values_transfer_only_as_explicit_formula_inputs() {
             ctx,
             &mut relation_ir,
             &native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })

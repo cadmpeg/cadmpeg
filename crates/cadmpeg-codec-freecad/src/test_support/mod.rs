@@ -5,6 +5,40 @@ use cadmpeg_core::serde_erase::json;
 
 pub(crate) mod test_archive;
 
+/// Decodes `bytes` once per process and shares the immutable result across
+/// read-only fixture checks inside this test binary.
+pub(crate) fn cached_full_decode(
+    bytes: &[u8],
+) -> Result<std::sync::Arc<cadmpeg_ir::codec::DecodeResult>, String> {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+    #[allow(clippy::type_complexity)]
+    static CACHE: OnceLock<
+        Mutex<
+            HashMap<[u8; 32], Arc<OnceLock<Result<Arc<cadmpeg_ir::codec::DecodeResult>, String>>>>,
+        >,
+    > = OnceLock::new();
+    let digest = cadmpeg_ir::hash::sha256(bytes);
+    let slot = {
+        let mut map = CACHE
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        map.entry(digest)
+            .or_insert_with(|| Arc::new(OnceLock::new()))
+            .clone()
+    };
+    slot.get_or_init(|| {
+        crate::FcstdCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .map(Arc::new)
+            .map_err(|error| error.to_string())
+    })
+    .clone()
+}
+
 pub(crate) fn assert_retained_refusal_at<T>(
     input: &[u8],
     operation: &str,
@@ -64,6 +98,69 @@ pub(crate) fn non_placement_losses(
         .iter()
         .filter(|loss| loss.code.local_code() != "feature.primitive-placement-unresolved")
         .collect()
+}
+
+pub(crate) fn assert_native_feature_losses(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    names: &[&str],
+    native_code: &str,
+    ignore_placement: bool,
+) {
+    let features = names
+        .iter()
+        .map(|name| {
+            result
+                .ir()
+                .model
+                .features
+                .iter()
+                .find(|feature| feature.name.as_deref() == Some(name))
+                .expect("feature")
+        })
+        .collect::<Vec<_>>();
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            !ignore_placement || loss.code.local_code() != "feature.primitive-placement-unresolved"
+        })
+        .collect::<Vec<_>>();
+    for feature in &features {
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == native_code
+                    && loss
+                        .provenance
+                        .as_ref()
+                        .and_then(|provenance| provenance.tag.as_deref())
+                        == feature.native_ref.as_deref())
+                .count(),
+            1,
+            "{losses:?}"
+        );
+    }
+    for loss in losses {
+        assert_eq!(loss.code.namespace(), "fcstd");
+        if loss.code.local_code() == native_code {
+            assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Blocking);
+            assert!(features.iter().any(|feature| loss
+                .provenance
+                .as_ref()
+                .and_then(|provenance| provenance.tag.as_deref())
+                == feature.native_ref.as_deref()));
+        } else {
+            assert_eq!(loss.code.local_code(), "feature.native-value-omitted");
+            assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+            assert!(
+                features
+                    .iter()
+                    .any(|feature| loss.message.contains(feature.id.as_str())),
+                "{loss:?}"
+            );
+        }
+    }
 }
 
 /// `ir` with its geometry replaced by the state that object `object` stores
@@ -145,4 +242,60 @@ pub(crate) fn result_of(
         }
         None => (ir.clone(), Vec::new()),
     }
+}
+
+/// The presentation of the annotation object `name`.
+pub(crate) fn presentation<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> (
+    &'a cadmpeg_ir::pmi::PmiAnnotation,
+    &'a cadmpeg_ir::pmi::Presentation,
+) {
+    let annotation = pmi(ir, &format!("#{name}:presentation"));
+    match &annotation.definition {
+        cadmpeg_ir::pmi::PmiDefinition::Presentation(presentation) => (annotation, presentation),
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// The dimension of the dimension object `name`.
+pub(crate) fn dimension<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    name: &str,
+) -> (
+    &'a cadmpeg_ir::pmi::PmiAnnotation,
+    &'a cadmpeg_ir::pmi::PmiDimension,
+) {
+    let annotation = pmi(ir, &format!("#{name}:dimension"));
+    match &annotation.definition {
+        cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension) => (annotation, dimension),
+        other => panic!("{name} is {other:?}"),
+    }
+}
+
+/// The value that the dimension of `name` states, with its display.
+pub(crate) fn value_and_anchors(
+    ir: &cadmpeg_ir::CadIr,
+    name: &str,
+) -> (Option<f64>, Vec<[f64; 2]>) {
+    let value = dimension(ir, name)
+        .1
+        .literal_nominal()
+        .map(|nominal| nominal.value.get());
+    let anchors = match &presentation(ir, name).1.form {
+        Some(cadmpeg_ir::pmi::PresentationForm::Dimension(display)) => {
+            display.anchors.iter().map(|point| point.get()).collect()
+        }
+        other => panic!("{name} is drawn as {other:?}"),
+    };
+    (value, anchors)
+}
+
+fn pmi<'a>(ir: &'a cadmpeg_ir::CadIr, suffix: &str) -> &'a cadmpeg_ir::pmi::PmiAnnotation {
+    ir.model
+        .pmi
+        .iter()
+        .find(|annotation| annotation.id.as_str().ends_with(suffix))
+        .unwrap_or_else(|| panic!("{suffix}"))
 }

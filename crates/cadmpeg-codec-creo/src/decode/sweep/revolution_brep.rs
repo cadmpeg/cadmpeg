@@ -123,7 +123,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             source_carriers,
             feature_id,
             (definition, transform),
-            extent.as_ref(),
+            extent,
         )?
         else {
             continue;
@@ -131,7 +131,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let Some(sketch_id) = model_sketch_id(scan, definition) else {
             continue;
         };
-        let Some(mut profiles) = resolved_sketch_profiles(ctx, ir, source_carriers, &sketch_id, 2)?
+        let Some(mut profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 2)?
         else {
             continue;
         };
@@ -305,7 +305,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     id: curve_id.clone(),
                     geometry: curve_geometry,
                     source_object: None,
-                    native_ref: None,
                 },
             )?;
             let finite_position =
@@ -321,7 +320,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     id: vertex_id.clone(),
                     point: point_id,
                     tolerance: None,
-                    native_ref: None,
                 },
             )?;
             ctx.charge_entities(1, "admit Creo model edges")?;
@@ -340,7 +338,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                         vertex_id,
                     )),
                     tolerance: None,
-                    native_ref: None,
                 },
             )?;
             edges[index] = Some(edge_id);
@@ -364,7 +361,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     id: surface_id.clone(),
                     geometry: surface_geometry,
                     source_object: None,
-                    native_ref: None,
                 },
             )?;
             let mut loops = Vec::new();
@@ -411,7 +407,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                         cadmpeg_ir::topology::LoopRing::new(ring_coedges, Vec::new())
                             .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
-                    native_ref: None,
                 });
                 let pcurve_uses = vec![PcurveUse {
                     pcurve,
@@ -433,7 +428,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                         sense,
                         pcurves: pcurve_uses,
                         use_curve: None,
-                        native_ref: None,
                     },
                 )?;
                 loops.push(loop_id);
@@ -450,7 +444,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 },
             )?;
             faces.push(face_id);
@@ -478,7 +471,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             },
         )?;
@@ -497,7 +489,7 @@ impl PrevalidatedRevolutionBoundary {
         transform: &crate::placement::FeatureSectionTransform,
         segment: &super::profiles::ProfileEntity,
         surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-        axis: &cadmpeg_ir::features::revolve::RevolutionAxis,
+        axis: &crate::decode::operation::RevolutionAxis,
         boundary_point: ([f64; 2], RevolutionBoundary),
         diagnostics: &mut crate::lane_refusal::LaneRefusalContext<'_, '_>,
     ) -> Result<Option<Self>, cadmpeg_core::CodecError> {

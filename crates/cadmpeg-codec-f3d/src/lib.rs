@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Read and write Autodesk Fusion `.f3d` archives.
 //!
 //! [`F3dCodec`] implements [`cadmpeg_ir::codec::Codec`] and
@@ -91,6 +90,7 @@ mod design;
 mod design_v11;
 mod dialect;
 mod f3z;
+mod scoped;
 pub use f3z::{
     observe_f3z_members, F3zDecodedMember, F3zMember, F3zMemberKind, F3zMemberObserver, F3zPhase,
     F3zSession,
@@ -148,7 +148,9 @@ enum PreservedWritePath {
 
 impl F3dCodec {
     /// Replay retained source bytes when the document is the one the decode
-    /// returned (§3.1, Rule B); otherwise patch. Returns which branch ran.
+    /// returned (§3.1, Rule B); otherwise patch, adding to `losses` what the
+    /// patch writes otherwise. Returns which branch ran, and the design edits
+    /// that the patch leaves as the archive stores them.
     fn write_preserved_bytes(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         ir: &CadIr,
@@ -156,13 +158,14 @@ impl F3dCodec {
         data: &[u8],
         writer: &mut dyn Write,
         notes: &mut Vec<String>,
-    ) -> Result<PreservedWritePath, CodecError> {
+        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) -> Result<(PreservedWritePath, Vec<writer::patch::design::Dropped>), CodecError> {
         if fidelity.edited(ctx, ir)? {
-            writer::patch::write_semantic(ctx, ir, data, writer, notes)?;
-            return Ok(PreservedWritePath::Patched);
+            let dropped = writer::patch::write_semantic(ctx, ir, data, writer, notes, losses)?;
+            return Ok((PreservedWritePath::Patched, dropped));
         }
         writer.write_all(data)?;
-        Ok(PreservedWritePath::VerbatimReplay)
+        Ok((PreservedWritePath::VerbatimReplay, Vec::new()))
     }
 }
 
@@ -173,7 +176,7 @@ impl CodecBackend for F3dCodec {
         repro::redactions(ir)
     }
 
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
@@ -241,8 +244,9 @@ impl EncoderBackend for F3dCodec {
     const NAME: &'static str = "F3D";
     /// Patches the retained source, so it plans from the history and design
     /// records it rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
+    const REPORT_STALE_CURRENT: bool = false;
     type Target = Catalog;
     const TARGET: Catalog =
         Catalog::new(dialect::TARGETS, Some(0)).with_replay_rows(dialect::REPLAY_ROWS);
@@ -254,17 +258,6 @@ impl EncoderBackend for F3dCodec {
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
         writer::target::plan(ctx, input, &target)
-    }
-
-    fn restore(
-        &self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        input: EncodeInput<'_>,
-        target: &ResolvedWrite<'_>,
-        notes: &mut Vec<String>,
-        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ) -> Result<Option<CadIr>, CodecError> {
-        writer::saved::restore(ctx, input, target, notes, losses)
     }
 }
 

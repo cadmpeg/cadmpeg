@@ -5,7 +5,7 @@ pub(crate) mod identities;
 
 use std::collections::HashMap;
 
-use identities::FastBuildHasher;
+pub use identities::{FastBuildHasher, IdentityHasher};
 use std::sync::OnceLock;
 
 use crate::appearance::Appearance;
@@ -700,7 +700,6 @@ mod tests {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(procedural_surface! {
             id: exact_construction.clone(),
@@ -722,7 +721,6 @@ mod tests {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_surface(&cached_surface, procedural_surface! {

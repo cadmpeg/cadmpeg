@@ -500,60 +500,47 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
             },
         )
         .unwrap();
-        let mut feature = Feature {
-            product_definition: None,
-            id: FeatureId::mint("f3d:model:feature#extrude").expect("identity grammar"),
-            ordinal: 0,
-            name: Some("Extrude".into()),
-            suppressed: Some(false),
-            dependencies: Default::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: Some("Extrude".into()),
-            source_text: None,
-            source_content: Default::default(),
-
-            evaluation: FeatureEvaluation::from_definition(blind),
-            native_ref: Some(scope.id.clone()),
+        let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = blind else {
+            panic!("extrude")
         };
+        let mut extrusion = crate::test_support::extrusion::new_body(&scope, profile);
         let profile_work = ProfileGeometryWork::new();
         bind_extrude_profile_selections(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            std::slice::from_ref(&selection),
-            &[],
-            &[],
-            &crate::design::profile_select::SketchCurveSelectionResolution {
-                profile_curves: &[],
-                scopes: &[],
-                groups: &[],
-                operands: &[],
-                placements: &[],
-                curve_identities: &[],
+            std::slice::from_mut(&mut extrusion),
+            &crate::design::profile_select::ExtrudeBindInputs {
+                groups: std::slice::from_ref(&selection),
+                members: &[],
                 sketches: &[],
-                sketch_entities: &[],
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
-            },
-            crate::design::profile_select::ExtrudeProfileResolution {
-                entities: &[],
-                spatial_sketches: &[],
-                spatial_entities: &[],
-                histories: &[],
-                scope_histories: &std::collections::HashMap::new(),
-                linear_tolerance: 1.0e-6,
-                angular_tolerance: 1.0e-9,
-                profile_work: &profile_work,
-                ctx: decode_ctx,
+                curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
+                    profile_curves: &[],
+                    scopes: &[],
+                    groups: &[],
+                    operands: &[],
+                    placements: &[],
+                    curve_identities: &[],
+                    sketches: &[],
+                    sketch_entities: &[],
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: crate::design::profile_select::ExtrudeProfileResolution {
+                    entities: &[],
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &[],
+                    scope_histories: &std::collections::HashMap::new(),
+                    linear_tolerance: 1.0e-6,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &profile_work,
+                    ctx: decode_ctx,
+                },
             },
         )
         .unwrap();
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(PlanarProfileRef::Native(ref native)),
-                ..
-            }) if native == &selection.id
-        ));
+        assert_eq!(
+            extrusion.profile,
+            ProfileRef::Planar(PlanarProfileRef::Native(selection.id.clone()))
+        );
         set_extrude_direction_reversed(&mut scope, true);
         assert!(
             crate::test_support::with_decode_context(|decode_ctx| project_extrude(
@@ -1437,7 +1424,7 @@ fn extrude_parameters_project_blind_two_sided_and_reversed_extents() {
         set_extrude_start(&mut scope, DesignExtrudeStart::ProfilePlane);
 
         set_extrude_operation(&mut scope, DesignExtrudeOperation::NewBody);
-        let against = parameter("AgainstDistance", "mm", -0.05);
+        let against = parameter("AgainstDistance", "mm", 0.05);
         assert!(
             crate::test_support::with_decode_context(|decode_ctx| project_extrude(
                 decode_ctx,

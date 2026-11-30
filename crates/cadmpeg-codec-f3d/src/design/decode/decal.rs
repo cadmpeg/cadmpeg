@@ -61,7 +61,6 @@ pub(crate) fn project_decal_images(
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
     let mut assumed_mappings = 0usize;
-    let mut native_placements = 0usize;
     let mut assumed_layouts = 0usize;
     let mut assumed_normals = 0usize;
     let mut unresolved_targets = 0usize;
@@ -88,7 +87,6 @@ pub(crate) fn project_decal_images(
                 }
             };
             if let Some(placement) = &image.placement {
-                native_placements += 1;
                 assumed_layouts += usize::from(!placement.has_stated_layout());
                 assumed_normals += usize::from(!placement.normal_is_parallel_to_axes());
                 let target_faces = match targets.faces(scope, image.target_group_record_index) {
@@ -177,11 +175,6 @@ pub(crate) fn project_decal_images(
     if assumed_mappings != 0 {
         losses.push(F3dLossCode::DecalMappingAssumed.note(format!(
             "{assumed_mappings} Decal feature(s) have no decoded placement record; the decoder assumes the fit-to-faces mapping (DR-484)."
-        )));
-    }
-    if native_placements != 0 {
-        losses.push(F3dLossCode::DecalPlacementNative.note(format!(
-            "{native_placements} Decal feature(s) keep their placement frame in the native Decal image record and name their image, target group, and resolved target faces in source properties; the feature definition stays native."
         )));
     }
     if assumed_layouts != 0 {
@@ -864,13 +857,7 @@ mod tests {
             assert_eq!(assets.len(), 1);
             assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
             assert_eq!(definition, native);
-            assert_eq!(
-                loss_codes(&losses),
-                [
-                    "appearance.decal-placement-native",
-                    "appearance.decal-target-unresolved"
-                ]
-            );
+            assert_eq!(loss_codes(&losses), ["appearance.decal-target-unresolved"]);
         }
     }
 
@@ -923,7 +910,7 @@ mod tests {
         let scope = scope();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        crate::test_support::zip_test::with_scan(&archive(true), |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive(true), |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
@@ -946,7 +933,7 @@ mod tests {
                 .map(|(_, value)| value.as_str()),
             Some(face.as_str())
         );
-        assert_eq!(loss_codes(&losses), ["appearance.decal-placement-native"]);
+        assert!(losses.is_empty());
     }
 
     #[test]
@@ -955,7 +942,7 @@ mod tests {
         let scope = scope();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        crate::test_support::zip_test::with_scan(&archive(true), |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive(true), |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
@@ -1037,7 +1024,7 @@ mod tests {
     fn archive(with_image: bool) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         if with_image {
             zip.start_file(ENTRY, stored).unwrap();
             zip.write_all(b"PNG").unwrap();
@@ -1054,7 +1041,7 @@ mod tests {
         let scope = scope();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        let assets = crate::test_support::zip_test::with_scan(archive, |scan| {
+        let assets = crate::test_support::zip_fixture::with_scan(archive, |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
@@ -1352,14 +1339,14 @@ mod tests {
         let (bytes, at) = fixture(DesignDecalScopeLayout::Compact, 0x60);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(entry, stored).unwrap();
         zip.write_all(&bytes[at..at + 44]).unwrap();
         zip.write_all(&[0; 139]).unwrap();
         let archive = zip.finish().unwrap().into_inner();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        crate::test_support::zip_test::with_scan(&archive, |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
@@ -1406,7 +1393,7 @@ mod tests {
         let scope = scope();
         let mut features = [feature(&scope)];
         let mut losses = Vec::new();
-        let assets = crate::test_support::zip_test::with_scan(&archive(false), |scan| {
+        let assets = crate::test_support::zip_fixture::with_scan(&archive(false), |scan| {
             super::project_decal_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,

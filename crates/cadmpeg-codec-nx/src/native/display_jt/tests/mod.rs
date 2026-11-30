@@ -1235,9 +1235,12 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         ["second-instance-node"]
     );
     assert_eq!(tessellations[0].0.channels().len(), 3);
-    assert_eq!(tessellations[0].0.channels()[0].kind(), 0x4e58_0001);
+    assert_eq!(
+        tessellations[0].0.channels()[0].kind(),
+        "nx:jt-color-binding-1"
+    );
     assert_eq!(tessellations[0].0.channels()[0].item_size(), 16);
-    assert_eq!(tessellations[0].0.channels()[0].flags(), 1);
+    assert_eq!(tessellations[0].0.channels()[0].flags(), None);
     assert_eq!(tessellations[0].0.channels()[0].count(), 3);
     assert_eq!(
         &tessellations[0].0.channels()[0].data()[16..32],
@@ -1249,15 +1252,21 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         ]
         .concat()
     );
-    assert_eq!(tessellations[0].0.channels()[1].kind(), 0x4e58_0100);
+    assert_eq!(
+        tessellations[0].0.channels()[1].kind(),
+        "nx:jt-texture-0-channel-0-binding-1"
+    );
     assert_eq!(tessellations[0].0.channels()[1].item_size(), 8);
-    assert_eq!(tessellations[0].0.channels()[1].flags(), 0x100);
+    assert_eq!(tessellations[0].0.channels()[1].flags(), None);
     assert_eq!(tessellations[0].0.channels()[1].count(), 3);
     assert_eq!(
         &tessellations[0].0.channels()[1].data()[16..24],
         &[0.0_f32.to_le_bytes(), 1.0_f32.to_le_bytes()].concat()
     );
-    assert_eq!(tessellations[0].0.channels()[2].kind(), 0x4e58_0002);
+    assert_eq!(
+        tessellations[0].0.channels()[2].kind(),
+        "nx:jt-vertex-flags"
+    );
     assert_eq!(tessellations[0].0.channels()[2].item_size(), 4);
     assert_eq!(tessellations[0].0.channels()[2].count(), 3);
     assert_eq!(

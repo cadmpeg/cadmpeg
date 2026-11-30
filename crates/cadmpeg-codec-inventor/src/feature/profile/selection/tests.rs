@@ -76,7 +76,9 @@ fn whole_sketch_requires_one_complete_closed_profile_and_resolved_plane() {
     };
     let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
     assert_eq!(
-        index.whole_sketch("test", 0, &sketch),
+        index
+            .whole_sketch("test", 0, &sketch)
+            .and_then(|read| read.arena_planar()),
         Some(
             PlanarProfileRef::sketch_regions(
                 id,

@@ -6,22 +6,18 @@
 use cadmpeg_core::decode::{ArenaClass, ContentScope};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::CodecError;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::fixtures::{feature, id, name_tables};
 use super::root_fixtures as root;
-use super::{read_desktop, refuses, round_trip, to_value};
-use crate::bounds::MAX_DOCUMENT_DEPTH;
+use super::{refuses, round_trip, to_value};
 use crate::design::configuration::{OccurrenceOverride, Overrides};
 use crate::design::container::Container;
 use crate::design::evaluation::StateDelta;
-use crate::design::expr::{Neutral, Node};
 use crate::design::feature::{
     FeatureDefinition, FeatureOperation, FuzzyTolerance, OperationFamily, StoredOrigin,
 };
-use crate::design::program::{ParameterProgram, ProgramBody, Statement};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::spreadsheet::Spreadsheet;
 use crate::document::{ArenaName, CadIr, Design, ScopeViolation};
@@ -36,9 +32,23 @@ fn check<T: Serialize + DeserializeOwned>(failures: &mut Vec<String>, name: &str
 }
 
 #[test]
+fn a_feature_marks_unstated_operands_and_refuses_null() {
+    let mut feature = root::features().remove(1);
+    assert!(to_value(&feature).get("unstated").is_none());
+    feature.unstated = Some(crate::topology::Unstated::Members);
+    let wire = to_value(&feature);
+    assert_eq!(wire["unstated"], json!("members"));
+    round_trip(&feature).unwrap();
+    let mut null = wire;
+    null["unstated"] = json!(null);
+    refuses::<crate::design::feature::Feature>(&null.to_string());
+}
+
+#[test]
 fn every_design_root_type_round_trips() {
     let mut failures = Vec::new();
     let f = &mut failures;
+    check(f, "Driver", root::drivers());
     check(f, "Folder", root::folders());
     check(f, "Rollback", root::rollbacks());
     check(f, "Container", root::containers());
@@ -49,7 +59,6 @@ fn every_design_root_type_round_trips() {
     check(f, "CurrentState", root::current_states());
     check(f, "OccurrenceDesign", root::occurrence_designs());
     check(f, "DesignScope", root::design_scopes());
-    check(f, "Driver", root::drivers());
     check(f, "FuzzyTolerance", root::fuzzy_tolerances());
     check(f, "LinkState", root::link_states());
     check(f, "Link", root::links());
@@ -68,7 +77,6 @@ fn every_design_root_type_round_trips() {
     check(f, "MaterialRef", root::material_refs());
     check(f, "MaterialOverride", root::material_overrides());
     check(f, "DesignConfiguration", root::design_configurations());
-    check(f, "Publication", root::publications());
     check(f, "ArrangementKind", root::arrangement_kinds());
     check(f, "ArrangementAppearance", root::arrangement_appearances());
     check(f, "ArrangementMove", root::arrangement_moves());
@@ -84,10 +92,6 @@ fn every_design_root_type_round_trips() {
     check(f, "LimitSide", root::limit_sides());
     check(f, "Tolerance", root::tolerances());
     check(f, "DesignParameter", root::design_parameters());
-    check(f, "ProgramStage", root::program_stages());
-    check(f, "Statement", root::statements());
-    check(f, "ProgramBody", root::program_bodies());
-    check(f, "ParameterProgram", root::programs());
     check(f, "Spreadsheet", root::spreadsheets());
     check(f, "SheetMetalRule", root::sheet_metal_rules());
     check(f, "Design", root::designs());
@@ -137,7 +141,7 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
     assert_eq!(
         wire,
         json!({
-            "operation": {"kind": "unresolved", "value": {"family": "hole"}},
+            "operation": {"kind": "unresolved", "value": {"family": "hole", "native_options": {}, "source_settings": {}}},
             "assembly": {"participants": [
                 [null, selections[0]],
                 [{"kind": "definitions"}, selections[1]],
@@ -168,25 +172,58 @@ fn the_operation_arms_take_the_adjacent_tag() {
         json!({"kind": "material_removal"})
     );
     assert_eq!(
-        to_value(&FeatureOperation::Unresolved {
-            family: OperationFamily::HelicalSweep
-        }),
-        json!({"kind": "unresolved", "value": {"family": "helical_sweep"}})
+        to_value(&FeatureOperation::unresolved(OperationFamily::HelicalSweep)),
+        json!({"kind": "unresolved", "value": {
+            "family": "helical_sweep", "native_options": {}, "source_settings": {},
+        }})
     );
     assert_eq!(
         to_value(&FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
+            native_options: crate::design::options::NativeOptions::new(),
+            source_settings: crate::design::options::NativeOptions::new(),
         }),
-        json!({"kind": "stored", "value": {"tessellations": [], "origin": {"kind": "base"}}})
+        json!({"kind": "stored", "value": {
+            "tessellations": [], "origin": {"kind": "base"},
+            "native_options": {}, "source_settings": {},
+        }})
     );
     refuses::<FeatureOperation>(
-        r#"{"kind": "stored", "value": {"bodies": null, "tessellations": [], "origin": {"kind": "base"}}}"#,
+        r#"{"kind": "stored", "value": {"bodies": null, "tessellations": [], "origin": {"kind": "base"}, "native_options": {}, "source_settings": {}}}"#,
     );
-    refuses::<FeatureOperation>(r#"{"kind": "stored", "value": {"origin": {"kind": "base"}}}"#);
+    refuses::<FeatureOperation>(
+        r#"{"kind": "stored", "value": {"origin": {"kind": "base"}, "native_options": {}, "source_settings": {}}}"#,
+    );
     refuses::<StoredOrigin>(r#"{"kind": "base", "extra": 1}"#);
     refuses::<StoredOrigin>(r#"{"kind": "linked", "colour": 3}"#);
+}
+
+/// A stored feature states both maps an operation's options take (§6), and
+/// each refuses a key stated twice.
+#[test]
+fn a_stored_feature_states_both_option_maps_with_distinct_keys() {
+    let entry = r#""fcstd:Fuse":{"kind":"bool","value":{"kind":"literal","value":true}}"#;
+    let wire = |maps: &str| {
+        format!(
+            r#"{{"kind":"stored","value":{{"tessellations":[],"origin":{{"kind":"base"}}{maps}}}}}"#
+        )
+    };
+    for (first, second) in [
+        ("native_options", "source_settings"),
+        ("source_settings", "native_options"),
+    ] {
+        let stated = |entries: &str| wire(&format!(r#","{first}":{{{entries}}},"{second}":{{}}"#));
+        assert!(super::read_desktop::<FeatureOperation>(&stated(entry)).is_ok());
+        assert!(
+            refuses::<FeatureOperation>(&stated(&format!("{entry},{entry}")))
+                .contains("duplicate key")
+        );
+        assert!(
+            refuses::<FeatureOperation>(&wire(&format!(r#","{first}":{{}}"#))).contains(second)
+        );
+    }
 }
 
 /// §2.5: a map with string keys writes an object, any other map sorted
@@ -288,21 +325,6 @@ fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
     assert!(refuses::<Container>(&container.to_string()).contains("out of order"));
 }
 
-/// §5.13, §5.14: a program's statements hold `Neutral`s, which write
-/// canonical text.
-#[test]
-fn a_neutral_program_writes_its_statements_as_canonical_text() {
-    let value = to_value(&root::program_bodies().remove(0));
-    assert_eq!(value["kind"], json!("neutral"));
-    let statement = &value["value"][0];
-    assert_eq!(statement["kind"], json!("assign"));
-    assert!(statement["value"]["text"].is_string(), "{statement}");
-    assert!(statement["value"]["refs"].is_array() && statement["value"]["measures"].is_array());
-    let program: ParameterProgram =
-        read_desktop(&json::to_string(&root::programs().remove(0)).unwrap()).unwrap();
-    assert!(matches!(program.body, ProgramBody::Neutral(_)));
-}
-
 /// §5: the design root's keys, in the order the document states them.
 #[test]
 fn the_design_root_writes_every_arena_in_order() {
@@ -313,7 +335,7 @@ fn the_design_root_writes_every_arena_in_order() {
     );
     refuses::<Design>(r#"{"scopes": []}"#);
     let mut extra = to_value(&Design::default());
-    extra["process"] = json!([]);
+    extra["unknown"] = json!([]);
     refuses::<Design>(&extra.to_string());
 }
 
@@ -406,63 +428,4 @@ fn diff_reports_design_arenas_and_names() {
         .unwrap();
     assert_eq!(names.added.len(), right.design.names.entries().len());
     assert!(crate::diff::diff(&right, &right).is_empty());
-}
-
-/// Runs `work` on a thread whose stack is 2 MiB, the default for a spawned
-/// thread.
-fn on_a_default_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(2 << 20)
-        .spawn(work)
-        .unwrap()
-        .join()
-        .unwrap()
-}
-
-/// The document's depth bound (§2.5) bounds statement nesting. One level
-/// past the deepest nesting the reader admits is refused by that bound, and
-/// the deepest reads, prints the same bytes, clones, compares, and drops on
-/// a default thread.
-#[test]
-fn statements_nest_to_the_document_depth_bound_on_a_default_thread() {
-    fn nested(depth: usize) -> String {
-        let condition = || Neutral(Node::Boolean(true));
-        let leaf = Statement::If {
-            condition: condition(),
-            then: Vec::new(),
-            otherwise: Vec::new(),
-        };
-        let statement = (1..depth).fold(leaf, |statement, _| Statement::If {
-            condition: condition(),
-            then: vec![statement],
-            otherwise: Vec::new(),
-        });
-        json::to_string(&statement).unwrap()
-    }
-    let past = (1..=MAX_DOCUMENT_DEPTH + 1)
-        .find(|&depth| read_desktop::<Statement>(&nested(depth)).is_err())
-        .expect("the reader refuses a depth past the document bound");
-    assert!(past > 1, "a single statement is refused");
-    let refusal = on_a_default_thread({
-        let text = nested(past);
-        move || read_desktop::<Statement>(&text).err()
-    });
-    assert!(
-        matches!(&refusal, Some(CodecError::Malformed(message)) if message.contains("levels of a CADIR document")),
-        "depth {past}: {refusal:?}"
-    );
-    let deepest = nested(past - 1);
-    let printed = on_a_default_thread({
-        let deepest = deepest.clone();
-        move || {
-            let read = read_desktop::<Statement>(&deepest).unwrap();
-            let printed = json::to_string(&read).unwrap();
-            let cloned = read.clone();
-            assert_eq!(cloned, read);
-            drop(cloned);
-            drop(read);
-            printed
-        }
-    });
-    assert_eq!(printed, deepest);
 }

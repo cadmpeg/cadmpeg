@@ -4,6 +4,10 @@
 use super::*;
 use crate::feature::extrusion::Output;
 
+/// A face-surface form the decoder does not read: not the plane form 25
+/// nor the parametric forms 29 and 73.
+const UNREAD_SURFACE_FORM: u32 = 27;
+
 const EPS_SAME_COORDINATE: f64 = 1e-12;
 
 fn reals(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
@@ -596,9 +600,10 @@ fn build_extent_extrusion(
         );
         assert_eq!(profile_losses, usize::from(projected.is_some()));
         assert_eq!(polarity_losses, usize::from(projected.is_some()));
-    } else if projected.as_ref().is_some_and(|feature| {
-        crate::feature::extrusion::has_native_profile(feature.evaluation.definition())
-    }) {
+    } else if projected
+        .as_ref()
+        .is_some_and(|feature| has_native_profile(feature.evaluation.definition()))
+    {
         assert!(losses.iter().any(|note| note.code.local_code()
             == crate::loss::InventorLossCode::FeatureExtrusionProfileNative.code()));
     } else if projected.is_none() {
@@ -608,8 +613,7 @@ fn build_extent_extrusion(
         assert!(losses.is_empty());
     }
     if let Some(projected) = projected.as_ref().filter(|feature| {
-        output == Output::Surface
-            || !crate::feature::extrusion::has_native_profile(feature.evaluation.definition())
+        output == Output::Surface || !has_native_profile(feature.evaluation.definition())
     }) {
         let mut model = cadmpeg_ir::document::Model::default();
         model.parameters.extend(neutral_parameters.iter().cloned());
@@ -945,7 +949,7 @@ fn parses_kernel_entity_link_work_plane_termination_flag_and_surface() {
     let mut cylinder = content(12);
     cylinder.extend_from_slice(&[0; 12]);
     cylinder.push(1);
-    cylinder.extend_from_slice(&29u32.to_le_bytes());
+    cylinder.extend_from_slice(&UNREAD_SURFACE_FORM.to_le_bytes());
     cylinder.extend_from_slice(&1u32.to_le_bytes());
     push_f64s(&mut cylinder, &frame);
     assert!(parse(&cylinder, |_, source| crate::feature::parse_surface(
@@ -964,7 +968,7 @@ fn assert_native_profile_validator(
     use crate::feature::extrusion;
     let feature = feature.expect("extrusion with native profile");
     let definition = feature.evaluation.definition();
-    assert!(extrusion::has_native_profile(definition));
+    assert!(has_native_profile(definition));
     assert!(extrusion::matches(index, source, label, definition));
     let mut changed = definition.clone();
     let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = &mut changed
@@ -1593,14 +1597,14 @@ fn parses_plane_surface_extension_from_segment_version_22() {
         assert_eq!(surface_form, crate::feature::PLANE_SURFACE_FORM);
         assert_eq!(origin[0].get(), 1.5);
 
-        // The same bytes read without the extension are not a plane.
+        // The same bytes with a form the decoder does not read are not a plane.
         let mut cylinder = crate::test_support::test_fixtures::content_at(12, version, stamps);
         cylinder.extend_from_slice(&[0; 12]);
         if extended {
             cylinder.extend_from_slice(&0u32.to_le_bytes());
         }
         cylinder.push(1);
-        cylinder.extend_from_slice(&29u32.to_le_bytes());
+        cylinder.extend_from_slice(&UNREAD_SURFACE_FORM.to_le_bytes());
         cylinder.extend_from_slice(&1u32.to_le_bytes());
         push_f64s(&mut cylinder, &frame);
         assert!(parse(&cylinder, |_, source| crate::feature::parse_surface(
@@ -1945,6 +1949,22 @@ fn parses_work_point_across_header_and_value_count_forms() {
     }
 }
 
+mod face_targets;
+mod parametric_face;
 mod plane_controls;
 mod surface;
 mod work_point;
+
+fn has_native_profile(definition: &cadmpeg_ir::features::FeatureDefinition) -> bool {
+    matches!(
+        definition,
+        cadmpeg_ir::features::FeatureDefinition::Operation(
+            cadmpeg_ir::features::FeatureOperation::Extrude {
+                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
+                    cadmpeg_ir::features::profiles::PlanarProfileRef::Native(_)
+                ),
+                ..
+            }
+        )
+    )
+}

@@ -418,6 +418,7 @@ fn project_fixture_with_spacings(
                 geometry: reference(92),
                 links: vec![reference(93)],
                 span,
+                segments: 1,
             }),
         );
     }
@@ -457,7 +458,10 @@ fn project_fixture_with_spacings(
             native_feature(ctx, &source.identity, None, source.id())
         })
         .expect("native feature");
-        let losses = native_losses(std::iter::once(source), &[native]);
+        let losses = native_losses(
+            std::iter::once(source),
+            crate::test_support::records::read(&[native]),
+        );
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code.local_code(),
@@ -871,7 +875,11 @@ fn project_fixture_with_spacings(
         ));
     }
 
-    assert!(native_losses(std::iter::once(source), std::slice::from_ref(&feature)).is_empty());
+    assert!(native_losses(
+        std::iter::once(source),
+        crate::test_support::records::read(std::slice::from_ref(&feature))
+    )
+    .is_empty());
     for number in 0..source.property_slots.len() {
         let mut payload = (**source).clone();
         payload.property_slots[number] =
@@ -1036,7 +1044,10 @@ fn project_fixture_with_spacings(
         &history
     ))
     .is_none());
-    let losses = native_losses(std::iter::once(source), &[]);
+    let losses = native_losses(
+        std::iter::once(source),
+        crate::test_support::records::read(&[]),
+    );
     assert_eq!(
         losses[0].code.local_code(),
         "feature.rectangular-pattern-operands-native"
@@ -1281,7 +1292,10 @@ fn four_cached_lines_keep_the_pattern_native_with_the_pinned_loss() {
                 .insert(("generated".into(), 89), Some(operand));
         })
         .is_none());
-        let losses = native_losses(std::iter::once(&source), &[]);
+        let losses = native_losses(
+            std::iter::once(&source),
+            crate::test_support::records::read(&[]),
+        );
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.namespace(), "inventor");
         assert_eq!(
@@ -1753,7 +1767,10 @@ fn pattern_header_shape_and_extensions_gate_projection_and_validation() {
 #[test]
 fn missing_history_patterns_keep_the_pinned_native_loss() {
     let source = pattern(19, true);
-    let notes = native_losses(std::iter::once(&source), &[]);
+    let notes = native_losses(
+        std::iter::once(&source),
+        crate::test_support::records::read(&[]),
+    );
     assert_eq!(notes.len(), 1);
     let code = crate::loss::InventorLossCode::FeatureRectangularPatternOperandsNative;
     assert_eq!(code.code(), "feature.rectangular-pattern-operands-native");
@@ -1761,7 +1778,11 @@ fn missing_history_patterns_keep_the_pinned_native_loss() {
     let mut payload = (*source).clone();
     payload.family = PmDcPatternFamily::Mirror;
     let mirror = Located::new(payload, source.identity.type_id.clone(), segment(), 20);
-    assert!(native_losses(std::iter::once(&mirror), &[]).is_empty());
+    assert!(native_losses(
+        std::iter::once(&mirror),
+        crate::test_support::records::read(&[])
+    )
+    .is_empty());
 }
 
 #[test]
@@ -1934,4 +1955,5 @@ fn pattern_seeds_require_their_exact_record_family() {
 }
 
 mod body_seeds;
+mod line_chains;
 mod omissions;

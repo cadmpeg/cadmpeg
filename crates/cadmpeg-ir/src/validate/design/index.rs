@@ -13,15 +13,14 @@ use std::rc::Rc;
 
 use crate::design::container::{Container, Rollback};
 use crate::design::feature::FeatureOperation;
-use crate::design::ops::sketch::{Planar, Sketch, SketchEntity, Spatial, SpatialSketch};
+use crate::design::ops::sketch::{Planar, SketchEntity, Spatial};
 use crate::design::refs::{Member, Position};
 use crate::design::selection::{NativeOwner, OccurrencePath, PickTarget, StepRef};
-use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 
 use super::names::mentioned_features;
-use super::records::{by_id, entering_at, members, DesignRecords, MemberKey, PositionKey};
-use super::Held;
+use super::records::{entering_at, members, DesignRecords, MemberKey, PositionKey};
+use super::{Held, Holder};
 
 /// A state whose dependencies a rule reads.
 #[derive(Debug, Clone, Copy)]
@@ -50,12 +49,10 @@ impl<'a> StateKey<'a> {
 
 /// The design records by identity, container membership, and dependencies.
 pub(in crate::validate) struct DesignIndex<'a> {
-    pub(super) records: DesignRecords<'a>,
+    pub(super) records: Rc<DesignRecords<'a>>,
     /// The container holding each member, and the member's index in an
     /// ordered container's list.
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
-    pub(super) sketches: BTreeMap<&'a str, &'a Sketch>,
-    pub(super) spatial_sketches: BTreeMap<&'a str, &'a SpatialSketch>,
     pub(super) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
     pub(super) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
     pub(super) publications: BTreeSet<&'a str>,
@@ -68,8 +65,8 @@ pub(in crate::validate) struct DesignIndex<'a> {
 }
 
 impl<'a> DesignIndex<'a> {
-    pub(in crate::validate) fn new(ir: &'a CadIr) -> Self {
-        let design = &ir.design;
+    pub(in crate::validate) fn with_records(records: Rc<DesignRecords<'a>>) -> Self {
+        let design = &records.ir.design;
         let mut places = BTreeMap::new();
         for container in &design.containers {
             for (index, member) in members(container).into_iter().enumerate() {
@@ -79,10 +76,8 @@ impl<'a> DesignIndex<'a> {
             }
         }
         Self {
-            records: DesignRecords::new(ir),
+            records,
             places,
-            sketches: by_id(&design.sketches, |sketch| sketch.id.as_str()),
-            spatial_sketches: by_id(&design.spatial_sketches, |sketch| sketch.id.as_str()),
             sketch_entities: design
                 .sketch_entities
                 .iter()
@@ -117,7 +112,9 @@ impl<'a> DesignIndex<'a> {
             for selection in &record.selections {
                 for pick in selection.picks() {
                     if let Some(target) = self.target_feature(&pick.target) {
-                        found.insert(target);
+                        if !self.names_own_sketch(record.holder, &pick.target) {
+                            found.insert(target);
+                        }
                     }
                     if let PickTarget::Entity(name) = &pick.target {
                         found.extend(
@@ -137,9 +134,13 @@ impl<'a> DesignIndex<'a> {
         self.places.get(&key).copied()
     }
 
-    /// Whether the member's container is ordered.
+    /// Whether the member's container is ordered, or does not state whether
+    /// it is.
     pub(super) fn in_ordered(&self, key: MemberKey<'_>) -> bool {
-        matches!(self.place(key), Some((Container::Ordered { .. }, _)))
+        match self.place(key) {
+            Some((container, _)) => !matches!(container, Container::Unordered { .. }),
+            None => self.records.members_unstated(),
+        }
     }
 
     /// The definition of the scope a member belongs to, through its
@@ -186,28 +187,52 @@ impl<'a> DesignIndex<'a> {
                 NativeOwner::Sketch(sketch) => self.sketch_owner(sketch.as_str()),
                 NativeOwner::SpatialSketch(sketch) => self.spatial_sketch_owner(sketch.as_str()),
                 NativeOwner::Feature(feature) => Some(feature.as_str()),
+                NativeOwner::Container(_) => None,
             },
             PickTarget::Entity(_)
             | PickTarget::Principal { .. }
+            | PickTarget::ContainerResult(_)
             | PickTarget::Component
             | PickTarget::Publication(_) => None,
         }
     }
 
+    /// Whether a feature's definition picks a sketch that the feature owns, or
+    /// a part of one: a part of that definition (§6.1), which no state holds.
+    pub(super) fn names_own_sketch(&self, holder: Holder<'_>, target: &'a PickTarget) -> bool {
+        let Holder::Definition(feature) = holder else {
+            return false;
+        };
+        matches!(
+            target,
+            PickTarget::Sketch(_)
+                | PickTarget::SketchRegion { .. }
+                | PickTarget::SketchFrame { .. }
+                | PickTarget::SketchEntity(_)
+                | PickTarget::SpatialSketchEntity(_)
+                | PickTarget::Native {
+                    within: Some(NativeOwner::Sketch(_) | NativeOwner::SpatialSketch(_))
+                }
+        ) && self.target_feature(target) == Some(feature.id.as_str())
+    }
+
     fn sketch_owner(&self, sketch: &str) -> Option<&'a str> {
-        self.sketches
+        self.records
+            .sketches
             .get(sketch)
             .map(|sketch| sketch.owner.as_str())
     }
 
     fn spatial_sketch_owner(&self, sketch: &str) -> Option<&'a str> {
-        self.spatial_sketches
+        self.records
+            .spatial_sketches
             .get(sketch)
             .map(|sketch| sketch.owner.as_str())
     }
 
     /// The features a state depends on (§5.3), or `None` where a member the
-    /// state names is in no container.
+    /// state names is in no container, or a container it depends on states no
+    /// order.
     pub(super) fn state_features(&self, at: StateAt<'a>) -> Option<Rc<HashSet<&'a str>>> {
         let key = StateKey::of(at);
         if let Some(cached) = self.state_cache.borrow().get(&key) {
@@ -233,7 +258,7 @@ impl<'a> DesignIndex<'a> {
                 let key = MemberKey::of(member);
                 if let MemberKey::Container(id) = key {
                     let inner = self.records.containers.get(id).copied()?;
-                    self.add_subtree(inner, &mut found);
+                    self.add_subtree(inner, &mut found)?;
                 }
                 let Some((container, index)) = self.place(key) else {
                     let root = matches!(key, MemberKey::Container(id) if self.records.roots.contains_key(id));
@@ -246,7 +271,7 @@ impl<'a> DesignIndex<'a> {
                 (container, index.checked_add(1))
             }
         };
-        self.add_chain(container, upto, &mut found);
+        self.add_chain(container, upto, &mut found)?;
         Some(self.closure(found))
     }
 
@@ -321,45 +346,52 @@ impl<'a> DesignIndex<'a> {
     }
 
     /// Adds the members before `upto` of an ordered container, and of every
-    /// ordered container above it, before the member that holds it.
+    /// ordered container above it, before the member that holds it. `None`
+    /// where one of them states no order.
     fn add_chain(
         &self,
         mut container: &'a Container,
         mut upto: Option<usize>,
         found: &mut HashSet<&'a str>,
-    ) {
+    ) -> Option<()> {
         for _ in 0..=self.records.containers.len() {
-            if let (Container::Ordered { members, .. }, Some(upto)) = (container, upto) {
-                for member in members.iter().take(upto) {
-                    self.add_member(member, found);
+            match (container, upto) {
+                (Container::Unstated { .. }, _) => return None,
+                (Container::Ordered { members, .. }, Some(upto)) => {
+                    for member in members.iter().take(upto) {
+                        self.add_member(member, found)?;
+                    }
                 }
+                (Container::Ordered { .. }, None) | (Container::Unordered { .. }, _) => {}
             }
             let Some((parent, index)) = self.place(MemberKey::Container(container.id().as_str()))
             else {
-                return;
+                return Some(());
             };
             container = parent;
             upto = Some(index);
         }
+        Some(())
     }
 
-    fn add_member(&self, member: &'a Member, found: &mut HashSet<&'a str>) {
+    fn add_member(&self, member: &'a Member, found: &mut HashSet<&'a str>) -> Option<()> {
         match member {
             Member::Feature(feature) => {
                 found.insert(feature.as_str());
+                Some(())
             }
-            Member::Container(container) => {
-                if let Some(container) = self.records.containers.get(container.as_str()) {
-                    self.add_subtree(container, found);
-                }
-            }
+            Member::Container(container) => match self.records.containers.get(container.as_str()) {
+                Some(container) => self.add_subtree(container, found),
+                None => Some(()),
+            },
         }
     }
 
     /// Adds every feature of a container's tree, up to each ordered
     /// container's rollback position: every member where it is unstated,
-    /// which reads every member as before it (part 10).
-    fn add_subtree(&self, container: &'a Container, found: &mut HashSet<&'a str>) {
+    /// which reads every member as before it (part 10). `None` where a
+    /// container of the tree states no order.
+    fn add_subtree(&self, container: &'a Container, found: &mut HashSet<&'a str>) -> Option<()> {
         let mut stack = vec![container];
         let mut seen = HashSet::new();
         while let Some(container) = stack.pop() {
@@ -367,6 +399,7 @@ impl<'a> DesignIndex<'a> {
                 continue;
             }
             match container {
+                Container::Unstated { .. } => return None,
                 Container::Ordered {
                     members, rollback, ..
                 } => {
@@ -402,6 +435,7 @@ impl<'a> DesignIndex<'a> {
                 }
             }
         }
+        Some(())
     }
 
     /// The features `start` holds and every feature they depend on.

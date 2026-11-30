@@ -5,10 +5,11 @@ use super::axis::SectionAxis;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::decode::section::{SectionGeometry, SectionUse};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityUse, SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch_ids::sketch_entity_id;
@@ -35,7 +36,7 @@ const EPS_ANGLE_FULL_TURN: f64 = 1.0e-12;
 pub(in crate::decode) fn section_line_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let crate::feature::definitions::FeatureSegmentKind::Line([start, end]) = segment.kind else {
         return None;
     };
@@ -48,31 +49,28 @@ pub(in crate::decode) fn section_line_geometry(
         .fold(1.0, f64::max);
     (((end[0] - start[0]) / scale).hypot((end[1] - start[1]) / scale) > EPS_POINT_NONZERO)
         .then_some(())?;
-    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(start[0], start[1]),
-        end: cadmpeg_ir::math::Point2::new(end[0], end[1]),
-    })
+    SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(start[0], start[1]),
+        cadmpeg_ir::math::Point2::new(end[0], end[1]),
+    )
     .ok()
 }
 
 pub(in crate::decode) fn section_point_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let crate::feature::definitions::FeatureSegmentKind::Point(point) = segment.kind else {
         return None;
     };
     let position = points.get(&point)?;
-    SketchGeometry::try_from(SketchGeometryDefinition::Point {
-        position: cadmpeg_ir::math::Point2::new(position[0], position[1]),
-    })
-    .ok()
+    SectionGeometry::point(cadmpeg_ir::math::Point2::new(position[0], position[1])).ok()
 }
 
 pub(in crate::decode) fn section_arc_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     (matches!(
         segment.kind,
         crate::feature::definitions::FeatureSegmentKind::Arc(_)
@@ -99,12 +97,12 @@ pub(in crate::decode) fn section_arc_geometry(
     while end <= start {
         end += std::f64::consts::TAU;
     }
-    SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: cadmpeg_ir::math::Point2::new(center[0], center[1]),
-        radius: Length::new(first_radius)?,
-        start_angle: Angle::new(start)?,
-        end_angle: Angle::new(end)?,
-    })
+    SectionGeometry::arc(
+        cadmpeg_ir::math::Point2::new(center[0], center[1]),
+        Length::new(first_radius)?,
+        Angle::new(start)?,
+        Angle::new(end)?,
+    )
     .ok()
 }
 
@@ -112,31 +110,24 @@ pub(in crate::decode) fn section_circle_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     radii: &BTreeMap<u32, f64>,
     segment: &crate::feature::definitions::FeatureCircleSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let center = points.get(&segment.center_id)?;
     let radius = *radii.get(&segment.radius_ref)?;
-    SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(center[0], center[1]),
-        radius: Length::new(radius)?,
-    })
-    .ok()
+    SectionGeometry::circle(Point2::new(center[0], center[1]), Length::new(radius)?).ok()
 }
 
 pub(in crate::decode) fn section_point_row_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeaturePointSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let point = points.get(&segment.point_id)?;
-    SketchGeometry::try_from(SketchGeometryDefinition::Point {
-        position: Point2::new(point[0], point[1]),
-    })
-    .ok()
+    SectionGeometry::point(Point2::new(point[0], point[1])).ok()
 }
 
 pub(in crate::decode) fn section_centered_line_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureCenteredLineSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let start = points.get(&0)?;
     let end = points.get(&1)?;
     let center = points.get(&segment.center_id)?;
@@ -150,17 +141,13 @@ pub(in crate::decode) fn section_centered_line_geometry(
     ((start[0] + end[0] - 2.0 * center[0]).hypot(start[1] + end[1] - 2.0 * center[1])
         <= EPS_RADIUS_AGREEMENT * scale)
         .then_some(())?;
-    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(start[0], start[1]),
-        end: Point2::new(end[0], end[1]),
-    })
-    .ok()
+    SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1])).ok()
 }
 
 pub(in crate::decode) fn section_reference_line_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureReferenceLineSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let [Some(start_id), Some(end_id)] = segment.point_ids else {
         return None;
     };
@@ -173,10 +160,10 @@ pub(in crate::decode) fn section_reference_line_geometry(
         .fold(1.0, f64::max);
     let direction = [end[0] - start[0], end[1] - start[1]];
     (direction[0].hypot(direction[1]) > EPS_POINT_NONZERO * scale).then_some(())?;
-    SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-        origin: Point2::new(start[0], start[1]),
-        direction: Point2::new(direction[0], direction[1]),
-    })
+    SectionGeometry::reference_line(
+        Point2::new(start[0], start[1]),
+        Point2::new(direction[0], direction[1]),
+    )
     .ok()
 }
 
@@ -185,7 +172,7 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
     variable_points: &BTreeMap<u32, [Option<f64>; 2]>,
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureReferenceLineSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     if let Some(geometry) = section_reference_line_geometry(points, segment) {
         return Some(geometry);
     }
@@ -203,17 +190,11 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
         ((first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale)
             .then(|| {
                 if fixed_coordinate == SectionAxis::U {
-                    SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                        origin: Point2::new(first, 0.0),
-                        direction: Point2::new(0.0, 1.0),
-                    })
-                    .ok()
+                    SectionGeometry::reference_line(Point2::new(first, 0.0), Point2::new(0.0, 1.0))
+                        .ok()
                 } else {
-                    SketchGeometry::try_from(SketchGeometryDefinition::ReferenceLine {
-                        origin: Point2::new(0.0, first),
-                        direction: Point2::new(1.0, 0.0),
-                    })
-                    .ok()
+                    SectionGeometry::reference_line(Point2::new(0.0, first), Point2::new(1.0, 0.0))
+                        .ok()
                 }
             })
             .flatten()
@@ -223,7 +204,7 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
 pub(in crate::decode) fn section_segment_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     section_line_geometry(points, segment)
         .or_else(|| section_arc_geometry(points, segment))
         .or_else(|| section_point_geometry(points, segment))
@@ -232,7 +213,7 @@ pub(in crate::decode) fn section_segment_geometry(
 pub(in crate::decode) fn saved_section_line_geometry(
     definition: &crate::feature::definitions::FeatureDefinition,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     matches!(
         segment.kind,
         crate::feature::definitions::FeatureSegmentKind::Line(_)
@@ -306,10 +287,10 @@ pub(in crate::decode) fn saved_section_line_geometry(
     let [[Some(start_u), Some(start_v), _], [Some(end_u), Some(end_v), _]] = line.endpoints else {
         return None;
     };
-    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: cadmpeg_ir::math::Point2::new(start_u, start_v),
-        end: cadmpeg_ir::math::Point2::new(end_u, end_v),
-    })
+    SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(start_u, start_v),
+        cadmpeg_ir::math::Point2::new(end_u, end_v),
+    )
     .ok()
 }
 
@@ -431,13 +412,13 @@ pub(in crate::decode) struct SavedSectionArc {
 }
 
 impl SavedSectionArc {
-    fn into_geometry(self) -> Option<SketchGeometry> {
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: self.center.into(),
-            radius: self.radius.into(),
-            start_angle: self.start_angle,
-            end_angle: self.end_angle,
-        })
+    fn into_geometry(self) -> Option<SectionGeometry> {
+        SectionGeometry::arc(
+            self.center.into(),
+            self.radius.into(),
+            self.start_angle,
+            self.end_angle,
+        )
         .ok()
     }
 }
@@ -519,7 +500,7 @@ pub(in crate::decode) fn saved_section_circle_values(
     segments.rows.get(segment.external_id)?;
     let entity = section_saved_entity(definition, segment.external_id)?;
     let (_, geometry, _) = saved_section_entity_geometry(entity)?;
-    let SketchGeometryDefinition::Circle { center, radius } = geometry.definition() else {
+    let SectionGeometry::Circle { center, radius } = geometry else {
         return None;
     };
     Some(([center.u, center.v], radius.get()))
@@ -527,7 +508,7 @@ pub(in crate::decode) fn saved_section_circle_values(
 
 pub(in crate::decode) fn saved_section_entity_geometry(
     entity: &crate::feature::definitions::FeatureSavedEntity,
-) -> Option<(u32, SketchGeometry, usize)> {
+) -> Option<(u32, SectionGeometry, usize)> {
     match entity {
         crate::feature::definitions::FeatureSavedEntity::Line(line) => {
             let [[Some(start_u), Some(start_v), _], [Some(end_u), Some(end_v), _]] = line.endpoints
@@ -536,11 +517,8 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             };
             Some((
                 line.entity_id,
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start_u, start_v),
-                    end: Point2::new(end_u, end_v),
-                })
-                .ok()?,
+                SectionGeometry::line(Point2::new(start_u, start_v), Point2::new(end_u, end_v))
+                    .ok()?,
                 line.offset,
             ))
         }
@@ -576,12 +554,12 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             }
             Some((
                 arc.entity_id,
-                SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                    center: Point2::new(center_u, center_v),
-                    radius: Length::new(radius)?,
-                    start_angle: Angle::new(start_angle)?,
-                    end_angle: Angle::new(end_angle)?,
-                })
+                SectionGeometry::arc(
+                    Point2::new(center_u, center_v),
+                    Length::new(radius)?,
+                    Angle::new(start_angle)?,
+                    Angle::new(end_angle)?,
+                )
                 .ok()?,
                 arc.offset,
             ))
@@ -595,11 +573,8 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             };
             Some((
                 circle.entity_id,
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(center_u, center_v),
-                    radius: Length::new(radius)?,
-                })
-                .ok()?,
+                SectionGeometry::circle(Point2::new(center_u, center_v), Length::new(radius)?)
+                    .ok()?,
                 circle.offset,
             ))
         }
@@ -677,15 +652,12 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             };
             Some((
                 conic.entity_id,
-                SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
-                    center: Point2::new(frame[9], frame[10]),
-                    major_angle: Angle::new(major_axis[1].atan2(major_axis[0]))?,
-                    radii: cadmpeg_ir::sketches::EllipseRadii {
-                        major_radius: Length::new(major_radius)?,
-                        minor_radius: Length::new(minor_radius)?,
-                    },
+                SectionGeometry::ellipse(
+                    Point2::new(frame[9], frame[10]),
+                    Angle::new(major_axis[1].atan2(major_axis[0]))?,
+                    [Length::new(major_radius)?, Length::new(minor_radius)?],
                     bounds,
-                })
+                )
                 .ok()?,
                 conic.offset,
             ))
@@ -695,25 +667,22 @@ pub(in crate::decode) fn saved_section_entity_geometry(
     }
 }
 
-pub(in crate::decode) fn is_full_circle_geometry(geometry: &SketchGeometry) -> bool {
-    matches!(
-        geometry.definition(),
-        SketchGeometryDefinition::Circle { .. }
-    ) || matches!((
-        geometry).definition(),
-        SketchGeometryDefinition::Arc {
-            start_angle,
-            end_angle,
-            ..
-            } if (end_angle.get() - start_angle.get() - std::f64::consts::TAU).abs()
-                <= EPS_ANGLE_FULL_TURN
-    )
+pub(in crate::decode) fn is_full_circle_geometry(geometry: &SectionGeometry) -> bool {
+    matches!(geometry, SectionGeometry::Circle { .. })
+        || matches!(geometry,
+            SectionGeometry::Arc {
+                start_angle,
+                end_angle,
+                ..
+                } if (end_angle.get() - start_angle.get() - std::f64::consts::TAU).abs()
+                    <= EPS_ANGLE_FULL_TURN
+        )
 }
 
-fn saved_geometry_endpoints(geometry: &SketchGeometry) -> Option<[[f64; 2]; 2]> {
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        SketchGeometryDefinition::Arc {
+fn saved_geometry_endpoints(geometry: &SectionGeometry) -> Option<[[f64; 2]; 2]> {
+    match geometry {
+        SectionGeometry::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
+        SectionGeometry::Arc {
             center,
             radius,
             start_angle,
@@ -728,7 +697,7 @@ fn saved_geometry_endpoints(geometry: &SketchGeometry) -> Option<[[f64; 2]; 2]> 
                 center.v + radius.get() * end_angle.get().sin(),
             ],
         ]),
-        SketchGeometryDefinition::Nurbs { curve } => {
+        SectionGeometry::Nurbs { curve } => {
             let (first, last) = match curve.pole_rows() {
                 PcurveNurbsPoles::Polynomial { points } => {
                     (points.first()?.get(), points.last()?.get())
@@ -745,7 +714,7 @@ fn saved_geometry_endpoints(geometry: &SketchGeometry) -> Option<[[f64; 2]; 2]> 
 
 pub(in crate::decode) fn saved_section_missing_line_geometry(
     definition: &crate::feature::definitions::FeatureDefinition,
-) -> Option<(usize, SketchGeometry)> {
+) -> Option<(usize, SectionGeometry)> {
     let order = definition.order_table.as_ref()?;
     if !order.is_complete() {
         return None;
@@ -846,12 +815,9 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
     {
         return None;
     }
-    SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(start[0], start[1]),
-        end: Point2::new(end[0], end[1]),
-    })
-    .ok()
-    .map(|geometry| (missing.offset, geometry))
+    SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+        .ok()
+        .map(|geometry| (missing.offset, geometry))
 }
 
 fn saved_points_coincide(first: [f64; 2], second: [f64; 2]) -> bool {
@@ -869,8 +835,8 @@ fn saved_points_coincide(first: [f64; 2], second: [f64; 2]) -> bool {
 pub(in crate::decode) fn saved_profile_chains(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     sketch: &SketchId,
-    geometries: &[(u32, SketchGeometry)],
-) -> Result<Vec<Vec<SketchEntityUse>>, cadmpeg_core::CodecError> {
+    geometries: &[(u32, SectionGeometry)],
+) -> Result<Vec<Vec<SectionUse>>, cadmpeg_core::CodecError> {
     let mut profiles = Vec::new();
     for (external_id, geometry) in geometries {
         if !is_full_circle_geometry(geometry) {
@@ -879,7 +845,7 @@ pub(in crate::decode) fn saved_profile_chains(
         let Some(entity) = sketch_entity_id(sketch, external_id) else {
             continue;
         };
-        let uses = vec![SketchEntityUse {
+        let uses = vec![SectionUse {
             entity,
             reversed: false,
         }];
@@ -944,7 +910,7 @@ pub(in crate::decode) fn saved_profile_chains(
             let Some(entity) = sketch_entity_id(sketch, rows[row].0) else {
                 continue;
             };
-            uses.push(SketchEntityUse { entity, reversed });
+            uses.push(SectionUse { entity, reversed });
             let outgoing = usize::from(!reversed);
             let Some((next_row, next_endpoint)) = mates[row][outgoing] else {
                 break;
@@ -967,7 +933,7 @@ pub(in crate::decode) fn resolved_section_segment_geometry(
     definition: &crate::feature::definitions::FeatureDefinition,
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SketchGeometry> {
+) -> Option<SectionGeometry> {
     let missing_line = saved_section_missing_line_geometry(definition);
     resolved_section_segment_geometry_with_missing_line(
         definition,
@@ -981,8 +947,8 @@ pub(in crate::decode) fn resolved_section_segment_geometry_with_missing_line(
     definition: &crate::feature::definitions::FeatureDefinition,
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
-    missing_line: Option<&(usize, SketchGeometry)>,
-) -> Option<SketchGeometry> {
+    missing_line: Option<&(usize, SectionGeometry)>,
+) -> Option<SectionGeometry> {
     let stored = section_segment_geometry(points, segment);
     let saved = saved_section_line_geometry(definition, segment)
         .or_else(|| saved_section_arc(definition, segment).and_then(SavedSectionArc::into_geometry))
@@ -993,13 +959,13 @@ pub(in crate::decode) fn resolved_section_segment_geometry_with_missing_line(
         });
     match (stored, saved) {
         (Some(stored), Some(saved)) => {
-            let agree = match (stored.definition(), saved.definition()) {
+            let agree = match (&stored, &saved) {
                 (
-                    SketchGeometryDefinition::Line {
+                    SectionGeometry::Line {
                         start: stored_start,
                         end: stored_end,
                     },
-                    SketchGeometryDefinition::Line {
+                    SectionGeometry::Line {
                         start: saved_start,
                         end: saved_end,
                     },
@@ -1013,12 +979,12 @@ pub(in crate::decode) fn resolved_section_segment_geometry_with_missing_line(
                     )
                 }
                 (
-                    SketchGeometryDefinition::Arc {
+                    SectionGeometry::Arc {
                         center: stored_center,
                         radius: stored_radius,
                         ..
                     },
-                    SketchGeometryDefinition::Arc {
+                    SectionGeometry::Arc {
                         center: saved_center,
                         radius: saved_radius,
                         ..

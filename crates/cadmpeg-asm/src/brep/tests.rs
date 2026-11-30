@@ -519,7 +519,7 @@ fn saved_top_level_edge_projects_as_a_wire_body() {
 
 /// A cone closed by a disk. The apex loop is one null-curve edge whose two
 /// vertex references name the apex vertex.
-const CONE_WITH_POINT_APEX_SAT: &[u8] = b"23200 0 1 0 \n\
+pub(in crate::brep) const CONE_WITH_POINT_APEX_SAT: &[u8] = b"23200 0 1 0 \n\
 14 cadmpeg-tests 4 ACIS 0 \n\
 1 1e-06 1e-10 \n\
 body $-1 -1 $-1 $1 $-1 $-1 #\n\
@@ -981,7 +981,6 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         }],
         ..AsmBrep::default()
     };
@@ -1073,7 +1072,6 @@ fn lump_named_attributes_bind_to_their_owning_body() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         }],
         regions: vec![Region::new(
@@ -1113,7 +1111,6 @@ fn lump_named_attributes_bind_to_their_owning_body() {
                 Some(AttributeValue::Integer(1)),
                 Some(AttributeValue::String("MBRD_ST_SHEETMETAL_LUMP".into())),
             ],
-            native_ref: None,
         }]
     );
 }
@@ -1608,7 +1605,6 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         }],
         regions: vec![Region::new(
@@ -1626,7 +1622,6 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         }],
         ..AsmBrep::default()
     };

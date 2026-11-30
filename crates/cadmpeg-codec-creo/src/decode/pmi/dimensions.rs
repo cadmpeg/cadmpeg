@@ -16,7 +16,7 @@ use cadmpeg_ir::pmi::{
     PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::GivenUpRecord;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::CreoLossCode;
@@ -128,7 +128,9 @@ fn measure_option(value: PmiValue) -> NativeOption {
         PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
             cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
         )),
-        PmiQuantity::Ratio => NativeOption::Real(Dimension::Literal(value.value)),
+        PmiQuantity::Ratio | PmiQuantity::Area => {
+            NativeOption::Real(Dimension::Literal(value.value))
+        }
     }
 }
 
@@ -207,7 +209,6 @@ pub(super) fn transfer(
             continue;
         }
         let (Some(owner), Some(owner_type)) = (attribute.owner, attribute.owner_type) else {
-            unresolved += 1;
             ownerless.push((attribute.offset, attribute.end));
             continue;
         };
@@ -231,7 +232,6 @@ pub(super) fn transfer(
 
     let mut projected = Vec::new();
     let mut length_dimensions = 0usize;
-    let mut inferred_linear_kinds = 0usize;
     let mut assumed_length_kinds = 0usize;
     let mut surface_targets = 0usize;
     let mut edge_targets = 0usize;
@@ -242,44 +242,36 @@ pub(super) fn transfer(
     for (owner, fields) in fields_by_owner {
         let record = super::pmi_record(format_args!("{}:{}", owner.1, owner.0));
         let Some(kind) = fields.kind else {
-            unresolved += 1;
             unformed.push(record);
             continue;
         };
         let Some(candidates) = elements_by_owner.get(&owner) else {
-            unresolved += 1;
             unformed.push(record);
             continue;
         };
         // More than one annotation element claims the owner.
         if candidates.len() != 1 {
-            unresolved += 1;
             unformed.push(record);
             continue;
         }
         if fields.duplicate {
             conflicting += 1;
         }
-        if fields.invalid {
-            unresolved += 1;
-        }
+        let mut partial = fields.invalid;
         let (section, element) = candidates[0];
         let Some(kind_text) = std::str::from_utf8(kind)
             .ok()
             .filter(|text| !text.is_empty())
         else {
-            unresolved += 1;
             unformed.push(record);
             continue;
         };
-        let is_linear_kind_inference = kind_text == "Linear";
-        let dimension_kind = dimension_kind(kind_text);
-        let is_unknown_kind = matches!(dimension_kind, DimensionKind::Other(_));
-        let quantity = if dimension_kind == DimensionKind::Angular {
-            PmiQuantity::Angle
-        } else {
-            PmiQuantity::Length
+        let Some(dimension_kind) = dimension_kind(kind_text) else {
+            unformed.push(record);
+            continue;
         };
+        let is_unknown_kind = matches!(dimension_kind, DimensionKind::Other(_));
+        let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         if quantity == PmiQuantity::Angle
             && !matches!(
                 fields.angular_unit,
@@ -293,7 +285,6 @@ pub(super) fn transfer(
             Some(value) => match value_for(value, quantity, length_scale) {
                 Some(value) => Some(value),
                 None => {
-                    unresolved += 1;
                     unformed.push(record);
                     continue;
                 }
@@ -315,7 +306,7 @@ pub(super) fn transfer(
             }
         }
         let assumed_form = !form_selected && dimension_tolerance.is_some() && reads_limits(&fields);
-        unresolved += usize::from(unresolved_tolerance);
+        partial |= unresolved_tolerance;
         let definition = match admit(&dimension_kind, nominal, dimension_tolerance, fields.mode) {
             Ok(definition) => {
                 if assumed_form {
@@ -327,11 +318,11 @@ pub(super) fn transfer(
                 definition
             }
             Err(_) => {
-                unresolved += 1;
                 let Ok(definition) = admit(&dimension_kind, nominal, None, fields.mode) else {
                     unformed.push(record);
                     continue;
                 };
+                partial = true;
                 definition
             }
         };
@@ -339,7 +330,6 @@ pub(super) fn transfer(
             length_dimensions += 1;
         }
         let Some(offset) = fields.offset else {
-            unresolved += 1;
             unformed.push(record);
             continue;
         };
@@ -351,6 +341,7 @@ pub(super) fn transfer(
         let targets = target
             .map(|target| target.faces.clone())
             .unwrap_or_default();
+        unresolved += usize::from(partial);
         projected.push(ProjectedDimension {
             owner: element.owner,
             owner_type: element.owner_type,
@@ -358,9 +349,6 @@ pub(super) fn transfer(
             definition,
             targets,
         });
-        if is_linear_kind_inference {
-            inferred_linear_kinds += 1;
-        }
         if is_unknown_kind {
             assumed_length_kinds += 1;
         }
@@ -397,7 +385,7 @@ pub(super) fn transfer(
 
     if unresolved != 0 {
         losses.push(CreoLossCode::PmiRecordUnresolved.note(format!(
-            "{unresolved} dimensional attribute owner(s) have an ambiguous join, invalid value, or unresolved tolerance mode."
+            "{unresolved} transferred dimension(s) have an invalid attribute value or an unresolved tolerance mode."
         )));
     }
     let code = CreoLossCode::PmiRecordUnresolved.kind();
@@ -405,6 +393,7 @@ pub(super) fn transfer(
         losses.push(
             GivenUpRecord::new(
                 cadmpeg_ir::ids::Identity::new(record)?,
+                Cause::Undecoded,
                 format_args!("{code}: the dimensional attributes form no PMI record"),
             )
             .loss(),
@@ -442,11 +431,6 @@ pub(super) fn transfer(
     if edge_targets != 0 {
         losses.push(CreoLossCode::PmiDimensionTargetInferred.note(format!(
             "{edge_targets} dimension(s) referencing two edges use, for each edge, its face that the other edge does not bound."
-        )));
-    }
-    if inferred_linear_kinds != 0 {
-        losses.push(CreoLossCode::PmiDimensionKindInferred.note(format!(
-            "{inferred_linear_kinds} Creo linear dimension kind(s) use Location as the inferred semantic kind."
         )));
     }
     if assumed_length_kinds != 0 {
@@ -542,14 +526,14 @@ fn retain_first_real(slot: &mut Option<f64>, value: f64) -> bool {
     }
 }
 
-fn dimension_kind(source: &str) -> DimensionKind {
-    match source {
-        "Linear" => DimensionKind::Location,
+fn dimension_kind(source: &str) -> Option<DimensionKind> {
+    Some(match source {
+        "Linear" => DimensionKind::Linear,
         "Diameter" => DimensionKind::Diameter,
         "Radius" => DimensionKind::Radius,
         "Angle" => DimensionKind::Angular,
-        _ => DimensionKind::Other(source.to_owned()),
-    }
+        _ => DimensionKind::Other(NonBlankString::new(source.to_owned())?),
+    })
 }
 
 fn value_for(value: f64, quantity: PmiQuantity, length_scale: f64) -> Option<PmiValue> {
@@ -643,7 +627,7 @@ fn tolerance(
                         upper_deviation,
                         SYMMETRIC_ANGLE_LIMIT_ROUNDING_TOLERANCE_RAD,
                     ),
-                    PmiQuantity::Ratio => return None,
+                    PmiQuantity::Ratio | PmiQuantity::Area => return None,
                 };
                 ((lower_comparison - upper_comparison).abs() <= rounding_tolerance)
                     .then_some(f64::midpoint(lower_deviation, upper_deviation))
@@ -734,12 +718,8 @@ mod tests {
         bool,
         DimensionKind,
     ) {
-        let dimension_kind = dimension_kind(kind);
-        let quantity = if dimension_kind == DimensionKind::Angular {
-            PmiQuantity::Angle
-        } else {
-            PmiQuantity::Length
-        };
+        let dimension_kind = dimension_kind(kind).expect("a stated kind");
+        let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         let raw_nominal = fields.nominal;
         let (tolerance, unresolved) =
             tolerance(fields, raw_nominal, LimitForm::Absolute, quantity, 1.0);
@@ -984,7 +964,7 @@ mod tests {
                     ..DimensionFields::default()
                 },
             );
-            assert_eq!(kind, DimensionKind::Location);
+            assert_eq!(kind, DimensionKind::Linear);
             close(nominal.expect("nominal").value.get(), expected_nominal);
             assert!(tolerance.is_none());
             assert!(unresolved);

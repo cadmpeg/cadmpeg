@@ -7,6 +7,7 @@ use crate::records::identity::{Located, IDENTITY_MATRIX};
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_ir::ids::OccurrenceId;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -291,6 +292,29 @@ impl From<DesignComponentInsertConstruction> for DesignComponentInsertConstructi
     }
 }
 
+/// The projected occurrences that a scope places, in stored order, each once.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignPlacedOccurrences {
+    pub(crate) occurrences: Vec<OccurrenceId>,
+    /// Records of the placed sources that join no projected occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unjoined: Vec<u64>,
+}
+
+impl DesignPlacedOccurrences {
+    pub(crate) fn joined(occurrence: OccurrenceId) -> Self {
+        Self {
+            occurrences: vec![occurrence],
+            unjoined: Vec::new(),
+        }
+    }
+
+    pub(crate) fn complete(&self) -> bool {
+        !self.occurrences.is_empty() && self.unjoined.is_empty()
+    }
+}
+
 /// Local component occurrence joined through a `DerivedInstance` scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignDerivedInstanceConstruction {
@@ -384,7 +408,7 @@ pub(crate) struct DesignDerivedInstanceCarrier {
     pub(crate) transform: SketchPlacementMatrix,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum DesignDerivedInstancePlacement {
     Identity {
@@ -566,7 +590,7 @@ pub(crate) struct DesignOccurrenceAttribute {
 }
 
 /// The value of an occurrence attribute, by its stored type.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(rename_all = "snake_case", tag = "type", content = "value")]
 pub(crate) enum DesignOccurrenceAttributeValue {
     /// `IntrinsicMetaTypebool`: one byte, `0` or `1`.

@@ -35,7 +35,7 @@ use cadmpeg_ir::features::revolve::{RevolveConstruction, RevolveExtent};
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
@@ -43,7 +43,9 @@ use super::super::item::{Decision, Item};
 use super::super::parameters::OwnedParameter;
 use super::super::{plan, Fallback};
 use super::roster::segment;
-use super::sketch::{entity_id, feature, feature_id, frame, picked, point2, principal, Source};
+use super::sketch::{
+    entity_id, feature, feature_id, frame, picked, point2, principal, sketch_id, Source,
+};
 use super::{
     loss, neutral, number, parameter, parameter_id, reference, root, write, write_bytes,
     write_bytes_as,
@@ -265,6 +267,7 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir
 }
@@ -699,7 +702,7 @@ fn each_row_outside_the_slice_names_its_reason() {
         with(|revolve| {
             revolve.output.boolean = Some(Boolean::Apply {
                 op: BooleanOp::Cut,
-                targets: None,
+                targets: Some(cadmpeg_ir::design::options::Targets::All),
             });
         }),
         reason("it does not make one new solid")
@@ -996,7 +999,7 @@ fn a_rolled_back_revolve_follows_the_marker_with_its_definition() {
         })
         .filter_map(|feature| feature.name.as_deref())
         .collect::<Vec<_>>();
-    assert_eq!(revolves, ["Revolve 1", "Revolve 2"], "{:#?}", report.losses);
+    assert_eq!(revolves, ["Revolve1", "Revolve2"], "{:#?}", report.losses);
     let [Container::Ordered {
         members, rollback, ..
     }] = decoded.design.containers.as_slice()
@@ -1013,4 +1016,68 @@ fn a_rolled_back_revolve_follows_the_marker_with_its_definition() {
         )),
         "{missing}"
     );
+}
+
+/// A circle apart from the tube's rectangle, on the same side of the axis,
+/// is a second region of the sketch.
+#[test]
+fn one_region_of_two_is_turned_as_that_region() {
+    let with = |targets: Vec<PickTarget>| {
+        let mut sketch = profile(&tube(), Some(0.0));
+        sketch.entity(
+            "apart",
+            PlanarCurve::Circle {
+                center: Plane::Xz.at(3.0 * OUTER, 0.0),
+                radius: PositiveLength::new(OUTER / 2.0).expect("a radius"),
+            },
+            &[],
+        );
+        let mut operation = revolve(Some(axis("axis")));
+        let Picks::Named(members) = &operation.profile.picks else {
+            panic!("a named profile");
+        };
+        let pick = members.as_slice()[0].clone();
+        operation.profile.picks = Picks::Named(
+            Members::new(
+                targets
+                    .into_iter()
+                    .map(|target| Picked {
+                        target,
+                        ..pick.clone()
+                    })
+                    .collect(),
+            )
+            .expect("distinct picks"),
+        );
+        decided(&design(revolved(&tube()), sketch, operation))
+    };
+    let lines = (0..4)
+        .map(|line| PickTarget::SketchEntity(entity_id("profile", &format!("l{line}"))))
+        .collect();
+    assert_eq!(with(lines), Ok(4));
+    assert_eq!(
+        with(vec![PickTarget::Sketch(sketch_id("profile"))]),
+        Err("its profile has several regions".to_owned())
+    );
+}
+
+/// A line inside the profile region that bounds nothing is no entry of the
+/// Revolve's loops.
+#[test]
+fn an_open_curve_inside_the_turned_region_is_named() {
+    let mut sketch = profile(&tube(), Some(0.0));
+    let middle = f64::midpoint(INNER, OUTER);
+    sketch.entity(
+        "open",
+        PlanarCurve::Line {
+            start: Plane::Xz.at(middle, 0.25 * HEIGHT),
+            end: Plane::Xz.at(middle, 0.75 * HEIGHT),
+        },
+        &[],
+    );
+    let ir = design(revolved(&tube()), sketch, revolve(Some(axis("axis"))));
+    assert_eq!(decided(&ir), Ok(4));
+    let (report, _) = write(&ir);
+    let residual = loss(&report, "export/record.residual-unavailable").join("\n");
+    assert!(residual.contains("DR-654"), "{residual}");
 }

@@ -73,7 +73,7 @@ fn sketch_entity_binding_native_retained_limit_refuses_before_record_clone() {
         id: "f3d:native:sketch-binding#0",
         binding: &binding,
     };
-    crate::test_support::native_test::assert_borrowed_native_retained_limit(
+    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_parameter_scopes",
         || super::SKETCH_ENTITY_BINDING_CLONE_COUNT.with(|count| count.set(0)),
@@ -384,7 +384,68 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
             reference_type_offset: 0,
         });
     }
+    scope.placed_occurrences = Some(
+        json::from_value(cadmpeg_core::json!({
+            "occurrences": ["f3d:model:occurrence#one"], "unjoined": []
+        }))
+        .unwrap(),
+    );
+    scope.form_cages = vec![cadmpeg_ir::ids::SubdId::mint("f3d:model:subd#one").unwrap()];
+    scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:model:body#one").unwrap()];
+    let regions = cadmpeg_core::json!({
+        "sketch": "f3d:model:sketch#one",
+        "regions": [{
+            "outer": [{"entity": "f3d:model:sketch-entity#one"}],
+            "holes": [[{"entity": "f3d:model:sketch-entity#two"}]]
+        }]
+    });
+    scope.profile_regions =
+        json::from_value(cadmpeg_core::json!([{"record_index": 5, "selected": regions}])).unwrap();
+    scope.input_states = vec![crate::records::feature::input_state::DesignInputState {
+        state_id: 4,
+        empty: true,
+        entities: Vec::new(),
+    }];
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for profile in [
+        cadmpeg_core::json!({"kind": "sketch", "value": "f3d:model:sketch#one"}),
+        cadmpeg_core::json!({"kind": "regions", "value": regions}),
+        cadmpeg_core::json!({"kind": "entities", "value": ["f3d:model:sketch-entity#one"]}),
+    ] {
+        let mut scope = scope.clone();
+        scope.swept_selection =
+            json::from_value(cadmpeg_core::json!({"profile": profile})).unwrap();
+        let stored = json::to_value(&scope).unwrap();
+        let reread: super::DesignParameterScope = json::from_value(stored.clone()).unwrap();
+        assert_eq!(json::to_value(&reread).unwrap(), stored);
+        let mut native = cadmpeg_ir::native::NativeNamespace::default();
+        native
+            .set_arena(
+                &ctx,
+                "design_parameter_scopes",
+                std::slice::from_ref(&scope),
+            )
+            .unwrap();
+        let record = &native.arenas()["design_parameter_scopes"][0];
+        let fields = record
+            .rewrite_fields::<super::DesignParameterScope, _>(&ctx, |id| {
+                Ok(id.replace("f3d:model:", "f3d:occurrence:"))
+            })
+            .unwrap();
+        for name in [
+            "placed_occurrences",
+            "swept_selection",
+            "form_cages",
+            "input_states",
+            "output_bodies",
+            "profile_regions",
+        ] {
+            let expected = json::to_string(&stored[name])
+                .unwrap()
+                .replace("f3d:model:", "f3d:occurrence:");
+            assert_eq!(json::to_string(&fields[name]).unwrap(), expected, "{name}");
+        }
+    }
     let mut native = cadmpeg_ir::native::NativeNamespace::default();
     native
         .set_arena(
@@ -647,7 +708,7 @@ fn native_profile_wire_round_trips_and_rejects_null() {
     use super::DesignParameterScope;
     let (archive, mut scope, headers, entities) =
         crate::test_support::multiple_profiles::fixture(2);
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::design::decode::operands::sketch_profiles::bind_sketch_profiles(
             scan,
             std::slice::from_mut(&mut scope),

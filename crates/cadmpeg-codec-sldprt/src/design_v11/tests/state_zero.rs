@@ -14,7 +14,9 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::sketches::SketchEntityId;
 
-use super::{assert_no_design_findings, sketch_and_extrude, timeline_feature};
+use super::super::read::selections::Hops;
+use super::{assert_no_design_findings, no_ids, noted, sketch_and_extrude, timeline_feature};
+use crate::loss::SldprtLossCode;
 
 pub(super) fn entity(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:{key}")).unwrap()
@@ -42,8 +44,8 @@ pub(super) fn set_profiles(ir: &mut CadIr, loops: &[&[(&str, bool)]]) {
 pub(super) fn project(
     ir: &mut CadIr,
     outside: &HashSet<SketchEntityId>,
-) -> (Extrude, super::super::typed::Typed) {
-    let native = crate::native::SldprtNative::load_under(
+) -> (Extrude, super::super::typed::Typed<'static>) {
+    let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
@@ -51,21 +53,35 @@ pub(super) fn project(
     .unwrap();
     let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let definition = ir.design.scopes[0].definition.clone();
-    let entries =
-        super::super::parameters::Entries::new(&native.feature_histories, &timeline).unwrap();
+    let entries = super::super::parameters::Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
     let mut typed = super::super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::super::read::Read::new(
+            &native.feature_histories,
+            &[],
+            &crate::resolved_features::datums::Datums::default(),
+            Vec::new(),
+            Hops::default(),
+            super::objects(&native.feature_histories, &native.feature_input_lanes),
+            ir.tolerances.angular.get(),
+        ),
         &mut timeline,
         &entries,
         &super::super::typed::Scope {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             definition: &definition,
             outside_profile: outside,
-            surfaces: &ir.geometry.surfaces,
-            angular: ir.tolerances.angular.get(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
         },
-    );
+        no_ids(),
+    )
+    .expect("the session admits the evaluation");
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
     let FeatureOperation::Extrude(extrude) =
         &timeline_feature(&timeline, "Boss").definition.operation
@@ -92,7 +108,9 @@ pub(super) fn project(
     );
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
+    typed.sketches.restate_coincidences(&mut ir.model);
     ir.design.sketches = std::mem::take(&mut typed.sketches.records);
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     ir.design.sketch_entities = std::mem::take(&mut typed.sketches.entities);
     ir.design.sketch_constraints = std::mem::take(&mut typed.sketches.constraints);
     (extrude, typed)
@@ -130,11 +148,11 @@ fn an_extrude_picks_its_whole_sketch() {
         "{:?}",
         typed.state_construction
     );
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
     assert_no_design_findings(&ir);
 }
 
@@ -178,14 +196,14 @@ fn a_curve_of_state_zero_is_construction() {
         .expect("the construction reading is reported");
     assert_eq!(
         note.code,
-        crate::loss::SldprtLossCode::DesignSketchConstructionAssumed.kind()
+        SldprtLossCode::DesignSketchConstructionAssumed.kind()
     );
     assert!(note.message.contains(entity("diagonal").as_str()));
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
     assert_no_design_findings(&ir);
 }
 
@@ -236,11 +254,11 @@ fn a_sketch_whose_regions_are_the_stored_profile_charges_nothing() {
     add_c_ring(&mut ir);
     set_profiles(&mut ir, PROFILE);
     let (_, typed) = project(&mut ir, &HashSet::new());
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
 }
 
 /// A line joins the ends of the C-shaped ring's inner arc, which the stored
@@ -261,12 +279,14 @@ fn a_line_closing_a_c_ring_charges_an_extra_region() {
         targets(&extrude),
         vec![PickTarget::Sketch(ir.model.sketches[0].id.clone())]
     );
-    let note = typed
-        .profile_differs
-        .expect("the difference from the stored profile is reported");
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers,
+    )
+    .expect("the difference from the stored profile is reported");
     assert_eq!(
         note.code,
-        crate::loss::SldprtLossCode::DesignExtrudeProfileDiffers.kind()
+        SldprtLossCode::DesignExtrudeProfileDiffers.kind()
     );
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     let boss = ir
@@ -306,9 +326,11 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
         "{:?}",
         typed.state_construction
     );
-    let note = typed
-        .profile_differs
-        .expect("the difference from the stored profile is reported");
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers,
+    )
+    .expect("the difference from the stored profile is reported");
     assert!(
         note.message
             .contains("(extra region outside the stored profile)"),
@@ -324,17 +346,19 @@ fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
     let (mut ir, _) = sketch_and_extrude();
     set_profiles(&mut ir, &[]);
     let (_, typed) = project(&mut ir, &HashSet::new());
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
-    let note = typed
-        .profile_unchecked
-        .expect("the uncompared profile is reported");
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileUnchecked,
+    )
+    .expect("the uncompared profile is reported");
     assert_eq!(
         note.code,
-        crate::loss::SldprtLossCode::DesignExtrudeProfileUnchecked.kind()
+        SldprtLossCode::DesignExtrudeProfileUnchecked.kind()
     );
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Info);
     assert!(
@@ -342,7 +366,7 @@ fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
         "{}",
         note.message
     );
-    assert!(typed.sketch_empty.is_none(), "{:?}", typed.sketch_empty);
+    assert!(noted(&typed.operations, SldprtLossCode::DesignExtrudeSketchEmpty).is_none());
 }
 
 /// Every curve of the sketch is read from a curve record of state `0`, and
@@ -357,11 +381,9 @@ fn an_extrude_whose_sketch_holds_no_profile_curve_is_reported_empty() {
         .map(entity)
         .collect::<HashSet<_>>();
     let (_, typed) = project(&mut ir, &outside);
-    let note = typed.sketch_empty.expect("the empty profile is reported");
-    assert_eq!(
-        note.code,
-        crate::loss::SldprtLossCode::DesignExtrudeSketchEmpty.kind()
-    );
+    let note = noted(&typed.operations, SldprtLossCode::DesignExtrudeSketchEmpty)
+        .expect("the empty profile is reported");
+    assert_eq!(note.code, SldprtLossCode::DesignExtrudeSketchEmpty.kind());
     assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     let boss = ir
         .design
@@ -370,9 +392,24 @@ fn an_extrude_whose_sketch_holds_no_profile_curve_is_reported_empty() {
         .find(|feature| feature.name.as_deref() == Some("Boss"))
         .unwrap();
     assert!(note.message.contains(boss.id.as_str()), "{}", note.message);
-    assert!(
-        typed.profile_unchecked.is_none(),
-        "{:?}",
-        typed.profile_unchecked
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileUnchecked
+    )
+    .is_none());
+}
+
+pub(crate) fn project_profile(ir: &mut CadIr, outside: &HashSet<SketchEntityId>) -> Extrude {
+    let (extrude, typed) = project(ir, outside);
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileUnchecked
+    )
+    .is_none());
+    extrude
 }

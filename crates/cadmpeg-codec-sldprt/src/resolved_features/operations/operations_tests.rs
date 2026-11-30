@@ -3,14 +3,15 @@
 use super::{
     enrich_history_split_lines, extrusion_operation, feature_inline_operation,
     feature_inline_operation_fields, feature_operation_code, inherit_configuration_operations,
-    revolution_operation, SPLIT_LINE_MODE_PROPERTY, SPLIT_LINE_PROJECTION_MODE,
-    SPLIT_LINE_TOOL_PROPERTY,
+    revolution_operation, revolution_operation_of, SPLIT_LINE_MODE_PROPERTY,
+    SPLIT_LINE_PROJECTION_MODE, SPLIT_LINE_TOOL_PROPERTY,
 };
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
+use cadmpeg_ir::design::options::BooleanOp as Stated;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
 use std::collections::BTreeMap;
 
@@ -139,7 +140,7 @@ fn split_line_projection_mode_requires_one_owned_project_class() {
 #[test]
 fn inline_operation_binds_join_and_cut_to_their_family_words() {
     use crate::records::{FeatureInputLane, FeatureInputName};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
+    use cadmpeg_ir::design::options::BooleanOp as Stated;
 
     let value = "F";
     let name_offset = 10usize;
@@ -189,16 +190,13 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
         feature_operation_code(&lane, &name, Some("moICE_c"), Some(8)),
         Some(1)
     );
-    assert_eq!(
-        feature_inline_operation(&lane, &name),
-        Some(BooleanOp::Join)
-    );
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
     // The 0x01ca family supplies subtraction when its operation byte is zero.
     lane.native_payload[trailer + 4] = 0xca;
-    assert_eq!(feature_inline_operation(&lane, &name), Some(BooleanOp::Cut));
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
     assert!(feature_inline_operation_fields(&lane, &name).is_some());
     lane.native_payload[trailer + 6] = 2;
-    assert_eq!(feature_inline_operation(&lane, &name), Some(BooleanOp::Cut));
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
     lane.native_payload[trailer + 4] = 0x40;
     assert_eq!(feature_inline_operation(&lane, &name), None);
     lane.native_payload[trailer + 5] = 2;
@@ -217,15 +215,9 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
     lane.native_payload[trailer + 22..trailer + 24].copy_from_slice(&[1, 0]);
     lane.native_payload[trailer + 24..trailer + 26].copy_from_slice(&0x0185u16.to_le_bytes());
     lane.native_payload[trailer + 38..trailer + 40].copy_from_slice(&0x019fu16.to_le_bytes());
-    assert_eq!(
-        feature_inline_operation(&lane, &name),
-        Some(BooleanOp::Join)
-    );
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
     lane.native_payload[trailer + 26..trailer + 30].copy_from_slice(&70_321u32.to_le_bytes());
-    assert_eq!(
-        feature_inline_operation(&lane, &name),
-        Some(BooleanOp::Join)
-    );
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
     lane.native_payload[trailer + 26..trailer + 30].fill(0xff);
     assert_eq!(feature_inline_operation_fields(&lane, &name), None);
     lane.native_payload[trailer + 26..trailer + 30].fill(0);
@@ -241,7 +233,7 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
         feature_inline_operation_fields(&lane, &name),
         Some((0x01ca, 0))
     );
-    assert_eq!(feature_inline_operation(&lane, &name), Some(BooleanOp::Cut));
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 
     // The common sparse form has its marker at +22 and final token at +38.
     lane.native_payload[trailer + 16..trailer + 40].fill(0);
@@ -253,7 +245,7 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
         feature_inline_operation_fields(&lane, &name),
         Some((0x01ca, 2))
     );
-    assert_eq!(feature_inline_operation(&lane, &name), Some(BooleanOp::Cut));
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 
     // An older schema stores u64(1) in the field before the final token.
     lane.native_payload[trailer + 30] = 1;
@@ -281,27 +273,27 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
 
 #[test]
 fn extrusion_form_codes_are_scoped_to_their_native_classes() {
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
+    use cadmpeg_ir::design::options::BooleanOp as Stated;
 
     assert_eq!(
         extrusion_operation(Some("moExtrusion_c"), 82),
-        Some(BooleanOp::Join)
+        Some(Stated::Join)
     );
     assert_eq!(
         extrusion_operation(Some("moExtrusion_c"), 4),
-        Some(BooleanOp::Join)
+        Some(Stated::Join)
     );
     assert_eq!(extrusion_operation(Some("moICE_c"), 82), None);
     for code in [6, 21, 0x3ee4_f8b5] {
         assert_eq!(
             extrusion_operation(Some("moICE_c"), code),
-            Some(BooleanOp::Join)
+            Some(Stated::Join)
         );
     }
     for code in [0, 1, 2, 5, 7, 10, 14, 15, 22_993] {
         assert_eq!(
             extrusion_operation(Some("moICE_c"), code),
-            Some(BooleanOp::Cut)
+            Some(Stated::Cut)
         );
     }
     assert_eq!(extrusion_operation(Some("moICE_c"), 11), None);
@@ -467,12 +459,35 @@ fn revolution_form_eight_joins_and_other_forms_leave_the_operation_unread() {
     }
     assert_eq!(
         revolution_operation(Some("moRevolution_c"), 8),
-        Some(BooleanOp::Join)
+        Some(Stated::Join)
     );
+}
+
+#[test]
+fn the_class_of_a_revolved_cut_states_its_operation() {
+    let mut record = Feature {
+        id: "spin".into(),
+        parent: "history".into(),
+        xml_tag: "Revolve".into(),
+        tree_parent: None,
+        source_id: None,
+        ordinal: 0,
+        name: "Spin".into(),
+        kind: "Revolve".into(),
+        input_class: Some("moRevCut_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
     assert_eq!(
-        revolution_operation(Some("moRevCut_c"), 13),
-        Some(BooleanOp::Cut)
+        revolution_operation_of(&record, &[], None),
+        Some(Stated::Cut)
     );
+    record.input_class = Some("moRevolution_c".into());
+    assert_eq!(revolution_operation_of(&record, &[], None), None);
 }
 
 #[test]
@@ -930,10 +945,7 @@ fn inline_long_zero_tail_requires_all_twelve_zeros_and_final_token() {
         feature_inline_operation_fields(&lane, &name),
         Some((0x0140, 0))
     );
-    assert_eq!(
-        feature_inline_operation(&lane, &name),
-        Some(BooleanOp::Join)
-    );
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
     for length in 0..source.len() {
         let mut truncated = lane.clone();
         truncated.native_payload.truncate(8 + length);
@@ -950,7 +962,7 @@ fn inline_long_zero_tail_requires_all_twelve_zeros_and_final_token() {
     }
     lane.native_payload[12..14].copy_from_slice(&0x01cau16.to_le_bytes());
     lane.native_payload[14] = 2;
-    assert_eq!(feature_inline_operation(&lane, &name), Some(BooleanOp::Cut));
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 }
 
 fn trailer_lane(object_id: u32, trailer: &[u8]) -> (FeatureInputLane, FeatureInputName) {
@@ -1004,14 +1016,11 @@ fn boundary_trailers_end_at_the_next_object() {
             feature_inline_operation_fields(&lane, &name),
             Some((0x0140, 0))
         );
-        assert_eq!(
-            feature_inline_operation(&lane, &name),
-            Some(BooleanOp::Join)
-        );
+        assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
         let mut cut = trailer.to_vec();
         cut[4..7].copy_from_slice(&[0xca, 0x01, 0x02]);
         let (lane, name) = trailer_lane(object_id, &cut);
-        assert_eq!(feature_inline_operation(&lane, &name), Some(BooleanOp::Cut));
+        assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 
         let mut no_marker = trailer.to_vec();
         no_marker[marker] = 2;

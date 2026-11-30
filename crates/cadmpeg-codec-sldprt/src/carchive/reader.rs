@@ -349,7 +349,7 @@ pub(crate) struct PatternSeedList {
     /// The pattern's tag position.
     pub(crate) at: usize,
     /// The map index of each seed the list references, `None` for an entry
-    /// that is not a reference.
+    /// whose named object cannot be identified.
     pub(crate) seeds: Vec<Option<u32>>,
     /// The parameter objects the pattern holds.
     pub(crate) parameters: Vec<ParameterRecord>,
@@ -469,6 +469,15 @@ impl<'b> Reader<'b> {
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
     }
 
+    pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
+        let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
+        let count = cadmpeg_core::decode::bounded_len(u64::from(count), 2, remaining)
+            .ok_or(Stop::End(self.p))?;
+        self.ctx
+            .alloc_filled(count, V::None, "read SLDPRT archive object list")
+            .map_err(stopped)
+    }
+
     /// Record `list`, the seed list of the pattern being read.
     pub(crate) fn note_pattern_seeds(&mut self, list: &Ptr) {
         let (
@@ -486,11 +495,31 @@ impl<'b> Reader<'b> {
             .map(|entry| match entry {
                 V::Ptr(pointer) => match &**pointer {
                     Ptr::Ref { index, .. } => Some(*index),
-                    _ => None,
+                    Ptr::Obj { value, .. } => {
+                        let mut head = value;
+                        while head.get("name").as_str().is_none()
+                            && !matches!(head.get("n"), V::None)
+                        {
+                            head = head.get("n");
+                        }
+                        head.get("name").as_str().and_then(|name| {
+                            let mut matching = self.positions.iter().filter(|(_, at)| {
+                                self.names
+                                    .get(at)
+                                    .is_some_and(|candidate| candidate == name)
+                            });
+                            let (&index, _) = matching.next()?;
+                            matching.next().is_none().then_some(index)
+                        })
+                    }
+                    Ptr::Null => None,
                 },
                 _ => None,
             })
             .collect();
+        if self.pattern_seeds.last().is_some_and(|list| list.at == at) {
+            self.pattern_seeds.pop();
+        }
         self.pattern_seeds.push(PatternSeedList {
             at,
             seeds,

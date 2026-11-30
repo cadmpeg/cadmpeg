@@ -32,6 +32,7 @@ fn design_scope() -> DesignScope {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     }
 }
 
@@ -88,6 +89,7 @@ fn a_setup_references_the_model_through_its_scope() {
         },
         work_offsets: Vec::new(),
         machine: None,
+        unstated: None,
         native_ref: None,
     });
     ir.set_scope(ContentScope::container().with(ArenaClass::Process, true));

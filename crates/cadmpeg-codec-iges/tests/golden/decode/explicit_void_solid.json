@@ -1645,7 +1645,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [
         {
           "id": "iges:model:layer#0",
@@ -1654,6 +1653,30 @@
               "entity": {
                 "body": "iges:model:body#D109",
                 "kind": "body"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D101",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D103",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D105",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D99",
+                "kind": "face"
               }
             },
             {
@@ -1677,30 +1700,6 @@
             {
               "entity": {
                 "face": "iges:model:face#D109:D53:D51",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D99",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D101",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D103",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D105",
                 "kind": "face"
               }
             },
@@ -1837,7 +1836,6 @@
           "id": "iges:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1847,8 +1845,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "iges": {
@@ -9798,7 +9795,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -9885,7 +9882,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": [

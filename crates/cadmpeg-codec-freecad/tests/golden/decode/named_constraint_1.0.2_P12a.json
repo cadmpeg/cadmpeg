@@ -39,1338 +39,63 @@
           }
         }
       ],
-      "evaluations": [
-        {
-          "content": {
-            "base": {
-              "kind": "empty"
-            },
-            "delta": {
-              "instance_bodies": [],
-              "members": {},
-              "names": [],
-              "owners": {},
-              "poses": [],
-              "records": {
-                "bodies": [
-                  {
-                    "id": "fcstd:model:body#Pad:AddSubShape:Pad.AddSubShape.brp:24",
-                    "kind": "solid",
-                    "visible": false
-                  }
-                ],
-                "coedges": [
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:10%40location6",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A2",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:10%40location4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A3",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:9",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A4",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:15%40location6",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:15%40location4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A2",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:14",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A4",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:9",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:18%40location6",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A4",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:18%40location4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:2",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A4",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:14",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A3",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:18%40location4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A2",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:15%40location4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A2",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:10%40location4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A2",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:5%40location4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A2",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:5%40location6",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:10%40location6",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:15%40location6",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:18%40location6",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A1",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:5%40location6",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A1",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A1",
-                    "sense": "reversed"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:5%40location4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A2",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A4",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:4",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A3",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A4",
-                    "sense": "forward"
-                  },
-                  {
-                    "edge": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:2",
-                    "id": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A4",
-                    "owner_loop": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1",
-                    "pcurves": [],
-                    "radial_next": "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A3",
-                    "sense": "reversed"
-                  }
-                ],
-                "curves": [
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": -10.0,
-                          "y": -15.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:1",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 10.0,
-                          "y": -15.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:2",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": -10.0,
-                          "y": -15.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:3",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "basis": {
-                          "direction": {
-                            "x": 1.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "kind": "line",
-                          "origin": {
-                            "x": -10.0,
-                            "y": -15.0,
-                            "z": 0.0
-                          }
-                        },
-                        "kind": "transformed",
-                        "transform": [
-                          [
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            1.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            0.0,
-                            1.0,
-                            10.0
-                          ]
-                        ]
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:3%4076889a8b8100da92",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 10.0,
-                          "y": 15.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:4",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 10.0,
-                          "y": -15.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:5",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "basis": {
-                          "direction": {
-                            "x": 0.0,
-                            "y": 1.0,
-                            "z": 0.0
-                          },
-                          "kind": "line",
-                          "origin": {
-                            "x": 10.0,
-                            "y": -15.0,
-                            "z": 0.0
-                          }
-                        },
-                        "kind": "transformed",
-                        "transform": [
-                          [
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            1.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            0.0,
-                            1.0,
-                            10.0
-                          ]
-                        ]
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:5%4076889a8b8100da92",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": -10.0,
-                          "y": 15.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:6",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": -1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": 10.0,
-                          "y": 15.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:7",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "basis": {
-                          "direction": {
-                            "x": -1.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "kind": "line",
-                          "origin": {
-                            "x": 10.0,
-                            "y": 15.0,
-                            "z": 0.0
-                          }
-                        },
-                        "kind": "transformed",
-                        "transform": [
-                          [
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            1.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            0.0,
-                            1.0,
-                            10.0
-                          ]
-                        ]
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:7%4076889a8b8100da92",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "direction": {
-                          "x": 0.0,
-                          "y": -1.0,
-                          "z": 0.0
-                        },
-                        "kind": "line",
-                        "origin": {
-                          "x": -10.0,
-                          "y": 15.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:8",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "basis": {
-                          "direction": {
-                            "x": 0.0,
-                            "y": -1.0,
-                            "z": 0.0
-                          },
-                          "kind": "line",
-                          "origin": {
-                            "x": -10.0,
-                            "y": 15.0,
-                            "z": 0.0
-                          }
-                        },
-                        "kind": "transformed",
-                        "transform": [
-                          [
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            1.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            0.0,
-                            1.0,
-                            10.0
-                          ]
-                        ]
-                      }
-                    },
-                    "id": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:8%4076889a8b8100da92",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  }
-                ],
-                "edges": [
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:5",
-                      "param_range": [
-                        0.0,
-                        30.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location4",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location4"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:10%40location4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:5%4076889a8b8100da92",
-                      "param_range": [
-                        0.0,
-                        30.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location6",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location6"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:10%40location6",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:6",
-                      "param_range": [
-                        0.0,
-                        10.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location6",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location4"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:14",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:7",
-                      "param_range": [
-                        0.0,
-                        20.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location4",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location4"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:15%40location4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:7%4076889a8b8100da92",
-                      "param_range": [
-                        0.0,
-                        20.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location6",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location6"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:15%40location6",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:8",
-                      "param_range": [
-                        0.0,
-                        30.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location4",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location4"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:18%40location4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:8%4076889a8b8100da92",
-                      "param_range": [
-                        0.0,
-                        30.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location6",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location6"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:18%40location6",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:1",
-                      "param_range": [
-                        0.0,
-                        10.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location6",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location4"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:2",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:2",
-                      "param_range": [
-                        0.0,
-                        10.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location6",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location4"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:3",
-                      "param_range": [
-                        0.0,
-                        20.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location4",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location4"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:5%40location4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:3%4076889a8b8100da92",
-                      "param_range": [
-                        0.0,
-                        20.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location6",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location6"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:5%40location6",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "carrier": {
-                      "curve": "fcstd:model:curve#Pad:AddSubShape:Pad.AddSubShape.brp:4",
-                      "param_range": [
-                        0.0,
-                        10.0
-                      ]
-                    },
-                    "ends": {
-                      "end": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location6",
-                      "start": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location4"
-                    },
-                    "id": "fcstd:model:edge#Pad:AddSubShape:Pad.AddSubShape.brp:9",
-                    "tolerance": 1e-7
-                  }
-                ],
-                "faces": [
-                  {
-                    "id": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:12",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1"
-                      ]
-                    },
-                    "sense": "reversed",
-                    "shell": "fcstd:model:shell#Pad:AddSubShape:Pad.AddSubShape.brp:23",
-                    "surface": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:2",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:17",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1"
-                      ]
-                    },
-                    "sense": "reversed",
-                    "shell": "fcstd:model:shell#Pad:AddSubShape:Pad.AddSubShape.brp:23",
-                    "surface": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:3",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:20",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1"
-                      ]
-                    },
-                    "sense": "reversed",
-                    "shell": "fcstd:model:shell#Pad:AddSubShape:Pad.AddSubShape.brp:23",
-                    "surface": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1"
-                      ]
-                    },
-                    "sense": "reversed",
-                    "shell": "fcstd:model:shell#Pad:AddSubShape:Pad.AddSubShape.brp:23",
-                    "surface": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:5",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1"
-                      ]
-                    },
-                    "sense": "forward",
-                    "shell": "fcstd:model:shell#Pad:AddSubShape:Pad.AddSubShape.brp:23",
-                    "surface": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:5%4076889a8b8100da92",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:7",
-                    "loops": {
-                      "kind": "unspecified",
-                      "loops": [
-                        "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1"
-                      ]
-                    },
-                    "sense": "reversed",
-                    "shell": "fcstd:model:shell#Pad:AddSubShape:Pad.AddSubShape.brp:23",
-                    "surface": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:1",
-                    "tolerance": 1e-7
-                  }
-                ],
-                "loops": [
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A1",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A4",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A2",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1%3A3"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:12",
-                    "id": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:12%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A1",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A4",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A2",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1%3A3"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:17",
-                    "id": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:17%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A1",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A4",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A2",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1%3A3"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:20",
-                    "id": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:20%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A1",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A2",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A3",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1%3A4"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7",
-                    "id": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location7%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A1",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A2",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A3",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1%3A4"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9",
-                    "id": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:22%40location9%3A1"
-                  },
-                  {
-                    "boundary": {
-                      "coedges": [
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A1",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A4",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A2",
-                        "fcstd:model:coedge#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1%3A3"
-                      ],
-                      "kind": "ring",
-                      "vertex_uses": []
-                    },
-                    "face": "fcstd:model:face#Pad:AddSubShape:Pad.AddSubShape.brp:7",
-                    "id": "fcstd:model:loop#Pad:AddSubShape:Pad.AddSubShape.brp:7%3A1"
-                  }
-                ],
-                "pcurves": [],
-                "points": [
-                  {
-                    "id": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location4",
-                    "position": {
-                      "x": -10.0,
-                      "y": -15.0,
-                      "z": 0.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location6",
-                    "position": {
-                      "x": -10.0,
-                      "y": -15.0,
-                      "z": 10.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location4",
-                    "position": {
-                      "x": -10.0,
-                      "y": 15.0,
-                      "z": 0.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location6",
-                    "position": {
-                      "x": -10.0,
-                      "y": 15.0,
-                      "z": 10.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location4",
-                    "position": {
-                      "x": 10.0,
-                      "y": -15.0,
-                      "z": 0.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location6",
-                    "position": {
-                      "x": 10.0,
-                      "y": -15.0,
-                      "z": 10.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location4",
-                    "position": {
-                      "x": 10.0,
-                      "y": 15.0,
-                      "z": 0.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "id": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location6",
-                    "position": {
-                      "x": 10.0,
-                      "y": 15.0,
-                      "z": 10.0
-                    },
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  }
-                ],
-                "procedural_curves": [],
-                "procedural_surfaces": [],
-                "regions": [
-                  {
-                    "body": "fcstd:model:body#Pad:AddSubShape:Pad.AddSubShape.brp:24",
-                    "id": "fcstd:model:region#Pad:AddSubShape:Pad.AddSubShape.brp:24",
-                    "shells": [
-                      "fcstd:model:shell#Pad:AddSubShape:Pad.AddSubShape.brp:23"
-                    ]
-                  }
-                ],
-                "shells": [
-                  {
-                    "id": "fcstd:model:shell#Pad:AddSubShape:Pad.AddSubShape.brp:23",
-                    "members": [],
-                    "region": "fcstd:model:region#Pad:AddSubShape:Pad.AddSubShape.brp:24"
-                  }
-                ],
-                "subds": [],
-                "surfaces": [
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        },
-                        "origin": {
-                          "x": -10.0,
-                          "y": -15.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:1",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": -1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "origin": {
-                          "x": 10.0,
-                          "y": -15.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 0.0,
-                          "y": 1.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:2",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 0.0,
-                          "y": -1.0,
-                          "z": 0.0
-                        },
-                        "origin": {
-                          "x": 10.0,
-                          "y": 15.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": -1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:3",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "origin": {
-                          "x": -10.0,
-                          "y": 15.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 0.0,
-                          "y": -1.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:4",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "kind": "plane",
-                        "normal": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "u_axis": {
-                          "x": 1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    "id": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:5",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  },
-                  {
-                    "geometry": {
-                      "kind": "solved",
-                      "value": {
-                        "basis": {
-                          "kind": "plane",
-                          "normal": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 1.0
-                          },
-                          "origin": {
-                            "x": 0.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          },
-                          "u_axis": {
-                            "x": 1.0,
-                            "y": 0.0,
-                            "z": 0.0
-                          }
-                        },
-                        "kind": "transformed",
-                        "transform": [
-                          [
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            1.0,
-                            0.0,
-                            0.0
-                          ],
-                          [
-                            0.0,
-                            0.0,
-                            1.0,
-                            10.0
-                          ]
-                        ]
-                      }
-                    },
-                    "id": "fcstd:model:surface#Pad:AddSubShape:Pad.AddSubShape.brp:5%4076889a8b8100da92",
-                    "source_object": {
-                      "format": "fcstd",
-                      "instance_path": [],
-                      "object_id": "fcstd:native:object#Pad"
-                    }
-                  }
-                ],
-                "vertices": [
-                  {
-                    "id": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location4",
-                    "point": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location6",
-                    "point": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:1%40location6",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location4",
-                    "point": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location6",
-                    "point": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:13%40location6",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location4",
-                    "point": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location6",
-                    "point": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:3%40location6",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location4",
-                    "point": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location4",
-                    "tolerance": 1e-7
-                  },
-                  {
-                    "id": "fcstd:model:vertex#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location6",
-                    "point": "fcstd:model:point#Pad:AddSubShape:Pad.AddSubShape.brp:8%40location6",
-                    "tolerance": 1e-7
-                  }
-                ]
-              },
-              "removed": []
-            }
-          },
-          "id": "fcstd:design:evaluation#Pad:AddSubShape:Pad.AddSubShape.brp",
-          "native_ref": "fcstd:native:shape-payload#Pad:AddSubShape:Pad.AddSubShape.brp",
-          "of": {
-            "kind": "tool",
-            "value": "fcstd:design:feature#Pad"
-          },
-          "scope": "fcstd:model:product_definition#document:root",
-          "status": "current"
-        }
-      ],
+      "evaluations": [],
       "features": [
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "extrude",
               "value": {
-                "family": "extrude"
+                "direction": {
+                  "kind": "profile_normal",
+                  "reversed": {
+                    "kind": "literal",
+                    "value": false
+                  }
+                },
+                "loops": "alternate",
+                "native_options": {},
+                "origin": {
+                  "kind": "profile_plane"
+                },
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "fcstd:design:sketch#Sketch"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#Pad:Length"
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "at_origin"
+                  }
+                }
               }
             },
             "refine": true
@@ -1386,10 +111,8 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
-              "value": {
-                "family": "spreadsheet"
-              }
+              "kind": "spreadsheet",
+              "value": "fcstd:design:spreadsheet#Parameters"
             }
           },
           "id": "fcstd:design:feature#Parameters",
@@ -1399,10 +122,8 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
-              "value": {
-                "family": "sketch"
-              }
+              "kind": "sketch",
+              "value": "fcstd:design:sketch#Sketch"
             }
           },
           "id": "fcstd:design:feature#Sketch",
@@ -1448,6 +169,7 @@
             "kind": "feature",
             "value": "fcstd:design:feature#Pad"
           },
+          "position": 8,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {
@@ -1484,6 +206,7 @@
             "kind": "feature",
             "value": "fcstd:design:feature#Pad"
           },
+          "position": 9,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {
@@ -1495,17 +218,122 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "free_cad"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "'plate_w"
-                  }
-                ]
+                "measures": [],
+                "refs": [],
+                "text": "0[mm]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Pad:Offset",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "Offset",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Pad:Offset",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Pad"
+          },
+          "position": 11,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 0.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "0[deg]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Pad:TaperAngle",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 1,
+              "length": 0,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "TaperAngle",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Pad:TaperAngle",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Pad"
+          },
+          "position": 21,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 0.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "0[deg]"
+              }
+            }
+          },
+          "id": "fcstd:design:parameter#Pad:TaperAngle2",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 1,
+              "length": 0,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "TaperAngle2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Pad:TaperAngle2",
+          "owner": {
+            "kind": "feature",
+            "value": "fcstd:design:feature#Pad"
+          },
+          "position": 22,
+          "scope": "fcstd:model:product_definition#document:root",
+          "source_settings": {},
+          "value": {
+            "kind": "number",
+            "value": 0.0
+          }
+        },
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "measures": [],
+                "refs": [],
+                "text": "\"plate_w\""
               }
             }
           },
@@ -1513,7 +341,6 @@
           "kind": {
             "kind": "text"
           },
-          "name": "A1",
           "native_options": {},
           "native_ref": "fcstd:native:property#Parameters:cells",
           "owner": {
@@ -1531,17 +358,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "free_cad"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "=20 mm"
-                  }
-                ]
+                "measures": [],
+                "refs": [],
+                "text": "20[mm]"
               }
             }
           },
@@ -1605,6 +426,7 @@
             "kind": "feature",
             "value": "fcstd:design:feature#Sketch"
           },
+          "position": 9,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {
@@ -1641,6 +463,7 @@
             "kind": "feature",
             "value": "fcstd:design:feature#Sketch"
           },
+          "position": 10,
           "scope": "fcstd:model:product_definition#document:root",
           "source_settings": {},
           "value": {
@@ -1681,13 +504,915 @@
         }
       ],
       "sheet_metal_rules": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_constraints": [
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:1",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:1:end"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:2:start"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:10",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "distance",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:1:start"
+              },
+              "along": {
+                "kind": "aligned"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:1:end"
+              },
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Sketch:constraint:10"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:11",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "distance",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:2:start"
+              },
+              "along": {
+                "kind": "aligned"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:2:end"
+              },
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Sketch:constraint:11"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "horizontal",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:1"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:3",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:2:end"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:3:start"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:4",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "vertical",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:2"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:5",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:3:end"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:4:start"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:6",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "horizontal",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:3"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:7",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "coincident",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:4:end"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:1:start"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:8",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "vertical",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:4"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        },
+        {
+          "active": {
+            "kind": "literal",
+            "value": true
+          },
+          "id": "fcstd:design:sketch-constraint#Sketch:9",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Constraints",
+          "relation": {
+            "kind": "symmetric",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:1:start"
+              },
+              "about": {
+                "kind": "frame",
+                "value": "origin"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "fcstd:design:sketch-entity#Sketch:3:start"
+              }
+            }
+          },
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {
+            "fcstd:label_distance": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 10.0
+              }
+            },
+            "fcstd:label_position": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:virtual_space": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          }
+        }
+      ],
+      "sketch_entities": [
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 10.0,
+                  "v": -15.0
+                },
+                "start": {
+                  "u": -10.0,
+                  "v": -15.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:1",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": -15.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:1:end",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Sketch:1",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": -15.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:1:start",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Sketch:1",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 10.0,
+                  "v": 15.0
+                },
+                "start": {
+                  "u": 10.0,
+                  "v": -15.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:2",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": 15.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:2:end",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Sketch:2",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": -15.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:2:start",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Sketch:2",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": -10.0,
+                  "v": 15.0
+                },
+                "start": {
+                  "u": 10.0,
+                  "v": 15.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:3",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": 15.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:3:end",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Sketch:3",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": 15.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:3:start",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Sketch:3",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": -10.0,
+                  "v": -15.0
+                },
+                "start": {
+                  "u": -10.0,
+                  "v": 15.0
+                }
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:4",
+          "native_options": {},
+          "native_ref": "fcstd:native:property#Sketch:Geometry",
+          "roles": [],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": -15.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:4:end",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Sketch:4",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": 15.0
+              }
+            }
+          },
+          "id": "fcstd:design:sketch-entity#Sketch:4:start",
+          "native_options": {},
+          "roles": [
+            {
+              "of": "fcstd:design:sketch-entity#Sketch:4",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "fcstd:design:sketch#Sketch",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "fcstd:design:sketch#Sketch",
+          "native_options": {},
+          "native_ref": "fcstd:native:object#Sketch",
+          "owner": "fcstd:design:feature#Sketch",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "principal",
+                            "value": {
+                              "container": "fcstd:design:container#Body",
+                              "entity": "xy_plane"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                "role": {
+                  "relation": {
+                    "kind": "coincident"
+                  },
+                  "subject": "whole"
+                }
+              }
+            ],
+            "kind": "placed",
+            "mode": {
+              "codec": "fcstd",
+              "method": {
+                "kind": "text",
+                "value": "FlatFace"
+              },
+              "native_options": {},
+              "source_settings": {}
+            },
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "state": {
+              "kind": "full"
+            },
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [
+        {
+          "cells": [
+            {
+              "address": "A1",
+              "parameter": "fcstd:design:parameter#Parameters:cell:A1"
+            },
+            {
+              "address": "B1",
+              "parameter": "fcstd:design:parameter#Parameters:cell:B1"
+            }
+          ],
+          "column_widths": [],
+          "id": "fcstd:design:spreadsheet#Parameters",
+          "merged_ranges": [],
+          "native_ref": "fcstd:native:object#Parameters",
+          "row_heights": []
+        }
+      ]
     },
     "fragment": false,
     "geometry": {
@@ -3126,11 +2851,8 @@
       "appearance_bindings": [
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:13%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3141,11 +2863,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:14%40location19",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3156,11 +2875,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:15%40location16",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3171,11 +2887,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:20%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3186,11 +2899,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:21%40location19",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3201,11 +2911,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:22%40location16",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3216,11 +2923,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:25%40location19",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3231,11 +2935,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:26%40location16",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3246,11 +2947,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:3%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3261,11 +2959,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:6%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3276,11 +2971,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:7%40location19",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3291,11 +2983,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#Body:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:Body:1:Body:Shape:Body.Shape.brp:8%40location16",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3308,7 +2997,6 @@
           "appearance": "fcstd:appearance:shape-material#Body:1",
           "channels": {},
           "id": "fcstd:appearance:binding#shape-material:Body:0",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3319,11 +3007,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Body:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Body:1:Body:Shape:Body.Shape.brp:1%40location17",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3334,11 +3019,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Body:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Body:1:Body:Shape:Body.Shape.brp:11%40location17",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3349,11 +3031,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Body:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Body:1:Body:Shape:Body.Shape.brp:12%40location17",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3364,11 +3043,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Body:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Body:1:Body:Shape:Body.Shape.brp:18%40location17",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3379,11 +3055,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Body:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Body:1:Body:Shape:Body.Shape.brp:19%40location17",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3394,11 +3067,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Body:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Body:1:Body:Shape:Body.Shape.brp:2%40location17",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3409,11 +3079,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Body:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Body:1:Body:Shape:Body.Shape.brp:4%40location17",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3424,11 +3091,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#Body:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:Body:1:Body:Shape:Body.Shape.brp:5%40location17",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#Body",
           "target": {
             "entity": {
@@ -3806,30 +3470,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [
-        {
-          "id": "fcstd:presentation:document#0",
-          "native_ref": "fcstd:gui:document#0",
-          "schema_version": 1,
-          "states": [
-            {
-              "assets": [],
-              "attributes": {
-                "settings": ""
-              },
-              "kind": {
-                "kind": "camera",
-                "value": {
-                  "properties": {
-                    "settings": ""
-                  }
-                }
-              },
-              "order": 1
-            }
-          ]
-        }
-      ],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -3840,7 +3480,6 @@
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3850,297 +3489,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": [
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#Body:state",
-          "line_width": 2.0,
-          "native_ref": "fcstd:native:gui-view-provider#Body",
-          "object": "fcstd:native:object#Body",
-          "order": 4,
-          "point_size": 2.0,
-          "properties": {
-            "AngularDeflection": "28.6499996185302734",
-            "BoundingBox": "false",
-            "Deviation": "0.2000000029802322",
-            "DisplayMode": "0",
-            "DisplayModeBody": "0",
-            "DrawStyle": "0",
-            "Lighting": "1",
-            "LineColor": "421075200",
-            "LineColorArray": "<Property name=\"LineColorArray\" type=\"App::PropertyColorList\" status=\"1\">\n                    <ColorList file=\"LineColorArray1\"/>\n                </Property>",
-            "LineMaterial": "<Property name=\"LineMaterial\" type=\"App::PropertyMaterial\" status=\"1\">\n                    <PropertyMaterial ambientColor=\"858993408\" diffuseColor=\"421075200\" specularColor=\"0\" emissiveColor=\"0\" shininess=\"1.0000000000000000\" transparency=\"0.0000000000000000\" image=\"\" imagePath=\"\" uuid=\"\"/>\n                </Property>",
-            "LineWidth": "2.0000000000000000",
-            "OnTopWhenSelected": "0",
-            "PointColor": "421075200",
-            "PointColorArray": "<Property name=\"PointColorArray\" type=\"App::PropertyColorList\" status=\"1\">\n                    <ColorList file=\"PointColorArray1\"/>\n                </Property>",
-            "PointMaterial": "<Property name=\"PointMaterial\" type=\"App::PropertyMaterial\" status=\"1\">\n                    <PropertyMaterial ambientColor=\"858993408\" diffuseColor=\"421075200\" specularColor=\"0\" emissiveColor=\"0\" shininess=\"1.0000000000000000\" transparency=\"0.0000000000000000\" image=\"\" imagePath=\"\" uuid=\"\"/>\n                </Property>",
-            "PointSize": "2.0000000000000000",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance4\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#Origin:state",
-          "native_ref": "fcstd:native:gui-view-provider#Origin",
-          "object": "fcstd:native:object#Origin",
-          "order": 7,
-          "properties": {
-            "DisplayMode": "0",
-            "OnTopWhenSelected": "0",
-            "SelectionStyle": "0",
-            "ShowInTree": "true",
-            "Size": "<Property name=\"Size\" type=\"App::PropertyVector\" status=\"5\">\n                    <PropertyVector valueX=\"10.0000000000000000\" valueY=\"10.0000000000000000\" valueZ=\"10.0000000000000000\"/>\n                </Property>",
-            "Visibility": "false"
-          },
-          "selection_style": "0",
-          "visible": false
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#Pad:state",
-          "line_width": 2.0,
-          "native_ref": "fcstd:native:gui-view-provider#Pad",
-          "object": "fcstd:native:object#Pad",
-          "order": 8,
-          "point_size": 2.0,
-          "properties": {
-            "AngularDeflection": "28.6499996185302734",
-            "BoundingBox": "false",
-            "Deviation": "0.2000000029802322",
-            "DisplayMode": "0",
-            "DrawStyle": "0",
-            "Lighting": "1",
-            "LineColor": "421075200",
-            "LineColorArray": "<Property name=\"LineColorArray\" type=\"App::PropertyColorList\" status=\"9\">\n                    <ColorList file=\"LineColorArray2\"/>\n                </Property>",
-            "LineMaterial": "<Property name=\"LineMaterial\" type=\"App::PropertyMaterial\" status=\"9\">\n                    <PropertyMaterial ambientColor=\"858993408\" diffuseColor=\"421075200\" specularColor=\"0\" emissiveColor=\"0\" shininess=\"1.0000000000000000\" transparency=\"0.0000000000000000\" image=\"\" imagePath=\"\" uuid=\"\"/>\n                </Property>",
-            "LineWidth": "2.0000000000000000",
-            "OnTopWhenSelected": "0",
-            "PointColor": "421075200",
-            "PointColorArray": "<Property name=\"PointColorArray\" type=\"App::PropertyColorList\" status=\"9\">\n                    <ColorList file=\"PointColorArray2\"/>\n                </Property>",
-            "PointMaterial": "<Property name=\"PointMaterial\" type=\"App::PropertyMaterial\" status=\"9\">\n                    <PropertyMaterial ambientColor=\"858993408\" diffuseColor=\"421075200\" specularColor=\"0\" emissiveColor=\"0\" shininess=\"1.0000000000000000\" transparency=\"0.0000000000000000\" image=\"\" imagePath=\"\" uuid=\"\"/>\n                </Property>",
-            "PointSize": "2.0000000000000000",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"9\">\n                    <MaterialList file=\"ShapeAppearance7\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#Parameters:state",
-          "native_ref": "fcstd:native:gui-view-provider#Parameters",
-          "object": "fcstd:native:object#Parameters",
-          "order": 10,
-          "properties": {
-            "DisplayMode": "0",
-            "OnTopWhenSelected": "0",
-            "SelectionStyle": "0",
-            "ShowInTree": "true",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        },
-        {
-          "display_mode": "1",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#Sketch:state",
-          "line_width": 2.0,
-          "native_ref": "fcstd:native:gui-view-provider#Sketch",
-          "object": "fcstd:native:object#Sketch",
-          "order": 2,
-          "point_size": 4.0,
-          "properties": {
-            "AngularDeflection": "28.6499996185302734",
-            "AutoColor": "true",
-            "Autoconstraints": "true",
-            "AvoidRedundant": "true",
-            "BoundingBox": "false",
-            "Deviation": "0.2000000029802322",
-            "DisplayMode": "1",
-            "DrawStyle": "0",
-            "EditingWorkbench": "SketcherWorkbench",
-            "ForceOrtho": "false",
-            "GridAuto": "true",
-            "GridSize": "10.0000000000000000",
-            "HideDependent": "true",
-            "Lighting": "1",
-            "LineColor": "4294967040",
-            "LineColorArray": "<Property name=\"LineColorArray\" type=\"App::PropertyColorList\" status=\"1\">\n                    <ColorList file=\"LineColorArray\"/>\n                </Property>",
-            "LineMaterial": "<Property name=\"LineMaterial\" type=\"App::PropertyMaterial\" status=\"1\">\n                    <PropertyMaterial ambientColor=\"858993408\" diffuseColor=\"4294967040\" specularColor=\"0\" emissiveColor=\"0\" shininess=\"1.0000000000000000\" transparency=\"0.0000000000000000\" image=\"\" imagePath=\"\" uuid=\"\"/>\n                </Property>",
-            "LineWidth": "2.0000000000000000",
-            "OnTopWhenSelected": "0",
-            "PointColor": "4294967040",
-            "PointColorArray": "<Property name=\"PointColorArray\" type=\"App::PropertyColorList\" status=\"1\">\n                    <ColorList file=\"PointColorArray\"/>\n                </Property>",
-            "PointMaterial": "<Property name=\"PointMaterial\" type=\"App::PropertyMaterial\" status=\"1\">\n                    <PropertyMaterial ambientColor=\"858993408\" diffuseColor=\"4294967040\" specularColor=\"0\" emissiveColor=\"0\" shininess=\"1.0000000000000000\" transparency=\"0.0000000000000000\" image=\"\" imagePath=\"\" uuid=\"\"/>\n                </Property>",
-            "PointSize": "4.0000000000000000",
-            "RestoreCamera": "true",
-            "SectionView": "false",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance2\" version=\"3\"/>\n                </Property>",
-            "ShowGrid": "false",
-            "ShowInTree": "true",
-            "ShowLinks": "true",
-            "ShowSupport": "true",
-            "TempoVis": "bnVsbA==",
-            "Transparency": "0",
-            "Visibility": "false",
-            "VisualLayerList": "<Property name=\"VisualLayerList\" type=\"BadType\" status=\"16777217\">\n                    <VisualLayerList count=\"3\">\n                        <VisualLayer visible=\"true\" linePattern=\"65535\" lineWidth=\"3.0000000000000000\"/>\n                        <VisualLayer visible=\"true\" linePattern=\"32382\" lineWidth=\"3.0000000000000000\"/>\n                        <VisualLayer visible=\"false\" linePattern=\"65535\" lineWidth=\"3.0000000000000000\"/>\n                    </VisualLayerList>\n                </Property>"
-          },
-          "selection_style": "0",
-          "visible": false
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#XY_Plane:state",
-          "native_ref": "fcstd:native:gui-view-provider#XY_Plane",
-          "object": "fcstd:native:object#XY_Plane",
-          "order": 9,
-          "properties": {
-            "BoundingBox": "false",
-            "DisplayMode": "0",
-            "OnTopWhenSelected": "0",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance8\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Size": "25.0000000000000000",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#XZ_Plane:state",
-          "native_ref": "fcstd:native:gui-view-provider#XZ_Plane",
-          "object": "fcstd:native:object#XZ_Plane",
-          "order": 0,
-          "properties": {
-            "BoundingBox": "false",
-            "DisplayMode": "0",
-            "OnTopWhenSelected": "0",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Size": "25.0000000000000000",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#X_Axis:state",
-          "native_ref": "fcstd:native:gui-view-provider#X_Axis",
-          "object": "fcstd:native:object#X_Axis",
-          "order": 5,
-          "properties": {
-            "BoundingBox": "false",
-            "DisplayMode": "0",
-            "OnTopWhenSelected": "0",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance5\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Size": "25.0000000000000000",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#YZ_Plane:state",
-          "native_ref": "fcstd:native:gui-view-provider#YZ_Plane",
-          "object": "fcstd:native:object#YZ_Plane",
-          "order": 3,
-          "properties": {
-            "BoundingBox": "false",
-            "DisplayMode": "0",
-            "OnTopWhenSelected": "0",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance3\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Size": "25.0000000000000000",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#Y_Axis:state",
-          "native_ref": "fcstd:native:gui-view-provider#Y_Axis",
-          "object": "fcstd:native:object#Y_Axis",
-          "order": 6,
-          "properties": {
-            "BoundingBox": "false",
-            "DisplayMode": "0",
-            "OnTopWhenSelected": "0",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance6\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Size": "25.0000000000000000",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        },
-        {
-          "display_mode": "0",
-          "expanded": false,
-          "id": "fcstd:model:presentation-view#Z_Axis:state",
-          "native_ref": "fcstd:native:gui-view-provider#Z_Axis",
-          "object": "fcstd:native:object#Z_Axis",
-          "order": 1,
-          "properties": {
-            "BoundingBox": "false",
-            "DisplayMode": "0",
-            "OnTopWhenSelected": "0",
-            "Selectable": "true",
-            "SelectionStyle": "0",
-            "ShapeAppearance": "<Property name=\"ShapeAppearance\" type=\"App::PropertyMaterialList\" status=\"1\">\n                    <MaterialList file=\"ShapeAppearance1\" version=\"3\"/>\n                </Property>",
-            "ShowInTree": "true",
-            "Size": "25.0000000000000000",
-            "Transparency": "0",
-            "Visibility": "true"
-          },
-          "selection_style": "0",
-          "visible": true
-        }
-      ]
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {
@@ -4150,7 +3499,6 @@
           "attachments": 9,
           "byte_coverage": 1,
           "carrier_census": 4,
-          "design_census": 4,
           "document": 1,
           "drawings": 0,
           "element_maps": 4,
@@ -4175,7 +3523,6 @@
           "applications": "c8b8067d03b0eeecc8553a00c6774d62a012199ba00ea40fcdb3201f52d47670",
           "byte_coverage": "0adec0d825edd65bd2149eff838515074a3fee09a3f15267c021790f3a69173c",
           "carrier_census": "40b842fa017f509a88a02d3128a97d06d9abd372a0f525974976e455bd21dcb4",
-          "design_census": "125de2677df6cc2756bdd7666bc11814da1e3972a91852045e79e36601b159d5",
           "document": "2e6acdbebff7ae368640a81e9fb07c5a87f677df1be160be8c1da041a19dcf34",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "76edf7d92a518820a07eab2620307a5e254f11a8807d81090215ba20068afd2b",
@@ -4783,7 +4130,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -4865,7 +4212,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

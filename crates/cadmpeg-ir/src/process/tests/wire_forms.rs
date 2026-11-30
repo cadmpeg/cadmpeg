@@ -49,7 +49,7 @@ fn enums_take_the_tag_form_their_variants_need() {
         }),
         json!({"kind": "machining", "class": {"kind": "probing"}})
     );
-    assert_eq!(to_value(&RotaryAxes::Absent {}), json!({"kind": "absent"}));
+    assert_eq!(to_value(&RotaryAxes::Absent), json!({"kind": "absent"}));
     assert_eq!(
         to_value(&RotaryAxes::Present { count: None }),
         json!({"kind": "present"})
@@ -182,4 +182,22 @@ fn a_constant_choice_states_no_parameters() {
         to_value(&constant(JobKind::Turning)),
         json!({"value": {"kind": "turning"}, "parameters": []})
     );
+}
+
+#[test]
+fn holder_dimensions_native_toolpaths_and_temperatures_reject_invalid_values() {
+    use crate::process::tool::HolderSection;
+    use crate::process::toolpath::{Heater, Motion, ToolpathContent};
+
+    for value in [0.0, -1.0] {
+        let holder = json!({"upper_diameter": value, "lower_diameter": 1.0, "length": 1.0});
+        assert!(read_desktop::<HolderSection>(&holder.to_string()).is_err());
+    }
+    assert!(read_desktop::<ToolpathContent>(r#"{"kind":"native","value":"  "}"#).is_err());
+    assert!(read_desktop::<Motion>(
+        r#"{"kind":"temperature","heater":{"kind":"bed"},"kelvin":-1,"wait":false}"#
+    )
+    .is_err());
+    assert_eq!(to_value(&Heater::Bed), json!({"kind": "bed"}));
+    assert!(read_desktop::<Heater>(r#"{"kind":"bed","value":{}}"#).is_err());
 }

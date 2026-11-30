@@ -1734,7 +1734,6 @@
         {
           "id": "pvz:model:occurrence#0",
           "name": "41",
-          "native_ref": "definition 0 occurrence 0",
           "overrides": [],
           "prototype": "pvz:model:definition#1",
           "transform": [
@@ -1763,7 +1762,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1772,11 +1770,9 @@
           "id": "pvz:model:definition#0",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "definition 0",
           "occurrences": [
             "pvz:model:occurrence#0"
           ],
-          "representations": [],
           "source_name": "TOP.ASM",
           "storage": {
             "document": {},
@@ -1791,9 +1787,7 @@
           "id": "pvz:model:definition#1",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "definition 1",
           "occurrences": [],
-          "representations": [],
           "source_name": "PART.PRT",
           "storage": {
             "kind": "embedded"
@@ -1803,8 +1797,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -1823,7 +1816,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -1902,7 +1895,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

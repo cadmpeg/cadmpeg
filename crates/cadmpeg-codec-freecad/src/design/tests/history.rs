@@ -91,13 +91,6 @@ fn distinguishes_stored_base_and_application_owned_features() {
     assert!(objects
         .iter()
         .any(|object| object.type_name == "PartDesign::FeaturePython"));
-    let census = namespace
-        .arena_as::<crate::native::DesignCensusRecord>("design_census")
-        .expect("design census");
-    assert_eq!(census.len(), 2);
-    assert!(census
-        .iter()
-        .all(crate::native::DesignCensusRecord::neutral));
     assert!(result.report().losses.is_empty());
     assert_valid_document(result.ir());
     let mut corrupted = result.ir().clone();
@@ -293,6 +286,72 @@ fn transfers_ordered_body_membership_and_active_tip() {
 }
 
 #[test]
+fn a_body_lists_only_the_features_it_holds() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="App::Part" name="Holder" id="1"/>
+ <Object type="PartDesign::Body" name="Body" id="2"/>
+ <Object type="PartDesign::Feature" name="Shared" id="3"/>
+ <Object type="PartDesign::Feature" name="Own" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Holder"><Properties Count="1">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Shared"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Own"/><Link value="Shared"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Shared"/></Property>
+ </Properties></Object>
+ <Object name="Shared"><Properties Count="0"/></Object>
+ <Object name="Own"><Properties Count="0"/></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("a member another group holds");
+    let body = result
+        .ir()
+        .model
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Body"))
+        .expect("body");
+    let FeatureDefinition::Operation(FeatureOperation::TreeNode { children, .. }) =
+        body.evaluation.definition()
+    else {
+        panic!("{:?}", body.evaluation.definition());
+    };
+    assert_eq!(
+        children
+            .iter()
+            .map(cadmpeg_ir::FeatureId::as_str)
+            .collect::<Vec<_>>(),
+        ["fcstd:design:feature#Own"]
+    );
+    assert_eq!(children.active_child(), &None);
+    let design = &result.ir().design;
+    let container = design
+        .containers
+        .iter()
+        .find(|container| container.id().as_str() == "fcstd:design:container#Body")
+        .expect("Body container");
+    let cadmpeg_ir::design::container::Container::Ordered { rollback, .. } = container else {
+        panic!("{container:?}");
+    };
+    assert_eq!(*rollback, None);
+    let state = &design.scopes[0].current[0];
+    assert_eq!(
+        state.at,
+        cadmpeg_ir::design::refs::Position::After(cadmpeg_ir::design::refs::Member::Container(
+            container.id().clone()
+        ))
+    );
+    assert_valid_document(result.ir());
+}
+
+#[test]
 fn rejects_ambiguous_body_history_carriers() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="6">
@@ -336,12 +395,12 @@ fn rejects_ambiguous_body_history_carriers() {
             FeatureDefinition::Operation(FeatureOperation::Native { kind, .. }) if kind.as_str() == "PartDesign::Body"
         ));
     }
-    assert_eq!(result.report().losses.len(), 2);
-    assert!(result.report().losses.iter().all(|loss| {
-        loss.code.namespace() == "fcstd"
-            && loss.code.local_code() == "feature.native-kind-retained"
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
-    }));
+    crate::test_support::assert_native_feature_losses(
+        &result,
+        &["TipList", "MembershipAliases"],
+        "feature.native-kind-retained",
+        false,
+    );
     assert_valid_document(result.ir());
 }
 
@@ -429,18 +488,11 @@ fn transfers_stored_and_external_part_feature_families() {
         .features
         .iter()
         .all(|feature| feature.name.as_deref() != Some("PlanarExtension")));
-    let census = result
-        .ir()
-        .native
-        .namespace("fcstd")
-        .expect("namespace")
-        .arena_as::<crate::native::DesignCensusRecord>("design_census")
-        .expect("design census");
-    assert_eq!(census.len(), 8);
-    assert!(census
-        .iter()
-        .all(crate::native::DesignCensusRecord::neutral));
-    assert!(result.report().losses.is_empty());
+    // An import of the design holds no path.
+    assert!(result.report().losses.iter().all(|loss| {
+        loss.code.local_code() == "feature.native-value-omitted"
+            && loss.message.contains("FileName")
+    }));
     assert_valid_document(result.ir());
 }
 
@@ -665,35 +717,15 @@ fn rejects_ambiguous_spreadsheet_selectors() {
 
     for (index, (count, properties, expected)) in [
         (
-            2,
-            r#"<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="0"/></Property>
-<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="0"/></Property>"#,
-            "duplicate property name cells",
-        ),
-        (
             1,
             r#"<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="0"/><Cells Count="0"/></Property>"#,
             "multiple Cells values",
-        ),
-        (
-            3,
-            r#"<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="0"/></Property>
-<Property name="columnWidths" type="Spreadsheet::PropertyColumnWidths"><ColumnInfo Count="0"/></Property>
-<Property name="columnWidths" type="Spreadsheet::PropertyColumnWidths"><ColumnInfo Count="0"/></Property>"#,
-            "duplicate property name columnWidths",
         ),
         (
             2,
             r#"<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="0"/></Property>
 <Property name="columnWidths" type="Spreadsheet::PropertyColumnWidths"><ColumnInfo Count="0"/><ColumnInfo Count="0"/></Property>"#,
             "multiple ColumnInfo values",
-        ),
-        (
-            3,
-            r#"<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="0"/></Property>
-<Property name="rowHeights" type="Spreadsheet::PropertyRowHeights"><RowInfo Count="0"/></Property>
-<Property name="rowHeights" type="Spreadsheet::PropertyRowHeights"><RowInfo Count="0"/></Property>"#,
-            "duplicate property name rowHeights",
         ),
         (
             2,

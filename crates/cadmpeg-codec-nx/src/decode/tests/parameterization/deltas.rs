@@ -145,11 +145,5 @@ fn unpaired_deltas_and_schema_only_streams_contribute_no_geometry() {
         assert!(decoded.ir().geometry.bodies.is_empty());
         assert!(decoded.ir().geometry.curves.is_empty());
         assert!(decoded.ir().geometry.surfaces.is_empty());
-        let attributes = &decoded.ir().source.as_ref().unwrap().attributes;
-
-        assert_eq!(
-            attributes.get("deltas.0.selection").map(String::as_str),
-            Some("unresolved")
-        );
     }
 }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native partition patch tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
@@ -28,6 +27,7 @@ use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::vertex_use;
 use crate::test_support::parasolid::world_point;
 use crate::test_support::parasolid::DIRTY_TERMINAL_KNOT;
+use crate::writer::SourceInput;
 use crate::SldprtCodec;
 
 #[test]
@@ -578,7 +578,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
         "Contents/Config-0-Partition",
         0,
     ));
-    source.extend(anchored_cache_cell(100, 10, "Contents/Keywords", 0xff));
+    source.extend(anchored_cache_cell(100, 10, "swXmlContents/KeyWords", 0xff));
     source = native_envelope_fixture(&source);
     let source_scan = crate::test_support::container::scan(&source);
     let source_cache = source_scan
@@ -606,13 +606,6 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
             .parameters
             .insert(cadmpeg_core::nonblank_literal!("Depth"), "30000mm".into());
     });
-    decoded.ir_mut().model.configurations[0]
-        .parameter_values
-        .insert(
-            cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#configuration-only")
-                .expect("identity grammar"),
-            cadmpeg_ir::features::parameters::ParameterValue::Integer(3),
-        );
     {
         let source_fidelity = decoded.source_fidelity_mut();
         let mut annotations =
@@ -630,7 +623,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
     );
 
     let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
+    crate::test_support::plan_fixture_write_with_native_envelope(
         decoded.ir(),
         decoded.source_fidelity(),
         &mut encoded,
@@ -675,7 +668,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
     let keywords_directory = written_scan
         .directory
         .iter()
-        .find(|entry| entry.name == "Contents/Keywords")
+        .find(|entry| entry.name == "swXmlContents/KeyWords")
         .unwrap();
     assert_eq!(
         &keywords_directory.descriptor[..10],
@@ -885,7 +878,6 @@ fn partition_graph_comparison_includes_pcurve_geometry_and_face_colours() {
             .unwrap(),
         ),
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-        native_ref: None,
     };
     ir.geometry.pcurves.push(pcurve);
     let native = crate::brep::graph::Brep {
@@ -932,26 +924,23 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
     let decoded = EditableDecodeResult::from(decoded);
     let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
     let annotations = &decoded.source_fidelity().annotations;
-    assert!(super::patch_partition(
-        decoded.ir(),
-        annotations,
-        &records,
-        0.001,
-        &cadmpeg_core::decode::DecodePolicy::desktop()
-    )
-    .unwrap()
-    .is_some());
+    let image = records
+        .iter()
+        .find(|record| record.id.as_str() == "sldprt:file:source-image#0")
+        .and_then(|record| record.data)
+        .unwrap();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let input = SourceInput::new(image);
+    let source = Some(input.image(&ctx).unwrap());
+    assert!(
+        super::patch_partition(decoded.ir(), annotations, source, 0.001, &ctx)
+            .unwrap()
+            .is_some()
+    );
     let mut changed = decoded.ir().clone();
     changed.geometry.faces[0].color =
         Some(cadmpeg_ir::topology::Color::new(0.2, 0.3, 0.4, 1.0).unwrap());
-    let error = super::patch_partition(
-        &changed,
-        annotations,
-        &records,
-        0.001,
-        &cadmpeg_core::decode::DecodePolicy::desktop(),
-    )
-    .unwrap_err();
+    let error = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap_err();
     assert!(error
         .to_string()
         .contains("cannot write changed face colours"));
@@ -978,18 +967,67 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
                     .unwrap(),
                 ),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             });
     }
-    let error = super::patch_partition(
-        &changed,
-        annotations,
-        &records,
-        0.001,
-        &cadmpeg_core::decode::DecodePolicy::desktop(),
-    )
-    .unwrap_err();
+    let error = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap_err();
     assert!(error
         .to_string()
         .contains("cannot write changed pcurve geometry or metadata"));
+}
+
+/// Each pass of one write patches against the partition the first pass
+/// decoded: passes after the first charge the session no further entities.
+#[test]
+fn every_pass_of_a_write_patches_against_one_partition_decode() {
+    let mut body = triangle_body();
+    body.extend(edge_use(40, 999));
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let decoded = EditableDecodeResult::from(decoded);
+    let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
+    let annotations = &decoded.source_fidelity().annotations;
+    let passes = |max_entities: u64, count: usize| {
+        let limits = cadmpeg_core::decode::ResourceLimits {
+            max_entities,
+            ..cadmpeg_core::decode::ResourceLimits::desktop()
+        };
+        let policy = cadmpeg_core::decode::DecodePolicy { limits };
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let ctx = cadmpeg_core::decode::DecodeContext::new(
+            &arena,
+            &policy,
+            cadmpeg_core::decode::DecodeDepth::Design,
+        );
+        let input = records
+            .iter()
+            .find(|record| record.id.as_str() == crate::SOURCE_IMAGE_ID)
+            .and_then(|record| record.data)
+            .map(SourceInput::new);
+        let source = input.as_ref().map(|input| input.image(&ctx)).transpose()?;
+        (0..count)
+            .map(|_| {
+                super::patch_partition(decoded.ir(), annotations, source, 0.001, &ctx)
+                    .map(|patched| patched.is_some())
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let (mut refused, mut admitted) = (0, 1 << 32);
+    assert!(passes(admitted, 1).unwrap().iter().all(|patched| *patched));
+    while admitted - refused > 1 {
+        let middle = refused + (admitted - refused) / 2;
+        if passes(middle, 1).is_ok() {
+            admitted = middle;
+        } else {
+            refused = middle;
+        }
+    }
+    assert!(matches!(
+        passes(refused, 1),
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
+    assert_eq!(passes(admitted, 3).unwrap(), [true; 3]);
 }

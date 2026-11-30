@@ -2,7 +2,40 @@
   "decode": {
     "ir": {
       "design": {
-        "arrangements": [],
+        "arrangements": [
+          {
+            "appearances": [],
+            "id": "nx:arrangements:arrangement#0",
+            "moves": [],
+            "name": "Model",
+            "native_ref": "nx:arrangements-1:configuration#0",
+            "nested": [],
+            "overrides": {
+              "definitions": {},
+              "features": {},
+              "occurrences": {},
+              "parameters": {}
+            },
+            "scope": "nx:document:product-definition#root",
+            "unstated": "members"
+          },
+          {
+            "appearances": [],
+            "id": "nx:arrangements:arrangement#1",
+            "moves": [],
+            "name": "Exploded",
+            "native_ref": "nx:arrangements-1:configuration#1",
+            "nested": [],
+            "overrides": {
+              "definitions": {},
+              "features": {},
+              "occurrences": {},
+              "parameters": {}
+            },
+            "scope": "nx:document:product-definition#root",
+            "unstated": "members"
+          }
+        ],
         "configurations": [],
         "containers": [],
         "evaluations": [],
@@ -11,7 +44,18 @@
         "parameters": [],
         "programs": [],
         "publications": [],
-        "scopes": [],
+        "scopes": [
+          {
+            "active_arrangements": [],
+            "current": [],
+            "definition": "nx:document:product-definition#root",
+            "occurrences": {},
+            "roots": [],
+            "unproduced": [
+              "nx:s0:body#2"
+            ]
+          }
+        ],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
         "sketch_entities": [],
@@ -181,7 +225,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -193,7 +236,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -203,8 +245,7 @@
         "rigid_bodies": [],
         "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -251,7 +292,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -338,18 +379,6 @@
           "code": {
             "kind": "namespaced",
             "value": {
-              "code": "configuration.state-unresolved",
-              "kind": "feature_history_retained",
-              "namespace": "nx"
-            }
-          },
-          "message": "Arrangement-specific component suppression, its controlling expression, and positioning constraints remain unresolved for 2 NX arrangement(s).",
-          "severity": "warning"
-        },
-        {
-          "code": {
-            "kind": "namespaced",
-            "value": {
               "code": "source.kernel-dialect-unverified",
               "kind": "source_dialect_unverified",
               "namespace": "nx"
@@ -369,6 +398,18 @@
           },
           "message": "body nx:s0:body#2 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "configuration.state-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no component suppression and no positioning of the 2 NX arrangement(s).",
+          "severity": "warning"
         }
       ],
       "notes": [
@@ -377,7 +418,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -386,6 +427,20 @@
     "source_fidelity": {
       "annotations": {
         "exactness": {
+          "nx:arrangements:arrangement#0": {
+            "fields": {
+              "name": "derived",
+              "native_ref": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:arrangements:arrangement#1": {
+            "fields": {
+              "name": "derived",
+              "native_ref": "derived"
+            },
+            "kind": "fields"
+          },
           "nx:container:parasolid#0": {
             "entity": "derived",
             "fields": {
@@ -442,6 +497,16 @@
           }
         },
         "provenance": {
+          "nx:arrangements:arrangement#0": {
+            "offset": 436,
+            "stream": "nx:container",
+            "tag": "Arrangement"
+          },
+          "nx:arrangements:arrangement#1": {
+            "offset": 477,
+            "stream": "nx:container",
+            "tag": "Arrangement"
+          },
           "nx:container:parasolid#0": {
             "offset": 155,
             "stream": "nx:container",

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Partition/deltas merge, override, and topology-recovery decode tests.
 
-#![allow(clippy::unwrap_used)]
-
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -434,7 +432,7 @@ fn typed_ownership_can_close_across_partition_and_deltas() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("No body record was available")));
+        .any(|loss| loss.message.contains("No body record names a region")));
 }
 
 #[test]

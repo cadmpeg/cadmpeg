@@ -4,7 +4,6 @@
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::features::evaluation::FeatureResultTopology;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::sketches::Sketch;
@@ -13,8 +12,6 @@ use super::super::{
     body_result, boolean_properties, feature_result, resolve_property, FeatureFamily, PmDcFeature,
     PmDcFeatureLabel, ProjectionIndex,
 };
-use cadmpeg_ir::features::profiles::LoftSection;
-use cadmpeg_ir::features::LoftGuidance;
 
 pub(super) mod evidence;
 
@@ -40,7 +37,11 @@ pub(in crate::feature) fn project<'a>(
         FeatureFamily::Loft => match loft(ctx, source, label, index) {
             Ok(operation) => operation,
             Err(Refusal::Native(reason)) => {
-                losses.push(reason.note());
+                let mut loss = reason.note();
+                if matches!(reason, NativeReason::ResultStateBounded(_)) {
+                    loss.message = format!("{} Feature {}.", loss.message, source.id());
+                }
+                losses.push(loss);
                 return None;
             }
             Err(Refusal::Codec(error)) => return Some(Err(error)),
@@ -220,11 +221,15 @@ fn surface_loft<'a>(
     if sketch_link == loop_link {
         return Err(NativeReason::Profile);
     }
-    let profile = index
+    let regions = index
         .profiles
         .regions(token, *ordinal, sketch, &[sketch_link])
         .ok_or(NativeReason::Profile)?;
-    if index.profiles.whole_sketch(token, *ordinal, sketch) != Some(profile.clone()) {
+    let sketch_read = index
+        .profiles
+        .whole_sketch(token, *ordinal, sketch)
+        .ok_or(NativeReason::Profile)?;
+    if sketch_read.arena_planar() != regions.arena_planar() {
         return Err(NativeReason::Profile);
     }
     index
@@ -233,25 +238,17 @@ fn surface_loft<'a>(
         .ok_or(NativeReason::Profile)?;
     let section = resolve_property(token, admitted.face_loop.record.index(), index)
         .ok_or(NativeReason::SectionRecord)?;
-    let sketch_section = LoftSection::Profile(ProfileRef::Planar(profile));
-    let loop_section =
-        LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::native(section.id())));
+    let native_read = super::super::maps::ProfileRead::Native(section.id());
     let sections = if admitted.sketch_first {
-        vec![sketch_section, loop_section]
+        vec![sketch_read, native_read]
     } else {
-        vec![loop_section, sketch_section]
+        vec![native_read, sketch_read]
     };
-    Ok(FeatureOperation::Loft {
-        sections,
-        guidance: LoftGuidance::default(),
-        op: BooleanOp::NewBody,
-        closed: false,
-        solid: false,
-        ruled: false,
-        linearize: false,
-        max_degree: None,
-        allow_multi_profile_faces: None,
-    })
+    let operation = super::super::operation::Operation::loft(sections, BooleanOp::NewBody, false)
+        .ok_or(NativeReason::Profile)?;
+    let arena = operation.arena().ok_or(NativeReason::Profile)?;
+    index.note_operation(&source.id(), operation);
+    Ok(arena)
 }
 
 fn loft(
@@ -261,7 +258,7 @@ fn loft(
     index: &ProjectionIndex<'_>,
 ) -> Result<FeatureOperation, Refusal> {
     let token = source.identity.segment_token.as_str();
-    let links = controls::sections(
+    let (links, op) = controls::sections(
         source,
         |reference| resolve_property(token, reference.index(), index),
         |reference| section_parameter(token, reference, index),
@@ -269,75 +266,78 @@ fn loft(
     let sketches = participant_sketches(source, label, index);
     let mut selected = Vec::new();
     let mut section_sources = Vec::new();
+    let mut section_reads = Vec::new();
     for entity_link in links {
-        let profiles = sketches
+        let mut profiles = sketches
             .iter()
             .filter_map(|(ordinal, sketch)| {
-                Some((
+                let read = index.profiles.regions(
+                    token,
                     *ordinal,
-                    *sketch,
-                    index.profiles.regions(
-                        token,
-                        *ordinal,
-                        sketch,
-                        &[entity_link.record_ordinal()?],
-                    )?,
-                ))
+                    sketch,
+                    &[entity_link.record_ordinal()?],
+                )?;
+                let profile = read.arena_planar()?;
+                Some((*ordinal, *sketch, profile, read))
             })
             .collect::<Vec<_>>();
-        let [(ordinal, sketch, profile)] = profiles.as_slice() else {
+        if profiles.len() != 1 {
             return Err(NativeReason::Profile.into());
-        };
+        }
+        let (ordinal, sketch, profile, read) = profiles.pop().ok_or(NativeReason::Profile)?;
+        section_reads.push(read);
         section_sources.push(
             index
                 .sketches
-                .get(&(token, *ordinal))
+                .get(&(token, ordinal))
                 .and_then(Option::as_ref)
                 .ok_or(NativeReason::Profile)?
                 .header
                 .source_index,
         );
-        selected.push((*ordinal, *sketch, profile.clone()));
+        selected.push((ordinal, sketch, profile));
     }
     let section_sources: [u32; 2] = section_sources
         .try_into()
         .map_err(|_| NativeReason::ResultTopology)?;
-    evidence::loft_proof(
-        ctx,
-        index.result_model,
-        index.result_states,
-        source.header.source_index,
-        section_sources,
-        |section| {
-            selected
-                .get(section)
-                .map_or_else(Vec::new, |(ordinal, sketch, profile)| {
-                    index.profiles.curve_names(token, *ordinal, sketch, profile)
-                })
-        },
-    )
-    .map_err(|failure| match failure {
+    let curves = |section: usize| {
+        selected
+            .get(section)
+            .map_or_else(Vec::new, |(ordinal, sketch, profile)| {
+                index.profiles.curve_names(token, *ordinal, sketch, profile)
+            })
+    };
+    let proof = match op {
+        BooleanOp::Join => evidence::loft_join_proof(
+            ctx,
+            index.result_states,
+            source.header.source_index,
+            section_sources,
+            curves,
+        ),
+        _ => evidence::loft_proof(
+            ctx,
+            index.result_model,
+            index.result_states,
+            source.header.source_index,
+            section_sources,
+            curves,
+        ),
+    };
+    proof.map_err(|failure| match failure {
         evidence::Unproved::Result => Refusal::Native(NativeReason::ResultTopology),
+        evidence::Unproved::NotJoined => Refusal::Native(NativeReason::ResultJoin),
         evidence::Unproved::StateFailed => Refusal::Native(NativeReason::ResultStateFailed),
-        evidence::Unproved::Bounded => Refusal::Native(NativeReason::ResultStateBounded),
+        evidence::Unproved::Bounded(limit) => {
+            Refusal::Native(NativeReason::ResultStateBounded(limit))
+        }
         evidence::Unproved::Codec(error) => Refusal::Codec(error),
     })?;
-    let sections = selected
-        .into_iter()
-        .map(|entry| LoftSection::Profile(ProfileRef::Planar(entry.2)))
-        .collect();
-
-    Ok(FeatureOperation::Loft {
-        sections,
-        guidance: LoftGuidance::default(),
-        op: BooleanOp::NewBody,
-        closed: false,
-        solid: true,
-        ruled: false,
-        linearize: false,
-        max_degree: None,
-        allow_multi_profile_faces: None,
-    })
+    let operation = super::super::operation::Operation::loft(section_reads, op, true)
+        .ok_or(NativeReason::Profile)?;
+    let arena = operation.arena().ok_or(NativeReason::Profile)?;
+    index.note_operation(&source.id(), operation);
+    Ok(arena)
 }
 
 pub(super) fn participant_sketches<'a>(

@@ -1,40 +1,110 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::selections::DistinctMembers;
 
 use super::*;
 
 const TABLE: &str = "nx:om-entry-0:feature#equations-0";
 
-fn parameter(key: &str, name: &str, unit: &str, expression: &str) -> LegacyParameter {
-    let mut properties = BTreeMap::new();
-    properties.insert(
-        NonBlankString::new("unit".to_owned()).expect("key"),
-        unit.to_owned(),
-    );
-    LegacyParameter {
-        product_definition: None,
-        id: ParameterId::mint(format!("nx:om-entry-0:parameter#{key}")).expect("id"),
-        owner: Some(FeatureId::mint(TABLE).expect("id")),
-        ordinal: 0,
-        name: name.to_owned(),
-        expression: expression.to_owned(),
-        display: None,
-        value: None,
-        dependencies: DistinctMembers::default(),
-        properties,
-        pmi: None,
-        native_ref: Some(format!("nx:om-entry-0:expression#{key}")),
+fn unit_value(unit: &str) -> serde_json::Value {
+    match unit {
+        "millimeter" | "inch" | "degree" => json!(unit),
+        other => json!({"native": other}),
     }
 }
 
-fn projected(parameters: Vec<LegacyParameter>) -> Vec<DesignParameter> {
+fn expression_record(
+    key: &str,
+    name: &str,
+    unit: &str,
+    expression: &str,
+    table: &str,
+    offset: u64,
+    owner: Option<&str>,
+) -> serde_json::Value {
+    let parsed = crate::om::parameter_name::ParameterName::new(name.to_owned());
+    json!({
+        "id": format!("nx:om-entry-0:expression#{key}"),
+        "object_id": owner.map(|_| 1),
+        "record": owner,
+        "name": name,
+        "parameter_index": parsed.index(),
+        "qualifier": parsed.qualifier(),
+        "unit": unit_value(unit),
+        "expression": expression,
+        "source_entry": "om",
+        "source_table": table,
+        "source_offset": offset,
+    })
+}
+
+fn parameter(key: &str, name: &str, unit: &str, expression: &str) -> serde_json::Value {
+    expression_record(key, name, unit, expression, TABLE, 0, None)
+}
+
+fn projected(records: &[serde_json::Value]) -> Vec<DesignParameter> {
+    read(records).stated
+}
+
+fn read(records: &[serde_json::Value]) -> Parameters {
     let mut ir = CadIr::empty();
-    ir.model.parameters = parameters;
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .set_arena(&ctx, "expressions", records)
+        .unwrap();
     let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
-    project(&mut ir, &definition);
-    ir.design.parameters
+    let mut losses = Vec::new();
+    let parameters = state(&ir, &[], &definition, &mut losses).unwrap();
+    assert!(losses.is_empty());
+    parameters
+}
+
+fn positions(parameters: &[DesignParameter]) -> Vec<(&str, Option<u32>)> {
+    parameters
+        .iter()
+        .map(|parameter| {
+            (
+                parameter.name.as_ref().unwrap().as_str(),
+                parameter.position,
+            )
+        })
+        .collect()
+}
+
+/// An expression's position is its place in the record order of its table,
+/// whatever its dependency rank, and expressions of two tables have none.
+#[test]
+fn an_expression_is_placed_by_the_record_order_of_its_table() {
+    let definition = ProductDefinitionId::mint("nx:document:product-definition#root").unwrap();
+    let install = |rows: &[(&str, &str, &str, u64)]| {
+        let records = rows
+            .iter()
+            .map(|(key, text, table, offset)| {
+                expression_record(key, key, "millimeter", text, table, *offset, None)
+            })
+            .collect::<Vec<_>>();
+        let mut ir = CadIr::empty();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .set_arena(&ctx, "expressions", &records)
+            .unwrap();
+        state(&ir, &[], &definition, &mut Vec::new())
+            .unwrap()
+            .stated
+    };
+    let parameters = install(&[("a", "b + 1", TABLE, 10), ("b", "2", TABLE, 20)]);
+    assert_eq!(positions(&parameters), [("a", Some(0)), ("b", Some(1))]);
+    let other = "nx:om-entry-0:feature#equations-1";
+    let parameters = install(&[("a", "b + 1", TABLE, 10), ("b", "2", other, 20)]);
+    assert_eq!(positions(&parameters), [("a", None), ("b", None)]);
 }
 
 fn definition_json(parameter: &DesignParameter) -> serde_json::Value {
@@ -55,13 +125,13 @@ fn neutral(text: &str, refs: &[&str]) -> serde_json::Value {
 
 fn source(tokens: &serde_json::Value) -> serde_json::Value {
     json!({"kind": "expression", "value": {"kind": "source", "value": {
-        "dialect": {"kind": "nx"}, "tokens": tokens,
+        "dialect": {"kind": "nx"}, "tokens": tokens, "unplaced": [],
     }}})
 }
 
 #[test]
 fn a_literal_is_in_the_declared_unit_and_states_its_value() {
-    let projected = projected(vec![
+    let projected = projected(&[
         parameter("1", "p1", "millimeter", "10"),
         parameter("2", "p2", "degree", "-30"),
         parameter("3", "p3", "inch", " 2.5 "),
@@ -100,7 +170,7 @@ fn a_literal_is_in_the_declared_unit_and_states_its_value() {
 
 #[test]
 fn a_unit_of_unit_symbols_declares_its_quantity() {
-    let projected = projected(vec![
+    let projected = projected(&[
         parameter("1", "p1", "kg", "2"),
         parameter("2", "p2", "mm^3", "8"),
         parameter("3", "p3", "N/mm^2(MPa)", "3"),
@@ -141,7 +211,7 @@ fn a_unit_of_unit_symbols_declares_its_quantity() {
 
 #[test]
 fn a_formula_over_references_is_a_neutral_tree() {
-    let projected = projected(vec![
+    let projected = projected(&[
         parameter("1", "p1", "millimeter", "10"),
         parameter("2", "p2", "millimeter", "p1 + p3"),
         parameter("3", "p3", "inch", "1"),
@@ -160,7 +230,7 @@ fn a_formula_over_references_is_a_neutral_tree() {
 
 #[test]
 fn nx_trigonometry_reads_degrees() {
-    let projected = projected(vec![
+    let projected = projected(&[
         parameter("1", "p1", "millimeter", "10"),
         parameter("2", "p2", "millimeter", "sin(p1 / p5) * p1 * deg(p1 / p5)"),
         parameter("3", "p3", "degree", "45"),
@@ -182,7 +252,7 @@ fn nx_trigonometry_reads_degrees() {
 
 #[test]
 fn a_formula_with_a_literal_among_its_terms_keeps_the_source_text() {
-    let projected = projected(vec![
+    let projected = projected(&[
         parameter("1", "p1", "millimeter", "10"),
         parameter("2", "p2", "millimeter", "p1 + 5"),
         parameter("3", "p3", "millimeter", "max(p1, 2)"),
@@ -206,7 +276,7 @@ fn a_formula_with_a_literal_among_its_terms_keeps_the_source_text() {
 
 #[test]
 fn an_untranslated_construct_keeps_the_source_text() {
-    let projected = projected(vec![
+    let projected = projected(&[
         parameter("1", "p1", "millimeter", "10"),
         parameter("2", "p2", "millimeter", "tan(p1) * q"),
         parameter("3", "p3", "C", "p1 * p1"),
@@ -239,7 +309,7 @@ fn an_untranslated_construct_keeps_the_source_text() {
 
 #[test]
 fn a_name_repeated_in_one_table_resolves_no_reference() {
-    let projected = projected(vec![
+    let projected = projected(&[
         parameter("1", "p1", "millimeter", "10"),
         parameter("2", "p1", "millimeter", "20"),
         parameter("3", "p3", "millimeter", "p1"),
@@ -247,5 +317,58 @@ fn a_name_repeated_in_one_table_resolves_no_reference() {
     assert_eq!(
         definition_json(&projected[2]),
         source(&json!([{"kind": "text", "value": "p1"}]))
+    );
+}
+
+/// A name repeated in one table is the expression of the formula's own unit.
+#[test]
+fn a_name_repeated_in_one_table_resolves_within_the_declared_unit() {
+    let read = read(&[
+        parameter("angle", "p1", "degree", "30"),
+        parameter("length", "p1", "millimeter", "5"),
+        parameter("formula", "p2", "millimeter", "p1"),
+    ]);
+    let formula = read
+        .stated
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "p2")
+        })
+        .unwrap();
+    assert_eq!(definition_json(formula), neutral("$0", &["length"]));
+    assert_eq!(read.unread, Vec::<ParameterId>::new());
+}
+
+#[test]
+fn an_unread_unit_or_name_is_unread() {
+    let read = read(&[
+        parameter("a", "p1", "millimeter", "5"),
+        parameter("b", "p2", "millimeter", "p1 + 1"),
+        parameter("c", "p3", "custom/unit", "4"),
+        parameter("d", "p4", "millimeter", "p9 + 1"),
+        parameter("e", "p5", "millimeter", "1"),
+        parameter("f", "p5", "millimeter", "2"),
+        parameter("g", "p6", "millimeter", "p5"),
+        parameter("h", "p7", "millimeter", "width + 1"),
+        parameter("i", "p8", "millimeter", "sin ( p1 ) + pi()"),
+        parameter("j", "p10", "millimeter", "p1 ? 1"),
+    ]);
+    let keys = read
+        .unread
+        .iter()
+        .map(ParameterId::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        [
+            "nx:om-entry-0:parameter#c",
+            "nx:om-entry-0:parameter#d",
+            "nx:om-entry-0:parameter#g",
+            "nx:om-entry-0:parameter#h",
+            "nx:om-entry-0:parameter#j",
+        ]
     );
 }

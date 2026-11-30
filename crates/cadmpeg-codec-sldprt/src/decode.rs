@@ -20,7 +20,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::io::SeekFrom;
 
-use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeArena, DecodeContext, View};
+use cadmpeg_core::decode::{
+    u64_from_index, ArenaClass, DecodeArena, DecodeContext, DecodeDepth, View,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -32,11 +34,12 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{AppearanceId, ProductDefinitionId, UnknownId};
 
 use crate::loss::SldprtLossCode;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 mod digest_partition;
+pub(crate) mod replayed_states;
 mod retention;
 pub(crate) mod retired_states;
 
@@ -51,6 +54,7 @@ use crate::records::ObjectId;
 use crate::resolved_features::scalars::FeatureObjectNames;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
+#[derive(Default)]
 struct DecodedBrep {
     /// Representative stream header whose body is common to every merged site.
     /// This can be present for an unresolved merge without selecting a site.
@@ -177,16 +181,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     decode_inner(ctx, root, true)
 }
 
-/// Decodes a retained `.sldprt` source image without stamping local SHA-256
-/// digests, for internal writer baselines that compare against the caller's
-/// recorded digests.
-pub(crate) fn decode_without_digests(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
-) -> Result<Decoded, CodecError> {
-    decode_inner(ctx, root, false)
-}
-
 /// Decodes a written SLDPRT byte slice under `limits` for read-back
 /// comparison, skipping local-digest and canonical-JSON digest calculation
 /// that read-back ignores.
@@ -225,7 +219,47 @@ fn decode_inner(
     root: View<'_>,
     stamp_digests: bool,
 ) -> Result<Decoded, CodecError> {
-    let scan = container::scan(ctx, root)?;
+    let mut scan = container::scan(ctx, root)?;
+    decode_scanned(ctx, ScannedPart::Owned(&mut scan), stamp_digests)
+}
+
+pub(crate) fn decode_retained(
+    ctx: &DecodeContext<'_>,
+    source: &crate::writer::RetainedImage<'_>,
+) -> Result<Decoded, CodecError> {
+    decode_scanned(ctx, ScannedPart::Retained(source), false)
+}
+
+enum ScannedPart<'s, 'a> {
+    Owned(&'s mut ContainerScan<'a>),
+    Retained(&'s crate::writer::RetainedImage<'a>),
+}
+
+impl<'a> std::ops::Deref for ScannedPart<'_, 'a> {
+    type Target = ContainerScan<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(scan) => scan,
+            Self::Retained(source) => &source.scan,
+        }
+    }
+}
+
+impl ScannedPart<'_, '_> {
+    fn property_reads(&self) -> Option<&crate::metadata::PropertyReads> {
+        match self {
+            Self::Owned(_) => None,
+            Self::Retained(source) => Some(&source.properties),
+        }
+    }
+}
+
+fn decode_scanned(
+    ctx: &DecodeContext<'_>,
+    scan: ScannedPart<'_, '_>,
+    stamp_digests: bool,
+) -> Result<Decoded, CodecError> {
     let assembly = crate::assembly::read(ctx, &scan)?;
     let placed_virtual = assembly
         .as_ref()
@@ -238,22 +272,39 @@ fn decode_inner(
     }
     // The root is stated once, after the assembly projection has added its
     // definitions, so an assembly states its own root and no bare part root.
-    // A scoped root lists only the bodies of its current states. A body of a
-    // configuration that is not active and whose state the design does not
-    // state stays in the geometry unlisted, as a scoped CATIA or Rhino root
-    // leaves its own (interim, errata A1). Local digests are stamped after
-    // the root is complete.
-    let current = (!decoded.ir.design.scopes.is_empty()).then(|| {
+    // A scoped root lists only the bodies of its current states and its
+    // unproduced bodies. In a part with a timeline, a body of a configuration
+    // that is not active and whose state the design does not state stays in
+    // the geometry unlisted, as a scoped CATIA or Rhino root leaves its own
+    // (interim, errata A1). A part whose tree holds no feature lists such a
+    // body with its scope's unproduced bodies (interim).
+    // Local digests are stamped after the root is complete.
+    let current = if ctx.depth() == DecodeDepth::Geometry && part {
         decoded
             .ir
-            .design
-            .scopes
+            .model
+            .product_definitions
             .iter()
-            .flat_map(|scope| &scope.current)
-            .flat_map(|state| &state.bodies)
-            .cloned()
-            .collect::<std::collections::HashSet<_>>()
-    });
+            .find(|definition| definition.is_root())
+            .map(|definition| definition.bodies.iter().cloned().collect())
+    } else {
+        (!decoded.ir.design.scopes.is_empty()).then(|| {
+            decoded
+                .ir
+                .design
+                .scopes
+                .iter()
+                .flat_map(|scope| {
+                    scope
+                        .current
+                        .iter()
+                        .flat_map(|state| &state.bodies)
+                        .chain(&scope.unproduced)
+                })
+                .cloned()
+                .collect::<std::collections::HashSet<_>>()
+        })
+    };
     if let Some(root) = decoded.ir.state_root_definition(
         ctx,
         root_definition_id(),
@@ -277,7 +328,7 @@ fn decode_inner(
 /// `part` states that the document is a part, whose design the decode states.
 fn decode_scan(
     ctx: &DecodeContext<'_>,
-    mut scan: container::ContainerScan<'_>,
+    mut scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
 ) -> Result<Decoded, CodecError> {
@@ -293,7 +344,6 @@ fn decode_scan(
         )
     });
     let classification = crate::dialect::classify_layers(&scan)?;
-    let form_padding = classification.host().form_code_padding();
     // Marker identities are admitted during scanning. Compound stream identities
     // are admitted here before B-rep and IR construction.
     let container_entities = u64_from_index(scan.compound_streams.len());
@@ -303,6 +353,7 @@ fn decode_scan(
     if ctx.container_only() {
         let (ir, annotations, unknowns, mut retention) =
             build_container_ir(ctx, &scan, &classification)?;
+        let site_given_up = parasolid_site_given_up(&given_up);
         retention.give_up(given_up);
         let mut report = build_container_report(
             ctx,
@@ -311,6 +362,7 @@ fn decode_scan(
             container::notes(&scan),
             0,
             parasolid_owner_unread,
+            site_given_up,
         )?;
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         return decode_result(
@@ -325,71 +377,54 @@ fn decode_scan(
     }
 
     let streams = active_body_streams(&scan);
-    let mut brep_fallback_losses = Vec::new();
-    if !streams.is_empty() || !placed_virtual.is_empty() {
+    let mut fallback_losses = Vec::new();
+    let decoded = if streams.is_empty() && placed_virtual.is_empty() {
+        None
+    } else {
         ctx.charge_entities(u64_from_index(streams.len()), "admit SLDPRT body streams")?;
-        if let Some((decoded, mut report)) = try_decode_brep(
+        try_decode_brep(
             ctx,
             &scan,
             &streams,
             placed_virtual,
             &classification,
-            &mut brep_fallback_losses,
+            &mut fallback_losses,
             &mut given_up,
-        )? {
-            let (ir, annotations, unknowns, mut retention, mut pmi_losses) = build_geometry_ir(
-                ctx,
-                &mut scan,
-                &classification,
-                decoded,
-                form_padding,
-                &mut admitted_entities,
-                part,
-            )?;
-            retention.give_up(given_up);
-            report.losses.append(&mut pmi_losses);
-            append_tessellation_losses(&ir, &mut report);
-            append_design_losses(ctx, &ir, &mut report)?;
-            return decode_result(
-                ctx,
-                decode_digest,
-                ir,
-                report,
-                annotations,
-                unknowns,
-                retention,
-            );
-        }
-    }
-    scan.given_up.extend(
-        given_up
-            .iter()
-            .filter(|part| part.kind() == PARASOLID_SITE_PART)
-            .cloned(),
-    );
-
-    let (ir, annotations, unknowns, mut retention, mut pmi_losses) = build_metadata_ir(
+        )?
+    };
+    let (decoded, report) = decoded.unzip();
+    let (ir, annotations, unknowns, mut retention, mut pmi_losses) = build_ir(
         ctx,
-        &scan,
+        &mut scan,
         &classification,
-        form_padding,
+        decoded,
+        &given_up,
         &mut admitted_entities,
         part,
     )?;
+    let site_given_up = parasolid_site_given_up(&given_up);
     retention.give_up(given_up);
-    let display_meshes = ir.model.tessellations.len();
-    let mut report = build_container_report(
-        ctx,
-        &scan,
-        &classification,
-        container::notes(&scan),
-        display_meshes,
-        parasolid_owner_unread,
-    )?;
-    report.losses.append(&mut brep_fallback_losses);
+    let mut report = match report {
+        Some(report) => report,
+        None => {
+            let mut report = build_container_report(
+                ctx,
+                &scan,
+                &classification,
+                container::notes(&scan),
+                ir.model.tessellations.len(),
+                parasolid_owner_unread,
+                site_given_up,
+            )?;
+            report.losses.append(&mut fallback_losses);
+            report
+        }
+    };
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
-    append_design_losses(ctx, &ir, &mut report)?;
+    if ctx.depth() != DecodeDepth::Geometry {
+        append_design_losses(ctx, &ir, &mut report)?;
+    }
     decode_result(
         ctx,
         decode_digest,
@@ -453,6 +488,13 @@ fn decode_result(
         .position(|record| record.id().as_str() == "sldprt:file:source-image#0")
         .map(|index| unknowns.remove(index));
     retention.opaque_records(&unknowns, &source_fidelity.annotations);
+    if ctx.depth() == DecodeDepth::Geometry {
+        body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+            DecodeDepth::Geometry,
+            body.transfer.geometry_transferred(),
+        );
+        retention.undelivered_design(&unknowns, &source_fidelity.annotations);
+    }
     source_fidelity.attach_native_unknown_records(&mut ir, "sldprt", unknowns, ctx)?;
     if let Some(source_image) = source_image {
         source_fidelity.retain_unknown_records("source", [source_image])?;
@@ -2654,6 +2696,11 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
             });
         }
     }
+    order_partition_streams(&mut streams);
+    streams
+}
+
+pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {
     streams.sort_by(|left, right| {
         let key = |stream: &ActiveParasolidSite<'_>| {
             (
@@ -2663,7 +2710,6 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
         };
         key(left).cmp(&key(right))
     });
-    streams
 }
 
 /// Test whether a section holds the bodies of imported features (spec §3.3).
@@ -2740,7 +2786,6 @@ fn merge_local_bodies(
         u64_from_index(streams.len()),
         "admit SLDPRT imported body streams",
     )?;
-    let mut unreadable = 0;
     for (site, stream) in &streams {
         match ctx.run_part(|| {
             decode_bodies(
@@ -2755,7 +2800,6 @@ fn merge_local_bodies(
                 merge_brep(decoded, bodies)?;
             }
             Err(error) => {
-                unreadable += 1;
                 let part = Part::at(
                     "sldprt",
                     IMPORTED_BODY_PART,
@@ -2766,17 +2810,14 @@ fn merge_local_bodies(
                 .named(stream.header.description.as_str())
                 .in_stream(stream.source_stream().clone())
                 .digest_only();
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
                 let error = CodecError::malformed(format_args!(
-                    "{}: {error}",
-                    SldprtLossCode::GeometryImportedBodiesNotTransferred.kind()
+                    "an imported body stream does not decode: {error}"
                 ));
-                given_up.push(ctx.give_up_part(part, error)?);
+                given_up.push(ctx.give_up_part(part, cause, error)?);
             }
         }
     }
-    decoded
-        .losses
-        .extend(imported_bodies_loss(unreadable, streams.len()));
     Ok(())
 }
 
@@ -2837,8 +2878,17 @@ fn untaken_local_bodies_losses(
         .collect()
 }
 
-/// Gives up the Parasolid site `part` whose entity records frame and build
-/// no geometry. A site that holds no entity record gives up nothing.
+/// A site states content when it holds a face, a surface, a point, or a body
+/// whose faces were lost.
+fn states_content(decoded: &Brep) -> bool {
+    !decoded.faces.is_empty()
+        || !decoded.surfaces.is_empty()
+        || !decoded.points.is_empty()
+        || !decoded.bodies.is_empty()
+}
+
+/// Gives up the Parasolid site `part` whose entity records frame and state
+/// no content. A site that holds no entity record gives up nothing.
 fn give_up_unbuilt_site(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -2849,25 +2899,13 @@ fn give_up_unbuilt_site(
     if records > 0 {
         given_up.push(ctx.give_up_part(
             part,
+            Cause::Undecoded,
             CodecError::malformed(format_args!(
-                "{}: {records} Parasolid entity record(s) frame and build no geometry",
-                SldprtLossCode::GeometryParasolidNotTransferred.kind()
+                "{records} Parasolid entity record(s) frame and state no content"
             )),
         )?);
     }
     Ok(())
-}
-
-/// The loss for `unreadable` of `total` imported body streams.
-fn imported_bodies_loss(
-    unreadable: usize,
-    total: usize,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (unreadable > 0).then(|| {
-        SldprtLossCode::GeometryImportedBodiesNotTransferred.note(format!(
-            "{unreadable} of {total} imported body stream(s) do not decode."
-        ))
-    })
 }
 
 /// Decode the available Parasolid body streams into one B-rep. Returns
@@ -2877,7 +2915,7 @@ fn imported_bodies_loss(
 /// it must not be mistaken for a metadata-only document.
 fn try_decode_brep(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &ScannedPart<'_, '_>,
     streams: &[ActiveParasolidSite<'_>],
     placed_virtual: &BTreeSet<String>,
     classification: &crate::dialect::LayerClassification,
@@ -2888,17 +2926,31 @@ fn try_decode_brep(
     for (index, stream) in streams.iter().enumerate() {
         sites.entry(stream.site_key()).or_default().push(index);
     }
+    let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
     let mut decoded_sites = Vec::new();
     for (site, indices) in &sites {
         let first = indices[0];
-        let bodies = indices
-            .iter()
-            .map(|index| (streams[*index].payload, streams[*index].header))
-            .collect::<Vec<_>>();
-        match ctx.run_part(|| decode_bodies(ctx, &bodies, streams[first].source_stream()))? {
+        let decode = || {
+            if let ScannedPart::Retained(source) = scan {
+                if active_site.as_ref() == Some(site) {
+                    let group = indices
+                        .iter()
+                        .map(|&index| streams[index])
+                        .collect::<Vec<_>>();
+                    return source.partition(ctx, &group).map(|graph| (*graph).clone());
+                }
+            }
+            let bodies = indices
+                .iter()
+                .map(|index| (streams[*index].payload, streams[*index].header))
+                .collect::<Vec<_>>();
+            decode_bodies(ctx, &bodies, streams[first].source_stream())
+        };
+        match ctx.run_part(decode)? {
             Ok(decoded) => decoded_sites.push((site.clone(), first, decoded)),
             Err(error) => {
-                given_up.push(ctx.give_up_part(site_part(streams, indices), error)?);
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                given_up.push(ctx.give_up_part(site_part(streams, indices), cause, error)?);
             }
         }
     }
@@ -2927,7 +2979,6 @@ fn try_decode_brep(
             report,
         )));
     }
-    let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
     let resolved_active_site = active_site
         .as_ref()
         .and_then(|active| decoded_sites.iter().position(|(site, _, _)| site == active));
@@ -2941,12 +2992,10 @@ fn try_decode_brep(
         && sites[&decoded_sites[selected_site].0].iter().any(|index| {
             contains_ascii_case_insensitive(&streams[*index].header.description, "deltas")
         });
-    let selected_has_geometry = !decoded_sites[selected_site].2.faces.is_empty()
-        || !decoded_sites[selected_site].2.surfaces.is_empty()
-        || !decoded_sites[selected_site].2.points.is_empty();
-    let any_site_has_geometry = decoded_sites.iter().any(|(_, _, decoded)| {
-        !decoded.faces.is_empty() || !decoded.surfaces.is_empty() || !decoded.points.is_empty()
-    });
+    let selected_has_geometry = states_content(&decoded_sites[selected_site].2);
+    let any_site_has_geometry = decoded_sites
+        .iter()
+        .any(|(_, _, decoded)| states_content(decoded));
     // Imported bodies stand in for an empty partition/deltas model (spec §3.3).
     let takes_local_bodies =
         selected_is_empty_model && (resolved_active_site.is_some() || !any_site_has_geometry);
@@ -3085,6 +3134,11 @@ fn partition_configuration(section: &str) -> Option<usize> {
 
 /// The configurations whose partition section is a given-up part: a stream,
 /// a block, the Parasolid streams of an owner, or a Parasolid site.
+/// Whether `parts` gives up a Parasolid site.
+fn parasolid_site_given_up(parts: &[GivenUpPart]) -> bool {
+    parts.iter().any(|part| part.kind() == PARASOLID_SITE_PART)
+}
+
 fn partitions_given_up(parts: &[GivenUpPart]) -> BTreeSet<usize> {
     parts
         .iter()
@@ -3358,9 +3412,12 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     target.stats.unresolved_topology_fins += source.stats.unresolved_topology_fins;
     target.stats.unresolved_topology_vertices += source.stats.unresolved_topology_vertices;
     target.stats.withheld_fin_partners += source.stats.withheld_fin_partners;
-    target.stats.withheld_fin_links += source.stats.withheld_fin_links;
     target.stats.unclaimed_faces += source.stats.unclaimed_faces;
     target.stats.synthetic_body_grouping |= source.stats.synthetic_body_grouping;
+    let (into, from) = (&mut target.stats.derived_kind, source.stats.derived_kind);
+    into.agreed |= from.agreed;
+    into.disagree |= from.disagree;
+    into.absent |= from.absent;
     Ok(())
 }
 
@@ -3419,7 +3476,6 @@ fn ensure_display_appearance(
         base_color: Some(definition.color),
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     Ok(id)
 }
@@ -3443,25 +3499,13 @@ type CollectedDisplaySections<'s> = Vec<(
 fn collect_display_sections<'s>(
     ctx: &DecodeContext<'_>,
     scan: &'s ContainerScan<'s>,
-) -> Result<(CollectedDisplaySections<'s>, crate::tessellation::Summary), CodecError> {
+) -> Result<CollectedDisplaySections<'s>, CodecError> {
     let mut display_sections = Vec::new();
-    let mut display_summary = crate::tessellation::Summary::default();
     for section in scan.sections() {
         let faces = crate::tessellation::section_display_faces(ctx, section)?;
-        let summary = crate::tessellation::summary_for_faces(section.payload(), &faces);
-        display_summary.vertices += summary.vertices;
-        display_summary.triangles += summary.triangles;
-        for (total, count) in display_summary
-            .extended_forms
-            .iter_mut()
-            .zip(summary.extended_forms)
-        {
-            *total += count;
-        }
-        display_summary.opaque_extended_tables += summary.opaque_extended_tables;
         display_sections.push((section, faces));
     }
-    Ok((display_sections, display_summary))
+    Ok(display_sections)
 }
 
 fn display_binding_channels(
@@ -3511,7 +3555,6 @@ fn retain_unresolved_appearance(
                 base_color: Some(color),
                 properties: BTreeMap::new(),
                 textures: Vec::new(),
-                native_ref: None,
             });
     }
     let binding_id = cadmpeg_ir::ids::AppearanceBindingId::compose(
@@ -3533,7 +3576,6 @@ fn retain_unresolved_appearance(
         appearance: appearance_id,
         precedence: None,
         source_entity_id: Some(unresolved.identity.clone()),
-        object_type: Some(unresolved.owner_class.clone()),
         visible: None,
         channels: unresolved_binding_channels(unresolved),
         native_ref: None,
@@ -3719,7 +3761,6 @@ fn push_display_meshes(
                     appearance,
                     precedence: None,
                     source_entity_id: Some(source_entity_id),
-                    object_type: Some("DisplayFace".into()),
                     visible: None,
                     channels: display_binding_channels(definition),
                     native_ref: None,
@@ -3764,25 +3805,92 @@ fn push_display_meshes(
     })
 }
 
-fn build_geometry_ir(
+/// What the decoded partitions state of their faces, edges and bodies beside
+/// the geometry arenas.
+struct Topology {
+    identities: crate::swift::TopologyIdentityIndex,
+    face_identities: Vec<(cadmpeg_ir::ids::FaceId, crate::brep::PersistentFaceIdentity)>,
+    /// The source id of the feature that produced each face, by the face's id.
+    face_producers: Vec<(String, u32)>,
+    /// The source id of the feature that modified each body.
+    body_modifiers: Vec<(String, u32)>,
+}
+
+impl Topology {
+    fn new(brep: &mut Brep) -> Self {
+        let face_identities = std::mem::take(&mut brep.face_atoms)
+            .into_iter()
+            .map(|atom| (atom.face, atom.identity))
+            .collect::<Vec<_>>();
+        let mut face_producers = face_identities
+            .iter()
+            .map(|(face, identity)| (face.as_str().to_owned(), identity.feature_source_id.value()))
+            .collect::<Vec<_>>();
+        for identity in &brep.native_face_identities {
+            if identity.values.len() == 4 {
+                face_producers.push((identity.target.as_str().to_owned(), identity.values[1]));
+            }
+        }
+        Self {
+            identities: crate::swift::TopologyIdentityIndex::from_model(
+                crate::swift::PrimaryTopology {
+                    bodies: &brep.bodies,
+                    faces: &brep.faces,
+                    edges: &brep.edges,
+                    vertices: &brep.vertices,
+                },
+                &std::mem::take(&mut brep.face_bridge_sequences),
+                &std::mem::take(&mut brep.edge_use_sequences),
+                &std::mem::take(&mut brep.vertex_use_sequences),
+            ),
+            face_identities,
+            face_producers,
+            body_modifiers: std::mem::take(&mut brep.body_modifiers)
+                .into_iter()
+                .filter_map(|modifier| Some((modifier.target?, modifier.feature_source_id.value())))
+                .collect(),
+        }
+    }
+
+    fn output_sources(&self) -> crate::history::bind::FeatureOutputSources<'_> {
+        crate::history::bind::FeatureOutputSources {
+            face_producers: &self.face_producers,
+            body_modifiers: &self.body_modifiers,
+        }
+    }
+}
+
+/// The document of a part or assembly decode. `decoded` is the decoded
+/// partitions, absent where the document holds no partition the decode
+/// builds: the build then states the metadata, the history, and the design
+/// records, and no topology.
+fn build_ir(
     ctx: &DecodeContext<'_>,
-    scan: &mut ContainerScan<'_>,
+    scan: &mut ScannedPart<'_, '_>,
     classification: &crate::dialect::LayerClassification,
-    decoded: DecodedBrep,
-    form_padding: Option<usize>,
+    decoded: Option<DecodedBrep>,
+    given_up: &[GivenUpPart],
     admitted_entities: &mut u64,
     part: bool,
 ) -> Result<BuiltIr, CodecError> {
+    let geometry_only = ctx.depth() == DecodeDepth::Geometry;
+    let form_padding = classification.host().form_code_padding();
     let length_unit = crate::design_v11::length_unit(scan);
-    let equation_managers = crate::design_v11::equation_managers(scan);
+    let equation_managers = (!geometry_only).then(|| crate::design_v11::equation_managers(scan));
     let length_places = crate::design_v11::length_places(scan);
+    let solid = decoded.is_some();
     let DecodedBrep {
         metadata_header,
         mut brep,
         configuration_bodies,
         given_up_partitions,
-    } = decoded;
+    } = decoded.unwrap_or_else(|| DecodedBrep {
+        given_up_partitions: partitions_given_up(given_up),
+        ..DecodedBrep::default()
+    });
     let mut retention = retention::Retention::default();
+    let mut unknowns = std::mem::take(&mut brep.unknowns);
+    let mut annotations = std::mem::take(&mut brep.annotations);
     let stats = &brep.stats;
     if stats.unknown_surface_faces != 0
         || stats.unknown_procedural_supports != 0
@@ -3807,17 +3915,21 @@ fn build_geometry_ir(
             retention.record(id.as_str(), cadmpeg_core::decode::ArenaClass::Model);
         }
     }
-    let appearance_definitions = crate::appearance::definitions(ctx, scan)?;
-    let (display_sections, display_summary) = collect_display_sections(ctx, scan)?;
-    let mut ir = CadIr::decoded(source_meta(
-        scan,
-        classification,
-        metadata_header.as_ref(),
-        display_summary,
-    )?);
+    let display_sections = collect_display_sections(ctx, scan)?;
+    let mut ir = CadIr::decoded(if solid {
+        source_meta(scan, classification, metadata_header.as_ref())?
+    } else {
+        unprojected_source_meta(
+            ctx,
+            scan,
+            classification,
+            &mut retention,
+            &mut annotations,
+            &mut unknowns,
+        )?
+    });
     ir.tolerances =
         cadmpeg_parasolid::precision::part_tolerances(brep.body_linear_precisions.iter().copied());
-    let mut annotations = std::mem::take(&mut brep.annotations);
     let mut pmi_losses = Vec::new();
     let mut history_given_up = Vec::new();
     let mut histories = crate::history::histories(
@@ -3830,9 +3942,13 @@ fn build_geometry_ir(
     retention.give_up(history_given_up);
     let (mut lanes, exact_profiles, mark_owners, mark_spans, configuration_maps, walked_patterns) =
         crate::resolved_features::assembly::lanes(ctx, scan, &mut annotations, &mut pmi_losses)?;
-    let rollback = part
-        .then(|| crate::rollback::read(ctx, scan, &mark_owners, &mut pmi_losses))
-        .transpose()?;
+    let stored_marks = if part && !geometry_only {
+        crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
+    } else {
+        crate::rollback::StoredMarks::new()
+    };
+    let rollback = (part && !geometry_only)
+        .then(|| crate::rollback::read(scan, &mark_owners, &stored_marks, &mut pmi_losses));
     let mut supplemental_config_lanes =
         crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
@@ -3855,7 +3971,7 @@ fn build_geometry_ir(
         linear,
     )?;
     let pmi_dimensions = crate::pmi::dimensions(ctx, scan, &mut annotations, &mut pmi_losses)?;
-    project_design_history(
+    let design_history = project_design_history(
         ctx,
         &mut ir,
         DesignHistoryInput {
@@ -3899,7 +4015,6 @@ fn build_geometry_ir(
     crate::history::configuration::convert_refined_configuration_values(&mut ir, &refined_lengths);
     crate::history::configuration::align_configuration_parameter_kinds(&mut ir);
     complete_resolved_configuration_parameter_snapshots(&mut ir)?;
-    stamp_parameter_baseline(ctx, &mut ir)?;
     let mut sketch_streams_given_up = Vec::new();
     let crate::resolved_features::sketch_projection::ProjectedSketches {
         mut sketches,
@@ -3964,6 +4079,8 @@ fn build_geometry_ir(
     let all_lanes = lanes;
     let lanes = &all_lanes[..base_lane_count];
     let sketch_lanes = all_lanes.as_slice();
+    let lane_cache =
+        crate::resolved_features::lane_cache::LaneScanCache::new(&histories, sketch_lanes);
     crate::resolved_features::markers::report_listed_curve_relation_drops(
         sketch_lanes,
         &histories,
@@ -3978,14 +4095,18 @@ fn build_geometry_ir(
     ir.model.spatial_sketches = spatial_sketches;
     ir.model.spatial_sketch_entities = spatial_sketch_entities;
     let mut held_handles = crate::resolved_features::profiles::HeldMarkerGeometry::default();
-    let solid = crate::resolved_features::stream_readings::SolidEdges::new(
+    let solid_edges = crate::resolved_features::stream_readings::SolidEdges::new(
         &brep.edges,
         &brep.vertices,
         &brep.points,
         &brep.curves,
     );
     plane_bindings.extend(
-        crate::resolved_features::profiles::project_marker_backed_sketches(
+        crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
+            crate::resolved_features::lane_cache::CachedLaneContext {
+                cache: Some(&lane_cache),
+                plane_frames: None,
+            },
             ctx,
             &mut ir.model.features,
             &mut sketches,
@@ -3996,7 +4117,7 @@ fn build_geometry_ir(
             crate::resolved_features::profiles::MarkerSources {
                 histories: &histories,
                 lanes: sketch_lanes,
-                solid: &solid,
+                solid: &solid_edges,
             },
             &mut pmi_losses,
         )?,
@@ -4048,7 +4169,7 @@ fn build_geometry_ir(
             &sketches,
             &ir.model.features,
             sketch_lanes,
-            &solid,
+            &solid_edges,
         );
     crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
         &mut sketch_entities,
@@ -4079,14 +4200,20 @@ fn build_geometry_ir(
         held_handles,
         &mut pmi_losses,
     );
-    crate::resolved_features::relation_geometry::project_relation_bindings(
+    crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
         ctx,
         &mut sketch_constraints,
         &sketches,
         &ir.model.features,
         &sketch_entities,
         &ir.model.parameters,
-        sketch_lanes,
+        crate::resolved_features::lane_cache::CachedLanes {
+            lanes: sketch_lanes,
+            context: crate::resolved_features::lane_cache::CachedLaneContext {
+                cache: Some(&lane_cache),
+                plane_frames: None,
+            },
+        },
     )?;
     crate::resolved_features::relation_geometry::project_spatial_relation_bindings(
         &mut ir.model.spatial_sketch_constraints,
@@ -4096,11 +4223,11 @@ fn build_geometry_ir(
         &ir.model.parameters,
         sketch_lanes,
     );
-    stamp_feature_baseline(ctx, &mut ir)?;
     let mut carriers_given_up = Vec::new();
     let mut attributes = crate::metadata::attributes(
         ctx,
         scan,
+        scan.property_reads(),
         &mut annotations,
         &mut pmi_losses,
         &mut carriers_given_up,
@@ -4114,6 +4241,7 @@ fn build_geometry_ir(
     ir.model.sketch_constraints = sketch_constraints;
 
     let brep_entities = brep.neutral_entity_count()?;
+    let topology = solid.then(|| Topology::new(&mut brep));
     ir.geometry.bodies = brep.bodies;
     ir.geometry.regions = brep.regions;
     ir.geometry.shells = brep.shells;
@@ -4131,80 +4259,38 @@ fn build_geometry_ir(
         .append(&mut brep.procedural_curves);
     ir.geometry.pcurves = brep.pcurves;
     *admitted_entities = brep_entities;
-    let face_bridge_sequences = std::mem::take(&mut brep.face_bridge_sequences);
-    let edge_use_sequences = std::mem::take(&mut brep.edge_use_sequences);
-    let vertex_use_sequences = std::mem::take(&mut brep.vertex_use_sequences);
-    let topology_index = crate::swift::TopologyIdentityIndex::from_model(
-        crate::swift::PrimaryTopology {
-            bodies: &ir.geometry.bodies,
-            faces: &ir.geometry.faces,
-            edges: &ir.geometry.edges,
-            vertices: &ir.geometry.vertices,
-        },
-        &face_bridge_sequences,
-        &edge_use_sequences,
-        &vertex_use_sequences,
-    );
-    let face_atoms = std::mem::take(&mut brep.face_atoms);
-    let mut face_identities = Vec::new();
-    for atom in face_atoms {
-        face_identities.push((atom.face, atom.identity));
+    if let Some(topology) = &topology {
+        crate::history::bind::derive_feature_outputs(
+            &mut ir.model.features,
+            &histories,
+            topology.output_sources(),
+            &ir.geometry.faces,
+            &ir.geometry.shells,
+            &ir.geometry.regions,
+            |_| true,
+        )?;
+        crate::history::selections::bind_topology_selections(
+            &mut ir.model.features,
+            &histories,
+            &crate::history::selections::TopologySelectionInputs {
+                bodies: &ir.geometry.bodies,
+                faces: &ir.geometry.faces,
+                surfaces: &ir.geometry.surfaces,
+                edges: &ir.geometry.edges,
+                curves: &ir.geometry.curves,
+                lanes: &all_lanes,
+                face_identities: &topology.face_identities,
+            },
+        )?;
+        crate::resolved_features::bindings::bind_mirror_surface_planes(
+            &mut ir.model.features,
+            &histories,
+            &all_lanes,
+            &topology.face_identities,
+            &ir.geometry.faces,
+            &ir.geometry.surfaces,
+        )?;
     }
-    let mut face_producers = Vec::new();
-    for (target, identity) in &face_identities {
-        face_producers.push((
-            target.as_str().to_owned(),
-            identity.feature_source_id.value(),
-        ));
-    }
-    for identity in &brep.native_face_identities {
-        if identity.values.len() == 4 {
-            face_producers.push((identity.target.as_str().to_owned(), identity.values[1]));
-        }
-    }
-    let body_modifiers = std::mem::take(&mut brep.body_modifiers)
-        .into_iter()
-        .filter_map(|modifier| {
-            modifier
-                .target
-                .map(|target| (target, modifier.feature_source_id.value()))
-        })
-        .collect::<Vec<_>>();
-    let output_sources = crate::history::bind::FeatureOutputSources {
-        face_producers: &face_producers,
-        body_modifiers: &body_modifiers,
-    };
-    crate::history::bind::derive_feature_outputs(
-        &mut ir.model.features,
-        &histories,
-        output_sources,
-        &ir.geometry.faces,
-        &ir.geometry.shells,
-        &ir.geometry.regions,
-        |_| true,
-    )?;
-    let topology_selection_inputs = crate::history::selections::TopologySelectionInputs {
-        bodies: &ir.geometry.bodies,
-        faces: &ir.geometry.faces,
-        surfaces: &ir.geometry.surfaces,
-        edges: &ir.geometry.edges,
-        curves: &ir.geometry.curves,
-        lanes: &all_lanes,
-        face_identities: &face_identities,
-    };
-    crate::history::selections::bind_topology_selections(
-        &mut ir.model.features,
-        &histories,
-        &topology_selection_inputs,
-    )?;
-    crate::resolved_features::bindings::bind_mirror_surface_planes(
-        &mut ir.model.features,
-        &histories,
-        &all_lanes,
-        &face_identities,
-        &ir.geometry.faces,
-        &ir.geometry.surfaces,
-    )?;
     crate::resolved_features::holes::project_profiled_hole_constructions(
         ctx,
         &mut ir.model.features,
@@ -4218,7 +4304,7 @@ fn build_geometry_ir(
         &ir.model.sketch_entities,
         &histories,
         &all_lanes,
-    )?;
+    );
     crate::resolved_features::holes::project_spatial_hole_position_sketches(
         &mut ir.model.features,
         &ir.model.spatial_sketches,
@@ -4227,14 +4313,16 @@ fn build_geometry_ir(
         &histories,
         &all_lanes,
     );
-    crate::resolved_features::holes::project_generated_hole_axes(
-        &mut ir.model.features,
-        &histories,
-        &all_lanes,
-        &face_identities,
-        &ir.geometry.faces,
-        &ir.geometry.surfaces,
-    );
+    if let Some(topology) = &topology {
+        crate::resolved_features::holes::project_generated_hole_axes(
+            &mut ir.model.features,
+            &histories,
+            &all_lanes,
+            &topology.face_identities,
+            &ir.geometry.faces,
+            &ir.geometry.surfaces,
+        );
+    }
     crate::resolved_features::holes::project_topological_hole_constructions(
         &mut ir.model.features,
         &crate::resolved_features::holes::HoleTopology {
@@ -4247,7 +4335,7 @@ fn build_geometry_ir(
             points: &ir.geometry.points,
         },
     )?;
-    crate::resolved_features::holes::project_hole_axes(
+    crate::resolved_features::holes::project_hole_axes_with_cache(
         ctx,
         &mut ir.model.features,
         &ir.model.sketch_entities,
@@ -4261,7 +4349,13 @@ fn build_geometry_ir(
             points: &ir.geometry.points,
         },
         &histories,
-        &all_lanes,
+        crate::resolved_features::lane_cache::CachedLanes {
+            lanes: &all_lanes,
+            context: crate::resolved_features::lane_cache::CachedLaneContext {
+                cache: Some(&lane_cache),
+                plane_frames: None,
+            },
+        },
     )?;
     crate::resolved_features::holes::project_hole_topology_axes(
         ctx,
@@ -4284,14 +4378,20 @@ fn build_geometry_ir(
         &histories,
         &all_lanes,
     );
-    crate::resolved_features::relation_geometry::project_relation_bindings(
+    crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
         ctx,
         &mut ir.model.sketch_constraints,
         &ir.model.sketches,
         &ir.model.features,
         &ir.model.sketch_entities,
         &ir.model.parameters,
-        &all_lanes,
+        crate::resolved_features::lane_cache::CachedLanes {
+            lanes: &all_lanes,
+            context: crate::resolved_features::lane_cache::CachedLaneContext {
+                cache: Some(&lane_cache),
+                plane_frames: None,
+            },
+        },
     )?;
     crate::resolved_features::sweeps::bind(
         &mut ir.model.features,
@@ -4311,13 +4411,23 @@ fn build_geometry_ir(
         .is_some_and(|index| given_up_partitions.contains(&index));
     let (current_bodies, stored_bodies) =
         configuration_body_roles(&ir, &configuration_bodies, active_given_up);
-    assign_configuration_bodies(&mut ir, configuration_bodies, Some(scan))?;
+    if solid {
+        assign_configuration_bodies(&mut ir, configuration_bodies, Some(scan))?;
+    } else {
+        bind_active_configuration_partition(&mut ir);
+    }
     let (configuration_losses, configuration_points) =
-        crate::history::configuration::project_configuration_sketch_states(
+        crate::history::configuration::project_configuration_sketch_states_with_cache(
             ctx,
             &mut ir,
             &histories,
-            &all_lanes,
+            crate::resolved_features::lane_cache::CachedLanes {
+                lanes: &all_lanes,
+                context: crate::resolved_features::lane_cache::CachedLaneContext {
+                    cache: Some(&lane_cache),
+                    plane_frames: None,
+                },
+            },
             &exact_profiles,
             &mut annotations,
             &mut plane_bindings,
@@ -4330,13 +4440,15 @@ fn build_geometry_ir(
         &unbound_readings,
         &mut pmi_losses,
     );
-    crate::history::configuration::bind_configuration_topology_selections(
-        &mut ir,
-        &histories,
-        &all_lanes,
-        &face_identities,
-        output_sources,
-    )?;
+    if let Some(topology) = &topology {
+        crate::history::configuration::bind_configuration_topology_selections(
+            &mut ir,
+            &histories,
+            &all_lanes,
+            &topology.face_identities,
+            topology.output_sources(),
+        )?;
+    }
     mark_active_configuration(&mut ir);
     crate::resolved_features::projections::project_unbound_cosmetic_thread_faces(
         ctx,
@@ -4353,43 +4465,48 @@ fn build_geometry_ir(
     );
     crate::history::configuration::inherit_configuration_reference_plane_states(ctx, &mut ir)?;
     sync_active_configuration_resolutions(&mut ir)?;
+    crate::resolved_features::walked_patterns::bind_seeds(
+        &mut ir,
+        &histories,
+        lanes,
+        &walked_patterns,
+        &mut pmi_losses,
+    );
     crate::history::bind::order_model_features_for_regeneration(ctx, &mut ir)?;
-    ir.model.pmi = crate::swift::annotations(
+    let face_identities = topology
+        .as_ref()
+        .map_or(&[][..], |topology| &topology.face_identities);
+    ir.model.pmi.extend(crate::swift::annotations(
         ctx,
         scan,
         &mut annotations,
-        Some(&topology_index),
-        &face_identities,
+        topology.as_ref().map(|topology| &topology.identities),
+        face_identities,
         &histories,
         &mut pmi_losses,
-    )?;
-    stamp_feature_baseline(ctx, &mut ir)?;
-    let native_appearance_plan = crate::appearance::visual_states::resolve(
-        ctx,
-        scan,
-        crate::appearance::visual_states::Inputs {
-            ir: &ir,
-            histories: &histories,
-            lanes: &all_lanes,
-            faces: &brep.native_face_identities,
-            bodies: &brep.native_body_identities,
-        },
-    )?;
+    )?);
+    let native_appearance_plan = if solid {
+        crate::appearance::visual_states::resolve(
+            ctx,
+            scan,
+            crate::appearance::visual_states::Inputs {
+                ir: &ir,
+                histories: &histories,
+                lanes: &all_lanes,
+                faces: &brep.native_face_identities,
+                bodies: &brep.native_body_identities,
+            },
+        )?
+    } else {
+        crate::appearance::visual_states::Plan::default()
+    };
     let mut native = crate::native::SldprtNative {
         feature_histories: histories,
         feature_input_lanes: all_lanes,
         pmi_dimensions,
     };
-    assign_native_configuration_indices(&ir, &mut native);
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_configuration_sha256"),
-            crate::history::hash::native_configuration_hash(ctx, &native.feature_histories)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_history_sha256"),
-            crate::history::hash::history_hash(ctx, &native.feature_histories)?,
-        );
+    if solid {
+        assign_native_configuration_indices(&ir, &mut native);
     }
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
@@ -4400,7 +4517,6 @@ fn build_geometry_ir(
         ctx,
         ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
     )?;
-    let mut unknowns = brep.unknowns;
     for owned_face_color in brep.face_colors {
         let annotation_source = &owned_face_color.source_stream;
         let site = owned_face_color.site_key.as_deref().or_else(|| {
@@ -4449,7 +4565,6 @@ fn build_geometry_ir(
                 base_color: Some(face_color.color),
                 textures: Vec::new(),
                 properties: BTreeMap::new(),
-                native_ref: None,
             });
         }
         if let Some(target) = face_color.target {
@@ -4477,7 +4592,6 @@ fn build_geometry_ir(
                     appearance: id,
                     precedence: None,
                     source_entity_id: Some(face_color.face_attr.to_string()),
-                    object_type: Some("Face".into()),
                     visible: None,
                     channels: BTreeMap::new(),
                     native_ref: None,
@@ -4485,6 +4599,11 @@ fn build_geometry_ir(
             }
         }
     }
+    let appearance_definitions = if solid {
+        crate::appearance::definitions(ctx, scan)?
+    } else {
+        Vec::new()
+    };
     for (index, definition) in appearance_definitions.into_iter().enumerate() {
         let id = AppearanceId::compose(
             &cadmpeg_ir::identity_namespace!("sldprt", "appearance", "material"),
@@ -4510,7 +4629,6 @@ fn build_geometry_ir(
             base_color: Some(definition.color),
             textures: Vec::new(),
             properties: BTreeMap::new(),
-            native_ref: None,
         });
     }
     let push = push_display_meshes(
@@ -4530,10 +4648,12 @@ fn build_geometry_ir(
     let face_key_bindings = push.face_key_bindings;
     let conflicting_display_references = push.conflicting_display_references;
     let feature_appearance_sources = push.feature_appearance_sources;
-    for start in push.withheld_reused_tags {
-        pmi_losses.push(SldprtLossCode::TessellationReusedTagAmbiguous.note(format!(
+    if solid {
+        for start in push.withheld_reused_tags {
+            pmi_losses.push(SldprtLossCode::TessellationReusedTagAmbiguous.note(format!(
             "sldprt display-face table at byte {start} carries conflicting reused class tags; its persistent join is withheld."
         )));
+        }
     }
     for unresolved in push.unresolved {
         let hex = unresolved
@@ -4567,12 +4687,14 @@ fn build_geometry_ir(
         pmi_losses.push(SldprtLossCode::NativeAppearanceScopeUnresolved.note(message));
         retain_unresolved_appearance(&mut ir, unresolved);
     }
-    if let Some(message) = appearance_assignment_loss_message(
-        &feature_appearance_sources,
-        &matched_feature_sources,
-        &conflicting_display_references,
-    ) {
-        pmi_losses.push(SldprtLossCode::AppearanceAssignmentUnresolved.note(message));
+    if solid {
+        if let Some(message) = appearance_assignment_loss_message(
+            &feature_appearance_sources,
+            &matched_feature_sources,
+            &conflicting_display_references,
+        ) {
+            pmi_losses.push(SldprtLossCode::AppearanceAssignmentUnresolved.note(message));
+        }
     }
     // The display tables are the active configuration's faces (spec §8).
     let mut assigned_tessellations = crate::tessellation::assign_face_key_owners(
@@ -4583,7 +4705,7 @@ fn build_geometry_ir(
     );
     assigned_tessellations.extend(crate::tessellation::assign_persistent_owners(
         &mut ir,
-        &face_identities,
+        face_identities,
         &persistent_face_bindings,
         &stored_bodies,
     ));
@@ -4594,6 +4716,14 @@ fn build_geometry_ir(
         &mut pmi_losses,
     )?;
     assigned_tessellations.extend(remaining_assignments);
+    if !solid && push.mesh_count > 0 {
+        pmi_losses.push(
+            SldprtLossCode::TessellationDisplayWithoutGeometry.note(format!(
+                "{} DisplayLists tessellation mesh(es) transferred without B-rep geometry; ownership is unresolved and geometry_transferred is false.",
+                push.mesh_count
+            )),
+        );
+    }
     if native_appearance_plan.unresolved > 0 {
         pmi_losses.push(
             SldprtLossCode::NativeAppearanceScopeUnresolved.note(format!(
@@ -4651,7 +4781,6 @@ fn build_geometry_ir(
                 definition.source_name.as_str(),
                 definition.record_offset
             )),
-            object_type: Some("Native scoped face".into()),
             visible: None,
             channels: display_binding_channels(definition),
             native_ref: None,
@@ -4665,30 +4794,161 @@ fn build_geometry_ir(
         annotation_builder.field_exactness(&id, "of", Exactness::Derived)?;
     }
     let mut annotations = annotation_builder.build();
-    for source_block in &mut scan.blocks {
-        let member = container::Section::Block(source_block);
-        let id = member.native_id();
-        if unknowns.iter().any(|record| record.id() == &id) {
-            continue;
+    if solid {
+        crate::metadata::mass_properties::append(ctx, &mut ir, &mut pmi_losses)?;
+        let retained = crate::history::extrude_direction::retain_contradicted_directions(&mut ir);
+        for extrusion in &retained.reversals {
+            pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+            "Extrusion {extrusion} travels along the profile normal, as its solid shows, against the reversal flag its record states."
+        )));
         }
-        crate::annotations::note_member_record(&mut annotations, member)?;
-        unknowns.push(UnknownRecord::retained(
-            id,
-            0,
-            std::mem::take(&mut source_block.payload),
-            Vec::new(),
-        ));
+        if !retained.assumed.is_empty() {
+            pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
+            "{} extrusion(s) travel against the profile normal on the reversal flag their records state alone, as the solid neither holds nor contradicts that travel: {}. Assumed: the flag gives the side of a one-direction extrusion that adds material.",
+            retained.assumed.len(),
+            retained.assumed.join(", ")
+        )));
+        }
+        for states in &retained.configuration_reversals {
+            let configuration = &states.configuration;
+            let witness = if states.active {
+                "as the solid of that configuration shows"
+            } else {
+                "as the active solid contradicts that flag for the same extrusion"
+            };
+            for extrusion in &states.extrusions {
+                pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Extrusion {extrusion} travels along the profile normal in configuration {configuration}, against the reversal flag its record states there, {witness}."
+            )));
+            }
+        }
+        for states in &retained.configuration_assumed {
+            let witness = if states.active {
+                "as no test of the active solid holds or contradicts that travel"
+            } else {
+                "as the decoder tests no solid of that configuration for that travel"
+            };
+            pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
+            "{} extrusion(s) travel against the profile normal in configuration {} on the reversal flag their records state there alone, {witness}: {}. Assumed: the flag gives the side of a one-direction extrusion that adds material.",
+            states.extrusions.len(),
+            states.configuration,
+            states.extrusions.join(", ")
+        )));
+        }
     }
-    for source_stream in &mut scan.compound_streams {
-        let member = container::Section::Compound(source_stream);
-        let id = member.native_id();
-        crate::annotations::note_member_record(&mut annotations, member)?;
-        unknowns.push(UnknownRecord::retained(
-            id,
-            0,
-            std::mem::take(&mut source_stream.payload),
-            Vec::new(),
-        ));
+    crate::resolved_features::projections::note_blend_edge_generators(
+        &ir.model.features,
+        &native.feature_input_lanes,
+        &native.feature_histories,
+        &crate::resolved_features::side_generators::SideGenerators::derive(
+            &ir.model,
+            &native.feature_histories,
+            &native.feature_input_lanes,
+        ),
+        &mut pmi_losses,
+    );
+    let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
+        project_design(
+            ctx,
+            &mut ir,
+            crate::design_v11::Part {
+                histories: &native.feature_histories,
+                parameter_histories: &design_history.parameter_histories,
+                configuration_samples: &design_history.configuration_samples,
+                lanes: &native.feature_input_lanes,
+                form_padding,
+                witnessed: crate::design_v11::Witnessed {
+                    patterns: &walked_patterns,
+                    planes: &plane_bindings,
+                },
+                datums: &design_history.datums,
+                configuration_datums: &design_history.configuration_datums,
+                configuration_maps: &configuration_maps,
+                bodies: current_bodies,
+                persistent: crate::design_v11::Persistent {
+                    faces: &brep.native_face_identities,
+                    bodies: &brep.native_body_identities,
+                },
+                length: length_unit,
+                equations,
+                length_places,
+                rollback,
+                outside_profile: &outside_profile,
+                given_up_configurations: &given_up_configurations,
+                scan: Some(&*scan),
+                marks: &stored_marks,
+            },
+            &mut pmi_losses,
+        )?
+    } else if geometry_only && part {
+        crate::design_v11::Projection {
+            retired: crate::design_v11::state_current_model(
+                ctx,
+                &mut ir,
+                &native.feature_histories,
+                length_unit,
+                current_bodies,
+            )?,
+            ..Default::default()
+        }
+    } else {
+        crate::design_v11::Projection::default()
+    };
+    drop(stored_marks);
+
+    if solid {
+        match scan {
+            ScannedPart::Owned(scan) => {
+                for source_block in &mut scan.blocks {
+                    let member = container::Section::Block(source_block);
+                    if geometry_only {
+                        retention.unreplayed_states(member);
+                    }
+                    let id = member.native_id();
+                    if unknowns.iter().any(|record| record.id() == &id) {
+                        continue;
+                    }
+                    crate::annotations::note_member_record(&mut annotations, member)?;
+                    unknowns.push(UnknownRecord::retained(
+                        id,
+                        0,
+                        std::mem::take(&mut source_block.payload),
+                        Vec::new(),
+                    ));
+                }
+                for source_stream in &mut scan.compound_streams {
+                    let member = container::Section::Compound(source_stream);
+                    if geometry_only {
+                        retention.unreplayed_states(member);
+                    }
+                    let id = member.native_id();
+                    crate::annotations::note_member_record(&mut annotations, member)?;
+                    unknowns.push(UnknownRecord::retained(
+                        id,
+                        0,
+                        std::mem::take(&mut source_stream.payload),
+                        Vec::new(),
+                    ));
+                }
+            }
+            ScannedPart::Retained(source) => {
+                for member in source.scan.sections() {
+                    if geometry_only {
+                        retention.unreplayed_states(member);
+                    }
+                    let id = member.native_id();
+                    if matches!(member, container::Section::Block(_))
+                        && unknowns.iter().any(|record| record.id() == &id)
+                    {
+                        continue;
+                    }
+                    crate::annotations::note_member_record(&mut annotations, member)?;
+                    let bytes =
+                        retained_copy(ctx, member.stored_payload(), "retain SLDPRT member")?;
+                    unknowns.push(UnknownRecord::retained(id, 0, bytes, Vec::new()));
+                }
+            }
+        }
     }
     let mut opaque_links = BTreeMap::<&str, Vec<String>>::new();
     for surface in &ir.geometry.surfaces {
@@ -4724,87 +4984,25 @@ fn build_geometry_ir(
         };
         source.links_mut().extend(links);
     }
-    crate::metadata::mass_properties::append(ctx, &mut ir, &mut pmi_losses)?;
-    let retained = crate::history::extrude_direction::retain_contradicted_directions(&mut ir);
-    for extrusion in &retained.reversals {
-        pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
-            "Extrusion {extrusion} travels along the profile normal, as its solid shows, against the reversal flag its record states."
-        )));
-    }
-    if !retained.assumed.is_empty() {
-        pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
-            "{} extrusion(s) travel against the profile normal on the reversal flag their records state alone, as the solid neither holds nor contradicts that travel: {}. Assumed: the flag gives the side of a one-direction extrusion that adds material.",
-            retained.assumed.len(),
-            retained.assumed.join(", ")
-        )));
-    }
-    for states in &retained.configuration_reversals {
-        let configuration = &states.configuration;
-        let witness = if states.active {
-            "as the solid of that configuration shows"
-        } else {
-            "as the active solid contradicts that flag for the same extrusion"
-        };
-        for extrusion in &states.extrusions {
-            pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
-                "Extrusion {extrusion} travels along the profile normal in configuration {configuration}, against the reversal flag its record states there, {witness}."
-            )));
-        }
-    }
-    for states in &retained.configuration_assumed {
-        let witness = if states.active {
-            "as no test of the active solid holds or contradicts that travel"
-        } else {
-            "as the decoder tests no solid of that configuration for that travel"
-        };
-        pmi_losses.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
-            "{} extrusion(s) travel against the profile normal in configuration {} on the reversal flag their records state there alone, {witness}: {}. Assumed: the flag gives the side of a one-direction extrusion that adds material.",
-            states.extrusions.len(),
-            states.configuration,
-            states.extrusions.join(", ")
-        )));
-    }
-    if retained.changed {
-        stamp_feature_baseline(ctx, &mut ir)?;
-    }
-    crate::resolved_features::projections::note_blend_edge_generators(
-        &ir.model.features,
-        &native.feature_input_lanes,
-        &native.feature_histories,
-        &crate::resolved_features::side_generators::SideGenerators::derive(
-            &ir.model,
-            &native.feature_histories,
-            &native.feature_input_lanes,
-        ),
-        &mut pmi_losses,
-    );
     preserve_source_image(ctx, scan, &mut annotations, &mut unknowns)?;
-    if let Some(rollback) = rollback {
-        project_design(
-            ctx,
+    if geometry_only {
+        finish_geometry_only(&mut ir, &mut retention);
+        retired_states::retire(
             &mut ir,
             &mut annotations,
             &mut unknowns,
-            crate::design_v11::Part {
-                histories: &native.feature_histories,
-                lanes: &native.feature_input_lanes,
-                configuration_maps: &configuration_maps,
-                bodies: current_bodies,
-                persistent: crate::design_v11::Persistent {
-                    faces: &brep.native_face_identities,
-                    bodies: &brep.native_body_identities,
-                },
-                length: length_unit,
-                equations: equation_managers,
-                length_places,
-                rollback,
-                outside_profile: &outside_profile,
-                given_up_configurations: &given_up_configurations,
-            },
+            &projection.retired,
             &mut pmi_losses,
-        )?;
+        );
+        return Ok((ir, annotations, unknowns, retention, pmi_losses));
     }
-    stamp_configuration_baseline(ctx, &mut ir)?;
+    finish_design_projection(
+        &mut ir,
+        &mut annotations,
+        &mut unknowns,
+        projection,
+        &mut pmi_losses,
+    )?;
     snapshot_active_configuration(&mut ir);
     pmi_losses.extend(plane_bindings.note(&ir.model.sketches));
     pmi_losses.extend(
@@ -4821,7 +5019,6 @@ fn build_geometry_ir(
     );
     // Sort arenas for the order-sensitive loss scans that follow.
     ir.finalize();
-    stamp_sketch_baseline(ctx, &mut ir, &native.feature_input_lanes)?;
     Ok((ir, annotations, unknowns, retention, pmi_losses))
 }
 
@@ -4833,26 +5030,31 @@ fn build_geometry_ir(
 fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    annotations: &mut Annotations,
-    unknowns: &mut [UnknownRecord],
     part: crate::design_v11::Part<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
-    let mut retired = std::collections::BTreeMap::new();
+) -> Result<crate::design_v11::Projection, CodecError> {
+    let mut projection = crate::design_v11::Projection::default();
     cadmpeg_ir::design::projection::project_layer(ctx, "sldprt", ir, losses, |ir, losses| {
-        let projection = crate::design_v11::project(ctx, ir, part, losses)?;
-        ctx.charge_entities(
-            u64_from_index(projection.added),
-            "admit SLDPRT design records",
-        )?;
-        retired = projection.retired;
+        let stated = crate::design_v11::project(ctx, ir, part, losses)?;
+        ctx.charge_entities(u64_from_index(stated.added), "admit SLDPRT design records")?;
+        projection = stated;
         Ok(())
     })?;
-    retired_states::retire(ir, annotations, unknowns, &retired, losses);
-    if retired.is_empty() {
-        return Ok(());
-    }
-    stamp_feature_baseline(ctx, ir)
+    Ok(projection)
+}
+
+fn finish_design_projection(
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+    unknowns: &mut [UnknownRecord],
+    projection: crate::design_v11::Projection,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    retired_states::retire(ir, annotations, unknowns, &projection.retired, losses);
+    annotations
+        .append(projection.annotations)
+        .map_err(CodecError::from)?;
+    Ok(())
 }
 
 /// The bodies of the active configuration, and the bodies that only the
@@ -4965,23 +5167,12 @@ fn source_meta(
     scan: &ContainerScan,
     classification: &crate::dialect::LayerClassification,
     header: Option<&StreamHeader>,
-    display: crate::tessellation::Summary,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
     attributes.insert(
         cadmpeg_core::nonblank_literal!("outer_version"),
         format!("0x{:08x}", scan.version),
     );
-    if display.vertices > 0 {
-        attributes.insert(
-            cadmpeg_core::nonblank_literal!("displaylist_vertices"),
-            display.vertices.to_string(),
-        );
-        attributes.insert(
-            cadmpeg_core::nonblank_literal!("displaylist_triangles"),
-            display.triangles.to_string(),
-        );
-    }
     if let Some(site) = container::select_active_parasolid_site(scan) {
         attributes.insert(
             cadmpeg_core::nonblank_literal!("active_parasolid_block"),
@@ -5151,12 +5342,6 @@ fn append_topology_record_losses(
             stats.withheld_fin_partners,
         )));
     }
-    if stats.withheld_fin_links > 0 {
-        losses.push(SldprtLossCode::TopologyFinLinkUnresolved.note(format!(
-            "{} ring(s) were withheld because a FIN forward link names no reciprocal same-loop backward link; the ring is not walked on doubt.",
-            stats.withheld_fin_links,
-        )));
-    }
 }
 
 fn build_geometry_report(
@@ -5171,7 +5356,10 @@ fn build_geometry_report(
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
     Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ),
         coverage: crate::archive::coverage(scan, ctx)?,
         losses,
         notes,
@@ -5265,21 +5453,56 @@ pub(crate) fn brep_losses(
             s.unresolved_face_colors
         )));
     }
-    if s.unclaimed_faces > 0 {
-        losses.push(SldprtLossCode::TopologyFaceUnclaimed.note(format!(
-            "{} canonical face(s) are not claimed by an explicit body relation; the decoder withholds them rather than inventing body membership.",
-            s.unclaimed_faces
-        )));
-    }
     if s.synthetic_body_grouping {
-        losses.push(
-            SldprtLossCode::TopologyBodyHierarchyDerived.note(
-                "No body record was available; one body/region/shell hierarchy was derived."
-                    .to_string(),
-            ),
-        );
+        losses
+            .push(SldprtLossCode::TopologyBodyHierarchyDerived.note(derived_note(s.derived_kind)));
     }
     Ok(losses)
+}
+
+/// The note of the derived body hierarchies, naming where their bodies take
+/// their kind.
+fn derived_note(kind: crate::brep::graph::DerivedKind) -> String {
+    let crate::brep::graph::DerivedKind {
+        agreed,
+        disagree,
+        absent,
+    } = kind;
+    match (agreed, disagree, absent) {
+        (true, false, false) => {
+            return "The body records do not link up with the faces; one body/region/shell hierarchy was derived, with the kind they state.".to_owned();
+        }
+        (false, true, false) => {
+            return "The body records do not link up with the faces and state more than one kind; one body/region/shell hierarchy was derived, classified from its faces.".to_owned();
+        }
+        (false, false, _) => {
+            return "No body record names a region; one body/region/shell hierarchy was derived."
+                .to_owned();
+        }
+        _ => {}
+    }
+    let sources: Vec<&str> = [
+        (
+            agreed,
+            "with the kind the body records state where they agree",
+        ),
+        (
+            disagree,
+            "classified from their faces where the body records state more than one kind",
+        ),
+        (
+            absent,
+            "classified from their faces where no body record names a region",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(present, text)| present.then_some(text))
+    .collect();
+    let (last, rest) = sources.split_last().unwrap_or((&"", &[]));
+    format!(
+        "The body records do not link up with the faces; body/region/shell hierarchies were derived, {}, and {last}.",
+        rest.join(", ")
+    )
 }
 
 /// The source metadata of a decode that projects no Parasolid geometry: the
@@ -5304,6 +5527,9 @@ fn unprojected_source_meta(
         let id = site.section.native_id();
         // This route retains the body stream without projecting its geometry.
         retention.record(id.as_str(), cadmpeg_core::decode::ArenaClass::Model);
+        if ctx.depth() == DecodeDepth::Geometry {
+            retention.unreplayed_states(site.section);
+        }
         let offset = match site.section {
             container::Section::Block(block) => u64_from_index(block.offset),
             container::Section::Compound(_) => 0,
@@ -5363,587 +5589,22 @@ fn build_container_ir(
     Ok((ir, annotations, unknowns, retention))
 }
 
-fn build_metadata_ir(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    classification: &crate::dialect::LayerClassification,
-    form_padding: Option<usize>,
-    admitted_entities: &mut u64,
-    part: bool,
-) -> Result<BuiltIr, CodecError> {
-    let length_unit = crate::design_v11::length_unit(scan);
-    let equation_managers = crate::design_v11::equation_managers(scan);
-    let length_places = crate::design_v11::length_places(scan);
-    let mut ir = CadIr::empty();
-    ir.tolerances = cadmpeg_parasolid::precision::part_tolerances([]);
-    let mut retention = retention::Retention::default();
-    let mut unknowns = Vec::new();
-    let mut annotations = Annotations::default();
-    let mut pmi_losses = Vec::new();
-    let mut history_given_up = Vec::new();
-    let mut histories = crate::history::histories(
-        ctx,
-        scan,
-        &mut annotations,
-        &mut pmi_losses,
-        &mut history_given_up,
-    )?;
-    retention.give_up(history_given_up);
-    let (mut lanes, exact_profiles, mark_owners, mark_spans, configuration_maps, walked_patterns) =
-        crate::resolved_features::assembly::lanes(ctx, scan, &mut annotations, &mut pmi_losses)?;
-    let rollback = part
-        .then(|| crate::rollback::read(ctx, scan, &mark_owners, &mut pmi_losses))
-        .transpose()?;
-    let mut supplemental_config_lanes =
-        crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
-    crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
-    crate::resolved_features::walked_patterns::enrich_circular_patterns(
-        &mut histories,
-        &lanes,
-        &walked_patterns,
-    )?;
-    let linear = ir.tolerances.linear;
-    pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
-        ctx, &histories, &mut lanes, linear,
-    )?);
-    crate::resolved_features::assembly::tag_mark_references(&mut lanes, &mark_spans);
-    // `bind_unresolved_detached_sketch_objects` binds these lanes again and
-    // reports their loss notes.
-    crate::resolved_features::bindings::bind_scalar_operands(
-        ctx,
-        &histories,
-        &mut supplemental_config_lanes,
-        linear,
-    )?;
-    let pmi_dimensions = crate::pmi::dimensions(ctx, scan, &mut annotations, &mut pmi_losses)?;
-    ir.model.pmi = crate::swift::annotations(
-        ctx,
-        scan,
-        &mut annotations,
-        None,
-        &[],
-        &histories,
-        &mut pmi_losses,
-    )?;
-    let mut sketch_streams_given_up = Vec::new();
-    let crate::resolved_features::sketch_projection::ProjectedSketches {
-        sketches,
-        entities: sketch_entities,
-        constraints: sketch_constraints,
-    } = crate::resolved_features::sketch_projection::sketches(
-        ctx,
-        scan,
-        &mut annotations,
-        &mut pmi_losses,
-        &mut sketch_streams_given_up,
-    )?;
-    retention.give_up(sketch_streams_given_up);
-    let mut carriers_given_up = Vec::new();
-    let mut model_attributes = crate::metadata::attributes(
-        ctx,
-        scan,
-        &mut annotations,
-        &mut pmi_losses,
-        &mut carriers_given_up,
-    )?;
-    retention.give_up(carriers_given_up);
-    let custom_properties = crate::history::project::custom_property_attributes(&histories)?;
-    model_attributes.extend(custom_properties);
-    ir.model.attributes = model_attributes;
-    ir.model.sketches = sketches;
-    ir.model.sketch_entities = sketch_entities;
-    ir.model.sketch_constraints = sketch_constraints;
-    ir.source = Some(unprojected_source_meta(
-        ctx,
-        scan,
-        classification,
-        &mut retention,
-        &mut annotations,
-        &mut unknowns,
-    )?);
-    project_design_history(
-        ctx,
-        &mut ir,
-        DesignHistoryInput {
-            histories: &histories,
-            lanes: &lanes,
-            pmi_dimensions: &pmi_dimensions,
-        },
-        scan,
-        form_padding,
-        &mut pmi_losses,
-    )?;
-    crate::resolved_features::operations::bind_feature_operations(
-        &mut ir.model.features,
-        &histories,
-        &lanes,
-        form_padding,
-    );
-    let refined_lengths = crate::pmi::apply_to_parameters(
-        &mut ir.model.parameters,
-        &ir.model.features,
-        &pmi_dimensions,
-        length_unit,
-        length_places,
-    )?;
-    crate::resolved_features::projections::bind_parameter_scalars(
-        &mut ir.model.parameters,
-        &ir.model.features,
-        &histories,
-        parameter_identity_lanes(&lanes),
-    )?;
-    crate::resolved_features::projections::synthesize_display_relation_parameters(
-        &mut ir.model.parameters,
-        &ir.model.features,
-        lanes.iter().chain(supplemental_config_lanes.iter()),
-    )?;
-    crate::resolved_features::projections::type_display_relation_parameters(
-        &mut ir.model.parameters,
-        &ir.model.features,
-        &lanes,
-    )?;
-    crate::history::configuration::convert_refined_configuration_values(&mut ir, &refined_lengths);
-    crate::history::configuration::align_configuration_parameter_kinds(&mut ir);
-    complete_resolved_configuration_parameter_snapshots(&mut ir)?;
-    stamp_parameter_baseline(ctx, &mut ir)?;
-    crate::resolved_features::profiles::bind_sketch_profiles(
-        &mut ir.model.features,
-        crate::resolved_features::profiles::SketchArenas {
-            sketches: &mut ir.model.sketches,
-            sketch_entities: &mut ir.model.sketch_entities,
-            sketch_constraints: &mut ir.model.sketch_constraints,
-            annotations: &mut annotations,
-        },
-        &ir.model.parameters,
-        &histories,
-        &lanes,
-        &exact_profiles,
-    );
-    pmi_losses.extend(
-        crate::resolved_features::bindings::bind_unresolved_detached_sketch_objects(
-            ctx,
-            &ir.model.features,
-            &histories,
-            &mut supplemental_config_lanes,
-            linear,
-        )?,
-    );
-    crate::resolved_features::projections::project_compact_edge_selections(
-        &mut ir.model.features,
-        &[],
-        &supplemental_config_lanes,
-    )?;
-    crate::history::configuration::project_configuration_supplemental_edge_selections(
-        &mut ir,
-        &supplemental_config_lanes,
-    )?;
-    let mut plane_bindings =
-        crate::resolved_features::compact_reference_planes::PlaneBindings::default();
-    plane_bindings.extend(
-        crate::resolved_features::profiles::project_compact_sketch_profiles(
-            ctx,
-            &mut ir.model.features,
-            &mut ir.model.sketches,
-            &mut ir.model.sketch_entities,
-            &histories,
-            &lanes,
-            &mut pmi_losses,
-        )?,
-    );
-    // Marker-backed sketches can originate in either lane family. Their
-    // geometry and constraints must use the same complete lane set.
-    let base_lane_count = lanes.len();
-    lanes.extend(supplemental_config_lanes);
-    let all_lanes = lanes;
-    let lanes = &all_lanes[..base_lane_count];
-    let sketch_lanes = all_lanes.as_slice();
-    crate::resolved_features::markers::report_listed_curve_relation_drops(
-        sketch_lanes,
-        &histories,
-        &mut pmi_losses,
-    );
-    let (spatial_sketches, spatial_sketch_entities) =
-        crate::resolved_features::markers::spatial_sketches(
-            &mut ir.model.features,
-            &histories,
-            sketch_lanes,
-        );
-    ir.model.spatial_sketches = spatial_sketches;
-    ir.model.spatial_sketch_entities = spatial_sketch_entities;
-    let mut held_handles = crate::resolved_features::profiles::HeldMarkerGeometry::default();
-    plane_bindings.extend(
-        crate::resolved_features::profiles::project_marker_backed_sketches(
-            ctx,
-            &mut ir.model.features,
-            &mut ir.model.sketches,
-            crate::resolved_features::profiles::MarkerSketchEntities {
-                projected: &mut ir.model.sketch_entities,
-                held: &mut held_handles,
-            },
-            crate::resolved_features::profiles::MarkerSources {
-                histories: &histories,
-                lanes: sketch_lanes,
-                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-            },
-            &mut pmi_losses,
-        )?,
-    );
-    crate::resolved_features::profiles::project_sketch_block_profiles(
-        &mut ir.model.features,
-        &mut ir.model.sketches,
-        &mut ir.model.sketch_entities,
-        &histories,
-        sketch_lanes,
-    );
-    crate::history::bind::bind_unique_sketch_feature(
-        &mut ir.model.features,
-        &ir.model.sketches,
-        &histories,
-    );
-    crate::resolved_features::component_paths::project_dissected_sketches(
-        &mut ir.model.features,
-        &ir.model.sketches,
-        &histories,
-    );
-    crate::resolved_features::axes::bind_profile_revolution_axes(
-        &mut ir.model.features,
-        &histories,
-        lanes,
-        &ir.model.sketches,
-        &ir.geometry.surfaces,
-    );
-    crate::resolved_features::bindings::bind_pattern_inputs(
-        &mut ir.model.features,
-        &histories,
-        lanes,
-    )?;
-    crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut ir.model.features);
-    crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
-        &mut ir.model.sketch_entities,
-        &ir.model.sketches,
-        &ir.geometry.surfaces,
-        &ir.model.features,
-        &ir.model.parameters,
-        sketch_lanes,
-    )?;
-    crate::resolved_features::relation_geometry::project_spatial_relation_bindings(
-        &mut ir.model.spatial_sketch_constraints,
-        &mut ir.model.spatial_sketch_entities,
-        &ir.model.spatial_sketches,
-        &ir.model.features,
-        &ir.model.parameters,
-        sketch_lanes,
-    );
-    let mut relation_points =
-        crate::resolved_features::relation_geometry::project_relation_point_geometry(
-            &mut ir.model.sketch_entities,
-            &ir.model.sketches,
-            &ir.model.features,
-            sketch_lanes,
-            &crate::resolved_features::stream_readings::SolidEdges::default(),
-        );
-    crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
-        &mut ir.model.sketch_entities,
-        &ir.model.features,
-        &ir.model.parameters,
-        sketch_lanes,
-    )?;
-    crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
-        &mut ir.model.sketch_entities,
-        &ir.model.sketches,
-        &ir.model.features,
-        &ir.model.parameters,
-        sketch_lanes,
-    )?;
-    crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
-        ctx,
-        &mut ir.model.sketch_entities,
-        &ir.model.sketches,
-        &ir.model.features,
-        &ir.model.parameters,
-        sketch_lanes,
-    )?;
-    crate::resolved_features::relation_geometry::project_relation_bindings(
-        ctx,
-        &mut ir.model.sketch_constraints,
-        &ir.model.sketches,
-        &ir.model.features,
-        &ir.model.sketch_entities,
-        &ir.model.parameters,
-        sketch_lanes,
-    )?;
-    crate::resolved_features::holes::project_profiled_hole_constructions(
-        ctx,
-        &mut ir.model.features,
-        &ir.model.sketch_entities,
-        &histories,
-        lanes,
-    )?;
-    crate::resolved_features::holes::project_hole_position_sketches(
-        &mut ir.model.features,
-        &ir.model.sketches,
-        &ir.model.sketch_entities,
-        &histories,
-        lanes,
-    )?;
-    crate::resolved_features::holes::project_spatial_hole_position_sketches(
-        &mut ir.model.features,
-        &ir.model.spatial_sketches,
-        &ir.model.spatial_sketch_entities,
-        &ir.geometry.surfaces,
-        &histories,
-        lanes,
-    );
-    crate::resolved_features::holes::project_topological_hole_constructions(
-        &mut ir.model.features,
-        &crate::resolved_features::holes::HoleTopology {
-            surfaces: &ir.geometry.surfaces,
-            faces: &ir.geometry.faces,
-            loops: &ir.geometry.loops,
-            coedges: &ir.geometry.coedges,
-            edges: &ir.geometry.edges,
-            vertices: &ir.geometry.vertices,
-            points: &ir.geometry.points,
-        },
-    )?;
-    crate::resolved_features::holes::project_hole_axes(
-        ctx,
-        &mut ir.model.features,
-        &ir.model.sketch_entities,
-        &crate::resolved_features::holes::HoleTopology {
-            surfaces: &ir.geometry.surfaces,
-            faces: &ir.geometry.faces,
-            loops: &ir.geometry.loops,
-            coedges: &ir.geometry.coedges,
-            edges: &ir.geometry.edges,
-            vertices: &ir.geometry.vertices,
-            points: &ir.geometry.points,
-        },
-        &histories,
-        lanes,
-    )?;
-    crate::resolved_features::holes::project_hole_topology_axes(
-        ctx,
-        &mut ir.model.features,
-        &crate::resolved_features::holes::HoleTopology {
-            surfaces: &ir.geometry.surfaces,
-            faces: &ir.geometry.faces,
-            loops: &ir.geometry.loops,
-            coedges: &ir.geometry.coedges,
-            edges: &ir.geometry.edges,
-            vertices: &ir.geometry.vertices,
-            points: &ir.geometry.points,
-        },
-    )?;
-    crate::resolved_features::holes::project_bore_backed_position_sketches(
-        &mut ir.model.features,
-        &mut ir.model.sketches,
-        &mut ir.model.sketch_entities,
-        &ir.geometry.surfaces,
-        &histories,
-        lanes,
-    );
-    let crate::resolved_features::profiles::Finalized {
-        unbound_readings,
-        outside_profile,
-    } = crate::resolved_features::profiles::finalize_unread_marker_entities(
-        &mut ir.model.sketch_entities,
-        held_handles,
-        &mut pmi_losses,
-    );
-    crate::resolved_features::relation_geometry::project_relation_bindings(
-        ctx,
-        &mut ir.model.sketch_constraints,
-        &ir.model.sketches,
-        &ir.model.features,
-        &ir.model.sketch_entities,
-        &ir.model.parameters,
-        sketch_lanes,
-    )?;
-    crate::resolved_features::projections::project_unbound_cosmetic_thread_faces(
-        ctx,
-        &mut ir.model.features,
-        &histories,
-        lanes,
-        &ir.geometry.faces,
-        &ir.geometry.surfaces,
-    )?;
-    crate::resolved_features::projections::project_unbound_offset_plane_faces(
-        &mut ir.model.features,
-        &ir.geometry.faces,
-        &ir.geometry.surfaces,
-    );
-    sync_active_configuration_resolutions(&mut ir)?;
-    crate::resolved_features::sweeps::bind(
-        &mut ir.model.features,
-        &histories,
-        sketch_lanes,
-        crate::resolved_features::sweeps::Geometry {
-            sketches: &ir.model.sketches,
-            entities: &mut ir.model.sketch_entities,
-            spatial_entities: &mut ir.model.spatial_sketch_entities,
-        },
-        &mut pmi_losses,
-    );
-    crate::history::bind::bind_bound_sketch_profiles(&mut ir.model.features, &ir.model.sketches);
-    crate::history::bind::order_features_for_regeneration(ctx, &mut ir.model.features)?;
-    let (configuration_losses, configuration_points) =
-        crate::history::configuration::project_configuration_sketch_states(
-            ctx,
-            &mut ir,
-            &histories,
-            lanes,
-            &exact_profiles,
-            &mut annotations,
-            &mut plane_bindings,
-        )?;
-    pmi_losses.extend(configuration_losses);
-    relation_points.extend(configuration_points);
-    pmi_losses.extend(relation_points.into_notes());
-    crate::resolved_features::stream_readings::note_stream_readings(
-        &ir.model,
-        &unbound_readings,
-        &mut pmi_losses,
-    );
-    crate::history::configuration::inherit_configuration_reference_plane_states(ctx, &mut ir)?;
-    crate::history::bind::order_model_features_for_regeneration(ctx, &mut ir)?;
-    stamp_feature_baseline(ctx, &mut ir)?;
-    let (display_sections, _) = collect_display_sections(ctx, scan)?;
-    let eligible = BTreeSet::new();
-    let push = push_display_meshes(
-        ctx,
-        scan,
-        display_sections,
-        &mut ir,
-        &mut annotations,
-        &mut unknowns,
-        &eligible,
-    )?;
-    for unresolved in push.unresolved {
-        let hex = unresolved
-            .packed_hex
-            .as_deref()
-            .map_or(String::new(), |hex| format!(" packed_hex={hex}"));
-        let message = format!(
-            "unresolved appearance binding: owner_class={} identity={} appearance_index={} reason={} source_offset={}{hex}",
-            unresolved.owner_class,
-            unresolved.identity,
-            unresolved.appearance_index,
-            unresolved.reason,
-            unresolved.source_offset,
-        );
-        pmi_losses.push(SldprtLossCode::AppearanceAssignmentUnresolved.note(message));
-        retain_unresolved_appearance(&mut ir, &unresolved);
-    }
-    let _assigned = crate::tessellation::assign_persistent_owners(
-        &mut ir,
-        &[],
-        &push.persistent_face_bindings,
-        &HashSet::new(),
-    );
-    let mut owner_losses = Vec::new();
-    let _assigned_unique = crate::tessellation::assign_unique_surface_owners(
-        ctx,
-        &mut ir,
-        &HashSet::new(),
-        &mut owner_losses,
-    )?;
-    pmi_losses.append(&mut owner_losses);
-    if push.mesh_count > 0 {
-        pmi_losses.push(
-            SldprtLossCode::TessellationDisplayWithoutGeometry.note(format!(
-                "{} DisplayLists tessellation mesh(es) transferred without B-rep geometry; ownership is unresolved and geometry_transferred is false.",
-                push.mesh_count
-            )),
-        );
-    }
-    let native = crate::native::SldprtNative {
-        feature_histories: histories,
-        feature_input_lanes: all_lanes,
-        pmi_dimensions,
-    };
-    ctx.admit_entities(
-        u64_from_index(ir.entity_count()),
-        admitted_entities,
-        "admit SLDPRT entities",
-    )?;
-    native.store(
-        ctx,
-        ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
-    )?;
-    bind_active_configuration_partition(&mut ir);
-    mark_active_configuration(&mut ir);
-    crate::resolved_features::projections::note_blend_edge_generators(
-        &ir.model.features,
-        &native.feature_input_lanes,
-        &native.feature_histories,
-        &crate::resolved_features::side_generators::SideGenerators::derive(
-            &ir.model,
-            &native.feature_histories,
-            &native.feature_input_lanes,
-        ),
-        &mut pmi_losses,
-    );
-    preserve_source_image(ctx, scan, &mut annotations, &mut unknowns)?;
-    if let Some(rollback) = rollback {
-        let bodies = ir
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect();
-        let given_up_configurations =
-            configurations_given_up(&ir, scan, &partitions_given_up(&scan.given_up));
-        project_design(
-            ctx,
-            &mut ir,
-            &mut annotations,
-            &mut unknowns,
-            crate::design_v11::Part {
-                histories: &native.feature_histories,
-                lanes: &native.feature_input_lanes,
-                configuration_maps: &configuration_maps,
-                bodies,
-                persistent: crate::design_v11::Persistent {
-                    faces: &[],
-                    bodies: &[],
-                },
-                length: length_unit,
-                equations: equation_managers,
-                length_places,
-                rollback,
-                outside_profile: &outside_profile,
-                given_up_configurations: &given_up_configurations,
-            },
-            &mut pmi_losses,
-        )?;
-    }
-    stamp_configuration_baseline(ctx, &mut ir)?;
-    snapshot_active_configuration(&mut ir);
-    pmi_losses.extend(plane_bindings.note(&ir.model.sketches));
-    pmi_losses.extend(
-        crate::resolved_features::axes::revolution_axis_off_profile_plane_note(
-            &ir.model.features,
-            ir.model.configurations.iter().flat_map(|configuration| {
-                configuration
-                    .feature_states
-                    .iter()
-                    .map(|(id, state)| (id, &state.definition))
-            }),
-            &ir.model.sketches,
-        ),
-    );
-    // Sort arenas for the order-sensitive loss scans that follow.
-    ir.finalize();
-    stamp_sketch_baseline(ctx, &mut ir, &native.feature_input_lanes)?;
-    Ok((ir, annotations, unknowns, retention, pmi_losses))
-}
-
 #[derive(Clone, Copy)]
 struct DesignHistoryInput<'a> {
     histories: &'a [crate::records::FeatureHistory],
     lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
+}
+
+/// What the design reads of the history with the lanes.
+struct DesignHistory {
+    parameter_histories: Vec<crate::records::FeatureHistory>,
+    configuration_samples: crate::history::configuration::ConfigurationSamples,
+    datums: crate::resolved_features::datums::Datums,
+    configuration_datums: Vec<(
+        cadmpeg_ir::features::ConfigurationId,
+        crate::resolved_features::datums::Datums,
+    )>,
 }
 
 fn project_design_history(
@@ -5953,7 +5614,7 @@ fn project_design_history(
     scan: &ContainerScan,
     form_padding: Option<usize>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<DesignHistory, cadmpeg_core::CodecError> {
     let DesignHistoryInput {
         histories,
         lanes,
@@ -5963,17 +5624,18 @@ fn project_design_history(
     let mut semantic_projection = histories.to_vec();
     let scene_feature_classes = crate::tessellation::scene_feature_classes(scan);
     crate::history::enrich_scene_classes(&mut semantic_projection, &scene_feature_classes);
-    losses.extend(crate::history::configuration::enrich_history_semantic(
+    let (datums, notes) = crate::history::configuration::enrich_history_semantic(
         ctx,
         &mut semantic_projection,
         lanes,
         pmi_dimensions,
         crate::history::configuration::HistoryEnrichment::Read,
         length_unit,
-    )?);
-    ir.model.semantic_annotations =
-        crate::history::project::project_semantic_notes(&semantic_projection)?;
-    crate::history::project::project_feature_model(&semantic_projection)?
+    )?;
+    losses.extend(notes);
+    ir.model.pmi = crate::history::project::project_notes(histories)?;
+    losses.extend(datums.offset_sides.losses());
+    crate::history::project::project_feature_model(&semantic_projection, &datums)?
         .install(&mut ir.model, losses)?;
     crate::resolved_features::bindings::bind_pattern_inputs(
         &mut ir.model.features,
@@ -5993,16 +5655,36 @@ fn project_design_history(
         &mut parameter_projection,
         lanes,
     );
+    let configurations = ir
+        .model
+        .configurations
+        .iter()
+        .map(|configuration| (configuration.name.as_deref(), configuration.source_index))
+        .collect::<Vec<_>>();
+    if let Some(active) = active_configuration_position(ir.source.as_ref(), &configurations) {
+        if let Some((_, lane)) = crate::history::configuration::configuration_lane_assignments(
+            &ir.model.configurations,
+            lanes,
+        )
+        .into_iter()
+        .find(|(configuration, _)| *configuration == active)
+        {
+            crate::history::configuration::enrich_history_parameters_values_only(
+                &mut parameter_projection,
+                &lanes[lane..=lane],
+            );
+        }
+    }
     crate::history::configuration::enrich_history_parameters_values_only(
         &mut parameter_projection,
         lanes,
     );
     crate::resolved_features::holes::
-        enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes)?;
+        enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
     crate::pmi::enrich_history_parameters(&mut parameter_projection, pmi_dimensions);
     ir.model.parameters =
         crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
-    let unprojected = crate::history::configuration::project_configuration_design_states(
+    let projection = crate::history::configuration::project_configuration_design_states(
         ctx,
         ir,
         histories,
@@ -6011,10 +5693,10 @@ fn project_design_history(
         form_padding,
         length_unit,
     )?;
-    if unprojected > 0 {
+    if projection.unprojected > 0 {
         losses.push(
             crate::history::configuration::configuration_projection_capped_loss(
-                unprojected,
+                projection.unprojected,
                 crate::history::configuration::configuration_projection_work_limit(
                     ir.model.configurations.len(),
                     histories,
@@ -6022,30 +5704,21 @@ fn project_design_history(
             ),
         );
     }
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_feature_local_sha256"),
-            crate::history::hash::feature_hash(ctx, &ir.model)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_history_sha256"),
-            crate::history::hash::history_hash(ctx, histories)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_configuration_sha256"),
-            crate::history::hash::native_configuration_hash(ctx, histories)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_parameter_local_sha256"),
-            crate::history::hash::parameter_hash(ctx, &ir.model.parameters)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_parameter_sha256"),
-            crate::history::hash::native_parameter_hash(ctx, histories)?,
+    if !projection.unmatched.is_empty() {
+        losses.push(
+            crate::loss::SldprtLossCode::DesignConfigurationParameterUnread.note(format!(
+                "{} lane dimensions have no identity in the combined parameter roster: {}",
+                projection.unmatched.count(),
+                projection.unmatched,
+            )),
         );
     }
-
-    Ok(())
+    Ok(DesignHistory {
+        parameter_histories: parameter_projection,
+        configuration_samples: projection.observed,
+        datums,
+        configuration_datums: projection.datums,
+    })
 }
 
 fn parameter_identity_lanes(
@@ -6067,17 +5740,6 @@ fn parameter_identity_lanes(
         }
     }
     selected
-}
-
-fn stamp_parameter_baseline(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
-    let hash = crate::history::hash::parameter_hash(ctx, &ir.model.parameters)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_parameter_local_sha256"),
-            hash,
-        );
-    }
-    Ok(())
 }
 
 fn complete_resolved_configuration_parameter_snapshots(ir: &mut CadIr) -> Result<(), CodecError> {
@@ -6187,43 +5849,53 @@ pub(crate) fn model_snapshot(model: &cadmpeg_ir::document::Model) -> ModelSnapsh
     }
 }
 
-fn snapshot_active_configuration(ir: &mut CadIr) {
-    let mut active = ir
-        .model
+fn configuration_to_snapshot(model: &cadmpeg_ir::document::Model) -> Option<usize> {
+    let mut active = model
         .configurations
         .iter()
         .enumerate()
         .filter(|(_, configuration)| configuration.active)
         .map(|(index, _)| index);
-    let Some(configuration_index) = active.next() else {
+    let configuration_index = active.next()?;
+    if active.next().is_some() {
+        return None;
+    }
+    let configuration = &model.configurations[configuration_index];
+    (configuration.parameter_values.is_empty() && configuration.feature_states.is_empty())
+        .then_some(configuration_index)
+}
+
+fn snapshot_active_configuration(ir: &mut CadIr) {
+    let Some(configuration_index) = configuration_to_snapshot(&ir.model) else {
         return;
     };
-    if active.next().is_some() {
-        return;
-    }
-    if !ir.model.configurations[configuration_index]
-        .parameter_values
-        .is_empty()
-        || !ir.model.configurations[configuration_index]
-            .feature_states
-            .is_empty()
-    {
-        return;
-    }
-
     let snapshot = model_snapshot(&ir.model);
     let configuration = &mut ir.model.configurations[configuration_index];
     configuration.parameter_values = snapshot.parameter_values;
     configuration.feature_states = snapshot.feature_states;
-    // Read-side fabricated snapshot of model-level state; tag the configuration
-    // so the write path can distinguish it from feature-input lane state.
-    let id = configuration.id.as_str().to_owned();
+    note_configuration_snapshot(ir, configuration_index);
+}
+
+fn note_configuration_snapshot(ir: &mut CadIr, configuration_index: usize) {
     if let Some(source) = &mut ir.source {
         source.attributes.insert(
             cadmpeg_core::nonblank_literal!("sldprt_configuration_snapshot_synthesized"),
-            id,
+            ir.model.configurations[configuration_index]
+                .id
+                .as_str()
+                .to_owned(),
         );
     }
+}
+
+fn finish_geometry_only(ir: &mut CadIr, retention: &mut retention::Retention) {
+    if let Some(configuration_index) = configuration_to_snapshot(&ir.model) {
+        note_configuration_snapshot(ir, configuration_index);
+    }
+    if ir.populated_arena(ArenaClass::Design).is_some() {
+        retention.undelivered_embedded_design();
+    }
+    ir.model.drop_omitted_arenas();
 }
 
 fn sync_active_configuration_resolutions(ir: &mut CadIr) -> Result<(), cadmpeg_core::CodecError> {
@@ -6479,17 +6151,6 @@ fn sync_active_configuration_resolutions(ir: &mut CadIr) -> Result<(), cadmpeg_c
     Ok(())
 }
 
-fn stamp_feature_baseline(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
-    let hash = crate::history::hash::feature_hash(ctx, &ir.model)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_feature_local_sha256"),
-            hash,
-        );
-    }
-    Ok(())
-}
-
 fn assign_configuration_bodies(
     ir: &mut CadIr,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
@@ -6645,60 +6306,6 @@ fn bind_active_configuration_partition(ir: &mut CadIr) -> Option<(u32, usize)> {
     Some((active_index, position))
 }
 
-fn stamp_configuration_baseline(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
-    let hash = crate::history::hash::configuration_hash(ctx, &ir.model.configurations)?;
-    let parameter_value_hash =
-        crate::history::hash::configuration_parameter_value_hash(ctx, &ir.model.configurations)?;
-    let feature_state_hash =
-        crate::history::hash::configuration_feature_state_hash(ctx, &ir.model.configurations)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_configuration_local_sha256"),
-            hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_configuration_parameter_values_local_sha256"),
-            parameter_value_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_configuration_feature_states_local_sha256"),
-            feature_state_hash,
-        );
-    }
-    Ok(())
-}
-
-/// Record the sketch baselines the write path compares against.
-///
-/// Neutral sketch and constraint digests use `_local_sha256` (projected
-/// geometry through libm). `sldprt_native_sketch_sha256` has no suffix: it
-/// digests lane fields that are strings, integers, or verbatim `f64` bit
-/// patterns from the payload.
-fn stamp_sketch_baseline(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    lanes: &[crate::records::FeatureInputLane],
-) -> Result<(), CodecError> {
-    let neutral_hash = crate::resolved_features::hashes::sketch_hash(ctx, ir)?;
-    let constraint_hash = crate::resolved_features::hashes::constraint_hash(ctx, ir)?;
-    let native_hash = crate::resolved_features::hashes::lane_hash(ctx, lanes)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_sketch_local_sha256"),
-            neutral_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_sketch_sha256"),
-            native_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_sketch_constraint_local_sha256"),
-            constraint_hash,
-        );
-    }
-    Ok(())
-}
-
 /// Record the B-rep partition, metadata object and PMI baselines the write
 /// path compares against; see [`brep_local_sha256`].
 pub(crate) fn stamp_local_digests(
@@ -6760,7 +6367,7 @@ pub(crate) fn stamp_local_digests(
             _ => {}
         }
     }
-    if !ir.model.pmi.is_empty() {
+    if ir.model.pmi.iter().any(crate::swift::supplies) {
         if let Ok(hash) = crate::writer::pmi_local_sha256(ir) {
             if let Some(source) = &mut ir.source {
                 source.attributes.insert(
@@ -6905,7 +6512,6 @@ mod digest_tests {
             name: Some("digest body".to_owned()),
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         ir
@@ -6924,7 +6530,6 @@ mod digest_tests {
             base_color: None,
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         }
     }
 
@@ -6935,7 +6540,6 @@ mod digest_tests {
             appearance: AppearanceId::mint(appearance).unwrap(),
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -7094,6 +6698,7 @@ fn build_container_report(
     notes: Vec<String>,
     display_meshes: usize,
     parasolid_owner_unread: bool,
+    site_given_up: bool,
 ) -> Result<DecodeBody, CodecError> {
     let parasolid_sources = scan
         .blocks
@@ -7107,30 +6712,37 @@ fn build_container_report(
             .count();
     let payload_sources = scan.blocks.len() + scan.compound_streams.len();
 
-    let mut losses = vec![
-        SldprtLossCode::GeometryParasolidNotTransferred.note(format!(
+    // A given-up Parasolid site, or a given-up section that the choice of
+    // the active partition needs, states the lost geometry in its give-up.
+    let geometry_given_up =
+        site_given_up || !container::unread_active_partition_sections(scan).is_empty();
+    let mut losses = Vec::new();
+    if !geometry_given_up {
+        losses.push(
+            SldprtLossCode::GeometryParasolidNotTransferred.note(format!(
             "Parasolid B-rep geometry was not transferred: no partition/deltas stream resolved \
              into a topology graph. {payload_sources} payload source(s) were enumerated, \
              {parasolid_sources} carrying Parasolid streams."
         )),
-        SldprtLossCode::TopologyGraphNotTransferred.note(
+        );
+        losses.push(SldprtLossCode::TopologyGraphNotTransferred.note(
             "B-rep topology graph (body/region/shell/face/loop/coedge/edge/vertex) was not built \
              for this file."
                 .to_string(),
-        ),
-        if display_meshes > 0 {
-            SldprtLossCode::MaterialMetadataNotTransferred.note(format!(
-                "Body-bound appearances were not transferred because no body graph exists; \
+        ));
+    }
+    losses.push(if display_meshes > 0 {
+        SldprtLossCode::MaterialMetadataNotTransferred.note(format!(
+            "Body-bound appearances were not transferred because no body graph exists; \
                  {display_meshes} DisplayLists mesh(es) retained without owners."
-            ))
-        } else {
-            SldprtLossCode::MaterialMetadataNotTransferred.note(
-                "Body-bound appearances and tessellation were not transferred because no body graph \
+        ))
+    } else {
+        SldprtLossCode::MaterialMetadataNotTransferred.note(
+            "Body-bound appearances and tessellation were not transferred because no body graph \
                  exists."
-                    .to_string(),
-            )
-        },
-    ];
+                .to_string(),
+        )
+    });
 
     // A given-up part that holds or can hold a Parasolid stream carries its
     // own loss; the container is not stated to lack one.
@@ -7146,7 +6758,10 @@ fn build_container_report(
     classification.append_losses(&mut losses);
 
     Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
+        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ),
         coverage: crate::archive::coverage(scan, ctx)?,
         losses,
         notes,

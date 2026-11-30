@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
@@ -835,19 +834,15 @@ fn malformed_uppercase_pmi_guid_keeps_normalized_loss_text() {
         .contains("abcdef01-89ab-cdef-0123-456789abcdef"));
 }
 
-/// `losses` holds one malformed-record loss, then the `record.unreadable`
-/// naming the dimension of `guid`.
+/// `losses` holds only the `record.undecoded` naming the dimension of
+/// `guid`.
 fn assert_given_up(losses: &[cadmpeg_ir::report::loss::LossNote], guid: &str) {
-    let [loss, given_up] = losses else {
-        panic!("one malformed-record loss and its given-up record: {losses:?}");
+    let [given_up] = losses else {
+        panic!("one given-up record: {losses:?}");
     };
     assert_eq!(
-        loss.code,
-        crate::loss::SldprtLossCode::PmiSemanticRecordMalformed.kind()
-    );
-    assert_eq!(
         given_up.code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
     );
     let record = format!("sldprt:pmi:dimension#{guid}");
     assert!(
@@ -908,7 +903,7 @@ fn decode_extracts_pmi_semantic_dimension() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -918,7 +913,12 @@ fn decode_extracts_pmi_semantic_dimension() {
     ));
 
     let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
+                &source,
+            )),
+            &DecodeOptions::default(),
+        )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let native = sldprt_native(decoded.ir());
@@ -965,46 +965,22 @@ fn decode_extracts_pmi_semantic_dimension() {
     )
     .unwrap();
 
-    {
-        let mut ir = decoded.ir_mut();
-        let parameter = ir
-            .model
-            .parameters
-            .iter_mut()
-            .find(|parameter| parameter.name == "D1")
-            .expect("editable PMI-backed parameter");
-        parameter.expression = "50mm".into();
-        parameter.value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(50.0).unwrap(),
-        ));
-        let semantic = parameter.pmi.as_mut().expect("editable PMI semantics");
-        semantic.precision = 4;
-        semantic.display_text = Some("50.000 mm".into());
-        semantic.basic = false;
-        semantic.inspection = true;
-        semantic.reference_only = false;
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    crate::test_support::set_dimension(
+        &mut decoded.ir_mut(),
+        "D1",
+        50.0,
+        cadmpeg_ir::design::units::UnitSymbol::Mm,
+    );
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let native = sldprt_native(regenerated.ir());
     let [dimension] = native.pmi_dimensions.as_slice() else {
         panic!("one regenerated PMI dimension");
     };
     assert_eq!(dimension.value.get(), 0.05);
-    assert_eq!(dimension.precision, 4);
-    assert_eq!(dimension.display_text(), Some("50.000 mm"));
-    assert!(!dimension.basic);
-    assert!(dimension.inspection);
-    assert!(!dimension.reference_only);
+    assert_eq!(dimension.precision, 3);
+    assert!(dimension.basic);
+    assert!(!dimension.inspection);
+    assert!(dimension.reference_only);
 }
 
 #[test]
@@ -1048,10 +1024,11 @@ fn decode_extracts_array16_and_reordered_pmi_maps() {
             .expect("PMI dimension");
         assert_eq!(dimension.value.get(), value);
         assert_eq!(dimension.item_count.get(), item_count);
-        assert!(decoded.report().losses.iter().all(|loss| {
-            !loss.message.contains("semantic-record-malformed")
-                && !loss.message.contains("failed to parse MessagePack map")
-        }));
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| { !loss.message.contains("failed to parse MessagePack map") }));
     }
 }
 
@@ -1070,14 +1047,32 @@ fn decode_reports_malformed_pmi_semantic_map() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x49, "Contents/PMISemanticDataDB", &payload));
     let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
         .unwrap();
     assert!(sldprt_native(decoded.ir()).pmi_dimensions.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("01234567-89ab-cdef-0123-456789abcdef")
-            && loss.message.contains("failed to parse MessagePack map")
-    }));
+    let [given_up] = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.message
+                .contains("01234567-89ab-cdef-0123-456789abcdef")
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one loss names the dimension");
+    };
+    assert_eq!(
+        given_up.code,
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    );
+    assert!(given_up.message.contains("failed to parse MessagePack map"));
+    SldprtCodec
+        .decode(
+            &mut Cursor::new(source),
+            &crate::test_support::ir::strict_options(),
+        )
+        .expect("a pinned decode keeps an undecoded dimension");
 }
 
 #[test]
@@ -1085,7 +1080,7 @@ fn multi_item_pmi_dimension_is_not_bound() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1143,7 +1138,7 @@ fn duplicate_pmi_records_share_one_parameter_and_round_trip_edits() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     for (time_date, guid) in [
@@ -1180,25 +1175,13 @@ fn duplicate_pmi_records_share_one_parameter_and_round_trip_edits() {
         .message
         .contains("semantic dimension record(s) are not bound")));
 
-    {
-        let mut ir = decoded.ir_mut();
-        let parameter = &mut ir.model.parameters[0];
-        parameter.expression = "50mm".into();
-        parameter.value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(50.0).unwrap(),
-        ));
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    crate::test_support::set_dimension(
+        &mut decoded.ir_mut(),
+        "D1",
+        50.0,
+        cadmpeg_ir::design::units::UnitSymbol::Mm,
+    );
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let native = sldprt_native(regenerated.ir());
     assert_eq!(native.pmi_dimensions.len(), 2);
     assert!(native
@@ -1212,7 +1195,7 @@ fn semantically_distinct_pmi_records_remain_unbound() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     for (guid, value) in [
@@ -1243,7 +1226,7 @@ fn ordinate_pmi_dimensions_round_trip_typed_values() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     let payload = pmi_semantic_payload_record(
@@ -1256,39 +1239,36 @@ fn ordinate_pmi_dimensions_round_trip_typed_values() {
     source.extend(make_block(0x49, "Contents/PMISemanticDataDB", &payload));
 
     let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
+                &source,
+            )),
+            &DecodeOptions::default(),
+        )
         .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    {
-        let mut ir = decoded.ir_mut();
-        let ordinate = ir
-            .model
-            .parameters
-            .iter_mut()
-            .find(|parameter| parameter.name == "D1")
-            .expect("ordinate parameter");
-        assert_eq!(
-            ordinate.value,
-            Some(ParameterValue::Length(Length::new(25.0).unwrap()))
-        );
-        assert_eq!(
-            ordinate.pmi.as_ref().map(|pmi| &pmi.subtype),
-            Some(&PmiDimensionSubtype::Ordinate)
-        );
-        ordinate.expression = "50mm".into();
-        ordinate.value = Some(ParameterValue::Length(Length::new(50.0).unwrap()));
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let ordinate = decoded
+        .ir()
+        .model
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name == "D1")
+        .expect("ordinate parameter");
+    assert_eq!(
+        ordinate.value,
+        Some(ParameterValue::Length(Length::new(25.0).unwrap()))
+    );
+    assert_eq!(
+        ordinate.pmi.as_ref().map(|pmi| &pmi.subtype),
+        Some(&PmiDimensionSubtype::Ordinate)
+    );
+    crate::test_support::set_dimension(
+        &mut decoded.ir_mut(),
+        "D1",
+        50.0,
+        cadmpeg_ir::design::units::UnitSymbol::Mm,
+    );
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let native = sldprt_native(regenerated.ir());
     assert_eq!(
         native
@@ -1310,7 +1290,7 @@ fn decode_uses_pmi_dimension_to_project_sparse_extrusion() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="Localized" id="42"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1364,7 +1344,7 @@ fn u16_precision_survives_plain_patch_round_trip() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(0x49, "Contents/PMISemanticDataDB", &payload));
@@ -1386,7 +1366,7 @@ fn u16_precision_survives_plain_patch_round_trip() {
         &record.parent,
         &mut payload,
         &|_| true,
-        cadmpeg_core::decode::ResourceLimits::default(),
+        &cadmpeg_core::decode::test_support::desktop_decode_context(),
     )
     .unwrap();
     assert_eq!(&payload[offset..offset + 3], &[0xcd, 0x00, 0x03]);
@@ -1435,7 +1415,7 @@ fn a_count_beyond_float_precision_keeps_the_stored_value_and_is_named() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(0x49, "Contents/PMISemanticDataDB", &payload));
@@ -1456,7 +1436,7 @@ fn a_count_beyond_float_precision_keeps_the_stored_value_and_is_named() {
         &parent,
         &mut patched,
         &|_| true,
-        cadmpeg_core::decode::ResourceLimits::default(),
+        &cadmpeg_core::decode::test_support::desktop_decode_context(),
     )
     .unwrap();
     assert_eq!(patched, payload);
@@ -1526,7 +1506,7 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
     );
     // The fixture is not a complete dimension record; only the absence of a resource refusal
     // is asserted.
-    if let Err(error) = crate::native::SldprtNative::load_under(
+    if let Err(error) = crate::test_support::native::load_under(
         namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -1542,7 +1522,7 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
             "block",
             &mut [],
             &|_| true,
-            cadmpeg_core::decode::ResourceLimits::default()
+            &cadmpeg_core::decode::test_support::desktop_decode_context()
         ),
         Err(cadmpeg_core::CodecError::ResourceLimit(_))
     ));
@@ -1601,16 +1581,12 @@ fn pmi_skipped_values_are_validated_but_not_kept() {
     let mut losses = Vec::new();
     let integer_key = record_with_trailing_entry("bulk", &[0x91, 0x81, 0x01, 0x02]);
     assert!(parse_payload(&integer_key, &mut losses).is_empty());
-    let [loss, given_up] = losses.as_slice() else {
-        panic!("one malformed-record loss and its given-up record: {losses:?}");
+    let [given_up] = losses.as_slice() else {
+        panic!("one given-up record: {losses:?}");
     };
     assert_eq!(
-        loss.code,
-        crate::loss::SldprtLossCode::PmiSemanticRecordMalformed.kind()
-    );
-    assert_eq!(
         given_up.code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
     );
     assert!(given_up
         .message
@@ -1693,7 +1669,7 @@ fn duplicate_member_identity_replays_and_names_a_semantic_edit_over_the_stored_s
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x0021_0042,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     for guid in [
@@ -1731,14 +1707,12 @@ fn duplicate_member_identity_replays_and_names_a_semantic_edit_over_the_stored_s
         cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
     ));
     assert_eq!(unchanged, source);
-    {
-        let mut ir = decoded.ir_mut();
-        let parameter = &mut ir.model.parameters[0];
-        parameter.expression = "50mm".into();
-        parameter.value = Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(50.0).unwrap(),
-        ));
-    }
+    crate::test_support::set_dimension(
+        &mut decoded.ir_mut(),
+        "D1",
+        50.0,
+        cadmpeg_ir::design::units::UnitSymbol::Mm,
+    );
     let report = cadmpeg_ir::codec::write::Encoder::plan(
         &SldprtCodec,
         cadmpeg_ir::codec::write::EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())),
@@ -1748,9 +1722,11 @@ fn duplicate_member_identity_replays_and_names_a_semantic_edit_over_the_stored_s
     .unwrap();
     let parameter = decoded.ir().model.parameters[0].id.as_str();
     assert!(
-        report.losses.iter().any(|loss| loss.code
-            == crate::loss::SldprtLossCode::WriterSolidStaleAfterEdit.kind()
-            && loss.message.contains(parameter)),
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "evaluation.stale"
+                && loss.message.contains(parameter)),
         "{:#?}",
         report.losses
     );

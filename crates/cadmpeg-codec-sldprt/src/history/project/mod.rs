@@ -5,7 +5,6 @@ use crate::classification::{classify, FeatureClass};
 use crate::records::{Feature, FeatureContent, FeatureHistory};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::direct_edit::SplitFaceTool;
 use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
@@ -13,19 +12,17 @@ use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
     ParameterId, UnresolvedFamily,
 };
-use cadmpeg_ir::ids::AttributeId;
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::ids::{AttributeId, PmiId};
+use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write};
 
 use crate::history::classify::{
-    feature_tree_node_role, is_custom_property, is_offset_plane, is_semantic_note,
-    principal_plane_in_history, HistoryMetadata,
+    feature_tree_node_role, is_custom_property, is_note, principal_plane_in_history,
+    HistoryMetadata,
 };
-use crate::history::literals::{parse_point3_mm, parse_vector3, valid_plane_frame};
 use crate::records::FeatureSource;
-use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
+use crate::resolved_features::datums::{Datums, OffsetReference};
 
 #[cfg(test)]
 mod content_tests;
@@ -48,7 +45,7 @@ mod split_and_identity_tests;
 mod surface;
 
 use self::datum::{
-    project_composite_curve, project_datum_axis, project_datum_coordinate_system,
+    copy_datum, project_composite_curve, project_datum_axis, project_datum_coordinate_system,
     project_datum_plane, project_datum_point, project_equation_curve, project_helix,
     project_native_axis_helix, project_offset_plane, project_projected_curve, project_wrap,
 };
@@ -85,8 +82,6 @@ const FEATURE_REFERENCE_PROPERTIES: &[&str] = &[
 pub(crate) struct FeatureProjection {
     pub(super) features: Vec<cadmpeg_ir::features::Feature>,
     regeneration_parents: Vec<(FeatureId, FeatureId)>,
-    /// Offset planes whose stored frame states no side, or contradicts the plane.
-    offset_sides: OffsetSideReport,
 }
 
 pub(crate) fn neutral_feature_id(native_id: &str) -> Result<FeatureId, CodecError> {
@@ -97,7 +92,7 @@ pub(crate) fn neutral_feature_id(native_id: &str) -> Result<FeatureId, CodecErro
     FeatureId::mint(id).map_err(CodecError::malformed)
 }
 
-fn source_lookup_key(source: FeatureSource) -> String {
+pub(crate) fn source_lookup_key(source: FeatureSource) -> String {
     match source {
         FeatureSource::Reserved => "-1".to_owned(),
         FeatureSource::Id(id) => id.value().to_string(),
@@ -115,45 +110,6 @@ impl FeatureProjection {
         losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<(), CodecError> {
         model.features = self.features;
-        let OffsetSideReport {
-            unstated,
-            contradicted,
-            displayed,
-        } = &self.offset_sides;
-        if !unstated.is_empty() {
-            losses.push(
-                crate::loss::SldprtLossCode::FeatureOffsetPlaneSideAssumed.note(format!(
-                    "{} offset reference plane(s) ({unstated}) keep the side of the source plane \
-                     that the sign of D1 gives: D1 is a magnitude, and neither a stored frame of \
-                     the object nor the point and normal of its plane-data object states the \
-                     side.",
-                    unstated.count(),
-                )),
-            );
-        }
-        if !contradicted.is_empty() {
-            losses.push(
-                crate::loss::SldprtLossCode::FeatureOffsetPlaneFrameConflict.note(format!(
-                    "{} offset reference plane(s) ({contradicted}) store a frame, or a point and \
-                     normal, that is not the plane placed from the source plane at D1; each \
-                     entry names what differs and the side the plane keeps, on the source \
-                     plane's normal.",
-                    contradicted.count(),
-                )),
-            );
-        }
-        if !displayed.is_empty() {
-            losses.push(
-                crate::loss::SldprtLossCode::FeatureOffsetPlaneDistanceDisplayed.note(format!(
-                    "{} offset reference plane(s) ({displayed}) take their distance from the D1 \
-                     display, rounded to the display precision: the decoder reads no value of \
-                     the plane's D1 parameter object that the display shows. A bare display is \
-                     read in the part's length unit, or in millimetres where the part states \
-                     none.",
-                    displayed.count(),
-                )),
-            );
-        }
         for (child, parent) in self.regeneration_parents {
             let error = match model.set_feature_regeneration_parent(&child, &parent) {
                 Ok(()) => continue,
@@ -179,21 +135,6 @@ impl FeatureProjection {
         }
         Ok(())
     }
-
-    pub(super) fn into_model(
-        self,
-    ) -> Result<
-        (
-            cadmpeg_ir::document::Model,
-            Vec<cadmpeg_ir::report::loss::LossNote>,
-        ),
-        CodecError,
-    > {
-        let mut model = cadmpeg_ir::document::Model::default();
-        let mut losses = Vec::new();
-        self.install(&mut model, &mut losses)?;
-        Ok((model, losses))
-    }
 }
 
 struct FeatureOrdinal(Option<u64>);
@@ -207,8 +148,28 @@ impl fmt::Display for FeatureOrdinal {
     }
 }
 
+/// Whether the features of `history` are in the order of their source ids.
+pub(crate) fn source_ordered(history: &FeatureHistory) -> bool {
+    history.features.iter().any(|feature| {
+        feature.input_class.is_none()
+            && feature.xml_tag.eq_ignore_ascii_case("Extrusion")
+            && feature.parameters.len() == 1
+            && feature.source_value().is_some_and(|source| source > 0)
+    })
+}
+
+/// The place of `feature` in its history.
+pub(crate) fn feature_ordinal(feature: &Feature, source_ordered: bool) -> u64 {
+    source_ordered
+        .then(|| feature.source_value().map(u64::from))
+        .flatten()
+        .filter(|source| *source > 0)
+        .unwrap_or(u64::from(feature.ordinal))
+}
+
 pub(crate) fn project_feature_model(
     histories: &[FeatureHistory],
+    datums: &Datums,
 ) -> Result<FeatureProjection, cadmpeg_core::CodecError> {
     let (mut features, parents) = histories.iter().try_fold(
         (Vec::new(), Vec::new()),
@@ -237,12 +198,7 @@ pub(crate) fn project_feature_model(
                     features_by_source.insert(source, feature);
                 }
             }
-            let source_ordered = history.features.iter().any(|feature| {
-                feature.input_class.is_none()
-                    && feature.xml_tag.eq_ignore_ascii_case("Extrusion")
-                    && feature.parameters.len() == 1
-                    && feature.source_value().is_some_and(|source| source > 0)
-            });
+            let source_ordered = source_ordered(history);
             for feature in history
                 .features
                 .iter()
@@ -259,8 +215,17 @@ pub(crate) fn project_feature_model(
                 } else {
                     None
                 };
-                let dependencies = project_feature_dependencies(feature, &by_source)?;
                 let mut source_properties = feature.properties.clone();
+                copy_datum(feature, datums, &mut source_properties);
+                let mut dependencies =
+                    project_feature_dependencies(feature, &source_properties, &by_source)?;
+                if let Some(OffsetReference::Plane(plane)) = datums
+                    .offsets
+                    .get(&feature.id)
+                    .and_then(|offset| offset.reference.as_ref())
+                {
+                    dependencies.insert(neutral_feature_id(plane)?);
+                }
                 let states_references = FEATURE_REFERENCE_PROPERTIES
                     .iter()
                     .any(|name| source_properties.contains_key(*name));
@@ -273,11 +238,7 @@ pub(crate) fn project_feature_model(
                 }
                 let mut projected = cadmpeg_ir::features::Feature {
                     id: neutral_feature_id(&feature.id)?,
-                    ordinal: source_ordered
-                        .then(|| feature.source_value().map(u64::from))
-                        .flatten()
-                        .filter(|source| *source > 0)
-                        .unwrap_or(u64::from(feature.ordinal)),
+                    ordinal: feature_ordinal(feature, source_ordered),
                     name: (!feature.name.is_empty()).then(|| feature.name.clone()),
                     suppressed: Some(feature.suppressed),
                     dependencies,
@@ -289,6 +250,7 @@ pub(crate) fn project_feature_model(
                         cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
                             project_definition(
                                 feature,
+                                datums,
                                 &by_source,
                                 &native_by_source,
                                 &features_by_source,
@@ -339,663 +301,51 @@ pub(crate) fn project_feature_model(
                 }
             });
     }
-    let offset_sides = bind_offset_plane_references(&mut features);
     bind_native_construction_features(&mut features, histories);
     Ok(FeatureProjection {
         features,
         regeneration_parents,
-        offset_sides,
     })
 }
 
 pub(crate) fn project_features(
     histories: &[FeatureHistory],
+    datums: &Datums,
 ) -> Result<Vec<cadmpeg_ir::features::Feature>, cadmpeg_core::CodecError> {
-    project_feature_model(histories).map(|projection| projection.features)
+    project_feature_model(histories, datums).map(|projection| projection.features)
 }
 
-/// Project standalone history notes into the semantic-annotation arena.
-pub(crate) fn project_semantic_notes(
+/// The presentations of the standalone notes of `histories`.
+pub(crate) fn project_notes(
     histories: &[FeatureHistory],
-) -> Result<Vec<cadmpeg_ir::semantic_annotations::SemanticAnnotation>, CodecError> {
-    let mut notes = Vec::new();
-    for history in histories {
-        for feature in &history.features {
-            if !is_semantic_note(feature) {
-                continue;
-            }
+) -> Result<Vec<PmiAnnotation>, CodecError> {
+    histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| is_note(feature))
+        .map(|feature| {
             let native_id = feature
                 .id
                 .strip_prefix("sldprt:history:feature#")
                 .unwrap_or(&feature.id);
-            let id = format!(
-                "sldprt:semantic-annotation:note#{}",
+            let id = PmiId::mint(format!(
+                "sldprt:history:note#{}",
                 EncodedNativeKey(native_id)
-            );
-            let id = cadmpeg_ir::semantic_annotations::SemanticAnnotationId::mint(id)
-                .map_err(|_| CodecError::malformed("invalid SLDPRT semantic note ID"))?;
-            let mut text = Vec::new();
-            if let Some(value) = &feature.text {
-                let value = value.to_owned();
-                text.push(value);
-            }
-            notes.push(cadmpeg_ir::semantic_annotations::SemanticAnnotation {
-                text,
-                references: BTreeMap::new(),
-                value: None,
-                format: None,
-                position: None,
-                parameters: BTreeMap::new(),
-                assets: Vec::new(),
-                ..cadmpeg_ir::semantic_annotations::SemanticAnnotation::new(
-                    id,
-                    cadmpeg_ir::ids::Identity::try_from(feature.id.as_str())
-                        .map_err(|_| CodecError::malformed("invalid SLDPRT feature ID"))?,
-                    cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                    feature.kind.clone(),
-                    feature.ordinal,
-                    feature.id.clone(),
-                )
-            });
-        }
-    }
-    Ok(notes)
-}
-
-/// The offset reference planes whose stored records give the decoder no side
-/// or no distance.
-#[derive(Debug, Default)]
-pub(super) struct OffsetSideReport {
-    /// Planes at a nonzero `D1` whose side neither a stored frame nor the
-    /// point and normal of their plane-data object states.
-    pub(super) unstated: crate::loss::NamedCount,
-    /// Planes that store a frame, or a point and normal, other than the plane
-    /// placed from their source plane and `D1`, each with what differs and
-    /// the side the plane keeps.
-    pub(super) contradicted: crate::loss::NamedCount,
-    /// Planes whose distance is the `D1` display: the decoder reads no stored
-    /// value that the display shows.
-    pub(super) displayed: crate::loss::NamedCount,
-}
-
-const OFFSET_FRAME_TOLERANCE: f64 = 1.0e-8;
-
-fn same_offset_scalar(left: f64, right: f64) -> bool {
-    (left - right).abs() <= OFFSET_FRAME_TOLERANCE * left.abs().max(right.abs()).max(1.0)
-}
-
-/// Where a plane through `origin` with `normal` lies relative to the plane
-/// through `plane_origin` with `plane_normal`, when the two normals are
-/// parallel: its signed distance along `plane_normal`, and the length of the
-/// displacement of `origin` within that plane.
-fn parallel_plane_offset(
-    (plane_origin, plane_normal): (Point3, Vector3),
-    (origin, normal): (Point3, Vector3),
-) -> Option<(f64, f64)> {
-    let (plane_length, length) = (plane_normal.norm(), normal.norm());
-    if !(plane_length.is_finite()
-        && length.is_finite()
-        && plane_length > f64::EPSILON
-        && length > f64::EPSILON
-        && same_offset_scalar(
-            (normal.dot(plane_normal) / (length * plane_length)).abs(),
-            1.0,
-        ))
-    {
-        return None;
-    }
-    let displacement = Vector3::new(
-        origin.x - plane_origin.x,
-        origin.y - plane_origin.y,
-        origin.z - plane_origin.z,
-    );
-    let signed = displacement.dot(plane_normal) / plane_length;
-    let tangent = Vector3::new(
-        displacement.x - plane_normal.x * signed / plane_length,
-        displacement.y - plane_normal.y * signed / plane_length,
-        displacement.z - plane_normal.z * signed / plane_length,
-    );
-    Some((signed, tangent.norm()))
-}
-
-/// What an offset reference plane's stored frame says of the plane the decoder
-/// places from its source plane and `D1` (`sldprt.md` §2).
-#[derive(Debug, PartialEq)]
-enum StoredOffsetSide {
-    /// A frame parallel to the source plane at `D1` from it: the signed `D1`.
-    Stated(Length),
-    /// No stored frame, or the source plane's own frame: no side.
-    Unstated,
-    /// A frame that is not the placed plane, and what differs.
-    Contradicted(&'static str),
-}
-
-/// `D1` is a magnitude. A stored frame parallel to the source plane at the
-/// absolute `D1` from it states the side, wherever its origin lies in that
-/// plane; a stored frame in the source plane is the source plane's frame and
-/// states none (`sldprt.md` §2).
-fn stored_offset_side(
-    stored: Option<(Point3, Vector3, Vector3)>,
-    source: (Point3, Vector3),
-    distance: Length,
-) -> StoredOffsetSide {
-    let Some((origin, normal, _)) = stored else {
-        return StoredOffsetSide::Unstated;
-    };
-    let Some((signed, _)) = parallel_plane_offset(source, (origin, normal)) else {
-        return StoredOffsetSide::Contradicted("normal not parallel to the source plane");
-    };
-    if same_offset_scalar(signed.abs(), distance.get().abs()) {
-        return Length::new(distance.get().abs().copysign(signed))
-            .map_or(StoredOffsetSide::Unstated, StoredOffsetSide::Stated);
-    }
-    if same_offset_scalar(signed, 0.0) {
-        return StoredOffsetSide::Unstated;
-    }
-    StoredOffsetSide::Contradicted("parallel at a distance other than D1")
-}
-
-/// Bind each offset reference plane to its source plane and give its distance
-/// the side its stored frame, else the point and normal of its plane-data
-/// object, states. Returns the offset planes whose stored records state no
-/// side, contradict the placed plane, or store no distance.
-pub(super) fn bind_offset_plane_references(
-    features: &mut [cadmpeg_ir::features::Feature],
-) -> OffsetSideReport {
-    fn canonical_plane_id<'a>(
-        id: &'a FeatureId,
-        parents: &'a HashMap<FeatureId, FeatureId>,
-    ) -> &'a FeatureId {
-        let mut current = id;
-        let mut visited = HashSet::new();
-        loop {
-            if visited.contains(current) {
-                break;
-            }
-            visited.insert(current);
-            let Some(parent) = parents.get(current) else {
-                break;
-            };
-            current = parent;
-        }
-        current
-    }
-
-    fn history_key(feature: &cadmpeg_ir::features::Feature) -> Option<&str> {
-        feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| native.rsplit_once(':').map(|(history, _)| history))
-    }
-
-    let stored_frame = |feature: &cadmpeg_ir::features::Feature| {
-        let origin = parse_point3_mm(feature.source_properties.get("Origin")?)?.get();
-        let normal = parse_vector3(feature.source_properties.get("Normal")?)?;
-        let u_axis = parse_vector3(feature.source_properties.get("UAxis")?)?;
-        valid_plane_frame(normal, u_axis).then_some((origin, normal, u_axis))
-    };
-    let stored_plane_point = |feature: &cadmpeg_ir::features::Feature| {
-        Some((
-            parse_point3_mm(feature.source_properties.get("PlanePoint")?)?.get(),
-            parse_vector3(feature.source_properties.get("PlaneNormal")?)?,
-        ))
-    };
-    let same_scalar = same_offset_scalar;
-    let plane_frames_match = |left: (Point3, Vector3, Vector3),
-                              right: (Point3, Vector3, Vector3)| {
-        let left_normal_length = left.1.norm();
-        let right_normal_length = right.1.norm();
-        if !left_normal_length.is_finite()
-            || !right_normal_length.is_finite()
-            || left_normal_length <= f64::EPSILON
-            || right_normal_length <= f64::EPSILON
-        {
-            return false;
-        }
-        let normal_alignment = (left.1.x * right.1.x + left.1.y * right.1.y + left.1.z * right.1.z)
-            / (left_normal_length * right_normal_length);
-        if !same_scalar(normal_alignment.abs(), 1.0) {
-            return false;
-        }
-        let displacement = Vector3::new(
-            right.0.x - left.0.x,
-            right.0.y - left.0.y,
-            right.0.z - left.0.z,
-        );
-        let signed_distance =
-            (displacement.x * left.1.x + displacement.y * left.1.y + displacement.z * left.1.z)
-                / left_normal_length;
-        same_scalar(signed_distance, 0.0)
-    };
-    let plane_normal_matches = |left: (Point3, Vector3, Vector3),
-                                right: (Point3, Vector3, Vector3)| {
-        let left_normal_length = left.1.norm();
-        let right_normal_length = right.1.norm();
-        left_normal_length.is_finite()
-            && right_normal_length.is_finite()
-            && left_normal_length > f64::EPSILON
-            && right_normal_length > f64::EPSILON
-            && same_scalar(
-                ((left.1.x * right.1.x + left.1.y * right.1.y + left.1.z * right.1.z)
-                    / (left_normal_length * right_normal_length))
-                    .abs(),
-                1.0,
-            )
-    };
-    let serialized_reference_frame = |feature: &cadmpeg_ir::features::Feature| {
-        Some((
-            parse_point3_mm(feature.source_properties.get("ReferenceFaceOrigin")?)?.get(),
-            parse_vector3(feature.source_properties.get("ReferenceFaceNormal")?)?,
-            parse_vector3(feature.source_properties.get("ReferenceFaceUAxis")?)?,
-        ))
-    };
-    let offset_frame_matches = |reference: (Point3, Vector3, Vector3),
-                                result: (Point3, Vector3, Vector3),
-                                distance: Length| {
-        parallel_plane_offset((reference.0, reference.1), (result.0, result.1)).is_some_and(
-            |(signed, tangent)| {
-                same_scalar(tangent, 0.0) && same_scalar(signed.abs(), distance.get().abs())
-            },
-        )
-    };
-    let mut report = OffsetSideReport::default();
-    for feature in features.iter() {
-        if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane { .. })
-        ) && feature.source_properties.contains_key("DistanceDisplayed")
-        {
-            report
-                .displayed
-                .push(feature.name.as_deref().unwrap_or(feature.id.as_str()));
-        }
-    }
-    // Records the side a plane's stored records state, and returns the signed
-    // distance the plane takes: the side its stored frame states, else the
-    // side the point and normal of its plane-data object state, else the sign
-    // of `D1`.
-    let mut take_side =
-        |feature: &cadmpeg_ir::features::Feature, source: (Point3, Vector3), distance: Length| {
-            let label = feature.name.as_deref().unwrap_or(feature.id.as_str());
-            let frame = stored_offset_side(stored_frame(feature), source, distance);
-            let point = stored_offset_side(
-                stored_plane_point(feature).map(|(point, normal)| (point, normal, normal)),
-                source,
-                distance,
-            );
-            match (frame, point) {
-                (StoredOffsetSide::Stated(stated), StoredOffsetSide::Stated(other))
-                    if !same_scalar(distance.get(), 0.0)
-                        && other.get().signum() != stated.get().signum() =>
-                {
-                    report.contradicted.push(&format!(
-                        "{label}: plane-data point on the other side of the stored frame; \
-                         the frame's side kept"
-                    ));
-                    stated
-                }
-                (StoredOffsetSide::Stated(stated), _) => stated,
-                (frame, StoredOffsetSide::Stated(stated)) => {
-                    if let StoredOffsetSide::Contradicted(difference) = frame {
-                        report.contradicted.push(&format!(
-                            "{label}: stored frame {difference}; the plane-data point's side kept"
-                        ));
-                    }
-                    stated
-                }
-                (StoredOffsetSide::Contradicted(difference), _) => {
-                    report.contradicted.push(&format!(
-                        "{label}: stored frame {difference}; D1's sign kept"
-                    ));
-                    distance
-                }
-                (StoredOffsetSide::Unstated, StoredOffsetSide::Contradicted(difference)) => {
-                    report.contradicted.push(&format!(
-                        "{label}: plane-data point {difference}; D1's sign kept"
-                    ));
-                    distance
-                }
-                (StoredOffsetSide::Unstated, StoredOffsetSide::Unstated) => {
-                    if !same_scalar(distance.get(), 0.0) {
-                        report.unstated.push(label);
-                    }
-                    distance
-                }
-            }
-        };
-    let mut ordinals = HashMap::new();
-    for feature in features.iter() {
-        let id = feature.id.clone();
-        let value = (
-            feature.ordinal,
-            match feature.evaluation.definition() {
-                FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane { plane }) => {
-                    Some(principal_sketch_frame(*plane))
-                }
-                FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame }) => Some((
-                    frame.origin().get(),
-                    frame.normal().get(),
-                    frame.u_axis().get(),
-                )),
-                FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane { .. }) => {
-                    stored_frame(feature)
-                }
-                _ => None,
-            },
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane { .. })
-            ),
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(
-                    FeatureOperation::DatumPrincipalPlane { .. }
-                        | FeatureOperation::DatumPlane { .. }
-                )
-            ),
-        );
-        ordinals.insert(id, value);
-    }
-    // A zero-distance offset with an explicit feature reference is a geometric
-    // alias. Collapse only that provenance chain; independent coincident
-    // planes remain distinct candidates and stay ambiguous.
-    let mut zero_offset_parents = HashMap::new();
-    for feature in features.iter() {
-        let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::Feature { feature: reference }),
-            distance,
-        }) = feature.evaluation.definition()
-        else {
-            continue;
-        };
-        if same_scalar(distance.get(), 0.0) {
-            let id = feature.id.clone();
-            let reference = reference.clone();
-            zero_offset_parents.insert(id, reference);
-        }
-    }
-    for feature in features.iter_mut() {
-        let explicit_native_reference = feature.source_properties.contains_key("Reference")
-            || feature.source_properties.contains_key("Plane");
-        let result_frame = stored_frame(feature);
-        let source_reference_frame = serialized_reference_frame(feature);
-        let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference,
-            distance,
-        }) = feature.evaluation.definition()
-        else {
-            continue;
-        };
-        let Some(DatumPlaneReference::Feature {
-            feature: reference_id,
-        }) = reference.as_ref()
-        else {
-            continue;
-        };
-        let reference_id = reference_id.clone();
-        let invalid = reference_id == feature.id
-            || match ordinals.get(&reference_id) {
-                None => true,
-                Some((reference_ordinal, reference_frame, is_principal, is_base_plane)) => {
-                    let geometrically_compatible =
-                        reference_frame
-                            .zip(result_frame)
-                            .map(|(reference_frame, result_frame)| {
-                                offset_frame_matches(reference_frame, result_frame, *distance)
-                            });
-                    let explicit_principal_identity_without_face_fallback =
-                        explicit_native_reference
-                            && *is_principal
-                            && !(feature
-                                .source_properties
-                                .contains_key("ReferenceFaceOrigin")
-                                || feature
-                                    .source_properties
-                                    .contains_key("ReferenceFaceNormal")
-                                || feature.source_properties.contains_key("ReferenceFaceUAxis"));
-                    let explicit_frame_identity = explicit_native_reference
-                        && *is_base_plane
-                        && reference_frame.zip(result_frame).is_some_and(
-                            |(reference_frame, result_frame)| {
-                                plane_normal_matches(reference_frame, result_frame)
-                            },
-                        )
-                        && source_reference_frame.zip(*reference_frame).is_none_or(
-                            |(serialized, reference)| plane_frames_match(serialized, reference),
-                        );
-                    *reference_ordinal >= feature.ordinal
-                        && !(explicit_native_reference && geometrically_compatible == Some(true)
-                            || explicit_principal_identity_without_face_fallback
-                            || explicit_frame_identity)
-                }
-            };
-        if invalid {
-            feature.evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                    reference,
-                    ..
-                }) = definition
-                {
-                    *reference = None;
-                }
-            });
-            feature
-                .dependencies
-                .retain(|dependency| dependency != &reference_id);
-        } else {
-            feature.dependencies.insert(reference_id);
-        }
-    }
-    let mut frames = HashMap::new();
-    for feature in features.iter() {
-        let frame = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane { plane }) => {
-                principal_sketch_frame(*plane)
-            }
-            FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame }) => (
-                frame.origin().get(),
-                frame.normal().get(),
-                frame.u_axis().get(),
-            ),
-            _ => continue,
-        };
-        let id = feature.id.clone();
-        frames.insert(id, frame);
-    }
-
-    loop {
-        let mut changed = false;
-        let mut sides = Vec::new();
-        for (index, feature) in features.iter().enumerate() {
-            let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference: Some(DatumPlaneReference::Feature { feature: reference }),
-                distance,
-            }) = feature.evaluation.definition()
-            else {
-                continue;
-            };
-            if frames.contains_key(&feature.id) {
-                continue;
-            }
-            let Some(&(origin, normal, u_axis)) = frames.get(reference) else {
-                continue;
-            };
-            let stated = take_side(feature, (origin, normal), *distance);
-            if stated != *distance {
-                sides.push((index, stated));
-            }
-            let distance = stated;
-            let normal_length = normal.norm();
-            let id = feature.id.clone();
-            frames.insert(
-                id,
-                (
-                    Point3::new(
-                        origin.x + normal.x * distance.get() / normal_length,
-                        origin.y + normal.y * distance.get() / normal_length,
-                        origin.z + normal.z * distance.get() / normal_length,
-                    ),
-                    normal,
-                    u_axis,
-                ),
-            );
-            changed = true;
-        }
-        for (index, stated) in sides {
-            set_offset_distance(&mut features[index], stated);
-        }
-
-        let mut bindings = Vec::new();
-        for (index, feature) in features.iter().enumerate() {
-            let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference,
-                distance,
-            }) = feature.evaluation.definition()
-            else {
-                continue;
-            };
-            if !matches!(
-                reference,
-                None | Some(DatumPlaneReference::ResolvedPlane { .. })
-            ) {
-                continue;
-            }
-            let Some((origin, normal)) = stored_frame(feature)
-                .map(|(origin, normal, _)| (origin, normal))
-                .or_else(|| stored_plane_point(feature))
-            else {
-                continue;
-            };
-            if same_scalar(distance.get(), 0.0) {
-                continue;
-            }
-            let Some(history) = history_key(feature) else {
-                continue;
-            };
-            let serialized_reference_frame = serialized_reference_frame(feature);
-            let candidates = features
-                .iter()
-                .filter(|candidate| {
-                    candidate.ordinal < feature.ordinal
-                        || (serialized_reference_frame.is_some()
-                            && ordinals
-                                .get(&candidate.id)
-                                .is_some_and(|(_, _, is_principal, _)| *is_principal))
-                })
-                .filter(|candidate| history_key(candidate) == Some(history))
-                .filter_map(|candidate| {
-                    let &(candidate_origin, candidate_normal, candidate_u_axis) =
-                        frames.get(&candidate.id)?;
-                    if let Some(serialized_reference_frame) = serialized_reference_frame {
-                        if !plane_frames_match(
-                            serialized_reference_frame,
-                            (candidate_origin, candidate_normal, candidate_u_axis),
-                        ) {
-                            return None;
-                        }
-                    }
-                    let (signed, tangent) = parallel_plane_offset(
-                        (candidate_origin, candidate_normal),
-                        (origin, normal),
-                    )?;
-                    (same_scalar(tangent, 0.0) && same_scalar(signed.abs(), distance.get().abs()))
-                        .then_some((&candidate.id, distance.get().abs().copysign(signed)))
-                });
-            let mut candidates_by_root = HashMap::new();
-            for (candidate, distance) in candidates {
-                let root = canonical_plane_id(candidate, &zero_offset_parents);
-                candidates_by_root.entry(root).or_insert(distance);
-            }
-            let mut candidates = candidates_by_root.into_iter();
-            let Some((reference, distance)) = candidates.next() else {
-                continue;
-            };
-            if candidates.next().is_some() {
-                continue;
-            }
-            let reference = reference.clone();
-            bindings.push((index, (reference, distance)));
-        }
-        for (index, (reference, distance)) in bindings {
-            let Some(distance) = Length::new(distance) else {
-                continue;
-            };
-            let reference_copy = reference.clone();
-            let mut bound = false;
-            features[index].evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                    reference: slot,
-                    distance: stored_distance,
-                }) = definition
-                {
-                    *slot = Some(DatumPlaneReference::Feature {
-                        feature: reference_copy,
-                    });
-                    *stored_distance = distance;
-                    bound = true;
-                }
-            });
-            if !bound {
-                continue;
-            }
-            features[index].dependencies.insert(reference);
-            changed = true;
-        }
-        if !changed {
-            break;
-        }
-    }
-    for feature in features.iter_mut() {
-        let properties = &feature.source_properties;
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-                reference: reference @ None,
-                ..
-            }) = definition
-            {
-                *reference = (|| {
-                    Some(DatumPlaneReference::ResolvedPlane {
-                        frame:
-                            cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::from_parts(
-                                parse_point3_mm(properties.get("ReferenceFaceOrigin")?)?,
-                                cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                                    parse_vector3(properties.get("ReferenceFaceNormal")?)?,
-                                )?,
-                                cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                                    parse_vector3(properties.get("ReferenceFaceUAxis")?)?,
-                                )?,
-                            )?,
-                    })
-                })();
-            }
-        });
-    }
-    for feature in features.iter_mut() {
-        let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            reference: Some(DatumPlaneReference::ResolvedPlane { frame }),
-            distance,
-        }) = feature.evaluation.definition()
-        else {
-            continue;
-        };
-        let (source, distance) = ((frame.origin().get(), frame.normal().get()), *distance);
-        let stated = take_side(feature, source, distance);
-        if stated != distance {
-            set_offset_distance(feature, stated);
-        }
-    }
-    report
-}
-
-fn set_offset_distance(feature: &mut cadmpeg_ir::features::Feature, stated: Length) {
-    feature.evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
-            distance, ..
-        }) = definition
-        {
-            *distance = stated;
-        }
-    });
+            ))
+            .map_err(|_| CodecError::malformed("invalid SLDPRT note ID"))?;
+            let text = feature
+                .text
+                .as_ref()
+                .map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
+            let mut presentation = Presentation::new(text, None, Vec::new());
+            presentation.form = Some(PresentationForm::Note);
+            let mut note =
+                PmiAnnotation::new(id, Vec::new(), PmiDefinition::Presentation(presentation));
+            note.name = Some(feature.name.clone()).filter(|name| !name.is_empty());
+            note.native_ref = Some(feature.id.clone());
+            Ok(note)
+        })
+        .collect()
 }
 
 fn bind_native_construction_features(
@@ -1159,19 +509,18 @@ pub(crate) fn custom_property_attributes(
                 target: AttributeTarget::Document.into(),
                 name,
                 values: values.into_iter().map(Some).collect(),
-                native_ref: None,
             });
         }
     }
     Ok(attributes)
 }
 
-struct SourceBinding<'a> {
-    native: &'a str,
+pub(crate) struct SourceBinding<'a> {
+    pub(crate) native: &'a str,
     neutral: FeatureId,
 }
 
-fn unique_source_bindings(
+pub(crate) fn unique_source_bindings(
     history: &FeatureHistory,
 ) -> Result<HashMap<FeatureSource, Option<SourceBinding<'_>>>, CodecError> {
     let mut bindings = HashMap::new();
@@ -1328,11 +677,12 @@ fn project_feature_content(
 
 fn project_feature_dependencies(
     feature: &Feature,
+    properties: &BTreeMap<cadmpeg_core::text::NonBlankString, String>,
     by_source: &HashMap<String, FeatureId>,
 ) -> Result<cadmpeg_ir::features::selections::DistinctMembers<FeatureId>, CodecError> {
     let owner = neutral_feature_id(&feature.id)?;
     let mut dependencies = cadmpeg_ir::features::selections::DistinctMembers::default();
-    for reference in referenced_sources(&feature.properties) {
+    for reference in referenced_sources(properties) {
         let Some(dependency) = by_source.get(reference) else {
             continue;
         };
@@ -1405,6 +755,7 @@ pub(crate) fn project_configurations(
 /// Project every native feature dimension into the neutral parameter arena.
 fn project_definition(
     feature: &Feature,
+    datums: &Datums,
     by_source: &HashMap<String, FeatureId>,
     native_by_source: &HashMap<String, &str>,
     features_by_source: &HashMap<FeatureSource, &Feature>,
@@ -1465,10 +816,8 @@ fn project_definition(
             },
         ));
     }
-    if class == Some(FeatureClass::ReferencePlane) && is_offset_plane(feature) {
-        return Ok(
-            project_offset_plane(feature, by_source).unwrap_or_else(|| native_definition(feature))
-        );
+    if let Some(offset) = datums.offsets.get(&feature.id) {
+        return project_offset_plane(offset);
     }
     if let Some(plane) = principal_plane_in_history(feature, features_by_source, history_features) {
         return Ok(FeatureDefinition::Operation(
@@ -1476,7 +825,7 @@ fn project_definition(
         ));
     }
     if class == Some(FeatureClass::ReferencePlane) {
-        return Ok(project_datum_plane(feature).unwrap_or_else(|| {
+        return Ok(project_datum_plane(feature, datums).unwrap_or_else(|| {
             if feature.properties.contains_key("NativeRole") {
                 native_definition(feature)
             } else {
@@ -1487,13 +836,17 @@ fn project_definition(
         }));
     }
     if class == Some(FeatureClass::ReferenceAxis) {
-        return Ok(project_datum_axis(feature).unwrap_or_else(|| native_definition(feature)));
+        return Ok(
+            project_datum_axis(feature, datums).unwrap_or_else(|| native_definition(feature))
+        );
     }
     if class == Some(FeatureClass::ReferencePoint) {
-        return Ok(project_datum_point(feature).unwrap_or_else(|| native_definition(feature)));
+        return Ok(
+            project_datum_point(feature, datums).unwrap_or_else(|| native_definition(feature))
+        );
     }
     if class == Some(FeatureClass::CoordinateSystem) {
-        return Ok(project_datum_coordinate_system(feature).unwrap_or(
+        return Ok(project_datum_coordinate_system(feature, datums).unwrap_or(
             FeatureDefinition::Operation(FeatureOperation::Unresolved {
                 family: UnresolvedFamily::DatumCoordinateSystem,
             }),
@@ -1571,7 +924,7 @@ fn project_definition(
     } else if class == Some(FeatureClass::Scale) {
         project_scale(feature)
     } else if class == Some(FeatureClass::Hole) {
-        project_hole(feature, features_by_source, history_features)?
+        project_hole(feature, features_by_source, history_features)
             .unwrap_or_else(|| native_definition(feature))
     } else if class == Some(FeatureClass::Revolve) {
         project_revolve(feature, native_by_source)

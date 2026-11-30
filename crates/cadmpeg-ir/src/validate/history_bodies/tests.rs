@@ -176,7 +176,6 @@ fn off_face_pcurve_nest() -> BodyTopology {
             LinePcurve::try_new(Point2::new(0.0, 5.0), Point2::new(1.0, 0.0)).expect("a line"),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     nest.coedges[0].pcurves.push(PcurveUse {
         pcurve,

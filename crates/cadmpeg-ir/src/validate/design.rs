@@ -13,7 +13,7 @@
 //! statements that no rule about their operands checks.
 
 mod caches;
-mod configurations;
+pub(in crate::validate) mod configurations;
 mod constructions;
 mod containers;
 mod dimensions;
@@ -45,7 +45,7 @@ pub(super) mod selections;
 mod sheets;
 pub(super) mod states;
 mod target_states;
-mod tolerances;
+pub(in crate::validate) mod tolerances;
 mod walk;
 
 #[cfg(test)]
@@ -110,7 +110,9 @@ struct Held<'a> {
     holder: Holder<'a>,
     selections: Vec<SelectionView<'a>>,
     constructions: Vec<ConstructionView<'a>>,
+    native_frames: Vec<&'a crate::design::construction::FrameValue>,
     dimensions: Vec<BoundDimension<'a>>,
+    unread: Vec<(Option<&'a str>, &'static str)>,
 }
 
 /// Check the design layer of `ir` against part 10's scope-and-linkage,
@@ -119,15 +121,16 @@ struct Held<'a> {
 /// construction rules, and the rules of the feature vocabulary.
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
-    ir: &'a CadIr,
+    records: std::rc::Rc<records::DesignRecords<'a>>,
     ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<DesignIndex<'a>, CodecError> {
-    let mut index = DesignIndex::new(ir);
+    let ir = records.ir;
+    let mut index = DesignIndex::with_records(records);
     if ir.design.is_empty() {
         linkage::check_scope(ir, findings);
-        linkage::check_identities(ir, findings);
+        linkage::check_identities(ir, ids, findings);
         tolerances::check_definition_general_tolerances(ir, findings);
         if !ir.process.parameters.is_empty() {
             expressions::check_process_parameters(&index.records, findings);
@@ -149,10 +152,10 @@ pub(super) fn check_design<'a>(
     expressions::check_expressions(ctx, records, findings)?;
     dimensions::check_dimensions(records, findings);
     tolerances::check_tolerances(records, findings);
-    caches::check_caches(records, findings);
 
     let _depth = ctx.enter_nested("IR design validation")?;
     let held = collect(ctx, ir, &index)?;
+    caches::check_caches(&index.records, &held, findings);
     dimensions::check_bound_dimensions(&index.records, &held, findings);
     index.add_dependencies(&held);
     let states = matchers.states();
@@ -162,6 +165,7 @@ pub(super) fn check_design<'a>(
     selections::check(ctx, &index, matchers, &held, ids.native_view(), findings)?;
     selections::check_template_inputs(&index.records, &held, findings);
     constructions::check(&index, &held, findings);
+    ops::check_unread(&index.records, &held, findings);
     folds::check(&index, matchers, &held, findings);
     picked::check(&index, matchers, findings);
     sheets::check(&index, findings);
@@ -183,29 +187,34 @@ fn collect<'a>(
         record.walk(&mut into)?;
         if !into.selections.is_empty()
             || !into.constructions.is_empty()
+            || !into.native_frames.is_empty()
             || !into.dimensions.is_empty()
+            || !into.unread.is_empty()
         {
             held.push(Held {
                 holder,
                 selections: into.selections,
                 constructions: into.constructions,
+                native_frames: into.native_frames,
                 dimensions: into.dimensions,
+                unread: into.unread,
             });
         }
         Ok(())
     };
-    let owned_by_sketch = |sketch: &'a str, record: &'a str| match index.sketches.get(sketch) {
-        Some(sketch) => Holder::Owned {
-            feature: sketch.owner.as_str(),
-            record,
-        },
-        None => Holder::Record {
-            record,
-            scope: None,
-        },
-    };
+    let owned_by_sketch =
+        |sketch: &'a str, record: &'a str| match index.records.sketches.get(sketch) {
+            Some(sketch) => Holder::Owned {
+                feature: sketch.owner.as_str(),
+                record,
+            },
+            None => Holder::Record {
+                record,
+                scope: None,
+            },
+        };
     let owned_by_spatial =
-        |sketch: &'a str, record: &'a str| match index.spatial_sketches.get(sketch) {
+        |sketch: &'a str, record: &'a str| match index.records.spatial_sketches.get(sketch) {
             Some(sketch) => Holder::Owned {
                 feature: sketch.owner.as_str(),
                 record,

@@ -4,13 +4,15 @@
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
-use crate::records::configuration::table::{ConfigurationRow, ConfigurationTable, ConfiguredValue};
+use crate::records::configuration::table::{
+    ColumnTarget, ConfigurationRow, ConfigurationTable, ConfiguredValue,
+};
 use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod json;
 
@@ -36,7 +38,6 @@ pub(crate) struct DecodedConfigurations {
 pub(crate) fn decode_configurations(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<DecodedConfigurations, CodecError> {
     let mut documents = Vec::new();
@@ -50,13 +51,8 @@ pub(crate) fn decode_configurations(
             Ok(document) => documents.push(document),
             Err(error) if super::decode::record::is_fatal(&error) => return Err(error),
             Err(error) => {
-                losses.push(
-                    crate::loss::F3dLossCode::ConfigurationDocumentUndecoded.note(format!(
-                        "Configuration document {} remains in the source archive because its decoding failed: {error}",
-                        entry.name
-                    )),
-                );
-                given_up.extend(scan.give_up_entry(ctx, &entry.name, error)?);
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);
             }
         }
     }
@@ -125,105 +121,137 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
     candidates.is_empty().then_some(index)
 }
 
-/// Native and neutral records that configured objects name by indexed-record
-/// index.
+/// The stored records that configured objects name by indexed-record index.
 pub(crate) struct ConfigurationTargets<'a> {
     pub(crate) parameters: &'a [crate::records::parameters::DesignParameter],
     pub(crate) owners: &'a [crate::records::parameters::DesignParameterOwner],
     pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
-    pub(crate) neutral_parameters: &'a [cadmpeg_ir::features::parameters::DesignParameter],
-    pub(crate) neutral_features: &'a [cadmpeg_ir::features::Feature],
 }
 
-/// The one value that every item repeats.
-fn unique<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
+/// The first of `values`, where all of them have one `key`.
+fn unique<T, K: PartialEq>(
+    mut values: impl Iterator<Item = T>,
+    key: impl Fn(&T) -> K,
+) -> Option<T> {
     let first = values.next()?;
-    values.all(|value| value == first).then_some(first)
+    let shared = key(&first);
+    values.all(|value| key(&value) == shared).then_some(first)
 }
 
-impl ConfigurationTargets<'_> {
-    /// The neutral parameter of parameter record `record_index`, limited to
-    /// `stream` when it is stated.
-    pub(crate) fn parameter(
+impl<'a> ConfigurationTargets<'a> {
+    /// The parameter record `record_index`, limited to `stream` when it is
+    /// stated.
+    fn parameter_in(
         &self,
         record_index: u32,
         stream: Option<&str>,
-    ) -> Option<cadmpeg_ir::features::ParameterId> {
-        let id = unique(
-            self.parameters
-                .iter()
-                .filter(|parameter| {
-                    parameter.record_index == record_index
-                        && stream.is_none_or(|stream| {
-                            crate::ids::native_stream(&parameter.id) == Some(stream)
-                        })
-                })
-                .map(crate::ids::neutral_parameter_id),
-        )?;
-        self.neutral_parameters
-            .iter()
-            .any(|parameter| parameter.id == id)
-            .then_some(id)
+    ) -> Option<&'a crate::records::parameters::DesignParameter> {
+        unique(
+            self.parameters.iter().filter(|parameter| {
+                parameter.record_index == record_index
+                    && stream.is_none_or(|stream| {
+                        crate::ids::native_stream(&parameter.id) == Some(stream)
+                    })
+            }),
+            |parameter| crate::ids::neutral_parameter_id(parameter),
+        )
     }
 
-    pub(crate) fn owned_parameter(
+    /// The parameter record that a column of `target` names.
+    pub(crate) fn parameter(
         &self,
-        owner_record_index: u32,
-    ) -> Option<cadmpeg_ir::features::ParameterId> {
-        let (stream, parameter) = unique(
-            self.owners
-                .iter()
-                .filter(|owner| owner.record_index() == owner_record_index)
-                .map(|owner| {
-                    (
-                        crate::ids::native_stream(owner.id()),
-                        owner.parameter_record_index(),
-                    )
-                }),
-        )?;
-        self.parameter(parameter, Some(stream?))
+        target: &ColumnTarget,
+    ) -> Option<&'a crate::records::parameters::DesignParameter> {
+        match target {
+            ColumnTarget::Parameter(record) => self.parameter_in(*record, None),
+            ColumnTarget::OwnedParameter(record) => {
+                let owner = unique(
+                    self.owners
+                        .iter()
+                        .filter(|owner| owner.record_index() == *record),
+                    |owner| {
+                        (
+                            crate::ids::native_stream(owner.id()).map(str::to_owned),
+                            owner.parameter_record_index(),
+                        )
+                    },
+                )?;
+                self.parameter_in(
+                    owner.parameter_record_index(),
+                    Some(crate::ids::native_stream(owner.id())?),
+                )
+            }
+            ColumnTarget::Property(_) | ColumnTarget::Feature(_) => None,
+        }
     }
 
-    pub(crate) fn feature(
+    /// The parameter scope record `record_index`.
+    pub(crate) fn scope(
         &self,
-        scope_record_index: u32,
-    ) -> Option<&cadmpeg_ir::features::Feature> {
-        let id = unique(
+        record_index: u32,
+    ) -> Option<&'a crate::records::feature::scope::DesignParameterScope> {
+        unique(
             self.scopes
                 .iter()
-                .filter(|scope| scope.record_index == scope_record_index)
-                .map(crate::ids::neutral_feature_id),
-        )?;
-        self.neutral_features
-            .iter()
-            .find(|feature| feature.id == id)
+                .filter(|scope| scope.record_index == record_index),
+            |scope| crate::ids::neutral_feature_id(scope),
+        )
+    }
+}
+
+/// The neutral records that the columns of a configuration table name, each
+/// column by its id and target.
+pub(crate) trait ColumnRecords {
+    fn parameter(
+        &self,
+        column: &str,
+        target: &ColumnTarget,
+    ) -> Option<&cadmpeg_ir::features::parameters::DesignParameter>;
+
+    fn feature(&self, column: &str, scope: u32) -> Option<&cadmpeg_ir::features::Feature>;
+}
+
+/// The neutral records that the decoder projects from the stored records of
+/// `targets`.
+pub(crate) struct NeutralTargets<'a> {
+    pub(crate) targets: ConfigurationTargets<'a>,
+    pub(crate) parameters: &'a [cadmpeg_ir::features::parameters::DesignParameter],
+    pub(crate) features: &'a [cadmpeg_ir::features::Feature],
+}
+
+impl ColumnRecords for NeutralTargets<'_> {
+    fn parameter(
+        &self,
+        _column: &str,
+        target: &ColumnTarget,
+    ) -> Option<&cadmpeg_ir::features::parameters::DesignParameter> {
+        let id = crate::ids::neutral_parameter_id(self.targets.parameter(target)?);
+        self.parameters.iter().find(|parameter| parameter.id == id)
     }
 
-    /// The value of neutral parameter `id` whose evaluation in database
-    /// units is `evaluated`, typed as the parameter's own value.
-    pub(crate) fn parameter_value(
-        &self,
-        id: &cadmpeg_ir::features::ParameterId,
-        evaluated: FiniteReal,
-    ) -> Option<cadmpeg_ir::features::parameters::ParameterValue> {
-        use cadmpeg_ir::features::parameters::ParameterValue;
-        use cadmpeg_ir::scalar::{Angle, Length};
+    fn feature(&self, _column: &str, scope: u32) -> Option<&cadmpeg_ir::features::Feature> {
+        let id = crate::ids::neutral_feature_id(self.targets.scope(scope)?);
+        self.features.iter().find(|feature| feature.id == id)
+    }
+}
 
-        let parameter = self
-            .neutral_parameters
-            .iter()
-            .find(|parameter| &parameter.id == id)?;
-        match parameter.value.as_ref()? {
-            ParameterValue::Length(_) => {
-                Length::new(evaluated.get() * super::feature_project::DESIGN_LENGTH_TO_MILLIMETRE)
-                    .map(ParameterValue::Length)
-            }
-            ParameterValue::Angle(_) => Angle::new(evaluated.get()).map(ParameterValue::Angle),
-            ParameterValue::Real(_) => Some(ParameterValue::Real(evaluated)),
-            ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::String(_) => {
-                None
-            }
+/// The value of a parameter whose evaluation in database units is
+/// `evaluated`, typed as its own value `own`.
+pub(crate) fn typed_value(
+    own: &cadmpeg_ir::features::parameters::ParameterValue,
+    evaluated: FiniteReal,
+) -> Option<cadmpeg_ir::features::parameters::ParameterValue> {
+    use cadmpeg_ir::features::parameters::ParameterValue;
+    use cadmpeg_ir::scalar::{Angle, Length};
+
+    match own {
+        ParameterValue::Length(_) => {
+            Length::new(evaluated.get() * super::feature_project::DESIGN_LENGTH_TO_MILLIMETRE)
+                .map(ParameterValue::Length)
         }
+        ParameterValue::Angle(_) => Angle::new(evaluated.get()).map(ParameterValue::Angle),
+        ParameterValue::Real(_) => Some(ParameterValue::Real(evaluated)),
+        ParameterValue::Integer(_) | ParameterValue::Boolean(_) | ParameterValue::String(_) => None,
     }
 }
 
@@ -279,7 +307,7 @@ pub(crate) fn table_at(
 /// a selector, not a model variant.
 pub(crate) fn project(
     native: &[DesignConfiguration],
-    targets: &ConfigurationTargets<'_>,
+    targets: &impl ColumnRecords,
 ) -> Result<Projection, CodecError> {
     let mut projected = Vec::new();
     let table = projected_table(native)?;
@@ -328,7 +356,7 @@ fn project_row(
     row: &ConfigurationRow,
     ordinal: u32,
     active: bool,
-    targets: &ConfigurationTargets<'_>,
+    targets: &impl ColumnRecords,
 ) -> Result<cadmpeg_ir::features::parameters::DesignConfiguration, CodecError> {
     use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, ConfigurationFeatureState};
 
@@ -347,7 +375,7 @@ fn project_row(
         native_ref: Some(document.id()),
     };
     for cell in &row.cells {
-        let (parameter, expression, evaluated) = match &cell.value {
+        let (target, expression, evaluated) = match &cell.value {
             ConfiguredValue::Property { key, text } => {
                 let key = configuration_property_key("property:", key)?;
                 configuration.properties.insert(key, text.clone());
@@ -357,7 +385,7 @@ fn project_row(
                 record_index,
                 computed,
             } => {
-                match targets.feature(*record_index) {
+                match targets.feature(&cell.column_id, *record_index) {
                     Some(feature) => {
                         let evaluation = if *computed {
                             ConfigurationEvaluation::Active {
@@ -389,27 +417,31 @@ fn project_row(
                 record_index,
                 expression,
                 value,
-            } => (targets.parameter(*record_index, None), expression, *value),
+            } => (ColumnTarget::Parameter(*record_index), expression, *value),
             ConfiguredValue::OwnedParameter {
                 owner_record_index,
                 expression,
                 value,
             } => (
-                targets.owned_parameter(*owner_record_index),
+                ColumnTarget::OwnedParameter(*owner_record_index),
                 expression,
                 *value,
             ),
         };
-        match parameter {
+        match targets.parameter(&cell.column_id, &target) {
             Some(parameter) => {
-                if let Some(value) = targets.parameter_value(&parameter, evaluated) {
+                let value = parameter
+                    .value
+                    .as_ref()
+                    .and_then(|own| typed_value(own, evaluated));
+                if let Some(value) = value {
                     configuration
                         .parameter_values
-                        .insert(parameter.clone(), value);
+                        .insert(parameter.id.clone(), value);
                 }
                 configuration
                     .parameter_overrides
-                    .insert(parameter, expression.clone());
+                    .insert(parameter.id.clone(), expression.clone());
             }
             None => {
                 let key = configuration_property_key("parameter:", &cell.column_id)?;
@@ -420,24 +452,39 @@ fn project_row(
     Ok(configuration)
 }
 
+/// The features to which the body history binds an output body.
+pub(crate) fn body_producers(
+    features: &[cadmpeg_ir::features::Feature],
+) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
+    features
+        .iter()
+        .filter(|feature| !feature.evaluation.outputs().is_empty())
+        .map(|feature| feature.id.clone())
+        .collect()
+}
+
 /// Project the configuration tables of `native` into `model` and reconcile
 /// the active configuration with the features. A row copies the definition
 /// and dependencies of each feature it states, so this runs after every
-/// decode pass that rewrites a feature.
+/// decode pass that rewrites a feature. `producers` is [`body_producers`]
+/// taken before the owner pass, which can drop output links.
 pub(crate) fn attach(
     native: &crate::native::F3dNative,
     model: &mut cadmpeg_ir::document::Model,
+    producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let mut configurations = crate::design::decode::record::recover_partial(
         project(
             &native.design_configurations,
-            &ConfigurationTargets {
-                parameters: &native.design_parameters,
-                owners: &native.design_parameter_owners,
-                scopes: &native.design_parameter_scopes,
-                neutral_parameters: &model.parameters,
-                neutral_features: &model.features,
+            &NeutralTargets {
+                targets: ConfigurationTargets {
+                    parameters: &native.design_parameters,
+                    owners: &native.design_parameter_owners,
+                    scopes: &native.design_parameter_scopes,
+                },
+                parameters: &model.parameters,
+                features: &model.features,
             },
         )
         .map(|projection| projection.configurations),
@@ -446,24 +493,47 @@ pub(crate) fn attach(
         "Configuration projection",
     )?
     .unwrap_or_default();
-    reconcile_active_configurations(&mut model.features, &mut configurations)?;
+    let undecided =
+        undecided_suppression(&model.features, &native.design_parameter_scopes, producers);
+    reconcile_active_configurations(&mut model.features, &mut configurations, &undecided)?;
     model.configurations = configurations;
     Ok(())
+}
+
+pub(crate) fn undecided_suppression(
+    features: &[cadmpeg_ir::features::Feature],
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    producers: &BTreeSet<cadmpeg_ir::features::FeatureId>,
+) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
+    let unstored = scopes
+        .iter()
+        .filter(|scope| scope.stored_suppression().is_none())
+        .map(crate::ids::neutral_feature_id)
+        .collect::<BTreeSet<_>>();
+    features
+        .iter()
+        .filter(|feature| {
+            !producers.contains(&feature.id)
+                && (feature.suppressed.is_none() || unstored.contains(&feature.id))
+        })
+        .map(|feature| feature.id.clone())
+        .collect()
 }
 
 /// Make the active configurations and the current feature states agree where
 /// the source leaves one of them silent. A table lists only the features it
 /// toggles, so a suppressed feature with no row keeps that state in the active
-/// row. A Sketch scope's state identities do not decide its suppression, and a
-/// feature can have no stored state, so the active row supplies it. A row with
-/// a suppression column that names no feature could name the feature that
-/// gained a row, so that row records the assumption in a property.
+/// row. The active row supplies the state of each feature of `undecided`,
+/// whose records do not decide it (f3d.md §1.2). Every other feature keeps
+/// its state, so a row that contradicts it reaches the disagreement finding.
+/// A row with a suppression column that names no feature could name the
+/// feature that gained a row, so that row records the assumption in a
+/// property.
 pub(crate) fn reconcile_active_configurations(
     features: &mut [cadmpeg_ir::features::Feature],
     configurations: &mut [cadmpeg_ir::features::parameters::DesignConfiguration],
+    undecided: &BTreeSet<cadmpeg_ir::features::FeatureId>,
 ) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     for configuration in configurations.iter_mut().filter(|row| row.active) {
         let unresolved_column = configuration
             .properties
@@ -471,17 +541,11 @@ pub(crate) fn reconcile_active_configurations(
             .any(|key| key.as_str().starts_with("suppressed:"));
         for feature in features.iter_mut() {
             match configuration.feature_states.get(&feature.id) {
-                Some(state) if state.evaluation.is_suppressed() => {
-                    let undecided = feature.suppressed.is_none()
-                        || matches!(
-                            feature.evaluation.definition(),
-                            FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-                        );
-                    if undecided {
-                        feature.suppressed = Some(true);
+                Some(state) => {
+                    if undecided.contains(&feature.id) {
+                        feature.suppressed = Some(state.evaluation.is_suppressed());
                     }
                 }
-                Some(_) => {}
                 None => {
                     if feature.suppressed == Some(true) {
                         configuration

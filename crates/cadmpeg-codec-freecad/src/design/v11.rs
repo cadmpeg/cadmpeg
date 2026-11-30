@@ -7,11 +7,15 @@
 //! `MultiTransform` lists, which are its layout (§6.5). Each design object
 //! outside every Body is one feature, a member of the scope's root unordered
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
-//! `App::Link` is a `Place` feature in that `Group` (§6.7). A document with
+//! `App::Link` is a `Place` feature in that `Group` (§6.7). Each
+//! `Spreadsheet::Sheet` is a `Spreadsheet` feature whose cells are its
+//! parameters (§5.12). A document with
 //! no design object, no link, and no parameter has no scope (§5.1).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, PostStep};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -23,17 +27,14 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{Place, PlaceSet, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
+use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::operation_settings::FuzzyTolerance as LegacyFuzzyTolerance;
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureDefinition as LegacyDefinition, FeatureId,
-    FeatureOperation as LegacyOperation, UnresolvedFamily,
-};
-use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -41,32 +42,69 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::design::body::ReadBody;
+use crate::design::curve::ReadCurve;
+use crate::design::feature::{ReadFeature, ReadFuzzy};
+use crate::design::operation::ReadOperation;
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
+use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
+use crate::product::{ProductNodes, UnresolvedLink};
 
-mod parameters;
+mod joints;
+mod native_values;
+mod operations;
+pub(crate) mod parameters;
+pub(crate) mod sketches;
 pub(crate) mod states;
+
+/// The link records of a document, its joint records, and the decoded
+/// topology the joints' element names select.
+pub(crate) struct Assembly<'a> {
+    pub(crate) nodes: &'a ProductNodes,
+    pub(crate) joints: &'a [JointRecord],
+    pub(crate) topology: &'a [crate::topology_transfer::TopologyOccurrence],
+}
+
+pub(crate) struct Document<'a> {
+    pub(crate) graph: &'a crate::persistence::Graph,
+    /// Parameters and sheets read from the document's properties, before
+    /// dependency ordering of the parameter arena.
+    pub(crate) read: &'a crate::design::FileParameters,
+    /// The design objects as their properties store them.
+    pub(crate) features: &'a [ReadFeature],
+}
 
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
 /// the root definition `definition`. A record the projection cannot state in
 /// full is stated as far as it is read, with a loss in `losses` (§3.3). The
 /// scope's `unproduced` bodies are stated once the root owns its bodies
-/// ([`state_unproduced`]).
+/// ([`state_unproduced`]). Each Body container restates the Body's model
+/// feature, and each design feature the model feature of its id, without
+/// the fields it does not hold.
+///
+/// # Errors
+///
+/// A resource refusal while the restatements are stated.
 pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     definition: ProductDefinitionId,
-    objects: &[ObjectRecord],
-    properties: &[PropertyRecord],
-    links: &[ProductNodeRecord],
+    document: &Document<'_>,
+    assembly: &Assembly<'_>,
+    stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
+    let objects = &document.graph.objects;
+    let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
-    let history = History::of(&ir.model.features, &source);
+    let history = History::of(document.features, &source);
+    let sheets = sheets(&document.read.sheets, &history);
     let mut features = history
         .features
         .values()
-        .map(|legacy| feature(legacy, &source))
+        .map(|read| feature(read, &source, &sheets))
         .collect::<Vec<_>>();
     let mut grouped = history
         .features
@@ -74,16 +112,22 @@ pub(crate) fn project(
         .filter(|id| !history.contained.contains(**id))
         .map(|id| Member::Feature((*id).clone()))
         .collect::<BTreeSet<_>>();
-    let places = places(ir, &definition, objects, links, losses);
+    let mut places = places(ir, &definition, objects, assembly.nodes, losses);
+    places.extend(unresolved_places(objects, &assembly.nodes.unresolved));
     grouped.extend(places.iter().map(|place| Member::Feature(place.id.clone())));
     features.extend(places);
+    let joints = joints::project(ir, &definition, assembly, objects, properties, losses);
+    grouped.extend(joints.loose);
+    features.extend(joints.features);
     let mut containers = Vec::new();
     let mut body_containers = BTreeMap::new();
+    let mut body_objects = HashMap::new();
     let mut roots = Vec::new();
     let mut current = Vec::new();
+    let mut restated = Vec::new();
     for body in &history.bodies {
         let id = ContainerId::from(
-            Identity::from(body.feature.clone())
+            Identity::from(body.read.id.clone())
                 .with_kind(&cadmpeg_ir::identity_component!("container")),
         );
         let members = body
@@ -92,11 +136,23 @@ pub(crate) fn project(
             .cloned()
             .map(Member::Feature)
             .collect::<Vec<_>>();
-        // A stored empty `Tip` builds no member; a `Tip` that names no member
-        // of the Body fixes no rollback (cadir-v11.md §5.2), and the state at
-        // it is spelled `After(Container(body))`.
-        let (rollback, at) = match &body.tip {
-            None => (
+        let tip_position = body
+            .tip
+            .as_ref()
+            .and_then(|tip| body.members.iter().position(|member| member == tip));
+        let empty_tip = source.property(&body.read.object, "Tip").is_some_and(|property| {
+            property.type_name == "App::PropertyLink" && matches!(property.values(), [value] if value.tag == "Link" && value.attributes.get("value").is_some_and(String::is_empty))
+        });
+        let (rollback, at) = match tip_position {
+            Some(index) => (
+                Some(
+                    members
+                        .get(index + 1)
+                        .map_or(Rollback::End, |next| Rollback::Before(next.clone())),
+                ),
+                Position::After(members[index].clone()),
+            ),
+            None if empty_tip => (
                 Some(
                     members
                         .first()
@@ -104,42 +160,30 @@ pub(crate) fn project(
                 ),
                 Position::Start(id.clone()),
             ),
-            Some(tip) => match body.members.iter().position(|member| member == tip) {
-                Some(index) => (
-                    Some(
-                        members
-                            .get(index + 1)
-                            .map_or(Rollback::End, |next| Rollback::Before(next.clone())),
-                    ),
-                    Position::After(members[index].clone()),
-                ),
-                None => (None, Position::After(Member::Container(id.clone()))),
-            },
+            None => (None, Position::After(Member::Container(id.clone()))),
         };
         current.push(CurrentState {
             at,
-            bodies: body.outputs.clone(),
+            bodies: body.read.outputs.clone(),
             poses: BTreeMap::default(),
-            status: body
-                .native_ref
-                .as_deref()
-                .map_or(EvaluationStatus::Current, |object| source.status(object)),
-            native_ref: body.native_ref.clone(),
+            status: source.status(&body.read.object),
+            native_ref: Some(body.read.object.clone()),
         });
+        restated.push((&body.read.id, id.clone(), body.cut()));
         roots.push(id.clone());
-        body_containers.insert(body.feature.clone(), id.clone());
+        body_containers.insert(body.read.id.clone(), id.clone());
+        body_objects.insert(body.read.object.as_str(), id.clone());
         containers.push(Container::Ordered {
             id,
             kind: OrderedKind::Body,
             members,
             folders: Vec::new(),
             rollback,
-            placement: body
-                .native_ref
-                .as_deref()
-                .and_then(|object| source.placement(object)),
+            placement: source.placement(&body.read.object),
         });
     }
+    roots.extend(joints.groups.iter().map(|group| group.id().clone()));
+    containers.extend(joints.groups);
     if !grouped.is_empty() {
         let id = ContainerId::from(Identity::compose(
             &cadmpeg_ir::identity_namespace!("fcstd", "design", "container"),
@@ -154,46 +198,108 @@ pub(crate) fn project(
     }
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
-    let carriers = properties
-        .iter()
-        .map(|property| (property.id.as_str(), property.type_name.as_str()))
-        .collect::<HashMap<_, _>>();
     let parameters = parameters::project(
-        ir,
+        [&document.read.parameters, &joints.parameters],
         &definition,
         &body_containers,
         &features,
-        &carriers,
+        objects,
+        properties,
         losses,
     );
     if features.is_empty() && parameters.is_empty() {
-        return;
+        return Ok(());
     }
+    let scope = sketches::Scope {
+        ctx,
+        parameters: &document.read.parameters,
+        stored: stored_sketches,
+        source: &source,
+        objects,
+        bodies: body_objects,
+        grouped: &grouped,
+        containers: &containers,
+    };
+    let sketches = sketches::project(&scope, &mut features, losses)?;
+    let stated_features = features
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
+    // The features whose own result is in the current state: each Body, and
+    // each member of the Group that changes state and stores a body.
+    let current_features = features
+        .iter()
+        .filter(|feature| {
+            let read = history.features.get(&feature.id);
+            grouped.contains(&Member::Feature(feature.id.clone()))
+                && read.is_some_and(|read| !read.outputs.is_empty())
+                && !matches!(feature.suppressed, Some(Dimension::Literal(true)))
+                && !feature.definition.operation.cannot_change_state()
+        })
+        .map(|feature| &feature.id)
+        .chain(body_containers.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let operation_context = operations::Context {
+        parameters: &parameters,
+        sketches: &sketches.sketches,
+        source: &source,
+        features: &history.features,
+        stated_features: &stated_features,
+        current_features: &current_features,
+        bodies: &body_containers,
+        scope: &scope,
+        targets: &sketches.targets,
+    };
+    for feature in &mut features {
+        let Some(read) = history.features.get(&feature.id) else {
+            continue;
+        };
+        if let Some((operation, unstated)) = operations::project(
+            read,
+            history.contained.contains(&feature.id),
+            &operation_context,
+            losses,
+        ) {
+            feature.definition.operation = operation;
+            if unstated {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
+        }
+    }
+    native_values::project(
+        &mut features,
+        &history.features,
+        &parameters,
+        &document.read.parameters,
+        &source,
+        losses,
+    );
+    ir.design.sketches = sketches.sketches;
+    ir.design.sketch_entities = sketches.entities;
+    ir.design.sketch_constraints = sketches.constraints;
     ir.design.containers = containers;
     ir.design.features = features;
     ir.design.parameters = parameters;
+    ir.design.spreadsheets = sheets.into_values().collect();
     // A member of the Group that changes state has its own result, the
     // bodies of its shape (§5.3).
     for member in grouped {
         let Member::Feature(id) = &member else {
             continue;
         };
-        let Some(legacy) = history.features.get(id) else {
+        let Some(read) = history.features.get(id) else {
             continue;
         };
-        let bodies = legacy.evaluation.outputs();
-        if bodies.is_empty() || ir.is_stateless(id, None).unwrap_or(true) {
+        if read.outputs.is_empty() || ir.is_stateless(id, None).unwrap_or(true) {
             continue;
         }
         current.push(CurrentState {
             at: Position::After(member.clone()),
-            bodies: bodies.clone(),
+            bodies: read.outputs.clone(),
             poses: BTreeMap::default(),
-            status: legacy
-                .native_ref
-                .as_deref()
-                .map_or(EvaluationStatus::Current, |object| source.status(object)),
-            native_ref: legacy.native_ref.clone(),
+            status: source.status(&read.object),
+            native_ref: Some(read.object.clone()),
         });
     }
     ir.design.scopes.push(DesignScope {
@@ -201,10 +307,19 @@ pub(crate) fn project(
         roots,
         active_configuration: None,
         active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
+        occurrences: joints.grounded,
         current,
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
+    for (body, container, cut) in restated {
+        ir.model.restated_mut().record(
+            body.as_str(),
+            Restater::Record(container.as_str().to_owned()),
+            cut,
+        );
+    }
+    Ok(())
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
@@ -297,14 +412,14 @@ fn spanned_definitions<'a>(
     spanned
 }
 
-/// The `Place` or `PlaceSet` feature of each `App::Link` (§6.7): the
-/// feature places the occurrences of the link that a definition of the
+/// The `Place` or `PlaceSet` feature of each `App::Link` of `nodes` (§6.7):
+/// the feature places the occurrences of the link that a definition of the
 /// scope of `definition` owns.
 fn places(
     ir: &CadIr,
     definition: &ProductDefinitionId,
     objects: &[ObjectRecord],
-    links: &[ProductNodeRecord],
+    nodes: &ProductNodes,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature> {
     let spanned = spanned_definitions(
@@ -341,16 +456,21 @@ fn places(
         .map(|object| (object.id().as_str(), object.name()))
         .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
-    for link in links
+    for link in nodes
+        .records
         .iter()
         .filter(|link| matches!(link.node, ProductNode::Occurrence(_)))
     {
         let container = crate::native::model_id("occurrence", &link.object, "container");
+        // The occurrences of the link in its other containers repeat these.
         let placed = by_object
             .get(link.object.as_str())
             .into_iter()
             .flatten()
-            .filter(|occurrence| occurrence.id.as_str() != container)
+            .filter(|occurrence| {
+                occurrence.id.as_str() != container
+                    && !crate::product::is_listing_copy(occurrence.id.as_str())
+            })
             .collect::<Vec<_>>();
         let operation = match placed.as_slice() {
             [] => continue,
@@ -381,6 +501,7 @@ fn places(
             continue;
         };
         features.push(Feature {
+            unstated: None,
             id,
             name: names
                 .get(link.object.as_str())
@@ -401,13 +522,49 @@ fn places(
     features
 }
 
+/// The feature of each link given up for a member or element list
+/// stored in a form the decoder cannot read: a `Place` whose operation is
+/// unresolved, at the placement the link stores (§3.3).
+fn unresolved_places(objects: &[ObjectRecord], unresolved: &[UnresolvedLink]) -> Vec<Feature> {
+    let mut features = Vec::new();
+    for link in unresolved {
+        let Ok(id) = FeatureId::mint(format!(
+            "fcstd:design:feature#{}",
+            crate::native::id_key(&link.object)
+        )) else {
+            continue;
+        };
+        features.push(Feature {
+            unstated: None,
+            id,
+            name: objects
+                .iter()
+                .find(|object| object.id() == &link.object)
+                .map(|object| object.name().to_owned()),
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::unresolved(OperationFamily::Place),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: link.placement.and_then(fixed).map(Box::new),
+            component: None,
+            driven_by: None,
+            native_ref: Some(link.object.clone()),
+        });
+    }
+    features
+}
+
 /// The `Place` of the one occurrence `occurrence` of link `link`. A link
 /// that is no array states its `Placement` and its scale (§6.7): under its
 /// parent where `LinkTransform` is false, and after the linked object's own
 /// occurrence where it is true and the scope holds that occurrence (`own`).
 /// Where it is true and the scope holds no such occurrence, the `Place`
-/// states neither, with a loss naming the link. The identity is absent
-/// under `Parent` with no scale (§2.4).
+/// states neither, with a design loss where the product occurrence
+/// already states a transform. The identity is absent under `Parent` with no
+/// scale (§2.4).
 fn place(
     link: &ProductNodeRecord,
     occurrence: &Occurrence,
@@ -423,7 +580,7 @@ fn place(
     } else {
         Some(PlacementBase::Parent)
     };
-    if scalar && base.is_none() {
+    if scalar && base.is_none() && occurrence.transform.is_some() {
         losses.push(
             FreecadLossCode::FeatureLinkPlacementUnresolved.note(format!(
                 "link {} composes its Placement after the linked object's own placement, \
@@ -468,7 +625,7 @@ fn scale_factors(factors: [f64; 3]) -> Option<ScaleFactors> {
         ScaleFactors::Uniform(Dimension::Literal(x))
     } else {
         ScaleFactors::PerAxis {
-            factors: [x, y, z].map(Dimension::Literal),
+            factors: [x, y, z].map(|factor| Some(Dimension::Literal(factor))),
             frame: None,
         }
     })
@@ -477,7 +634,18 @@ fn scale_factors(factors: [f64; 3]) -> Option<ScaleFactors> {
 /// The frame `frame` a source stores as a placement: one fixed step
 /// (§5.9).
 fn fixed(frame: FiniteFrame) -> Option<Construction<kinds::Frame>> {
-    let transform = frame.transform();
+    Some(Construction {
+        inputs: Vec::new(),
+        after: vec![PostStep::Fixed(frame.transform())],
+        solution: None,
+        mode: None,
+        resolved: Some(frame_value(frame)?),
+        resolved_in: BTreeMap::new(),
+    })
+}
+
+/// The origin and axes of frame `frame`.
+fn frame_value(frame: FiniteFrame) -> Option<FrameValue> {
     let rows = frame.rows();
     let axis = |column: usize| {
         UnitVector3::new(Vector3::new(
@@ -486,18 +654,11 @@ fn fixed(frame: FiniteFrame) -> Option<Construction<kinds::Frame>> {
             rows[2][column],
         ))
     };
-    Some(Construction {
-        inputs: Vec::new(),
-        after: vec![PostStep::Fixed(transform)],
-        solution: None,
-        mode: None,
-        resolved: Some(FrameValue {
-            origin: FinitePoint3::new(Point3::new(rows[0][3], rows[1][3], rows[2][3]))?,
-            x_axis: axis(0)?,
-            y_axis: axis(1)?,
-            z_axis: axis(2)?,
-        }),
-        resolved_in: BTreeMap::new(),
+    Some(FrameValue {
+        origin: FinitePoint3::new(Point3::new(rows[0][3], rows[1][3], rows[2][3]))?,
+        x_axis: axis(0)?,
+        y_axis: axis(1)?,
+        z_axis: axis(2)?,
     })
 }
 
@@ -506,10 +667,8 @@ fn fixed(frame: FiniteFrame) -> Option<Construction<kinds::Frame>> {
 struct Source<'a> {
     /// The objects `FreeCAD` marks `Touched`, out of date.
     touched: BTreeSet<&'a str>,
-    /// The `Placement` property of each object that stores one.
-    placements: HashMap<&'a str, &'a PropertyRecord>,
     /// The properties each object stores, by object and name.
-    stored: BTreeSet<(&'a str, &'a str)>,
+    properties: HashMap<(&'a str, &'a str), &'a PropertyRecord>,
     /// The objects a `MultiTransform` lists in `Transformations`.
     stages: BTreeSet<&'a str>,
 }
@@ -521,37 +680,30 @@ impl<'a> Source<'a> {
             .filter(|object| object.attributes.get("Touched").map(String::as_str) == Some("1"))
             .map(|object| object.id().as_str())
             .collect();
-        let stored = properties
-            .iter()
-            .map(|property| (property.owner.as_str(), property.name.as_str()))
-            .collect();
-        let placements = properties
-            .iter()
-            .filter(|property| property.name == "Placement")
-            .map(|property| (property.owner.as_str(), property))
-            .collect();
+        let mut stored = HashMap::new();
+        for property in properties {
+            stored
+                .entry((property.owner.as_str(), property.name.as_str()))
+                .or_insert(property);
+        }
         Self {
             touched,
-            placements,
-            stored,
+            properties: stored,
             stages: multi_transform_stages(objects, properties),
         }
     }
 
-    /// Whether the object `legacy` was read from stores property `name`.
-    fn stores(&self, legacy: &LegacyFeature, name: &str) -> bool {
-        legacy
-            .native_ref
-            .as_deref()
-            .is_some_and(|object| self.stored.contains(&(object, name)))
+    /// The property `name` that object `object` stores.
+    fn property(&self, object: &str, name: &str) -> Option<&'a PropertyRecord> {
+        self.properties.get(&(object, name)).copied()
     }
 
     /// The `Placement` that object `object` stores, as a construction: `None`
     /// where it stores none or the identity, which no binding of it is
-    /// stated for (§2.4). The product layer refuses an unreadable
-    /// `Placement` before this projection runs.
+    /// stated for (§2.4), and where the product layer reports it unreadable.
     fn placement(&self, object: &str) -> Option<Box<Construction<kinds::Frame>>> {
-        let frame = crate::placement::placement_matrix_unreported(self.placements.get(object)?)?;
+        let frame =
+            crate::placement::placement_matrix_unreported(self.property(object, "Placement")?)?;
         if frame.transform() == Transform::identity() {
             return None;
         }
@@ -568,11 +720,8 @@ impl<'a> Source<'a> {
         }
     }
 
-    fn is_stage(&self, legacy: &LegacyFeature) -> bool {
-        legacy
-            .native_ref
-            .as_deref()
-            .is_some_and(|object| self.stages.contains(object))
+    fn is_stage(&self, object: &str) -> bool {
+        self.stages.contains(object)
     }
 }
 
@@ -600,66 +749,71 @@ fn multi_transform_stages<'a>(
 /// The design objects of the document and the `PartDesign::Body` objects among
 /// them.
 struct History<'a> {
-    features: BTreeMap<&'a FeatureId, &'a LegacyFeature>,
+    features: BTreeMap<&'a FeatureId, &'a ReadFeature>,
     bodies: Vec<BodyHistory<'a>>,
     contained: BTreeSet<FeatureId>,
 }
 
 /// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
 struct BodyHistory<'a> {
-    feature: &'a FeatureId,
+    read: &'a ReadFeature,
+    tree: &'a ReadBody,
     members: Vec<FeatureId>,
     tip: Option<FeatureId>,
-    outputs: Vec<BodyId>,
-    native_ref: Option<String>,
+}
+
+impl BodyHistory<'_> {
+    /// The fields of the Body's model feature that its container does not
+    /// state.
+    fn cut(&self) -> Vec<&'static str> {
+        let mut cut = Vec::new();
+        if self.read.arena_copy.is_some()
+            || self.tree.children != self.members
+            || self.tree.tip != self.tip
+        {
+            cut.push("definition");
+            if !self.read.dependencies.is_empty() {
+                cut.push("dependencies");
+            }
+        }
+        if !self.read.name.trim().is_empty() {
+            cut.push("name");
+        }
+        if self.read.suppressed.is_some() {
+            cut.push("suppressed");
+        }
+        cut
+    }
 }
 
 impl<'a> History<'a> {
-    fn of(legacy: &'a [LegacyFeature], source: &Source<'_>) -> Self {
-        let mut ordered = legacy.iter().collect::<Vec<_>>();
+    fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
+        let mut ordered = read.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|feature| (feature.ordinal, &feature.id));
         let mut features = BTreeMap::new();
-        let mut bodies = Vec::new();
-        let mut contained = BTreeSet::new();
-        let containers = ordered
-            .iter()
-            .filter_map(
-                |feature| match feature.evaluation.definition().operation() {
-                    LegacyOperation::TreeNode {
-                        role: FeatureTreeNodeRole::SolidBodies,
-                        children,
-                    } => Some((*feature, children)),
-                    _ => None,
-                },
-            )
-            .collect::<Vec<_>>();
-        let container_ids = containers
-            .iter()
-            .map(|(feature, _)| &feature.id)
-            .collect::<BTreeSet<_>>();
-        for feature in &ordered {
-            if !container_ids.contains(&feature.id) && !source.is_stage(feature) {
-                features.insert(&feature.id, *feature);
+        let mut trees = Vec::new();
+        for feature in ordered {
+            if let ReadOperation::Body(tree) = &feature.operation {
+                trees.push((feature, tree));
+            } else if !source.is_stage(&feature.object) {
+                features.insert(&feature.id, feature);
             }
         }
-        for (feature, children) in containers {
+        let mut bodies = Vec::new();
+        let mut contained = BTreeSet::new();
+        for (feature, tree) in trees {
             let mut members = Vec::new();
-            for child in &**children {
+            for child in &tree.children {
                 if features.contains_key(child) && contained.insert(child.clone()) {
                     members.push(child.clone());
                 }
             }
-            let tip = children
-                .active_child()
-                .as_ref()
-                .filter(|tip| members.contains(tip))
-                .cloned();
+            let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
-                feature: &feature.id,
+                read: feature,
+                tree,
                 members,
                 tip,
-                outputs: feature.evaluation.outputs().clone(),
-                native_ref: feature.native_ref.clone(),
             });
         }
         Self {
@@ -670,70 +824,77 @@ impl<'a> History<'a> {
     }
 }
 
-/// The feature of `legacy`. Its `refine` and `fuzzy_tolerance` are stated only
-/// where the object stores `Refine` and `FuzzyTolerance` (§2.4): the decoded
-/// definition fills the one the object lacks. A Part workbench feature that
-/// applies its `Placement` after its operation states it as its `placement`
-/// (§5.10); a primitive or a curve primitive places its own local frame.
-fn feature(legacy: &LegacyFeature, source: &Source<'_>) -> Feature {
-    let (operation, refine, fuzzy_tolerance) = match legacy.evaluation.definition() {
-        LegacyDefinition::PostProcess {
-            operation,
-            refine,
-            fuzzy_tolerance,
-        } => (
-            operation,
-            source.stores(legacy, "Refine").then_some(*refine),
-            source
-                .stores(legacy, "FuzzyTolerance")
-                .then_some(match fuzzy_tolerance {
-                    LegacyFuzzyTolerance::KernelDefault => FuzzyTolerance::KernelDefault,
-                    LegacyFuzzyTolerance::Automatic => FuzzyTolerance::Automatic,
-                    LegacyFuzzyTolerance::Explicit(value) => {
-                        FuzzyTolerance::Explicit(Dimension::Literal(*value))
-                    }
-                }),
-        ),
-        LegacyDefinition::Operation(operation) => (operation, None, None),
+/// The sheet record of each spreadsheet feature of `history`, by its
+/// feature (§5.12). `spreadsheets` is the sheets read from the document.
+fn sheets<'a>(
+    spreadsheets: &'a [crate::design::stored::StoredSheet],
+    history: &History<'a>,
+) -> BTreeMap<&'a FeatureId, Spreadsheet> {
+    spreadsheets
+        .iter()
+        .filter_map(|stored| {
+            let (feature, _) = history.features.get_key_value(&stored.feature)?;
+            Some((*feature, stored.sheet.clone()))
+        })
+        .collect()
+}
+
+/// The feature of `read`. A Part workbench feature that applies its
+/// `Placement` after its operation states it as its `placement` (§5.10); a
+/// primitive or a curve primitive places its own local frame.
+fn feature(
+    read: &ReadFeature,
+    source: &Source<'_>,
+    sheets: &BTreeMap<&FeatureId, Spreadsheet>,
+) -> Feature {
+    let operation = match sheets.get(&read.id) {
+        Some(sheet) => FeatureOperation::Spreadsheet(sheet.id.clone()),
+        None => operation(read),
     };
-    let operation = self::operation(legacy, operation);
-    let kind = legacy.source_tag.as_deref();
-    let placed = kind.is_some_and(|kind| kind.starts_with("Part::"))
-        && match &operation {
-            FeatureOperation::Stored { .. }
-            | FeatureOperation::Unresolved {
-                family:
-                    OperationFamily::Primitive
-                    | OperationFamily::Datum
-                    | OperationFamily::Sketch
-                    | OperationFamily::SpatialSketch,
-            } => false,
-            // A section (a `Part::Boolean`) and a projection on a surface
-            // place their result; the other curves place their local frame.
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Curve,
-            } => matches!(kind, Some("Part::Section" | "Part::ProjectOnSurface")),
-            _ => true,
-        };
-    let placement = legacy
-        .native_ref
-        .as_deref()
-        .filter(|_| placed)
-        .and_then(|object| source.placement(object));
+    let placed = read.kind.starts_with("Part::")
+        && !matches!(
+            read.operation,
+            ReadOperation::Stored
+                | ReadOperation::Primitive(_)
+                | ReadOperation::Plane(_)
+                | ReadOperation::Datum(_)
+                | ReadOperation::Sketch(_)
+                | ReadOperation::Curve(
+                    ReadCurve::Vertex(_)
+                        | ReadCurve::Line { .. }
+                        | ReadCurve::Circle { .. }
+                        | ReadCurve::RegularPolygon { .. }
+                )
+                | ReadOperation::Helix(_)
+                | ReadOperation::Import(_)
+                | ReadOperation::Reverse(_)
+        );
     Feature {
-        id: legacy.id.clone(),
-        name: legacy.name.clone(),
-        suppressed: legacy.suppressed.map(Dimension::Literal),
+        unstated: None,
+        id: read.id.clone(),
+        name: Some(read.name.clone()),
+        suppressed: read.suppressed.map(Dimension::Literal),
         definition: FeatureDefinition {
             operation,
             assembly: None,
-            refine,
-            fuzzy_tolerance,
+            refine: match read.operation {
+                ReadOperation::Refine(_) => Some(true),
+                _ => read.refine,
+            },
+            fuzzy_tolerance: read.fuzzy.map(|fuzzy| match fuzzy {
+                ReadFuzzy::KernelDefault => FuzzyTolerance::KernelDefault,
+                ReadFuzzy::Automatic => FuzzyTolerance::Automatic,
+                ReadFuzzy::Explicit(value) => FuzzyTolerance::Explicit(Dimension::Literal(value)),
+            }),
         },
-        placement,
+        placement: if placed {
+            source.placement(&read.object)
+        } else {
+            None
+        },
         component: None,
         driven_by: None,
-        native_ref: legacy.native_ref.clone(),
+        native_ref: Some(read.object.clone()),
     }
 }
 
@@ -746,105 +907,49 @@ fn native(kind: &str) -> FeatureOperation {
     }
 }
 
-/// The feature's operation: its family where the decoder reads the operation,
-/// and the source's kind where it does not.
-fn operation(legacy: &LegacyFeature, operation: &LegacyOperation) -> FeatureOperation {
-    let kind = legacy.source_tag.as_deref().unwrap_or("feature");
-    let family = match operation {
-        LegacyOperation::StoredGeometry {} => {
+/// The feature's operation before its operands are stated: its family where
+/// the operation is read, and the source's kind where it is not.
+fn operation(read: &ReadFeature) -> FeatureOperation {
+    let family = match &read.operation {
+        ReadOperation::Stored | ReadOperation::Import(_) | ReadOperation::Binder(_) => {
             return FeatureOperation::Stored {
-                bodies: Some(legacy.evaluation.outputs().clone()),
+                bodies: Some(read.outputs.clone()),
                 tessellations: Vec::new(),
                 origin: StoredOrigin::Base {},
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
             }
         }
-        LegacyOperation::Sketch { .. } => OperationFamily::Sketch,
-        LegacyOperation::TreeNode {
-            role: FeatureTreeNodeRole::Equations,
-            ..
-        } => OperationFamily::Spreadsheet,
-        LegacyOperation::SpatialSketch { .. } => OperationFamily::SpatialSketch,
-        LegacyOperation::DatumPrincipalPlane { .. }
-        | LegacyOperation::DatumPlane { .. }
-        | LegacyOperation::DatumThreePointPlane { .. }
-        | LegacyOperation::DatumOffsetPlane { .. }
-        | LegacyOperation::DatumAxis { .. }
-        | LegacyOperation::DatumPoint { .. }
-        | LegacyOperation::DatumCoordinateSystem { .. }
-        | LegacyOperation::Unresolved {
-            family:
-                UnresolvedFamily::DatumPlane
-                | UnresolvedFamily::DatumAxis
-                | UnresolvedFamily::DatumPoint
-                | UnresolvedFamily::DatumCoordinateSystem,
-        } => OperationFamily::Datum,
-        LegacyOperation::Extrude { .. }
-        | LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Extrude,
-        } => OperationFamily::Extrude,
-        LegacyOperation::Revolve { .. }
-        | LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Revolve,
-        } => OperationFamily::Revolve,
-        LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
-        LegacyOperation::HelicalSweep { .. } | LegacyOperation::Coil { .. } => {
-            OperationFamily::HelicalSweep
+        ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {
+            return native(&read.kind)
         }
-        LegacyOperation::Loft { .. }
-        | LegacyOperation::RuledSurface { .. }
-        | LegacyOperation::RuledBetweenCurves { .. }
-        | LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Loft,
-        } => OperationFamily::Loft,
-        LegacyOperation::Primitive { .. }
-        | LegacyOperation::PlanarPatch { .. }
-        | LegacyOperation::Block { .. }
-        | LegacyOperation::Sphere { .. }
-        | LegacyOperation::Torus { .. } => OperationFamily::Primitive,
-        LegacyOperation::Fillet { .. }
-        | LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Fillet,
-        } => OperationFamily::Fillet,
-        LegacyOperation::Chamfer { .. } => OperationFamily::Chamfer,
-        LegacyOperation::Shell { .. } => OperationFamily::Shell,
-        LegacyOperation::Thicken { .. } => OperationFamily::Thicken,
-        LegacyOperation::OffsetShape { .. } | LegacyOperation::OffsetSurface { .. } => {
-            OperationFamily::Offset
+        ReadOperation::FeatureBase(_) | ReadOperation::Refine(_) | ReadOperation::Reverse(_) => {
+            OperationFamily::Extract
         }
-        LegacyOperation::Draft { .. }
-        | LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Draft,
-        } => OperationFamily::Draft,
-        LegacyOperation::Hole { .. } => OperationFamily::Hole,
-        LegacyOperation::Pattern { .. } | LegacyOperation::MirrorShape { .. } => {
-            OperationFamily::Pattern
-        }
-        LegacyOperation::Combine { .. }
-        | LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Combine,
-        } => OperationFamily::Combine,
-        LegacyOperation::Scale { .. } | LegacyOperation::MoveBody { .. } => {
-            OperationFamily::TransformBodies
-        }
-        LegacyOperation::Helix { .. }
-        | LegacyOperation::HelixNativeAxis { .. }
-        | LegacyOperation::SectionShape { .. }
-        | LegacyOperation::ProjectOnSurface { .. }
-        | LegacyOperation::ProjectedCurve { .. }
-        | LegacyOperation::LineSegment { .. }
-        | LegacyOperation::CircularArc { .. }
-        | LegacyOperation::EllipticArc { .. }
-        | LegacyOperation::Polyline { .. }
-        | LegacyOperation::RegularPolygonCurve { .. }
-        | LegacyOperation::EquationCurve { .. }
-        | LegacyOperation::CompositeCurve { .. }
-        | LegacyOperation::PointGeometry { .. } => OperationFamily::Curve,
-        LegacyOperation::FaceFromShapes { .. } | LegacyOperation::FilledSurface { .. } => {
-            OperationFamily::Patch
-        }
-        _ => return native(kind),
+        ReadOperation::Sketch(_) => OperationFamily::Sketch,
+        ReadOperation::Datum(_) => OperationFamily::Datum,
+        ReadOperation::Extrude(_) => OperationFamily::Extrude,
+        ReadOperation::Revolve(_) => OperationFamily::Revolve,
+        ReadOperation::Loft(_) | ReadOperation::Ruled(_) => OperationFamily::Loft,
+        ReadOperation::Pipe(_) => OperationFamily::Sweep,
+        ReadOperation::HelicalSweep(_) => OperationFamily::HelicalSweep,
+        ReadOperation::Primitive(_) | ReadOperation::Plane(_) => OperationFamily::Primitive,
+        ReadOperation::Hole(_) => OperationFamily::Hole,
+        ReadOperation::Fillet(_) => OperationFamily::Fillet,
+        ReadOperation::Chamfer(_) => OperationFamily::Chamfer,
+        ReadOperation::Thickness(_) => OperationFamily::Shell,
+        ReadOperation::Draft(_) => OperationFamily::Draft,
+        ReadOperation::Combine(_) | ReadOperation::Compound(_) => OperationFamily::Combine,
+        ReadOperation::Pattern(_) | ReadOperation::Mirror(_) => OperationFamily::Pattern,
+        ReadOperation::Scale(_) => OperationFamily::TransformBodies,
+        ReadOperation::Offset(_) => OperationFamily::Offset,
+        ReadOperation::Face(_) => OperationFamily::Patch,
+        ReadOperation::Curve(_)
+        | ReadOperation::Helix(_)
+        | ReadOperation::Section(_)
+        | ReadOperation::Projection(_) => OperationFamily::Curve,
     };
-    FeatureOperation::Unresolved { family }
+    FeatureOperation::unresolved(family)
 }
 
 #[cfg(test)]

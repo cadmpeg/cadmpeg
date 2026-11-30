@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    classify_face_plane, classify_inserted_face, FaceSurfaceIndex, InsertedFaceClassification,
+    classify_face_plane, classify_inserted_face, join_consumed_participant_slots, FaceSurfaceIndex,
+    InsertedFaceClassification,
 };
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalPlane,
@@ -164,4 +165,119 @@ fn inserted_face_classification_reads_the_index() {
         classify(10),
         InsertedFaceClassification::Unclassifiable
     ));
+}
+
+const JOIN_STREAM: &str = "f3d:Design/BulkStream.dat";
+const JOIN_HISTORY: &str = "f3d:asm-history#1";
+
+fn join_fixture_scope(
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    record_index: u32,
+    state: i64,
+) -> crate::records::feature::scope::DesignParameterScope {
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        &format!("{JOIN_STREAM}:design-parameter-scope#{record_index}"),
+        kind,
+        record_index,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(state);
+            draft.previous_history_state_id = Some(state - 1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
+/// States 0 to 3: empty, the plate 10, the block 20, and the join, which
+/// updates the plate.
+fn join_fixture_history() -> crate::history_records::AsmHistory {
+    let states: [(&[i64], i64); 4] = [(&[], 0), (&[10], 1), (&[10, 20], 1), (&[10, 20], 2)];
+    let rows = states
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(id, (bodies, plate_revision))| {
+            let id = i64::try_from(id).unwrap();
+            (
+                crate::history_records::AsmDeltaState {
+                    id: format!("f3d:asm-delta-state#{id}"),
+                    parent: JOIN_HISTORY.into(),
+                    byte_offset: 0,
+                    state_id: id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: (id > 0).then_some(id - 1),
+                    node_index: id,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                Some(AsmHistoricalTopology {
+                    bodies: bodies.to_vec(),
+                    ..Default::default()
+                }),
+                bodies
+                    .iter()
+                    .map(|&body| crate::history_records::AsmEntityVersion {
+                        entity_ref: body,
+                        record_ref: if body == 10 { *plate_revision } else { 1 },
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    crate::test_support::history::history(JOIN_HISTORY.into(), 0, None, false, rows)
+}
+
+#[test]
+fn a_join_absorbs_the_participant_slot_that_its_transition_keeps() {
+    use crate::records::feature::combine::DesignCombineBodyNode;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+
+    let history = join_fixture_history();
+    let mut join = join_fixture_scope(DesignFeatureKind::Extrude, 300, 3);
+    let DesignScopePayloadMut::Extrude(extrude) = join.payload_mut() else {
+        panic!("an Extrude payload");
+    };
+    extrude
+        .get_or_insert_with(Default::default)
+        .join_consumed_bodies = Some(
+        [(201, 100), (202, 200)]
+            .map(
+                |(record_index, creating_scope_record_index)| DesignCombineBodyNode {
+                    record_index,
+                    body_entity_suffix: record_index + 1000,
+                    creating_scope_record_index,
+                },
+            )
+            .to_vec(),
+    );
+    let scopes = [
+        join_fixture_scope(DesignFeatureKind::BaseFeature, 100, 1),
+        join_fixture_scope(DesignFeatureKind::BaseFeature, 200, 2),
+        join.clone(),
+    ];
+    let bound = scopes
+        .iter()
+        .map(|scope| (scope.id.clone(), JOIN_HISTORY.to_owned()))
+        .collect();
+    let histories = [history];
+    let slots = |state| {
+        join_consumed_participant_slots(&join, &scopes, (&histories, 0), &bound, state)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(slots(3), [20]);
+    let elsewhere = scopes
+        .iter()
+        .map(|scope| (scope.id.clone(), "f3d:asm-history#2".to_owned()))
+        .collect();
+    assert!(
+        join_consumed_participant_slots(&join, &scopes, (&histories, 0), &elsewhere, 3).is_empty()
+    );
 }

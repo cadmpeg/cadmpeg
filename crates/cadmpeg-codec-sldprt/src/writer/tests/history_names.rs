@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A regenerated Keywords text: what XML cannot hold is left out or replaced
 //! and named, and the written history reads back.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -33,7 +32,7 @@ struct Written {
 
 fn decoded(keywords: &[u8]) -> cadmpeg_test_support::EditableDecodeResult {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap()
@@ -70,7 +69,7 @@ fn write_edited_under(
     let written_keywords = scan
         .blocks
         .iter()
-        .find(|block| block.section.name() == Some("Contents/Keywords"))
+        .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .unwrap()
         .payload
         .clone();
@@ -93,6 +92,14 @@ fn charged(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
         .filter(|loss| loss.code == code.kind())
         .map(|loss| loss.message.as_str())
         .collect()
+}
+
+/// Whether the reader gives up a Keywords history member.
+fn gives_up_history(losses: &[LossNote]) -> bool {
+    losses.iter().any(|loss| {
+        cadmpeg_ir::unknown::part::gives_up(&loss.code)
+            && loss.message.starts_with("part history-member ")
+    })
 }
 
 /// The writer's charges against the Keywords text.
@@ -120,7 +127,7 @@ fn assert_regenerated(written: &Written) {
         "{:?}",
         written.losses
     );
-    assert!(charged(&written.reread, SldprtLossCode::HistoryUnread).is_empty());
+    assert!(!gives_up_history(&written.reread));
 }
 
 fn key(name: &str) -> NonBlankString {
@@ -420,7 +427,7 @@ fn a_history_the_decoder_reads_from_the_written_file_is_written_and_one_it_does_
         refused[0]
     );
     assert_eq!(written.keywords, KEYWORDS.as_bytes());
-    assert!(charged(&written.reread, SldprtLossCode::HistoryUnread).is_empty());
+    assert!(!gives_up_history(&written.reread));
 }
 
 #[test]
@@ -486,8 +493,16 @@ fn wide_feature() -> String {
 fn a_refused_history_keeps_the_stored_blocks_of_its_member_for_every_history_of_it() {
     let second = wide_feature();
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "Contents/Keywords", KEYWORDS.as_bytes()));
-    source.extend(make_block(0x42, "Contents/Keywords", second.as_bytes()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        KEYWORDS.as_bytes(),
+    ));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        second.as_bytes(),
+    ));
     let mut decoded: cadmpeg_test_support::EditableDecodeResult = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap()
@@ -536,7 +551,7 @@ fn a_refused_history_keeps_the_stored_blocks_of_its_member_for_every_history_of_
     let mut stored = crate::test_support::container::scan(&bytes)
         .blocks
         .iter()
-        .filter(|block| block.section.name() == Some("Contents/Keywords"))
+        .filter(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .map(|block| block.payload.clone())
         .collect::<Vec<_>>();
     stored.sort();

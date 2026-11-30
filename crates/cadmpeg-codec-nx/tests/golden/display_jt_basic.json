@@ -163,7 +163,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -175,7 +174,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -185,8 +183,7 @@
         "rigid_bodies": [],
         "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -308,7 +305,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -422,7 +419,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -513,6 +510,31 @@
             "offset": 0,
             "stream": "nx:container",
             "tag": "derived_point_topology"
+          },
+          "nx:display-jt:document#0-row-0": {
+            "offset": 369,
+            "stream": "nx:container",
+            "tag": "DISPLAY_JT_DOCUMENT"
+          },
+          "nx:display-jt:index#0": {
+            "offset": 341,
+            "stream": "nx:container",
+            "tag": "DISPLAY_JT_INDEX"
+          },
+          "nx:display-jt:segment#0-row-0-0": {
+            "offset": 506,
+            "stream": "nx:container",
+            "tag": "DISPLAY_JT_SEGMENT"
+          },
+          "nx:display-jt:segment#0-row-0-0-inflated-element-0": {
+            "offset": 530,
+            "stream": "nx:container",
+            "tag": "DISPLAY_JT_COMPRESSED_ELEMENT"
+          },
+          "nx:display-jt:segment#0-row-0-0-inflated-sequence": {
+            "offset": 530,
+            "stream": "nx:container",
+            "tag": "DISPLAY_JT_COMPRESSED_ELEMENT_SEQUENCE"
           },
           "nx:s0:crv#0": {
             "offset": 319,

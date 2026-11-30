@@ -24,7 +24,7 @@ use super::super::records::DesignRecords;
 
 pub(super) fn check_extrude(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     extrude: &Extrude,
     findings: &mut Vec<Finding>,
 ) {
@@ -62,7 +62,7 @@ fn cuts(output: &SolidOutput) -> bool {
 }
 
 fn check_extrude_draft(
-    site: Site<'_>,
+    site: Site<'_, '_>,
     draft: &ExtrudeDraft,
     span: Option<&Span<crate::scalar::Length>>,
     findings: &mut Vec<Finding>,
@@ -108,7 +108,7 @@ fn check_extrude_draft(
     }
 }
 
-fn check_fit(site: Site<'_>, fit: &ProfileFit, findings: &mut Vec<Finding>) {
+fn check_fit(site: Site<'_, '_>, fit: &ProfileFit, findings: &mut Vec<Finding>) {
     if fit.outer.is_none() && fit.inner.is_none() {
         error(
             findings,
@@ -143,7 +143,7 @@ fn check_fit(site: Site<'_>, fit: &ProfileFit, findings: &mut Vec<Finding>) {
 
 pub(super) fn check_revolve(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     revolve: &Revolve,
     findings: &mut Vec<Finding>,
 ) {
@@ -159,7 +159,7 @@ pub(super) fn check_revolve(
 
 /// `SpineLimits` targets are points or planes (§6.6).
 pub(super) fn check_spine_limits(
-    site: Site<'_>,
+    site: Site<'_, '_>,
     field: &str,
     limits: &SpineLimits,
     findings: &mut Vec<Finding>,
@@ -184,7 +184,7 @@ pub(super) fn check_spine_limits(
 
 pub(super) fn check_sweep(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     sweep: &Sweep,
     findings: &mut Vec<Finding>,
 ) {
@@ -242,7 +242,7 @@ pub(super) fn check_sweep(
 }
 
 fn check_controls(
-    site: Site<'_>,
+    site: Site<'_, '_>,
     controls: &SweepControls,
     guides: usize,
     findings: &mut Vec<Finding>,
@@ -273,7 +273,7 @@ fn check_controls(
     }
 }
 
-fn check_path_extent(site: Site<'_>, extent: &PathExtent, findings: &mut Vec<Finding>) {
+fn check_path_extent(site: Site<'_, '_>, extent: &PathExtent, findings: &mut Vec<Finding>) {
     for fraction in [&extent.along, &extent.against].into_iter().flatten() {
         site.bound(findings, |values| {
             let value = values.get(fraction)?.get();
@@ -290,7 +290,7 @@ fn check_path_extent(site: Site<'_>, extent: &PathExtent, findings: &mut Vec<Fin
 }
 
 fn check_section_shape(
-    site: Site<'_>,
+    site: Site<'_, '_>,
     shape: &SectionShape,
     helical: bool,
     findings: &mut Vec<Finding>,
@@ -300,7 +300,7 @@ fn check_section_shape(
             diameter,
             inner_diameter: Some(inner),
         } => site.bound(findings, |values| {
-            (values.get(inner)?.get() >= values.get(diameter)?.get()).then(|| {
+            (values.get(inner)?.get() >= values.get(diameter.as_ref()?)?.get()).then(|| {
                 "SectionShape::Circle.inner_diameter is not less than its diameter".to_owned()
             })
         }),
@@ -318,7 +318,7 @@ fn check_section_shape(
 
 pub(super) fn check_helical_sweep(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     sweep: &HelicalSweep,
     findings: &mut Vec<Finding>,
 ) {
@@ -341,7 +341,7 @@ pub(super) fn check_helical_sweep(
 /// curve is read.
 pub(super) fn check_helix_circle(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     circle: &crate::design::selection::OrderedSelection,
     findings: &mut Vec<Finding>,
 ) {
@@ -393,7 +393,7 @@ pub(super) fn check_helix_circle(
 
 pub(super) fn check_rib(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     rib: &Rib,
     findings: &mut Vec<Finding>,
 ) {
@@ -401,7 +401,11 @@ pub(super) fn check_rib(
     if let Some(extent) = &rib.extent {
         if !matches!(
             extent,
-            Limit::Next | Limit::Amount(_) | Limit::ToGeometry { .. } | Limit::ToPlane(_)
+            Limit::Unread
+                | Limit::Next
+                | Limit::Amount(_)
+                | Limit::ToGeometry { .. }
+                | Limit::ToPlane(_)
         ) {
             error(
                 findings,
@@ -434,7 +438,7 @@ pub(super) fn check_rib(
 
 pub(super) fn check_primitive(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     primitive: &Primitive,
     findings: &mut Vec<Finding>,
 ) {
@@ -455,8 +459,9 @@ pub(super) fn check_primitive(
     match &primitive.shape {
         PrimitiveShape::Cone { radii, .. } => {
             site.bound(findings, |values| {
-                let zero = |radius: &RadialDimension<crate::scalar::NonNegativeLength>| {
-                    let (RadialDimension::Radius(size) | RadialDimension::Diameter(size)) = radius;
+                let zero = |radius: &Option<RadialDimension<crate::scalar::NonNegativeLength>>| {
+                    let (RadialDimension::Radius(size) | RadialDimension::Diameter(size)) =
+                        radius.as_ref()?;
                     values.get(size).map(|size| size.get() == 0.0)
                 };
                 (zero(&radii[0])? && zero(&radii[1])?)
@@ -464,7 +469,7 @@ pub(super) fn check_primitive(
             });
         }
         PrimitiveShape::Prism { sides, .. } => site.bound(findings, |values| {
-            let sides = values.get(sides)?;
+            let sides = values.get(sides.as_ref()?)?;
             (sides < 3)
                 .then(|| format!("PrimitiveShape::Prism has {sides} sides; a count is at least 3"))
         }),
@@ -487,17 +492,21 @@ pub(super) fn check_primitive(
 }
 
 fn check_wedge(
-    site: Site<'_>,
-    y: &[Dimension<crate::scalar::Length>; 2],
-    base: &[Dimension<crate::scalar::Length>; 4],
-    top: &[Dimension<crate::scalar::Length>; 4],
+    site: Site<'_, '_>,
+    y: &[Option<Dimension<crate::scalar::Length>>; 2],
+    base: &[Option<Dimension<crate::scalar::Length>>; 4],
+    top: &[Option<Dimension<crate::scalar::Length>>; 4],
     findings: &mut Vec<Finding>,
 ) {
     site.bound(findings, |values| {
-        let read = |dimensions: &[Dimension<crate::scalar::Length>]| {
+        let read = |dimensions: &[Option<Dimension<crate::scalar::Length>>]| {
             dimensions
                 .iter()
-                .map(|dimension| values.get(dimension).map(crate::scalar::Length::get))
+                .map(|dimension| {
+                    values
+                        .get(dimension.as_ref()?)
+                        .map(crate::scalar::Length::get)
+                })
                 .collect::<Option<Vec<f64>>>()
         };
         let (y, base, top) = (read(y)?, read(base)?, read(top)?);
@@ -515,7 +524,7 @@ fn check_wedge(
 
 pub(super) fn check_loft(
     index: &DesignRecords<'_>,
-    site: Site<'_>,
+    site: Site<'_, '_>,
     loft: &Loft,
     findings: &mut Vec<Finding>,
 ) {
@@ -635,8 +644,8 @@ pub(super) fn check_loft(
         Some(Spine::Centerline { path, stations, .. }) => {
             options::check_path(site, "Spine::Centerline.path", path, findings);
             let mut seen: Vec<&CenterlineAt> = Vec::new();
-            for station in stations {
-                if seen.contains(&&station.at) {
+            for at in stations.iter().filter_map(|station| station.at.as_ref()) {
+                if seen.contains(&at) {
                     error(
                         findings,
                         site.entity,
@@ -646,8 +655,8 @@ pub(super) fn check_loft(
                         ),
                     );
                 }
-                seen.push(&station.at);
-                if let CenterlineAt::Fraction(fraction) = &station.at {
+                seen.push(at);
+                if let CenterlineAt::Fraction(fraction) = at {
                     site.bound(findings, |values| {
                         (!(0.0..=1.0).contains(&values.get(fraction)?.get()))
                             .then(|| "a Centerline station fraction lies outside [0, 1]".to_owned())
@@ -662,7 +671,7 @@ pub(super) fn check_loft(
 
 /// Where a `CornerTransition` other than a sweep's occurs.
 pub(super) fn check_corner(
-    site: Site<'_>,
+    site: Site<'_, '_>,
     field: &str,
     corner: Option<&CornerTransition>,
     findings: &mut Vec<Finding>,

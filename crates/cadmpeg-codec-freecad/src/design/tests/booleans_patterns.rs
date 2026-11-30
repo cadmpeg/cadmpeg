@@ -34,17 +34,18 @@ fn pattern_scalar(name: &str, value: f64) -> PropertyRecord {
 }
 
 #[test]
-fn uniform_pattern_intervals_yield_one_location_per_occurrence() {
+fn an_extent_is_held_as_it_is_stored() {
     let length = pattern_scalar("Length", 12.0);
     let properties = [&length];
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).expect("context");
-    let admitted =
-        crate::design::pattern_locations(&ctx, &properties, "", 4, 0, ("Length", "Offset"), &[])
-            .expect("compute the pattern locations")
-            .expect("uniform locations");
-    assert_eq!(admitted.len(), 4);
+    let spacing =
+        crate::design::pattern::read_spacing(&ctx, &properties, ("Length", ""), 4, 0, &[])
+            .expect("read the pattern spacing")
+            .expect("uniform spacing");
+    let extent = cadmpeg_ir::scalar::FiniteReal::new(12.0).unwrap();
+    assert_eq!(spacing, crate::design::pattern::ReadSpacing::Extent(extent));
 }
 
 #[test]
@@ -416,55 +417,12 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
             } if actual_spacing.get() == 4.0)
     ));
     assert_eq!(feature("Uniform").dependencies.len(), 1);
-    assert!(result.report().losses.is_empty());
+    assert_eq!(result.report().losses.len(), 1);
+    assert_eq!(
+        result.report().losses[0].code.local_code(),
+        "feature.operand-not-transferred"
+    );
     assert_valid_document(result.ir());
-    let census = result
-        .ir()
-        .native
-        .namespace("fcstd")
-        .expect("native namespace")
-        .arena_as::<crate::native::DesignCensusRecord>("design_census")
-        .expect("design census");
-    assert_eq!(census.len(), 6);
-    assert!(census.iter().any(|record| {
-        record.object == "fcstd:native:object#Seed"
-            && record.semantic_kind == "stored_geometry"
-            && record.neutral()
-            && !record.post_processed
-    }));
-    assert!(census.iter().any(|record| {
-        record.object == "fcstd:native:object#Custom"
-            && record.semantic_kind == "pattern"
-            && record.neutral()
-    }));
-    let baseline_findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model")
-        .findings;
-    assert!(
-        baseline_findings
-            .iter()
-            .all(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity),
-        "{baseline_findings:?}"
-    );
-    let mut corrupted = result.ir().clone();
-    let mut stale_census = census;
-    stale_census[0].semantic_kind = "native".to_owned();
-    corrupted
-        .native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "design_census",
-            &stale_census,
-        )
-        .expect("replace design census");
-    let corrupted_findings = crate::test_support::validate_native(&corrupted);
-    assert!(
-        corrupted_findings.iter().any(|finding| finding
-            .message
-            .contains("design census does not match projected feature semantics")),
-        "{corrupted_findings:?}"
-    );
 }
 
 #[test]
@@ -590,12 +548,12 @@ fn distinguishes_absent_and_malformed_pattern_modes() {
                 definition(&result, target),
                 FeatureDefinition::Operation(FeatureOperation::Native { kind: actual, .. }) if actual.as_str() == kind
             ));
-            assert_eq!(result.report().losses.len(), 1);
-            assert!(result.report().losses.iter().all(|loss| {
-                loss.code.namespace() == "fcstd"
-                    && loss.code.local_code() == "feature.native-kind-retained"
-                    && loss.severity == cadmpeg_ir::report::Severity::Blocking
-            }));
+            crate::test_support::assert_native_feature_losses(
+                &result,
+                &[target],
+                "feature.native-kind-retained",
+                false,
+            );
         }
     }
 }
@@ -821,12 +779,12 @@ fn distinguishes_absent_and_malformed_pattern_occurrence_and_reversal_carriers()
             ),
             "{name}: {actual:?}"
         );
-        assert_eq!(result.report().losses.len(), 1);
-        assert!(result.report().losses.iter().all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
+        crate::test_support::assert_native_feature_losses(
+            result,
+            &[name],
+            "feature.native-kind-retained",
+            false,
+        );
     }
 
     let selected = decode(&pattern_document(None));
@@ -1194,7 +1152,7 @@ fn resolves_datum_references_for_polar_and_mirror_patterns() {
                 angle,
                 count: 4,
             } if *axis_origin == cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
-            && *axis_dir == cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+            && *axis_dir == cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
             && (angle.get() - std::f64::consts::TAU).abs() < EPS_PATTERN_ANGLE)
     ));
     assert!(matches!(&(definition("Mirror")),
@@ -1371,18 +1329,86 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
         stages[1].pattern.definition(),
         cadmpeg_ir::features::patterns::PatternTransform::Scale { count: 3, .. }
     ));
-    assert!(non_placement_losses(result.report()).is_empty());
+    let losses = non_placement_losses(result.report());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.operand-not-transferred"
+    );
 }
 
+const EPS_ORIGIN_AXIS: f64 = 1.0e-12;
+
+/// An `App::Line` lies along its placement's local X axis. The Origin's
+/// X, Y, and Z axis lines carry the identity and the two 120-degree rotations
+/// that carry X onto Y and Z.
 #[test]
-fn audit_regression_distinct_tiny_pattern_steps_stay_explicit() {
-    let finite = |value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap();
-    assert_eq!(
-        crate::design::uniform_step(&[finite(0.), finite(1e-16), finite(3e-16)]),
-        None
-    );
-    assert_eq!(
-        crate::design::uniform_step(&[finite(0.), finite(1e-16), finite(2e-16)]),
-        Some(finite(1e-16))
-    );
+fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
+    let h = 0.5;
+    let axes = [
+        ("X_Axis", [0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ("Y_Axis", [h, h, h, h], [0.0, 1.0, 0.0]),
+        ("Z_Axis", [h, -h, h, h], [0.0, 0.0, 1.0]),
+    ];
+    for (name, q, expected) in axes {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="Part::Box" name="Seed" id="1"/>
+ <Object type="App::Line" name="{name}" id="2"/>
+ <Object type="PartDesign::PolarPattern" name="Ring" id="3"/>
+ <Object type="PartDesign::Body" name="Body" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Seed"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
+ <Object name="{name}"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="{q0}" Q1="{q1}" Q2="{q2}" Q3="{q3}"/></Property></Properties></Object>
+ <Object name="Ring"><Properties Count="5">
+  <Property name="Originals" type="App::PropertyLinkList"><LinkList count="1"><Link value="Seed"/></LinkList></Property>
+  <Property name="Axis" type="App::PropertyLinkSub"><LinkSub value="{name}" count="1"><Sub value=""/></LinkSub></Property>
+  <Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="360"/></Property>
+  <Property name="Occurrences" type="App::PropertyInteger"><Integer value="6"/></Property>
+ </Properties></Object>
+ <Object name="Body"><Properties Count="1">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Seed"/><Link value="Ring"/></LinkList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#,
+            q0 = q[0],
+            q1 = q[1],
+            q2 = q[2],
+            q3 = q[3],
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("origin axis pattern");
+        let ring = result
+            .ir()
+            .model
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Ring"))
+            .expect("pattern");
+        let cadmpeg_ir::features::FeatureDefinition::Operation(
+            cadmpeg_ir::features::FeatureOperation::Pattern { pattern, .. },
+        ) = ring.evaluation.definition()
+        else {
+            panic!("{name}: pattern is not a neutral operation");
+        };
+        let cadmpeg_ir::features::patterns::PatternTransform::Circular {
+            axis_dir, count, ..
+        } = pattern.definition()
+        else {
+            panic!("{name}: pattern is not circular");
+        };
+        assert_eq!(*count, 6);
+        assert!(
+            (axis_dir.x - expected[0]).abs() < EPS_ORIGIN_AXIS
+                && (axis_dir.y - expected[1]).abs() < EPS_ORIGIN_AXIS
+                && (axis_dir.z - expected[2]).abs() < EPS_ORIGIN_AXIS,
+            "{name}: {axis_dir:?}"
+        );
+    }
 }

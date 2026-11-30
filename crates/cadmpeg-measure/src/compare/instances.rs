@@ -7,13 +7,15 @@
 //! override of an occurrence above it states for the path from that
 //! occurrence to `oⱼ`; where two occurrences above it state one, the outer
 //! one holds (`docs/cadir-v11.md` §8.1). Suppression resolves the same way,
-//! and a suppressed instance places nothing below it. An instance shows the
+//! and a suppressed instance, or one of a definition whose `active` is
+//! `Some(false)`, places nothing. An instance shows the
 //! bodies of its prototype, or the bodies that a definition above it lists
 //! for its path in `instance_bodies`, the outermost such definition first. A
 //! root definition's bodies, and a body that no definition lists, are placed
 //! once at the identity.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::{fast_map_with_capacity, FastMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -24,6 +26,7 @@ use super::{Operand, Row, Rule};
 use crate::value::Unit;
 
 /// Largest number of instances one document's comparison enumerates.
+// resource-cap: MAX_COMPARE_INSTANCES = N
 const MAX_COMPARE_INSTANCES: usize = 1 << 20;
 
 /// The placements of each body of a document, by body ID, or `None` when an
@@ -31,17 +34,20 @@ const MAX_COMPARE_INSTANCES: usize = 1 << 20;
 /// transform, or the instances exceed [`MAX_COMPARE_INSTANCES`].
 pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform>>> {
     let model = &ir.model;
-    let definitions: HashMap<&str, &ProductDefinition> = model
+    let mut definitions: FastMap<&str, &ProductDefinition> =
+        fast_map_with_capacity(model.product_definitions.len());
+    for definition in model
         .product_definitions
         .iter()
         .filter(|definition| !matches!(definition.storage, Storage::External(_)))
-        .map(|definition| (definition.id.as_str(), definition))
-        .collect();
-    let occurrences: HashMap<&str, &Occurrence> = model
-        .occurrences
-        .iter()
-        .map(|occurrence| (occurrence.id.as_str(), occurrence))
-        .collect();
+    {
+        definitions.insert(definition.id.as_str(), definition);
+    }
+    let mut occurrences: FastMap<&str, &Occurrence> =
+        fast_map_with_capacity(model.occurrences.len());
+    for occurrence in &model.occurrences {
+        occurrences.insert(occurrence.id.as_str(), occurrence);
+    }
     let bodies: BTreeSet<&str> = ir
         .geometry
         .bodies
@@ -104,6 +110,9 @@ pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform
             let Some(prototype) = definitions.get(last.prototype.as_str()) else {
                 continue;
             };
+            if prototype.active == Some(false) {
+                continue;
+            }
             let shown = shown_bodies(root, &path, &definitions).unwrap_or(&prototype.bodies);
             for body in shown {
                 place(body.as_str(), placement)?;
@@ -121,7 +130,7 @@ pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform
 /// The occurrences `definition` owns, in its order.
 fn owned<'ir>(
     definition: &'ir ProductDefinition,
-    occurrences: &HashMap<&str, &'ir Occurrence>,
+    occurrences: &FastMap<&str, &'ir Occurrence>,
 ) -> Vec<&'ir Occurrence> {
     definition
         .occurrences
@@ -175,7 +184,7 @@ fn suppressed(path: &[&Occurrence]) -> bool {
 fn shown_bodies<'ir>(
     root: &'ir ProductDefinition,
     path: &[&'ir Occurrence],
-    definitions: &HashMap<&str, &'ir ProductDefinition>,
+    definitions: &FastMap<&str, &'ir ProductDefinition>,
 ) -> Option<&'ir Vec<cadmpeg_ir::ids::BodyId>> {
     let owners = std::iter::once(Some(root)).chain(
         path[..path.len() - 1]

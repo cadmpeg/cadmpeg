@@ -62,7 +62,6 @@
         "pcurves": 0,
         "pmi": 0,
         "points": 3,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -81,8 +80,7 @@
         "surfaces": 0,
         "surfaces_unknown_geometry": 0,
         "tessellations": 1,
-        "vertices": 0,
-        "view_presentations": 0
+        "vertices": 0
       }
     },
     {
@@ -138,7 +136,6 @@
         "pcurves": 9,
         "pmi": 0,
         "points": 3,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -157,8 +154,7 @@
         "surfaces": 3,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 3,
-        "view_presentations": 0
+        "vertices": 3
       }
     },
     {
@@ -217,7 +213,6 @@
         "pcurves": 82,
         "pmi": 0,
         "points": 32,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -236,8 +231,7 @@
         "surfaces": 24,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 32,
-        "view_presentations": 0
+        "vertices": 32
       }
     },
     {
@@ -295,7 +289,6 @@
         "pcurves": 411,
         "pmi": 0,
         "points": 191,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 4,
         "procedural_surfaces": 6,
@@ -314,8 +307,7 @@
         "surfaces": 167,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 191,
-        "view_presentations": 0
+        "vertices": 191
       }
     },
     {
@@ -373,7 +365,6 @@
         "pcurves": 28,
         "pmi": 0,
         "points": 57,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 4,
         "procedural_surfaces": 0,
@@ -392,8 +383,7 @@
         "surfaces": 45,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 57,
-        "view_presentations": 0
+        "vertices": 57
       }
     },
     {
@@ -449,7 +439,6 @@
         "pcurves": 6,
         "pmi": 0,
         "points": 2,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -468,8 +457,7 @@
         "surfaces": 3,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 2,
-        "view_presentations": 0
+        "vertices": 2
       }
     },
     {
@@ -526,7 +514,6 @@
         "pcurves": 163,
         "pmi": 0,
         "points": 76,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 1,
@@ -545,8 +532,7 @@
         "surfaces": 49,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 76,
-        "view_presentations": 0
+        "vertices": 76
       }
     },
     {
@@ -606,7 +592,6 @@
         "pcurves": 29,
         "pmi": 0,
         "points": 10,
-        "presentation_documents": 1,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -625,8 +610,7 @@
         "surfaces": 9,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 10,
-        "view_presentations": 2
+        "vertices": 10
       }
     },
     {
@@ -685,7 +669,6 @@
         "pcurves": 30,
         "pmi": 0,
         "points": 10,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -704,8 +687,7 @@
         "surfaces": 9,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 10,
-        "view_presentations": 0
+        "vertices": 10
       }
     },
     {
@@ -763,7 +745,6 @@
         "pcurves": 0,
         "pmi": 0,
         "points": 10,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -782,8 +763,7 @@
         "surfaces": 0,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 10,
-        "view_presentations": 0
+        "vertices": 10
       }
     },
     {
@@ -841,7 +821,6 @@
         "pcurves": 0,
         "pmi": 0,
         "points": 58,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -860,8 +839,7 @@
         "surfaces": 0,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 58,
-        "view_presentations": 0
+        "vertices": 58
       }
     },
     {
@@ -920,7 +898,6 @@
         "pcurves": 24,
         "pmi": 0,
         "points": 8,
-        "presentation_documents": 0,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -939,8 +916,7 @@
         "surfaces": 6,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 8,
-        "view_presentations": 0
+        "vertices": 8
       }
     },
     {
@@ -999,7 +975,6 @@
         "pcurves": 24,
         "pmi": 0,
         "points": 8,
-        "presentation_documents": 1,
         "presentation_layers": 0,
         "procedural_curves": 0,
         "procedural_surfaces": 0,
@@ -1018,8 +993,7 @@
         "surfaces": 6,
         "surfaces_unknown_geometry": 0,
         "tessellations": 0,
-        "vertices": 8,
-        "view_presentations": 1
+        "vertices": 8
       }
     }
   ],
@@ -1396,7 +1370,6 @@
       "parameters",
       "pcurves",
       "points",
-      "presentation_documents",
       "procedural_curves",
       "procedural_surfaces",
       "product_definitions",
@@ -1409,8 +1382,7 @@
       "spreadsheets",
       "surfaces",
       "tessellations",
-      "vertices",
-      "view_presentations"
+      "vertices"
     ],
     "appearance_targets": [
       "body",

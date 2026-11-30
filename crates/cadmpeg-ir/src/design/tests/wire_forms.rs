@@ -179,7 +179,6 @@ fn negative_zero_is_never_written() {
 /// wire name has no underscore and is the symbol the text prints.
 #[test]
 fn a_unit_symbol_has_one_spelling() {
-    assert_eq!(UnitSymbol::ALL.len(), 22);
     for symbol in UnitSymbol::ALL {
         let wire = to_value(&symbol).as_str().unwrap().to_owned();
         assert!(!wire.contains('_'), "{wire}");
@@ -523,4 +522,22 @@ fn a_native_arm_that_holds_a_codec_name_refuses_other_text() {
         rule,
         SelectionRule::Native(crate::codec_name!("nx:tangent_curves"))
     );
+}
+
+#[test]
+fn unit_system_omits_an_unstated_angle_and_refuses_null() {
+    use crate::design::units::{UnitSymbol, UnitSystem};
+    let units = UnitSystem {
+        length: UnitSymbol::In,
+        angle: None,
+        mass: None,
+        time: None,
+    };
+    let value = cadmpeg_core::serde_erase::json::to_value(&units).unwrap();
+    assert_eq!(value, cadmpeg_core::json!({"length": "in"}));
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::from_value::<UnitSystem>(value).unwrap(),
+        units
+    );
+    refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
 }

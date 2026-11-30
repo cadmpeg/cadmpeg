@@ -16,9 +16,20 @@ use crate::products::{JointOperands, OperandContainer, PairedJointKind};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 
+#[cfg(test)]
 pub(super) fn check_products(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    findings: &mut Vec<Finding>,
+) -> Result<(), CodecError> {
+    let records = crate::validate::design::records::DesignRecords::new(ir);
+    check_products_with(ctx, ir, &records, findings)
+}
+
+pub(super) fn check_products_with(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    records: &crate::validate::design::records::DesignRecords<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let definitions = BorrowedIdentities::build(|add| {
@@ -26,7 +37,7 @@ pub(super) fn check_products(
             add(definition.id.as_str(), ());
         }
     });
-    decode_set::check_component_records(ir, findings);
+    decode_set::check_component_records(records, findings);
     for (id, owner) in ir
         .model
         .features
@@ -274,7 +285,7 @@ pub(super) fn check_products(
             }
         }
     }
-    definitions::check(ir, findings);
+    definitions::check(records, findings);
     Ok(())
 }
 
@@ -356,6 +367,11 @@ fn check_body_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
     {
         return;
     }
+    let marked = ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| definition.unstated.is_some());
     let mut listing: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut instanced: BTreeSet<&str> = BTreeSet::new();
     for definition in &ir.model.product_definitions {
@@ -401,7 +417,7 @@ fn check_body_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
                     "body is listed by definition {owner}'s `bodies` and by an `instance_bodies` entry; a body an entry shows is listed by no definition's `bodies`"
                 ),
             );
-        } else if owners.is_empty() && !instanced.contains(id) {
+        } else if !marked && owners.is_empty() && !instanced.contains(id) {
             record_finding(
                 findings,
                 Check::ReferentialIntegrity,

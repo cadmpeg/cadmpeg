@@ -1551,7 +1551,7 @@ struct TextTShapeWire {
     children: Vec<TextShapeUse>,
 }
 
-#[derive(Deserialize)]
+#[derive(cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum TextTShapeGeometryWire {
     Vertex {
@@ -1865,10 +1865,11 @@ pub(crate) struct NurbsCurve2d {
 /// The native trees are not neutral carriers. `MAX_GEOMETRY_NESTING` bounds the
 /// neutral chain separately, in the carrier constructors `topology_transfer`
 /// calls.
+// resource-cap: MAX_GEOMETRY_NESTING_DEPTH = 2
 const MAX_GEOMETRY_NESTING_DEPTH: usize = 64;
 
 /// One exact parameter-space curve record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum TextCurve2d {
     /// Infinite line.
@@ -1997,7 +1998,7 @@ pub(crate) struct TextLocation {
 }
 
 /// Supported byte-exact 3D curve records from the text carrier table.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum TextCurve {
     /// Infinite line.
@@ -2109,7 +2110,7 @@ impl Serialize for NestedCurve {
 }
 
 /// Supported byte-exact surface records from the text carrier table.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum TextSurface {
     /// Infinite plane.
@@ -5998,7 +5999,6 @@ fn append_text_curve(
         id,
         geometry,
         source_object: Some((association).clone()),
-        native_ref: None,
     });
     Ok(index)
 }
@@ -6242,7 +6242,7 @@ fn append_text_surface(
                         None,
                         None,
                         true,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                 })
                 .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -6317,14 +6317,8 @@ fn append_text_surface(
                 transfer,
             )?;
             let admitted_payload =
-                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
-                    basis_id,
-                    *distance,
-                    None,
-                    None,
-                    false,
-                    cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    None,
+                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
+                    basis_id, *distance,
                 );
             let procedural_id: SurfaceId = id.clone();
             let construction_id: ProceduralSurfaceId =
@@ -6345,7 +6339,6 @@ fn append_text_surface(
         id,
         geometry,
         source_object: Some((association).clone()),
-        native_ref: None,
     });
     Ok(index)
 }
