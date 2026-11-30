@@ -181,53 +181,6 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
-### `CacheContract_LoftRevisionForm`
-
-```json
-{
-  "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-  "oneOf": [
-    {
-      "description": "Legacy layout, which states its own solved-cache tolerance.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "legacy"
-        },
-        "cache": {
-          "description": "Solved-cache fit contract, absent when the record stated none.",
-          "$ref": "#/$defs/LegacyCache"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
-      ]
-    },
-    {
-      "description": "Revision-gated layout, which states the tolerance in its cache form.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "revision"
-        },
-        "form": {
-          "description": "Revision-gated form.",
-          "$ref": "#/$defs/LoftRevisionForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
-    }
-  ]
-}
-```
-
 ### `CacheContract_RevisionSurfaceForm_VariableFlags_Real`
 
 ```json
@@ -1840,7 +1793,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "maxItems": 2
         },
         "extension": {
-          "description": "Native ASM extension integer following the ranges.",
+          "description": "ASM extension integer read after the ranges.\n\n`None` means the source did not state one. A stated zero stays\nzero: absence and zero are different facts.",
           "type": "integer",
           "format": "int64"
         },
@@ -1852,8 +1805,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "additionalProperties": false,
       "required": [
         "kind",
-        "ranges",
-        "extension"
+        "ranges"
       ]
     },
     {
@@ -2438,7 +2390,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "maxItems": 2
     },
     "discontinuities": {
-      "description": "Ordered discontinuity arrays.",
+      "description": "Discontinuity arrays a reader took. Absent when the source did not state them.",
       "type": "array",
       "items": {
         "type": "array",
@@ -2454,8 +2406,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "additionalProperties": false,
   "required": [
     "sides",
-    "parameter_range",
-    "discontinuities"
+    "parameter_range"
   ]
 }
 ```
@@ -2477,6 +2428,25 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     }
   },
   "additionalProperties": false
+}
+```
+
+### `IntersectionAsm`
+
+```json
+{
+  "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\n`None` on [`ProceduralCurveDefinition::Intersection`] means the source did\nnot state that record. A stated `false` stays `false`.",
+  "type": "object",
+  "properties": {
+    "discontinuity_flag": {
+      "description": "Native boolean following the discontinuity arrays.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "discontinuity_flag"
+  ]
 }
 ```
 
@@ -3289,6 +3259,89 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
+### `LoftLayout`
+
+```json
+{
+  "description": "ASM loft record.\n\nThe legacy arm states closure codes, singularity codes, a mode, bridge\ntokens, and an optional solved-cache tolerance. The revision arm states\nthe revision form and states no closure codes. A reader of an ASM loft\nrecord is what fills either arm.",
+  "oneOf": [
+    {
+      "description": "Pre-revision ASM loft fields.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "legacy"
+        },
+        "closures": {
+          "description": "Native closure codes of the two parameter directions.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "singularities": {
+          "description": "Native singularity codes of the two parameter directions.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "mode": {
+          "description": "Native loft mode code.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "bridge": {
+          "description": "Native bridge tokens in source order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LoftBridgeToken"
+          }
+        },
+        "cache": {
+          "description": "Solved-cache fit contract this legacy record states, absent when\nthe record stated none.",
+          "$ref": "#/$defs/LegacyCache"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "closures",
+        "singularities",
+        "mode",
+        "bridge"
+      ]
+    },
+    {
+      "description": "Revision-gated ASM loft form. This arm states no closure codes.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision"
+        },
+        "form": {
+          "description": "Revision-gated loft form.",
+          "$ref": "#/$defs/LoftRevisionForm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
+    }
+  ]
+}
+```
+
 ### `LoftMemberForm`
 
 ```json
@@ -4081,6 +4134,38 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "normal_reversed",
     "u_periodic",
     "v_periodic"
+  ]
+}
+```
+
+### `OffsetAsmWire`
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "u_sense": {
+      "description": "Native U parameter-direction sense enum, when the record carries it.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "v_sense": {
+      "description": "Native V parameter-direction sense enum, when the record carries it.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "linear_support_extension": {
+      "description": "Whether the support continues as ruled linear strips outside its\nactive NURBS rectangle, when the record states that fact.",
+      "type": "boolean"
+    },
+    "extension": {
+      "description": "Legacy conditional extension flags or the revision-gated form.",
+      "$ref": "#/$defs/OffsetExtension"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "extension"
   ]
 }
 ```
@@ -5247,9 +5332,9 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Shared surfaces, UV curves, interval, and discontinuity metadata.",
           "$ref": "#/$defs/IntcurveSupportContext"
         },
-        "discontinuity_flag": {
-          "description": "Native boolean following the discontinuity arrays.",
-          "type": "boolean"
+        "asm": {
+          "description": "ASM intersection record. `None` means the source did not state one.",
+          "$ref": "#/$defs/IntersectionAsm"
         },
         "cache": {
           "description": "Solved-cache fit contract this construction states itself.",
@@ -5258,8 +5343,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       },
       "required": [
         "kind",
-        "context",
-        "discontinuity_flag"
+        "context"
       ]
     },
     {
@@ -5319,7 +5403,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       ]
     },
     {
-      "description": "Surface-related curve whose native subtype has no tail beyond the shared prefix.",
+      "description": "Surface-related curve. An ASM record fills the family's cache-first tail.\nA fit tolerance stated apart from that record is the scalar.",
       "type": "object",
       "properties": {
         "kind": {
@@ -5327,8 +5411,12 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "surface_curve"
         },
         "family": {
-          "description": "Native family, support context, and optional cache-first tail.",
+          "description": "Native family, support context, and optional ASM cache-first tail.",
           "$ref": "#/$defs/SurfaceCurveFamily"
+        },
+        "fit_tolerance": {
+          "description": "Fit tolerance of a solved cache, absent when the source states none\nand absent when `family` holds a cache-first tail.",
+          "$ref": "#/$defs/FitTolerance"
         }
       },
       "required": [
@@ -5971,7 +6059,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       ]
     },
     {
-      "description": "Native loft defined by two section graphs and closure contracts.",
+      "description": "Native loft defined by two section graphs and an ASM loft record.\n\nThe record is either the legacy closure fields or the revision form.\nThe revision form states no closure codes.",
       "type": "object",
       "properties": {
         "kind": {
@@ -5991,41 +6079,9 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Spline surface parameters.",
           "$ref": "#/$defs/SplineSurfaceParameters"
         },
-        "closures": {
-          "description": "Native closure codes of the two parameter directions.",
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "singularities": {
-          "description": "Native singularity codes of the two parameter directions.",
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "mode": {
-          "description": "Native loft mode code.",
-          "type": "integer",
-          "format": "int64"
-        },
-        "bridge": {
-          "description": "Native bridge tokens in source order.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LoftBridgeToken"
-          }
-        },
-        "cache": {
-          "description": "Cache contract: the revision-gated loft form, or the legacy solved-cache tolerance this construction states instead.",
-          "$ref": "#/$defs/CacheContract_LoftRevisionForm"
+        "layout": {
+          "description": "ASM loft record. The legacy arm pairs with ordered parameter ranges.\nThe revision arm pairs with revision ranges and stores no closures.",
+          "$ref": "#/$defs/LoftLayout"
         }
       },
       "additionalProperties": false,
@@ -6033,11 +6089,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "kind",
         "sections",
         "parameters",
-        "closures",
-        "singularities",
-        "mode",
-        "bridge",
-        "cache"
+        "layout"
       ]
     },
     {
@@ -6553,32 +6605,20 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "type": "number",
           "format": "double"
         },
-        "u_sense": {
-          "description": "Native U parameter-direction sense enum, when carried.",
-          "type": "integer",
-          "format": "int64"
+        "cache": {
+          "description": "Solved-cache fit contract stated apart from an ASM offset record.",
+          "$ref": "#/$defs/LegacyCache"
         },
-        "v_sense": {
-          "description": "Native V parameter-direction sense enum, when carried.",
-          "type": "integer",
-          "format": "int64"
-        },
-        "linear_support_extension": {
-          "description": "Whether the support continues as ruled linear strips outside its\nactive NURBS rectangle.",
-          "type": "boolean"
-        },
-        "extension": {
-          "description": "Legacy conditional extension flags or the revision-gated form.",
-          "$ref": "#/$defs/OffsetExtension"
+        "asm": {
+          "description": "ASM offset record, when a reader took one.",
+          "$ref": "#/$defs/OffsetAsmWire"
         }
       },
       "additionalProperties": false,
       "required": [
         "kind",
         "support",
-        "distance",
-        "linear_support_extension",
-        "extension"
+        "distance"
       ]
     },
     {
