@@ -519,7 +519,7 @@ pub(super) fn project_hole(
         )
     {
         losses.push(crate::loss::F3dLossCode::HolePlacementPointUnselected.note(format!(
-            "Hole {} retains its native placement because its face-point carrier and its point-data records lie at different points and no admitted rule selects the entry point (DR-1061).", scope.id
+            "Hole {} retains its native placement because its face-point carrier and its point-data records lie at different points and no admitted rule selects the entry point.", scope.id
         )));
     } else if placements.is_none() {
         losses.push(crate::loss::F3dLossCode::HolePlacementUnproven.note(format!(

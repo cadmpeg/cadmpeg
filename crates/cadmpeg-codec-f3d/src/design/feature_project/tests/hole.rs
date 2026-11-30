@@ -323,18 +323,18 @@ fn hole_placement_without_an_admitted_form_stays_native_with_its_loss() {
 }
 
 #[test]
-fn face_point_carrier_with_records_off_its_position_charges_the_unselected_point() {
+fn face_point_carrier_with_disagreeing_records_charges_the_unselected_point() {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#32",
         DesignFeatureKind::Hole,
         32,
     );
     set_extent(&mut scope, 0, false);
-    // A sole `refType` 17 record off the carrier without a reconstructed plane, and
-    // a `refType` 17 record with a `refType` 5 record at one point off a zero carrier.
+    // A `refType` 17 record and a `refType` 5 record at different points, and
+    // a sole `refType` 5 record off the carrier.
     let cases: [CarrierCase; 2] = [
-        (19, [1.0, 1.5, 2.0], &[(17, [3.0, 1.5, 2.0])]),
-        (19, [0.0; 3], &[(17, [3.0, 1.5, 2.0]), (5, [3.0, 1.5, 2.0])]),
+        (19, [0.0; 3], &[(17, [3.0, 1.5, 2.0]), (5, [4.0, 1.5, 2.0])]),
+        (19, [1.0, 1.5, 2.0], &[(5, [3.0, 1.5, 2.0])]),
     ];
     for (reference_type, position, locations) in cases {
         set_carrier(&mut scope, reference_type, position, locations, false);
@@ -1805,5 +1805,39 @@ fn a_clearance_tap_type_reports_no_word_loss() {
         crate::loss::F3dLossCode::HoleExtentLeadingWordAssumed,
     ] {
         assert!(!losses.iter().any(|loss| loss.code == code.kind()));
+    }
+}
+
+#[test]
+fn face_point_records_at_one_point_off_the_carrier_place_the_hole_at_that_point() {
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:scope#32",
+        DesignFeatureKind::Hole,
+        32,
+    );
+    set_extent(&mut scope, 0, false);
+    // A sole `refType` 17 record off the carrier without a reconstructed plane,
+    // and a `refType` 17 record with a `refType` 5 record at one point off a
+    // zero carrier.
+    let cases: [CarrierCase; 2] = [
+        (19, [1.0, 1.5, 2.0], &[(17, [3.0, 1.5, 2.0])]),
+        (19, [0.0; 3], &[(17, [3.0, 1.5, 2.0]), (5, [3.0, 1.5, 2.0])]),
+    ];
+    for (reference_type, position, locations) in cases {
+        set_carrier(&mut scope, reference_type, position, locations, false);
+        let (placements, losses) = projected_placements(&scope);
+        let placements = placements.expect("placed at the record point");
+        assert_eq!(placements.len(), 1);
+        let position = match &placements[0] {
+            cadmpeg_ir::features::holes::HolePlacement::Directed { position, .. } => position,
+            cadmpeg_ir::features::holes::HolePlacement::Axis { origin, .. } => origin,
+        };
+        let at = position.get();
+        assert!((at.x - 30.0).abs() < 1e-9 && (at.y - 15.0).abs() < 1e-9);
+        assert!((at.z - 20.0).abs() < 1e-9);
+        assert!(!losses.iter().any(|loss| {
+            loss.code == crate::loss::F3dLossCode::HolePlacementPointUnselected.kind()
+                || loss.code == crate::loss::F3dLossCode::HolePlacementUnproven.kind()
+        }));
     }
 }

@@ -423,7 +423,7 @@ pub(super) fn project_move_face(
     )))
 }
 
-pub(super) fn move_face_motion(
+pub(crate) fn move_face_motion(
     transform: &[[f64; 4]; 4],
 ) -> Option<cadmpeg_ir::features::direct_edit::FaceMotion> {
     use cadmpeg_ir::features::direct_edit::FaceMotion;

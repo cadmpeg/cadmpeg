@@ -2889,7 +2889,7 @@ pub(crate) struct SpatialProfileSearch {
 }
 
 pub(in crate::design) mod body_ops;
-pub(in crate::design) mod direct_face;
+pub(crate) mod direct_face;
 mod edge_treatments;
 mod emboss;
 pub(crate) mod hole;

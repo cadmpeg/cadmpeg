@@ -35,6 +35,7 @@ pub(crate) mod configurations;
 mod datum;
 mod hole;
 pub(crate) mod joint;
+mod move_faces;
 mod native_values;
 mod operation;
 pub(crate) mod parameters;

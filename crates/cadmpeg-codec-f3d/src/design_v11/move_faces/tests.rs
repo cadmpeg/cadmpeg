@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::design_v11::body::tests::{group, names, scope, Document};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use crate::records::identity::{Located, ReferenceRun};
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::selection::Picks;
+
+const TRANSFORM_RECORD: u32 = 200;
+const GROUP_RECORD: u32 = 100;
+
+/// A Move Face scope whose ordered reference table is `table`, marking
+/// `GROUP_RECORD` as its face group and `TRANSFORM_RECORD` as its transform.
+fn move_scope(rows: [[f64; 4]; 4], table: &[u32]) -> DesignParameterScope {
+    let mut scope = scope(DesignFeatureKind::MoveFace);
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(table.to_vec());
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() else {
+        panic!("move face scope")
+    };
+    *slot = Some(DesignMoveOperation {
+        transform: json::from_value(cadmpeg_core::json!(rows)).unwrap(),
+        transform_record_index: TRANSFORM_RECORD,
+        face_group: Some(Located {
+            value: GROUP_RECORD,
+            offset: 0,
+        }),
+        ..DesignMoveOperation::default()
+    });
+    scope
+}
+
+fn stated(rows: [[f64; 4]; 4], table: &[u32]) -> (MoveFaces, bool, usize) {
+    let stated = Document::new([move_scope(rows, table)])
+        .groups([group(
+            0,
+            GROUP_RECORD,
+            &[101, 102],
+            DesignOperandRole::ROLE_0X10,
+        )])
+        .stated();
+    let FeatureOperation::MoveFaces(moved) = stated.operation else {
+        panic!("expected a face move")
+    };
+    (*moved, stated.marked, stated.losses.len())
+}
+
+const IDENTITY: [[f64; 4]; 4] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+#[test]
+fn a_pure_translation_states_its_direction_and_distance_in_millimetres() {
+    let mut rows = IDENTITY;
+    rows[0][3] = 0.3;
+    rows[1][3] = 0.4;
+    let (moved, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    assert!(!marked && losses == 0);
+    assert_eq!(names(&moved.faces), [101, 102]);
+    let [TransformStep::Translate {
+        direction,
+        distance: Some(Dimension::Literal(distance)),
+    }] = moved.transformation.steps.as_slice()
+    else {
+        panic!("expected one translation")
+    };
+    let direction = direction.resolved.expect("resolved direction").get();
+    assert!((direction.x - 0.6).abs() < 1e-12 && (direction.y - 0.8).abs() < 1e-12);
+    assert!(direction.z.abs() < 1e-12);
+    assert!((distance.get() - 5.0).abs() < 1e-9);
+    let resolved = moved.transformation.resolved.expect("composed transform");
+    assert!((resolved.affine_rows()[0][3] - 3.0).abs() < 1e-9);
+    assert!((resolved.affine_rows()[1][3] - 4.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_quarter_turn_about_a_line_states_its_axis_and_angle() {
+    // A quarter turn about the z axis through the point (1, 0, 0) cm.
+    let rows = [
+        [0.0, -1.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, -1.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let (moved, marked, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    assert!(!marked && losses == 0);
+    let [TransformStep::Rotate {
+        axis,
+        angle: Some(Dimension::Literal(angle)),
+    }] = moved.transformation.steps.as_slice()
+    else {
+        panic!("expected one rotation")
+    };
+    let axis = axis.resolved.as_ref().expect("resolved axis");
+    let direction = axis.direction.get();
+    assert!(direction.x.abs() < 1e-12 && direction.y.abs() < 1e-12);
+    assert!((direction.z.abs() - 1.0).abs() < 1e-12);
+    assert!((angle.get().abs() - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    let origin = axis.origin.get();
+    assert!((origin.x - 10.0).abs() < 1e-9 && origin.y.abs() < 1e-9);
+}
+
+#[test]
+fn a_motion_that_is_neither_a_translation_nor_a_turn_stays_a_fixed_matrix() {
+    // A turn about the z axis whose translation has a component along the axis.
+    let rows = [
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.2],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let (moved, _, _) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    let [TransformStep::Fixed(transform)] = moved.transformation.steps.as_slice() else {
+        panic!("expected a fixed matrix")
+    };
+    assert!((transform.affine_rows()[2][3] - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_reflection_is_not_a_step_and_leaves_the_motion_unread() {
+    let mut rows = IDENTITY;
+    rows[0][0] = -1.0;
+    let (moved, _, losses) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    assert!(matches!(
+        moved.transformation.steps.as_slice(),
+        [TransformStep::Native(_)]
+    ));
+    assert!(moved.transformation.resolved.is_none());
+    assert_eq!(losses, 1);
+}
+
+#[test]
+fn references_outside_the_group_and_the_transform_mark_the_operation() {
+    let mut rows = IDENTITY;
+    rows[2][3] = 0.1;
+    let (_, marked, _) = stated(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD, 300]);
+    assert!(marked);
+}
+
+#[test]
+fn an_unmarked_group_leaves_the_faces_unread() {
+    let mut rows = IDENTITY;
+    rows[2][3] = 0.1;
+    let mut scope = move_scope(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    let DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() else {
+        panic!("move face scope")
+    };
+    slot.as_mut().unwrap().face_group = None;
+    let stated = Document::new([scope])
+        .groups([group(
+            0,
+            GROUP_RECORD,
+            &[101, 102],
+            DesignOperandRole::ROLE_0X10,
+        )])
+        .stated();
+    let FeatureOperation::MoveFaces(moved) = stated.operation else {
+        panic!("expected a face move")
+    };
+    assert!(matches!(moved.faces.picks, Picks::Unread));
+    assert!(stated.lost("the moved faces"));
+}

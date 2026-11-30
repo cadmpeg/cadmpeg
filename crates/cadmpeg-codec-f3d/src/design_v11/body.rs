@@ -275,6 +275,9 @@ fn operation(
             split_body(extend, source)
         }
         DesignScopePayload::SplitFace(_) => split_face(source),
+        DesignScopePayload::MoveFace(stored) => {
+            Some(super::move_faces::move_faces(stored.as_ref(), source))
+        }
         DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
         DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
