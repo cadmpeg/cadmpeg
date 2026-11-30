@@ -968,6 +968,16 @@ fn first_side_divides_only_a_kind_that_has_sides_and_stays_in_range() {
 }
 
 #[test]
+fn a_marked_annotation_with_a_dangling_target_keeps_the_finding() {
+    let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Size));
+    ir.model.pmi[0].targets = vec![InstanceTarget::new(PmiTarget::Face {
+        face: crate::ids::FaceId::mint("test:model:face#missing").expect("valid identity"),
+    })];
+    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_errors(&mut ir, "unresolved PMI target", 1);
+}
+
+#[test]
 fn a_presentation_curve_and_asset_name_records() {
     let mut ir = crate::examples::unit_cube().expect("valid unit cube fixture");
     let curve = ir.geometry.curves[0].id.clone();
