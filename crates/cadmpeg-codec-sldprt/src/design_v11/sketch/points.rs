@@ -3,6 +3,9 @@
 //! start, end, or center of a curve, and the point minted there for a
 //! relation that names it where none stands.
 
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
@@ -14,6 +17,7 @@ use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::curves::position;
+use super::records::first;
 use crate::design_read::relations::{Named, SketchConstraintDefinitionInput as Kind, SketchLocus};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition as Geometry};
 
@@ -34,6 +38,15 @@ impl Place {
             SketchLocus::Start(curve) => Some((curve, Self::Start)),
             SketchLocus::End(curve) => Some((curve, Self::End)),
             SketchLocus::Center(curve) => Some((curve, Self::Center)),
+        }
+    }
+
+    /// The locus of this point of `curve`.
+    fn locus(self, curve: &SketchEntityId) -> SketchLocus {
+        match self {
+            Self::Start => SketchLocus::Start(curve.clone()),
+            Self::End => SketchLocus::End(curve.clone()),
+            Self::Center => SketchLocus::Center(curve.clone()),
         }
     }
 
@@ -58,20 +71,23 @@ impl Place {
 #[derive(Debug, Default)]
 pub(super) struct Points {
     /// The point entity that stands at a point of a curve.
-    standing: Vec<(SketchEntityId, Place, SketchEntityId)>,
+    standing: HashMap<SketchLocus, SketchEntityId>,
+    /// The points of curves where each point entity stands.
+    stands: HashMap<SketchEntityId, Vec<(SketchEntityId, Place)>>,
     /// The points of curves where several entities stand alike.
     ambiguous: Vec<(SketchEntityId, Place, Vec<SketchEntityId>)>,
     /// The points that the relations of the sketch name.
     named: Vec<NamedPoint>,
+    /// The position in `named` of the point each locus names.
+    by_locus: HashMap<SketchLocus, usize>,
     /// The points of curves the relations name that have no position, or
     /// whose minted id another entity holds.
-    unplaced: Vec<SketchLocus>,
+    unplaced: HashSet<SketchLocus>,
 }
 
 /// A point of a curve that a relation names, and the entity that states it.
 #[derive(Debug)]
 struct NamedPoint {
-    locus: SketchLocus,
     entity: SketchEntityId,
     position: FinitePoint2,
     /// The curve and the point of it the entity is minted for.
@@ -113,8 +129,9 @@ impl Points {
     ) -> Result<Self, ResourceLimit> {
         let mut out = Self::default();
         out.stand(ctx, entities, linear)?;
+        let entities = first(entities.iter().map(|entity| (entity.id(), *entity)));
         for locus in kinds.into_iter().flat_map(loci) {
-            out.name(ctx, locus, entities)?;
+            out.name(ctx, locus, &entities)?;
         }
         Ok(out)
     }
@@ -125,25 +142,41 @@ impl Points {
         entities: &[&SketchEntity],
         linear: f64,
     ) -> Result<(), ResourceLimit> {
-        let points = entities
+        let mut points = entities
             .iter()
-            .filter_map(|entity| Some((*entity, point(entity)?)))
+            .enumerate()
+            .filter_map(|(order, entity)| Some((point(entity)?, order, *entity)))
             .collect::<Vec<_>>();
+        points.sort_by(|(left, ..), (right, ..)| left.u.total_cmp(&right.u));
         for curve in entities.iter().filter(|curve| point(curve).is_none()) {
             for place in [Place::Start, Place::End, Place::Center] {
                 let Some(at) = position(ctx, &curve.geometry, place)? else {
                     continue;
                 };
-                let mut hits = points
+                let from = points.partition_point(|(stored, ..)| stored.u - at.u < -linear);
+                let mut hits = points[from..]
                     .iter()
-                    .filter(|(_, stored)| {
+                    .take_while(|(stored, ..)| stored.u - at.u <= linear)
+                    .filter(|(stored, ..)| {
                         (stored.u - at.u).portable_hypot(stored.v - at.v) <= linear
                     })
-                    .filter(|(candidate, _)| recorded(curve, place, candidate))
-                    .map(|(candidate, _)| candidate.id().clone())
+                    .filter(|(_, _, candidate)| recorded(curve, place, candidate))
+                    .map(|(_, order, candidate)| (*order, candidate.id()))
+                    .collect::<Vec<_>>();
+                hits.sort_unstable_by_key(|(order, _)| *order);
+                let mut hits = hits
+                    .into_iter()
+                    .map(|(_, hit)| hit.clone())
                     .collect::<Vec<_>>();
                 match (hits.pop(), hits.is_empty()) {
-                    (Some(hit), true) => self.standing.push((curve.id().clone(), place, hit)),
+                    (Some(hit), true) => {
+                        let at = place.locus(curve.id());
+                        if let Entry::Vacant(standing) = self.standing.entry(at) {
+                            standing.insert(hit.clone());
+                        }
+                        let stands = self.stands.entry(hit).or_default();
+                        stands.push((curve.id().clone(), place));
+                    }
                     (Some(hit), false) => {
                         hits.push(hit);
                         self.ambiguous.push((curve.id().clone(), place, hits));
@@ -161,7 +194,7 @@ impl Points {
         &mut self,
         ctx: &DecodeContext<'_>,
         locus: &SketchLocus,
-        entities: &[&SketchEntity],
+        entities: &HashMap<&SketchEntityId, &SketchEntity>,
     ) -> Result<(), ResourceLimit> {
         let Some((id, place)) = Place::of(locus) else {
             return Ok(());
@@ -169,18 +202,14 @@ impl Points {
         if self.named(locus).is_some() || self.unplaced.contains(locus) {
             return Ok(());
         }
-        let standing = self
-            .standing
-            .iter()
-            .find(|(curve, at, _)| curve == id && *at == place)
-            .map_or(id, |(_, _, standing)| standing);
-        let entity = entities.iter().find(|entity| entity.id() == standing);
+        let standing = self.standing.get(locus).unwrap_or(id);
+        let entity = entities.get(standing);
         let named = match entity.map(|entity| (entity, point(entity))) {
             Some((_, Some(position))) => Some((standing.clone(), position, None)),
             Some((curve, None)) => {
                 let minted = SketchEntityId::mint(format!("{}:{}", id.as_str(), place.name()))
                     .ok()
-                    .filter(|minted| entities.iter().all(|entity| entity.id() != minted));
+                    .filter(|minted| !entities.contains_key(minted));
                 position(ctx, &curve.geometry, place)?
                     .zip(minted)
                     .map(|(position, minted)| (minted, position, Some((id.clone(), place))))
@@ -188,19 +217,23 @@ impl Points {
             None => None,
         };
         match named {
-            Some((entity, position, minted)) => self.named.push(NamedPoint {
-                locus: locus.clone(),
-                entity,
-                position,
-                minted,
-            }),
-            None => self.unplaced.push(locus.clone()),
+            Some((entity, position, minted)) => {
+                self.by_locus.insert(locus.clone(), self.named.len());
+                self.named.push(NamedPoint {
+                    entity,
+                    position,
+                    minted,
+                });
+            }
+            None => {
+                self.unplaced.insert(locus.clone());
+            }
         }
         Ok(())
     }
 
     fn named(&self, locus: &SketchLocus) -> Option<&NamedPoint> {
-        self.named.iter().find(|named| &named.locus == locus)
+        self.named.get(*self.by_locus.get(locus)?)
     }
 
     /// The operand of the point of a curve that `locus` names.
@@ -223,16 +256,12 @@ impl Points {
     /// The points of curves where `point` stands, in the order of the curves'
     /// ids.
     pub(super) fn roles(&self, point: &SketchEntityId) -> Vec<EntityRole<Planar>> {
-        let mut roles = self
-            .standing
-            .iter()
-            .filter(|(_, _, standing)| standing == point)
-            .collect::<Vec<_>>();
-        roles.sort_by_key(|(curve, place, _)| (curve.as_str(), *place));
+        let mut roles = self.stands.get(point).cloned().unwrap_or_default();
+        roles.sort();
         roles
             .into_iter()
-            .map(|(curve, place, _)| EntityRole {
-                of: curve.clone(),
+            .map(|(curve, place)| EntityRole {
+                of: curve,
                 role: place.role(),
             })
             .collect()

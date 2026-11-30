@@ -33,6 +33,7 @@ use serde_json::Value;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
+use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::is_edit_dropped;
 use crate::test_support::nist::{ftc_06, ftc_08};
 use crate::test_support::parasolid::triangle_body;
@@ -465,12 +466,29 @@ fn a_feature_rename_rewrites_the_references_to_its_parameters() {
     assert_eq!(equations.parameters["Result"], "D1@Profile + D1@Sketch2");
 }
 
-/// An edit of a driver changes the value of the parameter it drives.
+/// An edit of a driver changes the value of the parameter it drives, where the
+/// folder of the driver is known by its token and where only its class says so.
 #[test]
 fn a_driver_edit_changes_the_driven_value() {
-    let source = part(
-        r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#,
-    );
+    let by_token = r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
+    let by_class = r#"<Keywords><Feature Name="Ecuaciones" Type="Ecuaciones" id="102"><Dimension Name="Width">4mm</Dimension></Feature><Extrusion Name="Boss" Type="BossExtrude" id="8" Operation="Join" EndCondition="Blind"><Dimension Name="Depth" Value="8mm">Width * 2</Dimension></Extrusion></Keywords>"#;
+    let mut folder = sldprt_with_body(&triangle_body());
+    for (section, payload) in [
+        ("swXmlContents/KeyWords", by_class.as_bytes().to_vec()),
+        (
+            "Contents/Config-0-ResolvedFeatures",
+            resolved_feature_classes_with_ids(&[("moEqnFolder_c", "Ecuaciones", 102)]),
+        ),
+    ] {
+        folder.extend(make_block(0x42, section, &payload));
+    }
+    for source in [part(by_token), decode(native_envelope_fixture(&folder))] {
+        edits_its_driver(&source);
+    }
+}
+
+/// Edits the `Width` of `source`, and checks that `Depth` is its double.
+fn edits_its_driver(source: &DecodeResult) {
     let mut ir = source.ir().clone();
     let width = ir
         .design

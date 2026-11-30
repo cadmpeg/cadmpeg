@@ -30,6 +30,7 @@ use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
 
 use super::RetainedImage;
+use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
 
 mod carriers;
@@ -71,9 +72,11 @@ pub(crate) type ShapingEdit = (Option<ConfigurationId>, String);
 
 /// A document as the semantic writer writes it onto its retained source.
 pub(crate) struct Patch {
-    /// The document, with the arenas the CADIR wire omits as the source's
-    /// decode states them, each written edit applied.
+    /// The document.
     pub(crate) ir: CadIr,
+    /// What the decode of its source read of the design, each written edit
+    /// applied.
+    pub(crate) read: DesignRead,
     /// The document's native records with each written edit applied.
     pub(crate) native: Option<SldprtNative>,
     /// The serialized object names to rewrite.
@@ -105,13 +108,16 @@ pub(crate) fn patch(
     ir: &CadIr,
     image: &RetainedImage<'_>,
 ) -> Result<Patch, CodecError> {
-    let stored = image.baseline(ctx)?.comparison(ctx)?.ir();
+    let source = image.baseline(ctx)?;
+    let stored = source.comparison(ctx)?.ir();
+    let source = source.read.clone();
     let native = native_records(ctx, ir)?;
     let mut written = ir.clone();
-    written.model.adopt_omitted_arenas(&stored.model);
+    written.model.adopt_omitted_arenas(&CadIr::empty().model);
     if ir.design == stored.design {
         return Ok(Patch {
             ir: written,
+            read: source,
             native,
             renames: Vec::new(),
             values: HashSet::new(),
@@ -129,6 +135,7 @@ pub(crate) fn patch(
         read: ir,
         stored,
         image,
+        source,
         native: native.unwrap_or_default(),
         written,
         replayed,
@@ -165,6 +172,7 @@ pub(crate) fn unpatched(
     let native = native_records(ctx, &written)?;
     Ok(Patch {
         ir: written,
+        read: DesignRead::default(),
         native,
         renames: Vec::new(),
         values: HashSet::new(),
@@ -229,6 +237,8 @@ pub(super) struct Patcher<'a> {
     /// The decode of its retained source.
     stored: &'a CadIr,
     image: &'a RetainedImage<'a>,
+    /// What the decode of the source read, with each written edit applied.
+    source: DesignRead,
     native: SldprtNative,
     written: CadIr,
     /// `stored` with each written edit applied, and what it derives.
@@ -447,8 +457,7 @@ impl Patcher<'_> {
         let active_configuration = self.edits.iter().any(|edit| match edit {
             Edit::ActiveConfiguration(_) => true,
             Edit::ConfigurationName(id) => self
-                .written
-                .model
+                .source
                 .configurations
                 .iter()
                 .any(|configuration| configuration.active && configuration.id == *id),
@@ -456,6 +465,7 @@ impl Patcher<'_> {
         });
         Ok(Patch {
             ir: self.written,
+            read: self.source,
             native: held.then_some(self.native),
             renames: self.renames,
             values: self.values,

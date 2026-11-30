@@ -9,7 +9,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::{check as compare, needed, whole_chains, Difference, Unchecked};
+use super::{arrange, check as compare, needed, whole_chains, Difference, Unchecked};
 
 fn sketch() -> SketchId {
     SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap()
@@ -371,7 +371,9 @@ fn chains(curves: &[(&str, PlanarCurve)]) -> Option<Vec<Vec<String>>> {
         .iter()
         .map(|(key, curve)| (id(key), curve.clone()))
         .collect::<Vec<_>>();
-    whole_chains(&sketch(), &map(&ids)).map(|chains| {
+    let curves = map(&ids);
+    let arrangement = arrange(&sketch(), &curves, |_| false).expect("an arrangement");
+    whole_chains(&arrangement, &curves).map(|chains| {
         chains
             .iter()
             .map(|chain| {

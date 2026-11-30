@@ -205,7 +205,8 @@ pub(crate) fn project(
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
-    timeline.grouped = sketch::owners_outside(read, &timeline.features);
+    timeline.grouped =
+        sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
         .skipped
         .retain(|(_, feature)| !timeline.grouped.contains(feature));

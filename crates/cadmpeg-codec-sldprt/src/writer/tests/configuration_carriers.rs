@@ -200,10 +200,10 @@ fn the_first_configuration_is_assumed_active_where_none_is() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let mut ir = decoded.ir().clone();
-    ir.model.configurations[1].active = false;
-    let assumed = crate::writer::reduce::active_configuration(&mut ir).unwrap();
-    let first = &ir.model.configurations[0];
+    let mut configurations = crate::test_support::design_read::read_of(decoded.ir()).configurations;
+    configurations[1].active = false;
+    let assumed = crate::writer::reduce::active_configuration(&mut configurations).unwrap();
+    let first = &configurations[0];
     assert!(assumed.message.contains(first.id.as_str()));
     assert!(first.active);
 }
@@ -216,7 +216,7 @@ fn a_repeated_or_absent_configuration_source_index_is_assigned() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let mut configurations = decoded.ir().model.configurations.clone();
+    let mut configurations = crate::test_support::design_read::read_of(decoded.ir()).configurations;
     configurations[1].source_index = Some(0);
     let expected = format!("{} source index 0 repeats", configurations[1].id.as_str());
     let assigned = crate::writer::assign_configuration_indices(&mut configurations).unwrap();
@@ -225,7 +225,7 @@ fn a_repeated_or_absent_configuration_source_index_is_assigned() {
         "{assigned:?}"
     );
 
-    let mut configurations = decoded.ir().model.configurations.clone();
+    let mut configurations = crate::test_support::design_read::read_of(decoded.ir()).configurations;
     let vacated = configurations
         .iter()
         .position(|configuration| configuration.bodies.as_deref().is_some())
@@ -244,7 +244,8 @@ fn empty_and_repeated_configuration_names_are_replaced() {
         )
         .unwrap();
     let assigned = |name: &str| {
-        let mut configurations = decoded.ir().model.configurations.clone();
+        let mut configurations =
+            crate::test_support::design_read::read_of(decoded.ir()).configurations;
         configurations[0].name = Some(name.to_owned());
         crate::writer::assign_configuration_indices(&mut configurations)
             .unwrap()
