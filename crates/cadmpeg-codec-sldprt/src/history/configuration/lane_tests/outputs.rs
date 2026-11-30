@@ -32,7 +32,6 @@ fn push_body_with_face(ir: &mut cadmpeg_ir::CadIr, index: u32) {
         id: shell.clone(),
         region,
         members: Vec::new(),
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.faces.push(Face {
@@ -47,7 +46,6 @@ fn push_body_with_face(ir: &mut cadmpeg_ir::CadIr, index: u32) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
 }
 

@@ -9,9 +9,8 @@ use crate::native::{CatiaDesignObject, CatiaObjectRecord, CatiaObjectRecordRefer
 use crate::unique_index::UniqueIndex;
 use crate::value_block::ValueField;
 
-/// Transfer placements for admitted sketch declarations.
+/// Read the placement of each admitted sketch.
 pub(crate) fn transfer(
-    ir: &mut cadmpeg_ir::document::CadIr,
     native: &crate::native::CatiaNative,
     feature_transfer: &mut crate::design_feature::DesignFeatureTransfer,
     graph_scope: &crate::decode::ModelingGraphScope,
@@ -19,25 +18,20 @@ pub(crate) fn transfer(
     let records = super::unique_object_records(native);
     let entities = super::unique_entity_records(native);
     let objects = super::unique_design_objects(native);
-    for sketch in &mut ir.model.sketches {
-        let Some(object) = sketch
-            .native_ref
-            .as_deref()
-            .and_then(|id| objects.get(id))
-            .copied()
-        else {
+    let owner_records = feature_transfer.sketch_owner_records.clone();
+    for sketch in feature_transfer.sketches_mut() {
+        let Some(object) = objects.get(sketch.native_ref.as_str()).copied() else {
             continue;
         };
         if !graph_scope.contains(object.parent.as_str()) {
             continue;
         }
-        let Some(owner_id) = object.owner_record.as_deref() else {
-            continue;
-        };
-        if !feature_transfer.sketch_owner_records.contains(owner_id) {
-            continue;
-        }
-        let Some(owner) = records.get(owner_id).copied() else {
+        let Some(owner) = object
+            .owner_record
+            .as_deref()
+            .filter(|id| owner_records.contains(*id))
+            .and_then(|id| records.get(id).copied())
+        else {
             continue;
         };
         if owner.parent != object.parent
@@ -45,19 +39,7 @@ pub(crate) fn transfer(
         {
             continue;
         }
-        if let Some(frame) = placement(owner, &records, &entities, &objects) {
-            let Some(placement) = frame.arena() else {
-                continue;
-            };
-            if let Some(record) = feature_transfer
-                .sketches
-                .iter_mut()
-                .find(|record| record.id == sketch.id)
-            {
-                record.frame = Some(frame);
-            }
-            sketch.placement = placement;
-        }
+        sketch.frame = placement(owner, &records, &entities, &objects);
     }
 }
 

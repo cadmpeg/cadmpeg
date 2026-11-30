@@ -3476,7 +3476,6 @@ fn ensure_display_appearance(
         base_color: Some(definition.color),
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     Ok(id)
 }
@@ -3556,7 +3555,6 @@ fn retain_unresolved_appearance(
                 base_color: Some(color),
                 properties: BTreeMap::new(),
                 textures: Vec::new(),
-                native_ref: None,
             });
     }
     let binding_id = cadmpeg_ir::ids::AppearanceBindingId::compose(
@@ -4567,7 +4565,6 @@ fn build_ir(
                 base_color: Some(face_color.color),
                 textures: Vec::new(),
                 properties: BTreeMap::new(),
-                native_ref: None,
             });
         }
         if let Some(target) = face_color.target {
@@ -4632,7 +4629,6 @@ fn build_ir(
             base_color: Some(definition.color),
             textures: Vec::new(),
             properties: BTreeMap::new(),
-            native_ref: None,
         });
     }
     let push = push_display_meshes(
@@ -6517,7 +6513,6 @@ mod digest_tests {
             name: Some("digest body".to_owned()),
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         ir
@@ -6536,7 +6531,6 @@ mod digest_tests {
             base_color: None,
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         }
     }
 

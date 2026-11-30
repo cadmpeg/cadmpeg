@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use cadmpeg_ir::features::evaluation::{
@@ -9,13 +9,20 @@ use cadmpeg_ir::features::evaluation::{
     HistoricalEdgeGeometry,
 };
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureDefinition, FeatureId};
+use cadmpeg_ir::features::{
+    Feature as LegacyFeature, FeatureContent, FeatureDefinition, FeatureId,
+};
 use cadmpeg_ir::ids::{
     FeatureInputTopologyId, FeatureResultTopologyId, HistoricalBodyId, HistoricalEdgeId,
 };
 use cadmpeg_ir::units::UnitVector3;
 
 use super::*;
+use crate::feature::edge_selection::geometry::EdgeGeometry;
+use crate::feature::operation::operands::{
+    ChamferSize, EdgeRead, FaceRead, FilletSet, GeneratedEdge, InputEdge, InputFace,
+};
+use crate::feature::operation::Operation;
 
 const FILLET: &str = "inventor:design:feature#fillet";
 const STATE: &str = "inventor:design:feature-input#fillet";
@@ -55,20 +62,57 @@ fn input(edges: &[u32]) -> FeatureInputTopology {
     }
 }
 
-/// A part whose one fillet rounds edge 7 of its input state `input`.
-fn part(input: FeatureInputTopology) -> CadIr {
-    let operation = json::from_value(cadmpeg_core::json!({
-        "kind": "fillet",
-        "value": {"groups": [{
-            "edges": {"kind": "historical", "value": {
-                "state": STATE,
-                "edges": [edge(7).as_str()],
-                "native": "inventor:pmdc:selection#fillet",
-            }},
-            "radius": {"kind": "constant", "radius": 2.0},
-        }]},
-    }))
-    .expect("fillet");
+/// The edges `selectors` of the input state, with one sample each.
+fn edges(selectors: &[u32]) -> EdgeRead {
+    EdgeRead::Historical {
+        state: FeatureInputTopologyId::mint(STATE).expect("state"),
+        edges: selectors
+            .iter()
+            .map(|selector| {
+                let sample = sample(*selector);
+                InputEdge {
+                    id: sample.edge,
+                    selector: *selector,
+                    sample: EdgeGeometry {
+                        start: sample.start.expect("start"),
+                        end: sample.end.expect("end"),
+                        interior: sample.interior,
+                        tangent: sample.tangent.expect("tangent"),
+                    },
+                }
+            })
+            .collect(),
+        native: "inventor:pmdc:selection#fillet".to_owned(),
+    }
+}
+
+fn length(value: f64) -> cadmpeg_ir::scalar::PositiveLength {
+    cadmpeg_ir::scalar::PositiveLength::new(value).expect("length")
+}
+
+/// A fillet that rounds `edges`.
+fn fillet(edges: EdgeRead) -> Operation {
+    Operation::Fillet {
+        sets: vec![FilletSet {
+            edges,
+            radius: length(2.0),
+        }],
+    }
+}
+
+/// The face `selector` of the input state.
+fn face(selector: u32) -> InputFace {
+    InputFace {
+        id: cadmpeg_ir::ids::HistoricalFaceId::mint(format!(
+            "inventor:input-face#fillet-{selector}"
+        ))
+        .expect("face"),
+        selector,
+    }
+}
+
+/// A part whose one feature states `operation` over its input state `input`.
+fn part(input: FeatureInputTopology, operation: &Operation) -> CadIr {
     let mut ir = crate::test_support::root_part_ir();
     ir.model.features.push(LegacyFeature {
         product_definition: None,
@@ -81,34 +125,39 @@ fn part(input: FeatureInputTopology) -> CadIr {
         source_tag: None,
         source_text: None,
         source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation)),
-        native_ref: Some("inventor:pmdc:feature#fillet".into()),
+        evaluation: FeatureEvaluation::from_definition(operation.definition().expect("copy")),
+        native_ref: Some(RECORD.into()),
     });
     ir.model.feature_input_topologies.push(input);
     ir
 }
 
-fn project_part(ir: &mut CadIr) {
+const RECORD: &str = "inventor:pmdc:feature#fillet";
+
+/// The nodes of the part's features, with `operations` as their records.
+fn reads(
+    ir: &CadIr,
+    operations: &crate::feature::operation::Operations,
+) -> super::super::Reads<'static> {
+    super::super::Reads {
+        nodes: crate::test_support::records::read_with(&ir.model.features, operations),
+        ..super::super::Reads::EMPTY
+    }
+}
+
+fn project_part(ir: &mut CadIr, operation: Operation) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let sketches = crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
+    let operations = BTreeMap::from([(RECORD.to_owned(), operation)]);
     let mut losses = Vec::new();
+    let reads = reads(ir, &operations);
     super::super::project(
         &ctx,
         ir,
         &crate::feature::FeatureInventory::default(),
-        &sketches,
         super::super::ParameterRecords::default(),
-        super::super::Reads::EMPTY,
+        reads,
         &mut losses,
     )
     .expect("projection");
@@ -138,8 +187,9 @@ fn omitted(ir: &CadIr) -> Vec<String> {
 /// tangent and end points of each edge of its input state.
 #[test]
 fn a_typed_fillet_restates_its_input_state() {
-    let mut ir = part(input(&[7]));
-    project_part(&mut ir);
+    let operation = fillet(edges(&[7]));
+    let mut ir = part(input(&[7]), &operation);
+    project_part(&mut ir, operation);
     let restating = ir.model.restated().get(STATE).expect("restated");
     assert_eq!(
         restating
@@ -173,8 +223,9 @@ fn unpicked_edges_and_body_writers_are_stated_in_part() {
         body: HistoricalBodyId::mint("inventor:input-body#fillet-1").expect("body"),
         writer: FeatureId::mint(FILLET).expect("feature"),
     }];
-    let mut ir = part(state);
-    project_part(&mut ir);
+    let operation = fillet(edges(&[7]));
+    let mut ir = part(state, &operation);
+    project_part(&mut ir, operation);
     let restating = ir.model.restated().get(STATE).expect("restated");
     assert_eq!(
         restating
@@ -197,27 +248,19 @@ fn unpicked_edges_and_body_writers_are_stated_in_part() {
 /// A feature whose operation stays native restates nothing of its input.
 #[test]
 fn a_native_operation_leaves_its_input_state_omitted() {
-    let mut ir = part(input(&[7]));
-    ir.model.feature_input_topologies[0].edges = std::iter::once(edge(8)).collect();
-    ir.model.feature_input_topologies[0].edge_geometry = vec![sample(8)];
+    let mut ir = part(input(&[7]), &fillet(edges(&[7])));
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
-    super::super::operations::project(
-        &ctx,
-        &mut ir,
-        &[],
-        &[],
-        super::super::Reads::EMPTY,
-        &mut Vec::new(),
-    )
-    .expect("operations");
+    let reads = reads(&ir, &BTreeMap::new());
+    super::super::project_history(&ctx, &mut ir, reads, false).expect("history");
+    super::super::operations::project(&ctx, &mut ir, &[], &[], reads, &mut Vec::new())
+        .expect("operations");
     assert!(matches!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved { .. }
+        FeatureOperation::Native { .. }
     ));
-    restate(&ctx, &mut ir, &BTreeSet::new()).expect("restate");
+    restate(&mut ir, reads.nodes, &BTreeSet::new());
     assert!(ir.model.restated().get(STATE).is_none());
     let omitted = omitted(&ir);
     assert!(
@@ -231,25 +274,21 @@ const RESULT: &str = "inventor:design:feature-result#extrude";
 const BODY: &str = "inventor:pmdc:feature-property#body";
 const SLOT: &str = "inventor:pmdc:feature-property#slot";
 
+fn generated_fillet() -> Operation {
+    fillet(EdgeRead::Generated {
+        edges: vec![GeneratedEdge {
+            feature: FeatureId::mint(EXTRUDE).expect("id"),
+            local_id: cadmpeg_core::nonblank_literal!("edge-1"),
+        }],
+        native: "inventor:pmdc:selection#fillet".to_owned(),
+    })
+}
+
 /// A part whose fillet rounds the generated edge `edge-1` of an extrude,
 /// whose result holds `edges` and the body wrapper `BODY`.
 fn generated_part(edges: &[&str]) -> CadIr {
-    let operation = json::from_value(cadmpeg_core::json!({
-        "kind": "fillet",
-        "value": {"groups": [{
-            "edges": {"kind": "generated", "value": {
-                "edges": [{"feature": EXTRUDE, "local_id": "edge-1"}],
-                "native": "inventor:pmdc:selection#fillet",
-            }},
-            "radius": {"kind": "constant", "radius": 2.0},
-        }]},
-    }))
-    .expect("fillet");
-    let mut ir = part(input(&[7]));
+    let mut ir = part(input(&[7]), &generated_fillet());
     ir.model.feature_input_topologies.clear();
-    ir.model.features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(operation));
     ir.model.features[0].ordinal = 1;
     let mut extrude = ir.model.features[0].clone();
     extrude.id = FeatureId::mint(EXTRUDE).expect("id");
@@ -287,22 +326,17 @@ fn restate_part(ir: &mut CadIr, properties: &[&str]) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
-    super::super::operations::project(
-        &ctx,
-        ir,
-        &[],
-        &[],
-        super::super::Reads::EMPTY,
-        &mut Vec::new(),
-    )
-    .expect("operations");
+    let operations = BTreeMap::from([(RECORD.to_owned(), generated_fillet())]);
+    let reads = reads(ir, &operations);
+    super::super::project_history(&ctx, ir, reads, false).expect("history");
+    super::super::operations::project(&ctx, ir, &[], &[], reads, &mut Vec::new())
+        .expect("operations");
     assert!(matches!(
         ir.design.features[1].definition.operation,
         FeatureOperation::Fillet(_)
     ));
     let properties = properties.iter().map(|id| (*id).to_owned()).collect();
-    restate(&ctx, ir, &properties).expect("restate");
+    restate(ir, reads.nodes, &properties);
 }
 
 /// The native property records hold the body wrapper and the output slot,
@@ -362,29 +396,19 @@ fn unpicked_edges_and_unheld_slots_are_stated_in_part() {
 #[test]
 fn an_unequal_distance_chamfer_restates_its_reference_face() {
     let mut input = input(&[41]);
-    let face =
-        cadmpeg_ir::ids::HistoricalFaceId::mint("inventor:input-face#fillet-43").expect("face");
-    input.faces = [face.clone()].into_iter().collect();
-    input.edge_geometry[0].faces = [face].into_iter().collect();
-    let mut ir = part(input);
-    ir.model.features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-        json::from_value(cadmpeg_core::json!({
-            "kind": "chamfer",
-            "value": {
-                "groups": [{
-                    "edges": {"kind":"historical","value":{
-                        "state":STATE,"edges":[edge(41)],"native":"inventor:pmdc:selection#chamfer"
-                    }},
-                    "spec": {"kind":"two_distances","first":1.0,"second":2.0}
-                }],
-                "flip_direction":false
-            }
-        }))
-        .expect("chamfer"),
-    ));
-    project_part(&mut ir);
+    input.faces = [face(43).id].into_iter().collect();
+    input.edge_geometry[0].faces = [face(43).id].into_iter().collect();
+    let operation = Operation::Chamfer {
+        edges: edges(&[41]),
+        size: ChamferSize::TwoDistances {
+            first: length(1.0),
+            second: length(2.0),
+            support: face(43),
+        },
+        flip: false,
+    };
+    let mut ir = part(input, &operation);
+    project_part(&mut ir, operation);
     let FeatureOperation::Chamfer(chamfer) = &ir.design.features[0].definition.operation else {
         panic!("typed chamfer");
     };
@@ -415,8 +439,9 @@ fn a_selector_covers_only_its_kind_and_input_anchor() {
         [cadmpeg_ir::ids::HistoricalFaceId::mint("inventor:input-face#fillet-7").expect("face")]
             .into_iter()
             .collect();
-    let mut ir = part(input);
-    project_part(&mut ir);
+    let recorded = fillet(edges(&[7]));
+    let mut ir = part(input, &recorded);
+    project_part(&mut ir, recorded);
     let operation = &mut ir.design.features[0].definition.operation;
     assert_eq!(
         input_cut(
@@ -428,7 +453,8 @@ fn a_selector_covers_only_its_kind_and_input_anchor() {
     let FeatureOperation::Fillet(fillet) = operation else {
         panic!("fillet");
     };
-    let FilletSet::Edges { edges, .. } = &mut fillet.sets[0] else {
+    let cadmpeg_ir::design::ops::dressup::FilletSet::Edges { edges, .. } = &mut fillet.sets[0]
+    else {
         panic!("edge set");
     };
     edges.at = Anchor::Current;
@@ -444,25 +470,18 @@ fn a_selector_covers_only_its_kind_and_input_anchor() {
 #[test]
 fn a_face_offset_states_its_historical_faces() {
     let mut input = input(&[]);
-    let face =
-        cadmpeg_ir::ids::HistoricalFaceId::mint("inventor:input-face#fillet-43").expect("face");
-    input.faces = [face.clone()].into_iter().collect();
-    let faces = cadmpeg_ir::features::selections::FaceSelection::historical(
-        input.id.clone(),
-        vec![face],
-        "inventor:pmdc:selection#offset".to_owned(),
-    )
-    .expect("selection");
-    let mut ir = part(input);
-    ir.model.features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(LegacyOperation::MoveFace {
-            faces,
-            motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset {
-                distance: cadmpeg_ir::scalar::Length::new(2.0).expect("length"),
-            },
-        }));
-    project_part(&mut ir);
+    input.faces = [face(43).id].into_iter().collect();
+    let operation = Operation::OffsetFaces {
+        faces: FaceRead::Historical {
+            state: input.id.clone(),
+            faces: vec![face(43)],
+            unresolved: Vec::new(),
+            native: "inventor:pmdc:selection#offset".to_owned(),
+        },
+        distance: cadmpeg_ir::scalar::Length::new(2.0).expect("length"),
+    };
+    let mut ir = part(input, &operation);
+    project_part(&mut ir, operation);
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Offset(_)

@@ -2,7 +2,6 @@
 //! Type 122 directrix ends evaluated on the extrusion's directrix carrier.
 
 use super::super::extrusion_surface_entities;
-use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry};
@@ -33,7 +32,6 @@ fn a_type_122_directrix_start_that_overflows_is_refused_as_non_finite() {
             .expect("valid CircleCurve fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
@@ -43,7 +41,7 @@ fn a_type_122_directrix_start_that_overflows_is_refused_as_non_finite() {
                 Some([0.0, std::f64::consts::FRAC_PI_2]),
                 Vector3::new(0.0, 0.0, 1.0),
                 None,
-                CacheContract::from_form(None),
+                None,
             )
             .expect("valid extrusion fixture"),
         ),
@@ -87,7 +85,6 @@ fn a_type_122_hyperbola_directrix_whose_minor_cosh_alone_overflows_has_finite_en
             .expect("valid HyperbolaCurve fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
@@ -97,7 +94,7 @@ fn a_type_122_hyperbola_directrix_whose_minor_cosh_alone_overflows_has_finite_en
                 Some([0.0, 1.0e-7]),
                 Vector3::new(0.0, 0.0, 1.0),
                 None,
-                CacheContract::from_form(None),
+                None,
             )
             .expect("valid extrusion fixture"),
         ),

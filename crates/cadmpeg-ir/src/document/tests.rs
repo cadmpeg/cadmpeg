@@ -33,7 +33,6 @@ fn procedural_curve_attachment_moves_the_solved_carrier_into_the_cache() {
             id: owner.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let procedural = ProceduralCurve::new(
             ProceduralCurveId::mint("test:model:construction#charged")
@@ -78,7 +77,6 @@ fn procedural_surface_attachment_moves_the_solved_knot_storage() {
         id: surface_id.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier)),
         source_object: None,
-        native_ref: None,
     });
     geometry
         .add_procedural_surface(
@@ -120,7 +118,6 @@ fn procedural_curve_attachment_moves_the_solved_knot_storage() {
         id: curve_id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(carrier)),
         source_object: None,
-        native_ref: None,
     });
     geometry
         .add_procedural_curve(
@@ -388,7 +385,6 @@ fn procedural_carrier_ownership_preserves_the_flat_cadir_wire() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_surface(
@@ -415,7 +411,6 @@ fn procedural_carrier_ownership_preserves_the_flat_cadir_wire() {
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_curve(
@@ -459,7 +454,6 @@ fn procedural_surface_attachment_moves_solved_cache() {
         id: owner.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     let procedural = ProceduralSurface::new(
         construction,
@@ -507,7 +501,6 @@ fn procedural_curve_attachment_moves_solved_cache() {
             record: None,
         }),
         source_object: None,
-        native_ref: None,
     });
     let procedural = ProceduralCurve::new(
         construction,
@@ -1134,7 +1127,6 @@ fn repeated_finalize_admits_thousands_of_sorted_long_identities() {
             id: CurveId::mint(format!("test:model:curve#{index:04}{suffix}")).unwrap(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
     }
     let before = geometry.clone();
@@ -1161,7 +1153,6 @@ fn a_model_reference_into_the_design_outside_the_scope_is_refused() {
         target,
         name: "Part Number".into(),
         values,
-        native_ref: None,
     };
     let configuration =
         crate::features::ConfigurationId::mint("synthetic:test:configuration#large").unwrap();
@@ -1281,12 +1272,16 @@ fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
     );
     let mut repeated = ir.clone();
     let mut later = repeated.geometry.points[0].clone();
-    later.native_ref = Some("the later copy".into());
+    later.set_position(
+        crate::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
+    );
     repeated.geometry.points.insert(0, later);
     let wire = json::to_value(&repeated).expect("a repeated id writes");
     let points = wire["geometry"]["points"].as_array().unwrap();
     assert_eq!(points.len(), ir.geometry.points.len() + 1);
-    assert_eq!(points[0]["native_ref"], "the later copy");
+    assert_eq!(points[0]["position"]["x"].as_f64(), Some(1.0));
+    assert_eq!(points[0]["position"]["y"].as_f64(), Some(2.0));
+    assert_eq!(points[0]["position"]["z"].as_f64(), Some(3.0));
 
     // The strict reader refuses an arena out of order and a repeated id.
     let mut swapped = sorted;

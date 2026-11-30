@@ -311,6 +311,7 @@ fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref,
     }
 }

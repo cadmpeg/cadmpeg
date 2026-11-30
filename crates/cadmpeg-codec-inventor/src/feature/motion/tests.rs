@@ -11,6 +11,8 @@ use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransformPayload;
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::direct_edit::{AxisAngle, FaceMotion};
+use cadmpeg_ir::features::selections::BodySelection;
 
 fn reference(index: u32) -> PmDcReference {
     PmDcReference::new(index, true).expect("valid synthetic motion")
@@ -164,12 +166,12 @@ fn one_transform_moves_every_selected_persistent_body_in_millimetres() {
         [0.0, 0.0, 0.0, 1.0],
     ])];
     let motion = decode_fixture(&source, &props, &transforms).expect("valid synthetic motion");
-    let FeatureOperation::MoveBody {
+    let Some(FeatureOperation::MoveBody {
         bodies: BodySelection::Local { bodies, native },
         translation,
         rotation,
         copies,
-    } = motion.operation
+    }) = motion.operation.arena()
     else {
         panic!("body move")
     };
@@ -183,7 +185,7 @@ fn one_transform_moves_every_selected_persistent_body_in_millimetres() {
     assert_eq!(copies, 0);
 }
 
-fn apply_motion(point: Vector3, translation: FiniteVector3, rotation: &AxisAngle) -> Vector3 {
+fn apply_motion(point: Vector3, translation: FiniteVector3, rotation: &Turn) -> Vector3 {
     let a = rotation.direction.get();
     let angle = rotation.angle.get();
     let c = angle.cos();
@@ -470,13 +472,13 @@ fn a_face_translation_keeps_the_face_selection_and_affected_body_distinct() {
     ])];
     let motion = decode_fixture(&source, &props, &transforms).expect("valid synthetic motion");
     assert_eq!(motion.bodies, [props[2].id()]);
-    let FeatureOperation::MoveFace {
+    let Some(FeatureOperation::MoveFace {
         faces: FaceSelection::Native(native),
         motion: FaceMotion::Translate {
             distance,
             direction,
         },
-    } = motion.operation
+    }) = motion.operation.arena()
     else {
         panic!("face translation")
     };
@@ -512,7 +514,9 @@ fn validation_detects_changed_translation_rotation_selection_and_copy_count() {
     let transforms = [matrix(Transform::identity().rows())];
     let original = decode_fixture(&source, &props, &transforms)
         .expect("valid synthetic motion")
-        .operation;
+        .operation
+        .arena()
+        .expect("operation");
     let index = ValidationIndex::new(&props, &transforms);
     assert!(index.matches(
         &source,

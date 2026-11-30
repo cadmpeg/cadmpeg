@@ -1205,9 +1205,6 @@
       "procedural_surfaces": [
         {
           "definition": {
-            "cache": {
-              "kind": "legacy"
-            },
             "direction": {
               "x": 0.0,
               "y": 0.0,

@@ -43,7 +43,6 @@ fn direct_surface_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
@@ -59,7 +58,6 @@ fn direct_surface_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     ir.geometry.surfaces.push(Surface {
@@ -69,7 +67,6 @@ fn direct_surface_fixture(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction_id,
@@ -136,7 +133,7 @@ fn cacheless_sum_surface_adds_independent_curve_parameters() {
                 CurveId::mint("test:model:entity#first").expect("valid identity"),
                 CurveId::mint("test:model:entity#second").expect("valid identity"),
                 Vector3::new(0.5, 1.0, 2.0),
-                crate::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .expect("valid sum"),
         ),
@@ -210,7 +207,7 @@ fn a_sum_surface_whose_point_overflows_reports_the_point_it_reached() {
                 CurveId::mint("test:model:entity#first").expect("valid identity"),
                 CurveId::mint("test:model:entity#second").expect("valid identity"),
                 Vector3::new(0.5, 1.0, 2.0),
-                crate::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .expect("valid sum"),
         ),

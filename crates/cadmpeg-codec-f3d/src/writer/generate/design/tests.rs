@@ -117,6 +117,7 @@ fn feature(id: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }

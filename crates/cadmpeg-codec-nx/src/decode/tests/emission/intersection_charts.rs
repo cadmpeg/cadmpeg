@@ -527,7 +527,6 @@ fn cylinder_plane_transfer_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: target.clone(),
@@ -540,7 +539,6 @@ fn cylinder_plane_transfer_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
     ]);
     let curve =
@@ -555,7 +553,6 @@ fn cylinder_plane_transfer_fixture(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction,
@@ -584,7 +581,7 @@ fn cylinder_plane_transfer_fixture(
                 [Vec::new(), Vec::new(), Vec::new()],
             )
             .unwrap(),
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
     ));
@@ -599,7 +596,6 @@ fn cylinder_plane_transfer_fixture(
             cadmpeg_ir::scalar::PositiveLength::new(edge_tolerance)
                 .expect("positive finite tolerance"),
         ),
-        native_ref: None,
     });
     ir
 }
@@ -637,7 +633,6 @@ fn blend_contact_transfer_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: other_support.clone(),
@@ -650,7 +645,6 @@ fn blend_contact_transfer_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: offset.clone(),
@@ -663,7 +657,6 @@ fn blend_contact_transfer_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: target.clone(),
@@ -675,7 +668,6 @@ fn blend_contact_transfer_fixture(
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         },
     ]);
 
@@ -692,7 +684,6 @@ fn blend_contact_transfer_fixture(
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let contact_pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
@@ -730,7 +721,7 @@ fn blend_contact_transfer_fixture(
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             },
         ),
@@ -753,7 +744,7 @@ fn blend_contact_transfer_fixture(
                 Some(spine),
                 BlendRadiusLaw::constant(2.0).unwrap(),
                 BlendCrossSection::Circular,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .unwrap(),
         ),
@@ -776,7 +767,6 @@ fn blend_contact_transfer_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let procedural = ProceduralCurve::new(
             ProceduralCurveId::mint(format!(
@@ -799,7 +789,7 @@ fn blend_contact_transfer_fixture(
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: Some(
                     cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(tolerance)
                         .expect("fit tolerance"),
@@ -840,7 +830,6 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                 id: source.clone(),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: other_support.clone(),
@@ -853,7 +842,6 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: target.clone(),
@@ -862,7 +850,6 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let spine =
@@ -878,7 +865,6 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             target_construction,
@@ -897,7 +883,7 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                     Some(spine),
                     BlendRadiusLaw::constant(2.0).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),
@@ -920,7 +906,6 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let _attached = ir.geometry.add_procedural_curve(
             &curve,
@@ -951,7 +936,7 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -970,7 +955,6 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
-            native_ref: None,
         });
 
         crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
@@ -1039,7 +1023,6 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                     .expect("valid boundary surface"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: plane.clone(),
@@ -1052,7 +1035,6 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let curve =
@@ -1074,7 +1056,6 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let _attached = ir.geometry.add_procedural_curve(
             &curve,
@@ -1122,7 +1103,6 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                     cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                         .expect("positive finite tolerance"),
                 ),
-                native_ref: None,
             },
             Vertex {
                 id: vertex_ids[1].clone(),
@@ -1131,7 +1111,6 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                     cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                         .expect("positive finite tolerance"),
                 ),
-                native_ref: None,
             },
         ]);
         ir.geometry.edges.push(Edge {
@@ -1146,7 +1125,6 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
-            native_ref: None,
         });
 
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -1262,7 +1240,6 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: second_support.clone(),
@@ -1275,7 +1252,6 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         let curve =
@@ -1294,7 +1270,6 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let points = [
             (
@@ -1329,13 +1304,11 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                 id: vertices[0].clone(),
                 point: points[0].0.clone(),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: vertices[1].clone(),
                 point: points[1].0.clone(),
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.edges.push(Edge {
@@ -1349,7 +1322,6 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
-            native_ref: None,
         });
         let procedural = ProceduralCurve::new(
             ProceduralCurveId::mint("test:model:entity#nx:test:serialized-boundary")
@@ -1370,7 +1342,7 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: Some(
                     cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.25)
                         .expect("fit tolerance"),

@@ -1842,10 +1842,6 @@
           "items": {
             "$ref": "#/$defs/TextureRef"
           }
-        },
-        "native_ref": {
-          "description": "The native record this appearance was projected from.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -4330,10 +4326,6 @@
         "unstated": {
           "description": "Marks a body a region of which the document does not state (§5.6,\nUnstated children).",
           "$ref": "#/$defs/Unstated"
-        },
-        "native_ref": {
-          "description": "The source record this body projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -4914,7 +4906,7 @@
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
         {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
+          "description": "The construction states its own solved-cache tolerance.",
           "type": "object",
           "properties": {
             "kind": {
@@ -4922,13 +4914,14 @@
               "const": "legacy"
             },
             "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
+              "description": "Solved-cache fit contract.",
               "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind"
+            "kind",
+            "cache"
           ]
         },
         {
@@ -4952,11 +4945,11 @@
         }
       ]
     },
-    "CacheContract_LoftRevisionForm": {
+    "CacheContract_RevisionSurfaceForm_VariableFlags_Real": {
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
         {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
+          "description": "The construction states its own solved-cache tolerance.",
           "type": "object",
           "properties": {
             "kind": {
@@ -4964,55 +4957,14 @@
               "const": "legacy"
             },
             "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
+              "description": "Solved-cache fit contract.",
               "$ref": "#/$defs/LegacyCache"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ]
-        },
-        {
-          "description": "Revision-gated layout, which states the tolerance in its cache form.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "revision"
-            },
-            "form": {
-              "description": "Revision-gated form.",
-              "$ref": "#/$defs/LoftRevisionForm"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
-            "form"
-          ]
-        }
-      ]
-    },
-    "CacheContract_RevisionSurfaceForm_VariableFlags_Real": {
-      "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
-      "oneOf": [
-        {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "legacy"
-            },
-            "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
-              "$ref": "#/$defs/LegacyCache"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind"
+            "cache"
           ]
         },
         {
@@ -5040,7 +4992,7 @@
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
         {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
+          "description": "The construction states its own solved-cache tolerance.",
           "type": "object",
           "properties": {
             "kind": {
@@ -5048,13 +5000,14 @@
               "const": "legacy"
             },
             "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
+              "description": "Solved-cache fit contract.",
               "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind"
+            "kind",
+            "cache"
           ]
         },
         {
@@ -5082,7 +5035,7 @@
       "description": "The cache contract of a construction that has both a legacy and a\nrevision-gated layout: the tolerance is stated in exactly one of them.",
       "oneOf": [
         {
-          "description": "Legacy layout, which states its own solved-cache tolerance.",
+          "description": "The construction states its own solved-cache tolerance.",
           "type": "object",
           "properties": {
             "kind": {
@@ -5090,13 +5043,14 @@
               "const": "legacy"
             },
             "cache": {
-              "description": "Solved-cache fit contract, absent when the record stated none.",
+              "description": "Solved-cache fit contract.",
               "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind"
+            "kind",
+            "cache"
           ]
         },
         {
@@ -6812,10 +6766,6 @@
         "use_curve": {
           "description": "Optional coedge-local 3D carrier used instead of the shared edge curve.",
           "$ref": "#/$defs/CoedgeUseCurve"
-        },
-        "native_ref": {
-          "description": "The source record this coedge projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -8215,7 +8165,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The participants' definitions.",
+          "description": "The participants' definitions: each changed definition's scope holds a\nresulting feature with `driven_by` naming the feature whose definition\nstates the context.",
           "type": "object",
           "properties": {
             "kind": {
@@ -9221,10 +9171,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this curve projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -11785,7 +11731,7 @@
           "$ref": "#/$defs/DeformableSurfaceData"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated fields surrounding the support and\nshared surface tail, or the legacy solved-cache tolerance this\nconstruction states instead.",
+          "description": "Cache contract: the revision-gated fields surrounding the support and\nshared surface tail, or the legacy solved-cache tolerance this\nconstruction states instead. Absent: it states neither.",
           "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         },
         "discontinuities": {
@@ -11810,7 +11756,6 @@
       "required": [
         "support",
         "data",
-        "cache",
         "discontinuities",
         "discontinuity_flag"
       ]
@@ -15632,6 +15577,47 @@
         }
       ]
     },
+    "Driver": {
+      "description": "The feature that defines a feature generated in another scope.",
+      "oneOf": [
+        {
+          "description": "A feature of this document.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "feature"
+            },
+            "value": {
+              "$ref": "#/$defs/FeatureId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A feature this document does not state, by the source's name.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NativeName"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "Duration": {
       "description": "A finite duration in seconds.",
       "type": "number",
@@ -15656,10 +15642,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this edge projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -16308,30 +16290,15 @@
       "description": "Mutually exclusive legacy and revision-gated exact-spline layouts.",
       "oneOf": [
         {
-          "description": "Legacy solved-cache layout with ordered U/V ranges.",
+          "description": "Pre-revision record. Its U and V ranges are the construction's\n`parameter_ranges`.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "legacy"
             },
-            "ranges": {
-              "description": "Ordered U and V parameter ranges.",
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "format": "double"
-                },
-                "minItems": 2,
-                "maxItems": 2
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
             "extension": {
-              "description": "Native ASM extension integer following the ranges.",
+              "description": "ASM integer after the parameter ranges.",
               "type": "integer",
               "format": "int64"
             },
@@ -16343,7 +16310,6 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "ranges",
             "extension"
           ]
         },
@@ -16356,7 +16322,7 @@
               "const": "revision"
             },
             "intervals": {
-              "description": "Two optional-bound parameter intervals in wire order.",
+              "description": "Unextended U and V parameter intervals with optional bounds. A\nreversed pair states no interval.",
               "type": "array",
               "items": {
                 "type": "array",
@@ -17307,10 +17273,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this face projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -17557,6 +17519,10 @@
         "component": {
           "description": "The definition under which the source lists the feature, in a scope\nthat spans several definitions. `None` in a scope that spans one, or\nwhere the decoder did not establish the owner.",
           "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "driven_by": {
+          "description": "The feature in another scope that defines this one. `None` means the\nsource states no such feature.",
+          "$ref": "#/$defs/Driver"
         },
         "unstated": {
           "description": "The source states operation operands that this feature does not state.",
@@ -20799,6 +20765,21 @@
         "angular": {
           "description": "The rule for angles.",
           "$ref": "#/$defs/AngularGeneral"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GeneratedFrom": {
+      "description": "The factory definition and configuration a table-driven member came from:\nat least one of them, except on a definition marked `unstated`.",
+      "type": "object",
+      "properties": {
+        "definition": {
+          "description": "The factory definition, of `External` storage where its file was not\nread. `None` where the member's own record names no factory.",
+          "$ref": "#/$defs/ProductDefinitionId"
+        },
+        "configuration": {
+          "description": "The factory's configuration the definition was generated from:\n`Named` where the factory states no configuration of that name.\n`None` where the row is not stated.",
+          "$ref": "#/$defs/ConfigurationRef"
         }
       },
       "additionalProperties": false
@@ -24517,7 +24498,7 @@
           "maxItems": 2
         },
         "discontinuities": {
-          "description": "Ordered discontinuity arrays.",
+          "description": "Discontinuity arrays a reader took. Absent when the source did not state them.",
           "type": "array",
           "items": {
             "type": "array",
@@ -24533,8 +24514,7 @@
       "additionalProperties": false,
       "required": [
         "sides",
-        "parameter_range",
-        "discontinuities"
+        "parameter_range"
       ]
     },
     "IntcurveSupportSide": {
@@ -24606,6 +24586,20 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "IntersectionAsm": {
+      "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
+      "type": "object",
+      "properties": {
+        "discontinuity_flag": {
+          "description": "Native boolean following the discontinuity arrays.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "discontinuity_flag"
       ]
     },
     "IrVersion": {
@@ -28727,6 +28721,169 @@
         }
       ]
     },
+    "LoftClosure": {
+      "description": "Closure of a loft surface in one parameter direction.",
+      "oneOf": [
+        {
+          "description": "The surface is open.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "open"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The surface is closed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "closed"
+            },
+            "interval": {
+              "description": "Parameter interval of the closed direction, an ordered `[lo, hi]`\npair. A null bound is one the record leaves open. Stated by a\nrevision record only.",
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "The surface is closed and its parameter is periodic.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "periodic"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "LoftLayout": {
+      "description": "ASM loft record, filled only by a reader of one. Every pair is U, then V.",
+      "oneOf": [
+        {
+          "description": "Pre-revision loft record.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "legacy"
+            },
+            "ranges": {
+              "description": "Ordered U and V parameter intervals.",
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "closures": {
+              "description": "Closure of the U and V directions, with no interval.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LoftClosure"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "singularities": {
+              "description": "ASM singularity codes of the U and V directions.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "mode": {
+              "description": "ASM loft mode code.",
+              "type": "integer",
+              "format": "int64"
+            },
+            "bridge": {
+              "description": "Native bridge tokens in source order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LoftBridgeToken"
+              }
+            },
+            "cache": {
+              "description": "Solved-cache fit contract, absent when the record states none.",
+              "$ref": "#/$defs/LegacyCache"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "ranges",
+            "closures",
+            "singularities",
+            "mode",
+            "bridge"
+          ]
+        },
+        {
+          "description": "Revision-gated loft record. It holds no singularity codes, mode or\nbridge.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "revision"
+            },
+            "closures": {
+              "description": "Closure of the U and V directions. A closed direction states its\ninterval. The record does not state whether it is periodic.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LoftClosure"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "form": {
+              "description": "Revision-gated form.",
+              "$ref": "#/$defs/LoftRevisionForm"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "closures",
+            "form"
+          ]
+        }
+      ]
+    },
     "LoftMemberForm": {
       "description": "Type-selected fields of one loft profile member.",
       "oneOf": [
@@ -29309,10 +29466,6 @@
         "boundary": {
           "description": "Vertex-only or coedge-ring boundary.",
           "$ref": "#/$defs/LoopBoundary"
-        },
-        "native_ref": {
-          "description": "The source record this loop projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -30150,6 +30303,114 @@
             },
             "value": {
               "$ref": "#/$defs/ContainerId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "MemberAction": {
+      "description": "What a representation does with an instance.",
+      "oneOf": [
+        {
+          "description": "The representation includes the instance as its own state states it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "include"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The representation excludes the instance and everything under it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "exclude"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The instance shows its prototype's representation of this name.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "substitute"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The instance shows as these other occurrences of the definition, which\nare suppressed in their base state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "replace_by"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OccurrencePath"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The instance shows at a reduced level of detail.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "detail"
+            },
+            "value": {
+              "$ref": "#/$defs/RepresentationDetail"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An action whose stored code is not read.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "native"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
             }
           },
           "required": [
@@ -32833,6 +33094,10 @@
         "visible": {
           "description": "Whether the nested occurrence is visible.",
           "type": "boolean"
+        },
+        "representation": {
+          "description": "The content of its prototype the nested occurrence shows. `None`\nchanges nothing.",
+          "$ref": "#/$defs/RepresentationRef"
         }
       },
       "additionalProperties": false,
@@ -33354,6 +33619,10 @@
           "description": "The instance's display state.",
           "type": "boolean"
         },
+        "representation": {
+          "description": "The content of the prototype the occurrence shows. `None` means the\nsource does not state it: the prototype's default representation,\nelse its full content.",
+          "$ref": "#/$defs/RepresentationRef"
+        },
         "overrides": {
           "description": "Changes to instances nested inside the prototype, for this occurrence\nonly, in every configuration.",
           "type": "array",
@@ -33432,6 +33701,10 @@
         "visible": {
           "description": "Whether the occurrence is visible.",
           "type": "boolean"
+        },
+        "representation": {
+          "description": "The content of its prototype the occurrence shows. `None` changes\nnothing.",
+          "$ref": "#/$defs/RepresentationRef"
         },
         "transform": {
           "description": "The occurrence's placement.",
@@ -33525,16 +33798,26 @@
         "source_settings"
       ]
     },
-    "OffsetExtension": {
+    "OffsetAsm": {
       "description": "Mutually exclusive pre-revision and revision-gated offset layouts.",
       "oneOf": [
         {
-          "description": "Pre-revision conditional flag sequence.",
+          "description": "Pre-revision record.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "legacy"
+            },
+            "u_sense": {
+              "description": "ASM code of the U sense slot.",
+              "type": "integer",
+              "format": "int64"
+            },
+            "v_sense": {
+              "description": "ASM code of the V sense slot.",
+              "type": "integer",
+              "format": "int64"
             },
             "flags": {
               "description": "Conditional flag sequence in its positional wire form.",
@@ -33548,11 +33831,13 @@
           "additionalProperties": false,
           "required": [
             "kind",
+            "u_sense",
+            "v_sense",
             "flags"
           ]
         },
         {
-          "description": "Revision-gated fields with the required four-boolean carrier run.",
+          "description": "Revision-gated record with the required four-boolean carrier run, whose\nfirst two booleans take the place of the sense codes.",
           "type": "object",
           "properties": {
             "kind": {
@@ -36071,10 +36356,6 @@
         "metadata": {
           "description": "Source parameterization metadata.",
           "$ref": "#/$defs/PcurveMetadata"
-        },
-        "native_ref": {
-          "description": "The source record this pcurve projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -41239,11 +41520,6 @@
           "description": "Source object carrying this free point, when known.",
           "default": null,
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this point projects.",
-          "type": "string",
-          "default": null
         }
       },
       "additionalProperties": false,
@@ -43453,10 +43729,6 @@
         "definition": {
           "description": "Neutral construction definition, which states its own cache contract.",
           "$ref": "#/$defs/ProceduralCurveDefinition"
-        },
-        "native_ref": {
-          "description": "The source record this construction projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -43638,9 +43910,9 @@
               "description": "Shared surfaces, UV curves, interval, and discontinuity metadata.",
               "$ref": "#/$defs/IntcurveSupportContext"
             },
-            "discontinuity_flag": {
-              "description": "Native boolean following the discontinuity arrays.",
-              "type": "boolean"
+            "asm": {
+              "description": "ASM intersection record, absent when the source states none.",
+              "$ref": "#/$defs/IntersectionAsm"
             },
             "cache": {
               "description": "Solved-cache fit contract this construction states itself.",
@@ -43649,8 +43921,7 @@
           },
           "required": [
             "kind",
-            "context",
-            "discontinuity_flag"
+            "context"
           ]
         },
         {
@@ -43710,7 +43981,7 @@
           ]
         },
         {
-          "description": "Surface-related curve whose native subtype has no tail beyond the shared prefix.",
+          "description": "Surface-related curve. An ASM record fills the family's cache-first tail.\nA fit tolerance stated apart from that record is the scalar.",
           "type": "object",
           "properties": {
             "kind": {
@@ -43718,8 +43989,12 @@
               "const": "surface_curve"
             },
             "family": {
-              "description": "Native family, support context, and optional cache-first tail.",
+              "description": "Native family, support context, and optional ASM cache-first tail.",
               "$ref": "#/$defs/SurfaceCurveFamily"
+            },
+            "fit_tolerance": {
+              "description": "Fit tolerance of a solved cache, absent when the source states none\nand absent when `family` holds a cache-first tail.",
+              "$ref": "#/$defs/FitTolerance"
             }
           },
           "required": [
@@ -43825,7 +44100,7 @@
               "maxItems": 2
             },
             "cache": {
-              "description": "Cache contract: the cache-first shared-context fields, or the legacy\nsolved-cache tolerance the context-first layout states instead.",
+              "description": "Cache contract: the cache-first shared-context fields, or the legacy\nsolved-cache tolerance the context-first layout states instead.\nAbsent: it states neither.",
               "$ref": "#/$defs/CacheContract_CacheFirstCurveForm"
             },
             "distance": {
@@ -43854,7 +44129,6 @@
             "base",
             "base_range",
             "base_endpoints",
-            "cache",
             "distance",
             "shift",
             "scale"
@@ -44247,10 +44521,6 @@
         "record_bounds": {
           "description": "Four optional U/V parameter bounds following the record's subtype\nscope. For a procedural extrusion or revolution, the first pair is\nthe neutral surface-carrier interval; its definition retains the\nsource directrix interval separately. `None` when the record stores no\nbound fields.",
           "$ref": "#/$defs/RecordBounds"
-        },
-        "native_ref": {
-          "description": "The source record this construction projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -44270,15 +44540,33 @@
               "type": "string",
               "const": "exact"
             },
-            "spline": {
-              "description": "Exact spline surface.",
+            "parameter_ranges": {
+              "description": "Active U and V parameter rectangle of the spline, each an ordered\n`[lo, hi]` pair. Absent where `asm` is a revision record, which states\nits own intervals; required elsewhere.",
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "cache": {
+              "description": "Solved-cache fit contract stated apart from an ASM record.",
+              "$ref": "#/$defs/LegacyCache"
+            },
+            "asm": {
+              "description": "ASM exact-spline record, when a reader took one.",
               "$ref": "#/$defs/ExactSpline"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "spline"
+            "kind"
           ]
         },
         {
@@ -44373,7 +44661,7 @@
               "$ref": "#/$defs/TaperSurfaceKind"
             },
             "cache": {
-              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
+              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.",
               "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
             }
           },
@@ -44383,12 +44671,11 @@
             "support",
             "reference",
             "parameter",
-            "taper",
-            "cache"
+            "taper"
           ]
         },
         {
-          "description": "Native loft defined by two section graphs and closure contracts.",
+          "description": "Native loft defined by two section graphs and an ASM loft record.",
           "type": "object",
           "properties": {
             "kind": {
@@ -44404,57 +44691,16 @@
               "minItems": 2,
               "maxItems": 2
             },
-            "parameters": {
-              "description": "Spline surface parameters.",
-              "$ref": "#/$defs/SplineSurfaceParameters"
-            },
-            "closures": {
-              "description": "Native closure codes of the two parameter directions.",
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "singularities": {
-              "description": "Native singularity codes of the two parameter directions.",
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            },
-            "mode": {
-              "description": "Native loft mode code.",
-              "type": "integer",
-              "format": "int64"
-            },
-            "bridge": {
-              "description": "Native bridge tokens in source order.",
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/LoftBridgeToken"
-              }
-            },
-            "cache": {
-              "description": "Cache contract: the revision-gated loft form, or the legacy solved-cache tolerance this construction states instead.",
-              "$ref": "#/$defs/CacheContract_LoftRevisionForm"
+            "layout": {
+              "description": "ASM loft record.",
+              "$ref": "#/$defs/LoftLayout"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
             "sections",
-            "parameters",
-            "closures",
-            "singularities",
-            "mode",
-            "bridge",
-            "cache"
+            "layout"
           ]
         },
         {
@@ -44701,7 +44947,7 @@
               "$ref": "#/$defs/Point3"
             },
             "cache": {
-              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe directrix parameter interval is `parameter_interval`.",
+              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.\nThe directrix parameter interval is `parameter_interval`.",
               "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
             }
           },
@@ -44709,8 +44955,7 @@
           "required": [
             "kind",
             "directrix",
-            "direction",
-            "cache"
+            "direction"
           ]
         },
         {
@@ -44792,7 +45037,7 @@
               "type": "boolean"
             },
             "cache": {
-              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.\nThe profile curve's optional endpoints are `reference_endpoints`.",
+              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.\nThe profile curve's optional endpoints are `reference_endpoints`.",
               "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
             }
           },
@@ -44803,8 +45048,7 @@
             "axis_origin",
             "axis_direction",
             "angular_interval",
-            "transposed",
-            "cache"
+            "transposed"
           ]
         },
         {
@@ -44857,7 +45101,7 @@
               "$ref": "#/$defs/Vector3"
             },
             "cache": {
-              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead.",
+              "description": "Cache contract: the revision-gated form, or the legacy\nsolved-cache tolerance this construction states instead. Absent: it\nstates neither.",
               "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
             }
           },
@@ -44866,8 +45110,7 @@
             "kind",
             "first",
             "second",
-            "basepoint",
-            "cache"
+            "basepoint"
           ]
         },
         {
@@ -44970,32 +45213,24 @@
               "type": "number",
               "format": "double"
             },
-            "u_sense": {
-              "description": "Native U parameter-direction sense enum, when carried.",
-              "type": "integer",
-              "format": "int64"
-            },
-            "v_sense": {
-              "description": "Native V parameter-direction sense enum, when carried.",
-              "type": "integer",
-              "format": "int64"
-            },
             "linear_support_extension": {
-              "description": "Whether the support continues as ruled linear strips outside its\nactive NURBS rectangle.",
+              "description": "Whether a B-spline support continues outside its active knot rectangle\nin its boundary tangent planes. `true`: each parameter outside the\nrectangle is clamped to the nearest boundary value, and the support is\n`S(u, v) = S(uc, vc) + (u - uc) Su(uc, vc) + (v - vc) Sv(uc, vc)` with\nthe normal of `(uc, vc)`. `false`: the source states that the support\ndoes not continue. Absent: the source states neither.",
               "type": "boolean"
             },
-            "extension": {
-              "description": "Legacy conditional extension flags or the revision-gated form.",
-              "$ref": "#/$defs/OffsetExtension"
+            "cache": {
+              "description": "Solved-cache fit contract stated apart from an ASM offset record.",
+              "$ref": "#/$defs/LegacyCache"
+            },
+            "asm": {
+              "description": "ASM offset record, when a reader took one.",
+              "$ref": "#/$defs/OffsetAsm"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
             "support",
-            "distance",
-            "linear_support_extension",
-            "extension"
+            "distance"
           ]
         },
         {
@@ -45220,7 +45455,7 @@
               "$ref": "#/$defs/BlendCrossSection"
             },
             "cache": {
-              "description": "Cache contract: the native rolling-ball construction, which states its\nown cache form, or the legacy solved-cache tolerance stated instead.",
+              "description": "Cache contract: the native rolling-ball construction, which states its\nown cache form, or the legacy solved-cache tolerance stated instead.\nAbsent: it states neither.",
               "$ref": "#/$defs/CacheContract_RollingBallConstruction"
             }
           },
@@ -45229,8 +45464,7 @@
             "kind",
             "supports",
             "radius",
-            "cross_section",
-            "cache"
+            "cross_section"
           ]
         },
         {
@@ -45960,6 +46194,10 @@
             }
           }
         },
+        "generated_from": {
+          "description": "The factory definition and configuration a table-driven member came\nfrom. `None` means the source does not state that this definition is\nsuch a member.",
+          "$ref": "#/$defs/GeneratedFrom"
+        },
         "storage": {
           "description": "Where the definition is stored.",
           "$ref": "#/$defs/Storage"
@@ -45985,6 +46223,17 @@
             "$ref": "#/$defs/InstanceBodies"
           }
         },
+        "representations": {
+          "description": "The named contents an occurrence can show in place of the definition's\nfull content. `None` means the document does not state them, and an\nempty list that the source has none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Representation"
+          }
+        },
+        "default_representation": {
+          "description": "What an occurrence of the definition shows where it states none.\n`None` is the definition's full content, or unknown on a definition\nmarked `unstated`.",
+          "$ref": "#/$defs/RepresentationRef"
+        },
         "units": {
           "description": "The unit system the definition's source document is authored and\ndisplayed in.",
           "$ref": "#/$defs/UnitSystem"
@@ -45996,6 +46245,10 @@
         "unstated": {
           "description": "Marks a definition a record or value of which the document does not\nstate (§8.1).",
           "$ref": "#/$defs/Unstated"
+        },
+        "active": {
+          "description": "`Some(false)` where the source deactivates the definition wherever it\nis placed. `None` means the source states no activation.",
+          "type": "boolean"
         },
         "native_ref": {
           "description": "Format-native object supplying this definition.",
@@ -47908,10 +48161,6 @@
         "unstated": {
           "description": "Marks a region a shell of which the document does not state (§5.6,\nUnstated children).",
           "$ref": "#/$defs/RegionUnstated"
-        },
-        "native_ref": {
-          "description": "The source record this region projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -48396,6 +48645,222 @@
         "replacement",
         "native_options",
         "source_settings"
+      ]
+    },
+    "Representation": {
+      "description": "A named content of a definition. Its name is unique in the definition.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The representation's name, by which an occurrence names it.",
+          "$ref": "#/$defs/NonBlankString"
+        },
+        "content": {
+          "description": "What the representation shows. `None` means the document does not\nstate it.",
+          "$ref": "#/$defs/RepresentationContent"
+        },
+        "native_ref": {
+          "description": "Format-native object supplying this representation.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "RepresentationContent": {
+      "description": "What a representation shows.",
+      "oneOf": [
+        {
+          "description": "The listed records of the definition, and nothing else of it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listed"
+            },
+            "bodies": {
+              "description": "Bodies the definition owns, in the current geometry or in a stored\nstate.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BodyId"
+              }
+            },
+            "features": {
+              "description": "Datum and curve features of the definition's scope. Empty where\n`design` is out of scope (§2.1).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FeatureId"
+              }
+            },
+            "occurrences": {
+              "description": "Occurrences the definition owns.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OccurrenceId"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "bodies",
+            "features",
+            "occurrences"
+          ]
+        },
+        {
+          "description": "A rule over the instances inside the definition.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "members"
+            },
+            "unlisted": {
+              "description": "The action applied to an instance no member names; `None` does not\nstate it. Not `Substitute` or `ReplaceBy`.",
+              "$ref": "#/$defs/MemberAction"
+            },
+            "members": {
+              "description": "The instances the rule names.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RepresentationMember"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "members"
+          ]
+        },
+        {
+          "description": "An alternate document that stands for the definition.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "document"
+            },
+            "path": {
+              "description": "The document's path.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "document_id": {
+              "description": "The document's identity.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "version": {
+              "description": "The document's version.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "stamp": {
+              "description": "The document's stamp.",
+              "$ref": "#/$defs/NonBlankString"
+            },
+            "object": {
+              "description": "The object inside the document that the link names.",
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "RepresentationDetail": {
+      "description": "A reduced level of detail of an instance.",
+      "oneOf": [
+        {
+          "description": "Its complete geometry.",
+          "type": "string",
+          "const": "geometry"
+        },
+        {
+          "description": "Display data only.",
+          "type": "string",
+          "const": "graphics"
+        },
+        {
+          "description": "Light-weight display data.",
+          "type": "string",
+          "const": "light_graphics"
+        },
+        {
+          "description": "A symbol.",
+          "type": "string",
+          "const": "symbol"
+        },
+        {
+          "description": "Its bounding box.",
+          "type": "string",
+          "const": "bounding_box"
+        },
+        {
+          "description": "Its default envelope.",
+          "type": "string",
+          "const": "envelope"
+        }
+      ]
+    },
+    "RepresentationMember": {
+      "description": "One instance a member rule names, and what the rule does with it.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The instance, by its path from the definition.",
+          "$ref": "#/$defs/OccurrencePath"
+        },
+        "action": {
+          "description": "What the representation does with it.",
+          "$ref": "#/$defs/MemberAction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "action"
+      ]
+    },
+    "RepresentationRef": {
+      "description": "The content of its prototype that an occurrence shows.",
+      "oneOf": [
+        {
+          "description": "The prototype's full content.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "full"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The prototype's representation of this name.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "named"
+            },
+            "value": {
+              "$ref": "#/$defs/NonBlankString"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
       ]
     },
     "RestSource": {
@@ -52936,10 +53401,6 @@
         "unstated": {
           "description": "Marks a shell a face, wire edge, free vertex, or cage of which the\ndocument does not state (§5.6, Unstated children).",
           "$ref": "#/$defs/Unstated"
-        },
-        "native_ref": {
-          "description": "The source record this shell projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -54848,10 +55309,6 @@
               }
             ]
           }
-        },
-        "native_ref": {
-          "description": "The native record this attribute was projected from.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -57304,74 +57761,6 @@
         "point"
       ]
     },
-    "SplineSurfaceParameters": {
-      "description": "Parameter fields carried by exact and loft spline-surface constructions.",
-      "oneOf": [
-        {
-          "description": "Ordered semantic U and V intervals in the legacy layout.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "ordered_ranges"
-            },
-            "ranges": {
-              "description": "Ordered U and V intervals.",
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": "number",
-                  "format": "double"
-                },
-                "minItems": 2,
-                "maxItems": 2
-              },
-              "minItems": 2,
-              "maxItems": 2
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "ranges"
-          ]
-        },
-        {
-          "description": "Two parameter intervals in a revision-gated layout, each stored as an\nordered `[lo, hi]` pair of optional bounds. For exact and t-spline\nsurfaces these are the surface's unextended (pre-extension) parameter\nranges; for loft surfaces they are wrap ranges, where a reversed pair\n(`lo > hi`) encodes an empty interval (no wrap). `None` is a false\nbound-presence flag.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "revision_ranges"
-            },
-            "intervals": {
-              "description": "Two parameter intervals in serialized field order.",
-              "type": "array",
-              "items": {
-                "type": "array",
-                "items": {
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "format": "double"
-                },
-                "minItems": 2,
-                "maxItems": 2
-              },
-              "minItems": 2,
-              "maxItems": 2
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "intervals"
-          ]
-        }
-      ]
-    },
     "Split": {
       "description": "One operation that splits bodies and faces, trims them, and cuts bodies\nwith a surface.",
       "type": "object",
@@ -59693,10 +60082,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this surface projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -60046,10 +60431,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this surface projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -60743,7 +61124,7 @@
           "format": "int64"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead.",
+          "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. Absent: it states neither.",
           "$ref": "#/$defs/CacheContract_SweepRevisionForm"
         },
         "layout": {
@@ -60771,7 +61152,6 @@
       "additionalProperties": false,
       "required": [
         "primary_kind",
-        "cache",
         "layout",
         "discontinuities",
         "discontinuity_flag"
@@ -61446,7 +61826,7 @@
           "type": "boolean"
         },
         "cache": {
-          "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. The revision layout stores\nthe shared tail first, then four optional parameter values\n(`support_bounds`), the type code as an enum, the nested subtransform\nscope, and the trailing integer.",
+          "description": "Cache contract: the revision-gated form, or the legacy solved-cache\ntolerance this construction states instead. Absent: it states\nneither. The revision layout stores the shared tail first, then four\noptional parameter values (`support_bounds`), the type code as an enum,\nthe nested subtransform scope, and the trailing integer.",
           "$ref": "#/$defs/CacheContract_RevisionSurfaceForm_VariableFlags_Real"
         }
       },
@@ -61457,8 +61837,7 @@
         "subtransform",
         "trailing_value",
         "discontinuities",
-        "discontinuity_flag",
-        "cache"
+        "discontinuity_flag"
       ]
     },
     "TabPlacement": {
@@ -62263,10 +62642,6 @@
           "items": {
             "$ref": "#/$defs/TessellationChannel"
           }
-        },
-        "native_ref": {
-          "description": "The source's record of the mesh.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -67039,10 +67414,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this vertex projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,

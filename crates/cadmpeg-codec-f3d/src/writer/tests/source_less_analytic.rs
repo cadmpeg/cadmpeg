@@ -1049,7 +1049,6 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
                 .unwrap(),
             )),
             source_object: Some(association),
-            native_ref: None,
         });
     crate::test_support::assert_written_with_loss(
         &source_less,
@@ -1156,7 +1155,6 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
             id: vertex_id.clone(),
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
     let first_vertex = source_less.geometry.edges[0]
         .ends
@@ -1171,7 +1169,6 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
         carrier: cadmpeg_ir::topology::EdgeCarrier::new(None, Some([0.0, 1.0])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex_id, first_vertex)),
         tolerance: None,
-        native_ref: None,
     });
     let coedge_id = CoedgeId::mint("generated:test:coedge#3").expect("identity grammar");
     let loop_id = source_less.geometry.loops[0].id.clone();
@@ -1186,7 +1183,6 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
             sense: cadmpeg_ir::topology::Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     let mut coedges = source_less.geometry.loops[0].coedges().to_vec();
     coedges.push(coedge_id);
@@ -1291,7 +1287,6 @@ fn generated_source_less_planar_face_writes_straight_edge_carriers() {
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(start, direction).unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         source_less.geometry.edges[index]
             .set_curve(Some(id))
@@ -1376,7 +1371,6 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
         id: curve_id.clone(),
         geometry: expected.clone(),
         source_object: None,
-        native_ref: None,
     });
     source_less.geometry.edges[0]
         .set_curve(Some(curve_id))
@@ -1460,7 +1454,6 @@ fn generated_source_less_planar_face_writes_ellipse_edge_carrier() {
         id: curve_id.clone(),
         geometry: expected.clone(),
         source_object: None,
-        native_ref: None,
     });
     source_less.geometry.edges[0]
         .set_curve(Some(curve_id))
@@ -1587,7 +1580,6 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
         name: Some("closed cylinder band".into()),
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     source_less
@@ -1607,7 +1599,6 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     source_less.geometry.surfaces.push(Surface {
         id: surface,
@@ -1621,7 +1612,6 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     for index in 0..2 {
         let z = f64_from_index(index).expect("fixture index is exact in f64") * 10.0;
@@ -1632,7 +1622,6 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
                 cadmpeg_ir::topology::LoopRing::new(vec![coedges[index].clone()], Vec::new())
                     .expect("fixture ring admission"),
             ),
-            native_ref: None,
         });
         source_less.geometry.coedges.push(Coedge {
             id: coedges[index].clone(),
@@ -1646,7 +1635,6 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
             },
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         source_less.geometry.edges.push(Edge {
             id: edges[index].clone(),
@@ -1660,7 +1648,6 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
                 vertices[index].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         source_less.geometry.curves.push(Curve {
             parameter_range: None,
@@ -1675,13 +1662,11 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         source_less.geometry.vertices.push(Vertex {
             id: vertices[index].clone(),
             point: points[index].clone(),
             tolerance: None,
-            native_ref: None,
         });
         source_less.geometry.points.push(Point::new(
             points[index].clone(),

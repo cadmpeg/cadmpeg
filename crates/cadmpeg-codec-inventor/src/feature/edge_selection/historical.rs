@@ -14,6 +14,8 @@ use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
 
 use super::{geometry::EdgeGeometry, PmDcFeaturePropertyKind};
+use crate::feature::operation::operands::{EdgeRead, InputEdge};
+use crate::feature::operation::{Operation, Operations};
 use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcReference};
 
 /// The largest generator array that a direct edge selector stores.
@@ -235,20 +237,26 @@ pub(in crate::feature) fn selected(
         .collect())
 }
 
+/// An edge treatment whose edges join the stored input revisions.
+#[derive(Clone, Copy)]
+enum Treatment {
+    Fillet,
+    Chamfer,
+}
+
 fn controls<'a>(
-    feature: &Feature,
+    treatment: Treatment,
     source: &crate::feature::PmDcFeature,
     corner: bool,
     property: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
 ) -> bool {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Fillet { .. }) => {
+    match treatment {
+        Treatment::Fillet => {
             crate::feature::fillet::explicit_selection_controls(source, corner, property)
         }
-        FeatureDefinition::Operation(FeatureOperation::Chamfer { .. }) => {
+        Treatment::Chamfer => {
             crate::feature::chamfer::explicit_selection_controls(source, property)
         }
-        _ => false,
     }
 }
 
@@ -334,6 +342,7 @@ fn sources<'a>(
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
+    operations: &mut Operations,
     inventory: &crate::feature::FeatureInventory,
 ) -> Result<Vec<FeatureInputTopology>, CodecError> {
     if inventory.edge_inputs.historical.is_empty() {
@@ -362,12 +371,17 @@ pub(crate) fn project(
     }));
     let mut states = Vec::new();
     for feature in features {
-        let Some(Some(source)) = feature
+        let Some((source, operation)) = feature
             .native_ref
             .as_deref()
-            .and_then(|native| sources.get(native))
+            .and_then(|native| Some(((*sources.get(native)?)?, operations.get_mut(native)?)))
         else {
             continue;
+        };
+        let treatment = match operation {
+            Operation::Fillet { .. } => Treatment::Fillet,
+            Operation::Chamfer { .. } => Treatment::Chamfer,
+            _ => continue,
         };
         let token = source.identity.segment_token.as_str();
         let mut labels = inventory.labels.iter().filter(|label| {
@@ -381,7 +395,7 @@ pub(crate) fn project(
             continue;
         }
         let corner = label.class_id() == crate::feature::CORNER_ROUND_CLASS_ID;
-        if !controls(feature, source, corner, |r| {
+        if !controls(treatment, source, corner, |r| {
             by_ordinal
                 .get(&(token, r.record_ordinal()?))?
                 .as_ref()
@@ -392,11 +406,9 @@ pub(crate) fn project(
         let state = state_id(source)?;
         let mut geometry = Vec::new();
         let mut owners = HashSet::new();
-        let mut replacements = Vec::new();
         let mut revision_sources = HashMap::new();
-        let selections = selections(feature);
-        for selection in selections {
-            let EdgeSelection::Native(native) = selection else {
+        for operand in operation.edges_mut() {
+            let EdgeRead::Native(native) = operand else {
                 continue;
             };
             let Some(Some(collection)) = properties.get(native.as_str()) else {
@@ -448,40 +460,22 @@ pub(crate) fn project(
                         supports: Vec::new(),
                     });
                 }
-                edges.push(id);
+                edges.push(InputEdge {
+                    id,
+                    selector: selected_source,
+                    sample: edge.geometry.clone(),
+                });
             }
-            replacements.push((
-                native.clone(),
-                EdgeSelection::historical(state.clone(), edges, native.clone())
-                    .map_err(CodecError::malformed)?,
-            ));
+            *operand = EdgeRead::Historical {
+                state: state.clone(),
+                edges,
+                native: std::mem::take(native),
+            };
         }
-        if replacements.is_empty() {
+        if geometry.is_empty() {
             continue;
         }
-        feature.evaluation.edit(|definition, _| {
-            let replace = |selection: &mut EdgeSelection| {
-                if let EdgeSelection::Native(native) = selection {
-                    if let Some((_, replacement)) = replacements.iter().find(|(id, _)| id == native)
-                    {
-                        *selection = replacement.clone();
-                    }
-                }
-            };
-            match definition {
-                FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-                    for group in groups.iter_mut() {
-                        replace(&mut group.edges);
-                    }
-                }
-                FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-                    for group in groups.iter_mut() {
-                        replace(&mut group.edges);
-                    }
-                }
-                _ => {}
-            }
-        });
+        operation.copy_to(feature)?;
         ctx.charge_entities(
             1 + cadmpeg_core::decode::u64_from_index(geometry.len()),
             "project Inventor historical treatment edges",
@@ -526,17 +520,6 @@ fn selections(feature: &Feature) -> Vec<&EdgeSelection> {
     }
 }
 
-fn loss_selections(feature: &Feature) -> impl Iterator<Item = &EdgeSelection> {
-    let attachment = match feature.evaluation.definition() {
-        FeatureDefinition::Operation(
-            FeatureOperation::SheetMetalAttachedPlate { attachment, .. }
-            | FeatureOperation::SheetMetalBend { attachment, .. },
-        ) => Some(attachment),
-        _ => None,
-    };
-    selections(feature).into_iter().chain(attachment)
-}
-
 pub(crate) fn valid<'a>(
     feature: &Feature,
     source: &crate::feature::PmDcFeature,
@@ -558,7 +541,12 @@ pub(crate) fn valid<'a>(
         if !matches!(carrier, crate::native::ActiveCarrierRecord::Selected { family: crate::kernel::KernelFamily::Asm, schema, .. } if supported_schema(*schema)) {
             return false;
         }
-        if !controls(feature, source, corner, &property_at) { return false; }
+        let treatment = match feature.evaluation.definition() {
+            FeatureDefinition::Operation(FeatureOperation::Fillet { .. }) => Treatment::Fillet,
+            FeatureDefinition::Operation(FeatureOperation::Chamfer { .. }) => Treatment::Chamfer,
+            _ => return false,
+        };
+        if !controls(treatment, source, corner, &property_at) { return false; }
         let Some(collection) = property(native.as_str()) else {
             return false;
         };
@@ -609,7 +597,7 @@ pub(crate) fn valid<'a>(
 /// edge with several matched owners of identical geometry.
 pub(super) fn ambiguous_owner_losses(
     inventory: &crate::feature::FeatureInventory,
-    features: &[Feature],
+    operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let ambiguous = inventory
         .edge_inputs
@@ -618,13 +606,14 @@ pub(super) fn ambiguous_owner_losses(
         .filter(|(_, edge)| edge.owners > 1)
         .filter_map(|((token, source), _)| edge_id(token, *source).ok())
         .collect::<HashSet<_>>();
-    let count = features
-        .iter()
-        .filter(|feature| {
-            loss_selections(feature).any(|selection| {
-                matches!(selection, EdgeSelection::Historical { edges, .. }
-                    if edges.iter().any(|edge| ambiguous.contains(edge)))
-            })
+    let count = operations
+        .values()
+        .filter(|operation| {
+            operation
+                .edges()
+                .into_iter()
+                .flat_map(EdgeRead::input_edges)
+                .any(|edge| ambiguous.contains(&edge.id))
         })
         .count();
     if count == 0 {
@@ -642,7 +631,7 @@ const PLAIN_SELECTOR_GENERATORS: usize = 2;
 /// selector with more than two generators.
 pub(super) fn generator_losses(
     inventory: &crate::feature::FeatureInventory,
-    features: &[Feature],
+    operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let long = inventory
         .edge_inputs
@@ -651,13 +640,14 @@ pub(super) fn generator_losses(
         .filter(|(_, edge)| edge.generators > PLAIN_SELECTOR_GENERATORS)
         .filter_map(|((token, source), _)| edge_id(token, *source).ok())
         .collect::<HashSet<_>>();
-    let count = features
-        .iter()
-        .filter(|feature| {
-            loss_selections(feature).any(|selection| {
-                matches!(selection, EdgeSelection::Historical { edges, .. }
-                    if edges.iter().any(|edge| long.contains(edge)))
-            })
+    let count = operations
+        .values()
+        .filter(|operation| {
+            operation
+                .edges()
+                .into_iter()
+                .flat_map(EdgeRead::input_edges)
+                .any(|edge| long.contains(&edge.id))
         })
         .count();
     if count == 0 {
@@ -667,16 +657,17 @@ pub(super) fn generator_losses(
     }
 }
 
-pub(super) fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = features
-        .iter()
-        .filter(|feature| {
-            selections(feature).iter().any(|selection| {
-                matches!(
-                    selection,
-                    EdgeSelection::Native(_) | EdgeSelection::Unresolved
-                )
-            })
+pub(super) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let count = operations
+        .values()
+        .filter(|operation| {
+            matches!(
+                operation,
+                Operation::Fillet { .. } | Operation::Chamfer { .. }
+            ) && operation
+                .edges()
+                .into_iter()
+                .any(|edges| matches!(edges, EdgeRead::Native(_)))
         })
         .count();
     if count == 0 {

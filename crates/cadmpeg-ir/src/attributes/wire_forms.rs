@@ -135,19 +135,15 @@ fn a_parameter_value_reads_back_and_an_expression_value_is_refused() {
 }
 
 #[test]
-fn an_attribute_states_an_absent_value_as_null_and_a_native_ref() {
+fn an_attribute_states_an_absent_value_as_null() {
     let wire = json!({
         "id": "test:model:attribute#1",
         "target": {"entity": {"kind": "document"}},
         "name": "Material",
-        "values": [{"kind": "integer", "value": 1}, null, {"kind": "empty_reference"}],
-        "native_ref": "test:native:record#1"
+        "values": [{"kind": "integer", "value": 1}, null, {"kind": "empty_reference"}]
     });
     let attribute = reads_back::<SourceAttribute>(&wire);
     assert_eq!(attribute.values[1], None);
-    let mut null_ref = wire.clone();
-    null_ref["native_ref"] = Value::Null;
-    refused::<SourceAttribute>(&null_ref);
 }
 
 /// Runs `work` on a thread whose stack is 2 MiB, the default for a spawned

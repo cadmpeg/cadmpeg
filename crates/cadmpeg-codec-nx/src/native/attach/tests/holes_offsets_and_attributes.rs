@@ -39,7 +39,6 @@ fn insert_test_procedural_surface(
         id: owner.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_surface(owner, procedural)
@@ -101,7 +100,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     geometry.surfaces.push(Surface {
         id: cap_surface.clone(),
@@ -114,7 +112,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let (entry_loop, cylinder_cap_loop, cap_face_loop) = {
         let mut add_circle_loop =
@@ -139,7 +136,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                             .unwrap(),
                         )),
                         source_object: None,
-                        native_ref: None,
                     });
                     geometry.edges.push(Edge {
                         id: edge_id.clone(),
@@ -149,7 +145,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                             VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
                         )),
                         tolerance: None,
-                        native_ref: None,
                     });
                 }
                 let coedge_id = CoedgeId::mint(format!("test:model:entity#{loop_name}-coedge"))
@@ -162,7 +157,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                     sense: Sense::Forward,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 loop_id
             };
@@ -199,7 +193,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     geometry.faces.push(Face {
         id: cap_face.clone(),
@@ -210,7 +203,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     let body = BodyId::mint("test:model:entity#blind-body").expect("identity grammar");
     geometry.bodies.push(Body {
@@ -220,7 +212,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     geometry.regions.push(Region::new(
@@ -336,7 +327,6 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         assert!(blind_hole_body_projection(
             &duplicate_cap,
@@ -433,7 +423,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                             .unwrap(),
                         )),
                         source_object: None,
-                        native_ref: None,
                     });
                     geometry.edges.push(Edge {
                         id: edge_id.clone(),
@@ -443,7 +432,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                             VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
                         )),
                         tolerance: None,
-                        native_ref: None,
                     });
                 }
                 geometry.coedges.push(Coedge {
@@ -454,7 +442,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                     sense: Sense::Forward,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 loop_id
             };
@@ -468,7 +455,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
         };
         let bore_surface =
@@ -485,7 +471,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let bore_loops = vec![
             add_circle_loop("bore-entry", None, Point3::new(0.0, 0.0, 0.0), 2.0),
@@ -512,7 +497,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let counterbore_loops = vec![
             add_circle_loop(
@@ -543,7 +527,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let shoulder_loops = vec![
             add_circle_loop(
@@ -574,7 +557,6 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         geometry.regions.push(Region::new(
@@ -743,10 +725,9 @@ fn nx_offset_feature_requires_one_output_image_and_one_exact_distance() {
                         SurfaceId::mint(format!("nx:s4:nurbs-surf#{ordinal}"))
                             .expect("identity grammar"),
                         distance,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -876,10 +857,9 @@ fn nx_thicken_feature_uses_the_magnitude_of_one_owned_offset_distance() {
                         SurfaceId::mint(format!("nx:s4:nurbs-surf#{ordinal}"))
                             .expect("identity grammar"),
                         distance,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -999,10 +979,9 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         support,
                         distance,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -1059,10 +1038,7 @@ fn nx_thicken_symmetric_offsets_require_identical_support_sets() {
                         cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                             previous.support().clone(),
                             replacement,
-                            *previous.u_sense(),
-                            *previous.v_sense(),
-                            previous.linear_support_extension(),
-                            previous.extension().to_raw(),
+                            previous.asm().expect("stated ASM form").to_raw(),
                         )
                     })
                 }
@@ -1255,7 +1231,6 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
             id: surface_id(next(30)),
             geometry,
             source_object: None,
-            native_ref: None,
         });
     }
     for ordinal in 0..40 {
@@ -1265,10 +1240,9 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surface_id(ordinal),
                     1.0,
-                    Some(1),
-                    Some(1),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 1,
+                        v_sense: 1,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },

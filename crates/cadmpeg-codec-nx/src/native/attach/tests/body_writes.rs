@@ -301,7 +301,6 @@ fn group_partition_witness_projects_every_write_of_the_bound_body_identity() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     };
 

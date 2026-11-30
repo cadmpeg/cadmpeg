@@ -455,7 +455,6 @@ pub(crate) fn solid(
             id: id.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         id
     };
@@ -494,14 +493,12 @@ pub(crate) fn solid(
             id: curve.clone(),
             geometry: CurveGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         edges.push(Edge {
             id: EdgeId::mint(format!("test:solid:edge#{index}")).unwrap(),
             carrier: EdgeCarrier::unbounded(Some(curve)),
             ends,
             tolerance: None,
-            native_ref: None,
         });
     }
     SolidEdges::new(&edges, &vertices, &points, &curves)

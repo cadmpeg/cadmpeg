@@ -1,17 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
-use cadmpeg_ir::document::Model;
 use serde_json::Value;
 
+use cadmpeg_ir::sketches::SketchId;
+
 use super::intersection::ROUNDOFF_FACTOR;
+use super::selection::Profile;
+use super::sketch::{self, SolvedSketch};
 use super::{id, query, rows, text, topology, Mapping};
 const WORK_LIMIT: usize = 1_000_000;
 const OUTPUT_LIMIT: usize = 20_000;
 const OUTPUT_BYTES: usize = 8 << 20;
 const BUDGET_LOSS: &str = "the sketch region recovery work or boundary output budget is exhausted; simplify the sketch or split the bundle";
+
+fn entity_count(sketches: &[SolvedSketch]) -> usize {
+    sketches
+        .iter()
+        .map(|sketch| sketch.all_entities().count())
+        .sum()
+}
+
+fn relation_count(sketches: &[SolvedSketch]) -> usize {
+    sketches.iter().map(|sketch| sketch.relations.len()).sum()
+}
 
 struct Budget {
     work: usize,
@@ -141,16 +154,13 @@ fn kind(query: &Value, entity: &str, query_type: &str) -> Mapping<()> {
     Ok(())
 }
 
-pub(super) fn profile(
-    queries: &[Value],
-    model: &Model,
-    inputs: &topology::Inputs<'_>,
-) -> Mapping<Value> {
+pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mapping<Profile> {
+    let sketches = inputs.sketches.borrow();
     let mut recovery = inputs
         .regions
         .try_borrow_mut()
         .map_err(|_| "the sketch-region recovery state is already in use")?;
-    let mut sketch = None;
+    let mut sketch: Option<SketchId> = None;
     let mut regions = Vec::new();
     let mut picks = BTreeSet::new();
     for source in queries {
@@ -172,14 +182,14 @@ pub(super) fn profile(
         kind(&resolved, "FACE", "IMPRINT")?;
         let native = operation(&resolved, ".imprint")?;
         let sketch_id = id("sketch", native);
-        recovery.budget.work(model.sketches.len())?;
-        if !model.sketches.iter().any(|s| s.id.as_str() == sketch_id) {
+        recovery.budget.work(sketches.len())?;
+        let Some(solved) = sketch::find(&sketches, &sketch_id) else {
             return Err("the selected sketch has no resolved geometry and plane".into());
-        }
-        if sketch.as_ref().is_some_and(|s| s != &sketch_id) {
+        };
+        if sketch.as_ref().is_some_and(|s| *s != solved.id) {
             return Err("regions from multiple sketches are not supported yet".into());
         }
-        sketch = Some(sketch_id.clone());
+        sketch = Some(solved.id.clone());
         let [disambiguation] = rows(&resolved, "disambiguationData")? else {
             return Err("the sketch region has no unique boundary disambiguation".into());
         };
@@ -213,17 +223,14 @@ pub(super) fn profile(
             }
             let source_id = text(derived, "sketchEntityId")?;
             let entity_id = id("entity", &format!("{native}/{source_id}"));
-            recovery.budget.work(model.sketch_entities.len())?;
-            let entity = model
-                .sketch_entities
-                .iter()
-                .find(|e| e.id().as_str() == entity_id)
+            recovery.budget.work(entity_count(&sketches))?;
+            let entity = solved
+                .entity(&entity_id)
                 .ok_or("a sketch-region boundary has no solved source curve")?;
-            let mut entity =
-                json::to_value(entity).map_err(|_| "a sketch-region source curve is unreadable")?;
-            if entity.get("construction").and_then(Value::as_bool) == Some(true) {
+            if entity.construction {
                 return Err("a sketch-region boundary selects construction geometry".into());
             }
+            let mut entity = entity.wire(&solved.id);
             outside &= match entity.pointer("/geometry/kind").and_then(Value::as_str) {
                 Some("circle") => true,
                 Some("ellipse") => entity
@@ -259,9 +266,9 @@ pub(super) fn profile(
         if edges.is_empty() {
             return Err("the sketch region has no resolved boundary edges".into());
         }
-        attach_tangencies(&sketch_id, &mut edges, model, &mut recovery.budget)?;
+        attach_tangencies(&sketch_id, &mut edges, &sketches, &mut recovery.budget)?;
         let region = if outside {
-            exterior_region(&sketch_id, &edges, model, &mut recovery)?
+            exterior_region(&sketch_id, &edges, &sketches, &mut recovery)?
         } else {
             recovery
                 .budget
@@ -276,9 +283,10 @@ pub(super) fn profile(
         }
         regions.push(region);
     }
-    Ok(
-        json!({"kind": "sketch_regions", "value": {"sketch": sketch.ok_or("the sketch-region selection is empty")?, "regions": regions}}),
-    )
+    Ok(Profile::Regions {
+        sketch: sketch.ok_or("the sketch-region selection is empty")?,
+        regions,
+    })
 }
 
 /// The regions `qSketchRegion(sketch, true)` selects: every region not contained in another
@@ -286,18 +294,18 @@ pub(super) fn profile(
 /// contained. Two crossing loops keep the whole sketch; crossing loops among three or more, and
 /// loops nested more than one level, are refused.
 pub(super) fn filtered_profile(
-    sketch: &str,
-    model: &Model,
+    sketch: &SketchId,
     inputs: &topology::Inputs<'_>,
-) -> Mapping<Value> {
+) -> Mapping<Profile> {
+    let sketches = inputs.sketches.borrow();
     let mut recovery = inputs
         .regions
         .try_borrow_mut()
         .map_err(|_| "the sketch-region recovery state is already in use")?;
     let Recovery { budget, loops } = &mut *recovery;
     let topology = loops
-        .entry(sketch.to_owned())
-        .or_insert_with(|| source_loops(sketch, model, budget))
+        .entry(sketch.as_str().to_owned())
+        .or_insert_with(|| source_loops(sketch.as_str(), &sketches, budget))
         .as_ref()
         .map_err(Clone::clone)?;
     if topology.open.is_empty() {
@@ -305,7 +313,7 @@ pub(super) fn filtered_profile(
             if has_exterior_vertex(first, second, budget)?
                 && has_exterior_vertex(second, first, budget)?
             {
-                return Ok(json!({"kind":"sketch", "value":sketch}));
+                return Ok(Profile::Sketch(sketch.clone()));
             }
         }
     }
@@ -335,7 +343,7 @@ pub(super) fn filtered_profile(
         );
     }
     if containers.iter().all(Vec::is_empty) {
-        return Ok(json!({"kind":"sketch", "value":sketch}));
+        return Ok(Profile::Sketch(sketch.clone()));
     }
     for edge in &topology.open {
         if !isolated(edge, topology, budget)? {
@@ -364,7 +372,10 @@ pub(super) fn filtered_profile(
             json!({"kind":"trimmed", "outer_boundary":outer.oriented(true)?, "hole_boundaries":holes}),
         );
     }
-    Ok(json!({"kind":"sketch_regions", "value":{"sketch":sketch, "regions":regions}}))
+    Ok(Profile::Regions {
+        sketch: sketch.clone(),
+        regions,
+    })
 }
 
 fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {
@@ -448,14 +459,14 @@ fn ellipse_interval(
         let chord = super::sketch::geometry(
             inputs.sketch_entity(native, text(second, "sketchEntityId")?)?,
         )?;
-        if text(&chord, "kind")? != "line" {
+        if chord.kind() != "line" {
             return Err(refused.into());
         }
         let mut candidates = Vec::new();
         for key in ["start", "end"] {
-            let point = chord.get(key).ok_or(refused)?;
-            let x = super::number(point, "u")? - cx;
-            let y = super::number(point, "v")? - cy;
+            let point = chord.at(key)?;
+            let x = point.u - cx;
+            let y = point.v - cy;
             let u = (angle.cos() * x + angle.sin() * y) / major;
             let v = (-angle.sin() * x + angle.cos() * y) / minor;
             let residual = (u * u + v * v - 1.0).abs();
@@ -650,35 +661,23 @@ fn isolated(edge: &Edge, loops: &Loops, budget: &mut Budget) -> Mapping<bool> {
 fn attach_tangencies(
     sketch: &str,
     edges: &mut [Edge],
-    model: &Model,
+    sketches: &[SolvedSketch],
     budget: &mut Budget,
 ) -> Mapping<()> {
     budget.work(
-        model
-            .sketch_constraints
-            .len()
+        relation_count(sketches)
             .checked_add(edges.len())
             .ok_or(BUDGET_LOSS)?,
     )?;
     let mut peers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for constraint in &model.sketch_constraints {
-        // Only an applied constraint of the region's own sketch states a contact.
-        if constraint.sketch.as_str() != sketch
-            || constraint.active == Some(false)
-            || constraint.driving == Some(false)
-        {
-            continue;
-        }
-        let wire =
-            json::to_value(constraint).map_err(|_| "a stored tangent constraint is unreadable")?;
-        let Some(definition) = wire.get("definition") else {
+    let Some(solved) = sketch::find(sketches, sketch) else {
+        return Ok(());
+    };
+    for relation in &solved.relations {
+        let sketch::Relation::Tangent { first, second } = &relation.relation else {
             continue;
         };
-        if definition.get("kind").and_then(Value::as_str) != Some("tangent") {
-            continue;
-        }
-        let first = text(definition, "first")?;
-        let second = text(definition, "second")?;
+        let [first, second] = [first.as_str(), second.as_str()];
         peers.entry(first.into()).or_default().insert(second.into());
         peers.entry(second.into()).or_default().insert(first.into());
     }
@@ -1550,21 +1549,22 @@ impl Ring {
         Ok(crossings % 2 == 1)
     }
 }
-fn source_loops(sketch: &str, model: &Model, budget: &mut Budget) -> Mapping<Loops> {
-    let refused = "the outside sketch region has no unique enclosing source loop";
+fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) -> Mapping<Loops> {
     let mut edges = Vec::new();
-    budget.work(model.sketch_entities.len())?;
-    for entity in &model.sketch_entities {
-        if entity.sketch.as_str() != sketch || entity.construction {
-            continue;
+    budget.work(entity_count(sketches))?;
+    if let Some(solved) = sketch::find(sketches, sketch) {
+        for entity in &solved.entities {
+            if entity.construction {
+                continue;
+            }
+            let wire = entity.wire(&solved.id);
+            if entity.geometry.kind() == "point" {
+                continue;
+            }
+            edges.push(Edge::new(entity.id.as_str().to_owned(), &wire)?);
         }
-        let wire = json::to_value(entity).map_err(|_| refused)?;
-        if wire.pointer("/geometry/kind").and_then(Value::as_str) == Some("point") {
-            continue;
-        }
-        edges.push(Edge::new(entity.id().as_str().to_owned(), &wire)?);
     }
-    attach_tangencies(sketch, &mut edges, model, budget)?;
+    attach_tangencies(sketch, &mut edges, sketches, budget)?;
     let scale = edges
         .iter()
         .flat_map(|e| e.a.into_iter().chain(e.b))
@@ -1627,14 +1627,14 @@ fn source_loops(sketch: &str, model: &Model, budget: &mut Budget) -> Mapping<Loo
 fn exterior_region(
     sketch: &str,
     witnesses: &[Edge],
-    model: &Model,
+    sketches: &[SolvedSketch],
     recovery: &mut Recovery,
 ) -> Mapping<Value> {
     let refused = "the outside sketch region has no unique enclosing source loop";
     let Recovery { budget, loops } = recovery;
     let topology = loops
         .entry(sketch.to_owned())
-        .or_insert_with(|| source_loops(sketch, model, budget))
+        .or_insert_with(|| source_loops(sketch, sketches, budget))
         .as_ref()
         .map_err(Clone::clone)?;
     let rings = &topology.rings;

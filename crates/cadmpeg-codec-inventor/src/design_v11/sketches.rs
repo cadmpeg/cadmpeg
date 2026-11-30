@@ -13,11 +13,12 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
-use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::math::{portable::Portable, Point2};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
+
+use crate::feature::node::NodeKind;
 
 #[cfg(test)]
 use cadmpeg_ir::sketches::SketchGeometryDefinition as Geometry;
@@ -29,8 +30,13 @@ type EndpointRoles<'a> =
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    reads: &crate::sketch::read::SketchReads,
+    reads: super::Reads<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let super::Reads {
+        sketches: reads,
+        nodes,
+        ..
+    } = reads;
     let mut losses = Vec::new();
     let roles = endpoint_roles(&reads.entities);
     let stored_points = unique_index(reads.entities.iter().filter_map(|entity| {
@@ -46,19 +52,13 @@ pub(super) fn project(
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
     for source in &reads.sketches {
-        let Some(feature) = ir
-            .model
-            .features
+        if !nodes
+            .nodes
             .iter()
-            .find(|item| item.id == source.owner)
-        else {
+            .any(|node| node.id == source.owner && node.kind == NodeKind::Sketch)
+        {
             continue;
-        };
-        let block = match feature.evaluation.definition().operation() {
-            LegacyOperation::Sketch { .. } => false,
-            LegacyOperation::SketchBlockDefinition { .. } => true,
-            _ => continue,
-        };
+        }
         let Some(target) = ir
             .design
             .features
@@ -88,18 +88,14 @@ pub(super) fn project(
             id: source.id.clone(),
             owner: source.owner.clone(),
             name: source.name.clone(),
-            plane: if block {
-                SketchPlane::Block
-            } else {
-                SketchPlane::Placed(Box::new(Construction {
-                    inputs,
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved,
-                    resolved_in: BTreeMap::default(),
-                }))
-            },
+            plane: SketchPlane::Placed(Box::new(Construction {
+                inputs,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved,
+                resolved_in: BTreeMap::default(),
+            })),
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

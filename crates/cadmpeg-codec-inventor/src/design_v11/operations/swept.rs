@@ -7,14 +7,9 @@ use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue,
     Relation, Subject,
 };
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ops::shared::Limit;
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FeatureSupportPlaneFrame, FinitePoint3};
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::{selections, Projected};
@@ -156,49 +151,5 @@ pub(super) fn output(
             }
         }),
         boolean: boolean(op),
-    }
-}
-
-pub(super) fn linear(
-    value: &cadmpeg_ir::features::extents::LinearTermination,
-) -> Projected<Limit<Length>> {
-    Ok(match value {
-        cadmpeg_ir::features::extents::LinearTermination::Blind { length } => Limit::Amount(
-            Dimension::Literal(Length::new(length.get()).ok_or("the length is invalid")?),
-        ),
-        cadmpeg_ir::features::extents::LinearTermination::ThroughAll {} => Limit::ThroughAll,
-        cadmpeg_ir::features::extents::LinearTermination::ToFirst {} => Limit::Next,
-        cadmpeg_ir::features::extents::LinearTermination::ThroughNext {} => {
-            return Err("the next-material exit has no equivalent first-face limit")
-        }
-        cadmpeg_ir::features::extents::LinearTermination::ToLast {} => Limit::Last,
-        cadmpeg_ir::features::extents::LinearTermination::ToPlane {
-            plane: value,
-            native,
-            source,
-        } => Limit::ToPlane(plane(*value, native.as_str(), *source)?),
-        cadmpeg_ir::features::extents::LinearTermination::ToFace { face, offset }
-            if offset.is_none_or(|value| value.get() == 0.0) =>
-        {
-            Limit::ToGeometry {
-                target: selections::face(face)?,
-                offset: offset.map(|value| {
-                    cadmpeg_ir::design::options::LimitOffset::Distance(Dimension::Literal(value))
-                }),
-                extend: None,
-                far: None,
-            }
-        }
-        _ => return Err("the linear termination has operands outside the v11 limit contract"),
-    })
-}
-
-pub(super) fn setting(
-    settings: &mut NativeOptions,
-    name: cadmpeg_ir::design::names::CodecName,
-    value: Option<bool>,
-) {
-    if let Some(value) = value {
-        settings.insert(name, NativeOption::Bool(Dimension::Literal(value)));
     }
 }

@@ -51,6 +51,7 @@ mod configuration_switch;
 mod configurations;
 mod contract;
 mod held_errors;
+mod product_members;
 mod rollback;
 
 fn id<T>(kind: &str, key: u32) -> T
@@ -125,6 +126,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -229,7 +231,6 @@ fn body(key: u32) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
     }
 }
 
@@ -1799,7 +1800,6 @@ fn removing_an_unordered_member_removes_its_own_result() {
         target: body_target(2),
         name: "on two".to_owned(),
         values: Vec::new(),
-        native_ref: None,
     }];
     document.model.presentation_layers = vec![crate::presentation::PresentationLayer {
         id: id("layer", 1),

@@ -14,17 +14,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, InputRole,
-    PostStep, Relation, Subject,
+    kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, PostStep,
+    Relation, Subject,
 };
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ops::shared::{
-    Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
-};
+use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointOffset};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{
@@ -32,26 +29,24 @@ use cadmpeg_ir::design::selection::{
     StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{JointId, JointOperands, PairedJointKind, PlaneSense};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
-/// The occurrence path of each connector of a mate, from the definition that
-/// lists the mate, and the sub-assembly that lists it, where a sub-assembly
-/// does.
+use crate::reader::assembly::mates::Mate;
+
+/// A mate whose occurrence paths every placement of the assembly resolves.
 #[derive(Debug)]
-pub(in crate::reader) struct Paths {
+pub(in crate::reader) struct StatedMate {
+    pub(in crate::reader) mate: Mate,
     pub(in crate::reader) connectors: [Vec<OccurrenceId>; 2],
     pub(in crate::reader) component: Option<ProductDefinitionId>,
 }
 
-/// The paths of each mate, by its joint.
-pub(in crate::reader) type JointPaths = BTreeMap<JointId, Paths>;
-
-/// Project the design scope of the root assembly `root` of `ir`, whose
-/// mates' connector paths are `paths`. An assembly with no mate and no fixed
-/// occurrence states no scope.
+/// Project the design scope of the root assembly `root` of `ir` from its
+/// mate records and the occurrences the assembly marks fixed. An assembly
+/// with no mate and no fixed occurrence states no scope.
 ///
 /// # Errors
 ///
@@ -60,75 +55,48 @@ pub(in crate::reader) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     root: &ProductDefinitionId,
-    paths: &JointPaths,
+    mates: &[StatedMate],
+    grounded: &BTreeSet<OccurrenceId>,
 ) -> Result<(), CodecError> {
     let mut features = Vec::new();
-    let mut grounded = BTreeMap::new();
-    let mut restated = Vec::new();
-    for joint in &ir.model.assembly_joints {
-        match joint.operands() {
-            JointOperands::Grounded { connector, .. } => {
-                if let cadmpeg_ir::products::OperandContainer::Occurrence { occurrence, .. } =
-                    &connector.operand.container
-                {
-                    grounded.insert(occurrence.clone(), joint.id.clone());
-                }
-            }
-            JointOperands::Pair {
-                kind, connectors, ..
-            } => {
-                let Some(paths) = paths.get(&joint.id) else {
-                    continue;
-                };
-                let connector = |index: usize| -> Result<JointConnector, CodecError> {
-                    frame_connector(&connectors[index].frame, &paths.connectors[index])
-                };
-                let feature = joint_feature(&joint.id)?;
-                let mut cut = Vec::new();
-                if joint.driving_parameter.is_some() {
-                    cut.push("driving_parameter");
-                }
-                if !joint.drives.is_empty() {
-                    cut.push("drives");
-                }
-                restated.push((joint.id.clone(), Restater::Record(feature.to_string()), cut));
-                features.push(Feature {
-                    unstated: None,
-                    id: feature,
-                    name: None,
-                    suppressed: Some(Dimension::Literal(joint.suppressed)),
-                    definition: FeatureDefinition {
-                        operation: FeatureOperation::Joint(Box::new(Joint {
-                            connectors: [connector(0)?, connector(1)?],
-                            kind: JointKind::Motion {
-                                motion: motion(kind),
-                                axes: None,
-                                offset: JointOffset {
-                                    x: None,
-                                    y: None,
-                                    z: None,
-                                    angle: None,
-                                },
-                                limits: Vec::new(),
-                                drives: Vec::new(),
-                            },
-                            alignment: joint.frame_sense().map(|sense| match sense {
-                                PlaneSense::Aligned => Alignment::Aligned,
-                                PlaneSense::Opposed => Alignment::Opposed,
-                            }),
-                            native_options: NativeOptions::new(),
-                            source_settings: NativeOptions::new(),
-                        })),
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
+    for stated in mates {
+        let connector = |index: usize| -> Result<JointConnector, CodecError> {
+            frame_connector(&stated.mate.frames[index], &stated.connectors[index])
+        };
+        let feature = joint_feature(&stated.mate.id)?;
+        features.push(Feature {
+            unstated: stated.mate.unread.then_some(Unstated::Members),
+            id: feature,
+            name: None,
+            suppressed: Some(Dimension::Literal(stated.mate.suppressed)),
+            definition: FeatureDefinition {
+                operation: FeatureOperation::Joint(Box::new(Joint {
+                    connectors: [connector(0)?, connector(1)?],
+                    kind: JointKind::Motion {
+                        motion: stated.mate.motion.clone(),
+                        axes: None,
+                        offset: JointOffset {
+                            x: None,
+                            y: None,
+                            z: None,
+                            angle: None,
+                        },
+                        limits: Vec::new(),
+                        drives: Vec::new(),
                     },
-                    placement: None,
-                    component: paths.component.clone(),
-                    native_ref: joint.native_ref.clone(),
-                });
-            }
-        }
+                    alignment: stated.mate.alignment.clone(),
+                    native_options: NativeOptions::new(),
+                    source_settings: NativeOptions::new(),
+                })),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: stated.component.clone(),
+            driven_by: None,
+            native_ref: None,
+        });
     }
     if features.is_empty() && grounded.is_empty() {
         return Ok(());
@@ -168,11 +136,10 @@ pub(in crate::reader) fn project(
         .flat_map(|definition| definition.bodies.iter().cloned())
         .collect();
     let occurrences = grounded
-        .into_iter()
-        .map(|(occurrence, joint)| {
-            restated.push((joint, Restater::Record(root.to_string()), Vec::new()));
+        .iter()
+        .map(|occurrence| {
             (
-                occurrence,
+                occurrence.clone(),
                 OccurrenceDesign {
                     configuration: None,
                     arrangements: Vec::new(),
@@ -193,29 +160,15 @@ pub(in crate::reader) fn project(
         unproduced,
         unstated: None,
     });
-    for (joint, by, cut) in restated {
-        ir.model.restated_mut().record(joint.as_str(), by, cut);
-    }
     Ok(())
 }
 
 /// The design feature id of the mate `joint`: the joint's own key.
-fn joint_feature(joint: &JointId) -> Result<cadmpeg_ir::features::FeatureId, CodecError> {
+fn joint_feature(
+    joint: &cadmpeg_ir::products::JointId,
+) -> Result<cadmpeg_ir::features::FeatureId, CodecError> {
     cadmpeg_ir::features::FeatureId::mint(joint.as_str())
         .map_err(|_| CodecError::malformed("the mate id is not a feature id"))
-}
-
-/// The motion an Onshape mate leaves, about or along the connector's z axis.
-fn motion(kind: &PairedJointKind) -> JointMotion {
-    match kind {
-        PairedJointKind::Fixed { .. } => JointMotion::Rigid,
-        PairedJointKind::Revolute { .. } => JointMotion::Revolute { axis: FrameAxis::Z },
-        PairedJointKind::Slider { .. } => JointMotion::Slider { axis: FrameAxis::Z },
-        PairedJointKind::Cylindrical { .. } => JointMotion::Cylindrical { axis: FrameAxis::Z },
-        PairedJointKind::PlaneCoincidence { .. } => JointMotion::Planar { axis: FrameAxis::Z },
-        PairedJointKind::Ball {} => JointMotion::Ball,
-        _ => JointMotion::Native(cadmpeg_core::nonblank_const!("onshape:mate")),
-    }
 }
 
 /// The frame connector at `frame` in the prototype at the end of `path`.
@@ -243,7 +196,7 @@ fn frame_connector(frame: &Transform, path: &[OccurrenceId]) -> Result<JointConn
                 relation: Relation::Coincident,
             }),
             reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Current,
+                at: Anchor::Input,
                 picks: Picks::Named(
                     Members::new(vec![component])
                         .map_err(|reason| CodecError::malformed(reason.to_owned()))?,

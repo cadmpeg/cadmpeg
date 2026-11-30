@@ -406,6 +406,7 @@ fn project_records_without_final_body(
             keys: &keys,
             states: Some(states),
         },
+        &mut crate::feature::operation::Operations::new(),
         &mut ir,
     )
     .expect("Base projection");

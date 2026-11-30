@@ -9,7 +9,8 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::direct_edit::{AxisAngle, SplitBodyTool, SplitFaceTool};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::features::direct_edit::{AxisAngle, FaceMotion, SplitBodyTool, SplitFaceTool};
 use cadmpeg_ir::features::extents::{
     AngularTermination, ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart,
     ExtrusionDirectionSource, LinearTermination, PlaneTargetSource,
@@ -26,19 +27,27 @@ use cadmpeg_ir::features::patterns::{
 use cadmpeg_ir::features::profiles::{LoftSection, PathRef, ProfileRef};
 use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
 use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::sheet_metal::SheetMetalContourFlangeConstruction;
+use cadmpeg_ir::features::sheet_metal::{
+    SheetMetalContourFlangeConstruction, SheetMetalRefoldConstruction, SheetMetalUnfoldConstruction,
+};
+use cadmpeg_ir::features::sheet_metal_forms::SheetMetalCornerEffect;
 use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepSection, SweepShape};
 use cadmpeg_ir::features::{
-    CombineOperands, FeatureId, FeatureOperation, SewBodySelection, TrimBodyOperands,
+    CombineOperands, Feature, FeatureDefinition, FeatureId, FeatureOperation, SewBodySelection,
+    TrimBodyOperands,
 };
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::{
-    Angle, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
+    Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::maps::{BodyDecision, BodyOperand, ProfileRead};
+
+pub(crate) mod operands;
+
+use operands::{Bend, ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, PlateSide};
 
 /// Join, cut, or intersection of two existing bodies.
 #[derive(Clone, Copy)]
@@ -246,6 +255,76 @@ pub(crate) enum Operation {
         inside_radius: NonNegativeLength,
         side: ContourSide,
         neutral: Option<cadmpeg_ir::scalar::FiniteReal>,
+    },
+    Fillet {
+        sets: Vec<FilletSet>,
+    },
+    Chamfer {
+        edges: EdgeRead,
+        size: ChamferSize,
+        flip: bool,
+    },
+    Shell {
+        removed: FaceRead,
+        thickness: PositiveLength,
+    },
+    Thicken {
+        faces: FaceRead,
+        thickness: PositiveLength,
+    },
+    OffsetFaces {
+        faces: FaceRead,
+        distance: Length,
+    },
+    MoveFaces {
+        faces: FaceRead,
+        direction: UnitVector3,
+        distance: Length,
+    },
+    Hole(Box<Hole>),
+    Thread {
+        face: FaceRead,
+        diameter: Option<PositiveLength>,
+        pitch: Option<PositiveLength>,
+        standard: Option<NonBlankString>,
+        designation: Option<NonBlankString>,
+    },
+    /// Bodies reflected across a plane. The record does not say whether the
+    /// source stays.
+    MirrorBodies {
+        source: BodyOperand,
+        origin: FinitePoint3,
+        normal: UnitVector3,
+        /// The plane record, unless its work plane is a timeline dependency.
+        plane: Option<String>,
+    },
+    /// A flat sheet-metal plate.
+    Wall {
+        profile: ProfileRead,
+        thickness: PositiveLength,
+        side: PlateSide,
+    },
+    /// A flat sheet-metal plate that attaches to edges of the existing sheet.
+    AttachedPlate {
+        profile: ProfileRead,
+        thickness: PositiveLength,
+        side: PlateSide,
+        attachment: EdgeRead,
+    },
+    Bend(Box<Bend>),
+    /// A corner of a bend that changes no body.
+    Corner {
+        bend: FeatureId,
+    },
+    Unfold {
+        stationary: String,
+        bends: String,
+    },
+    Refold,
+    /// Stored bodies: the wrapper keys of the record, and the bodies they name.
+    Stored {
+        keys: Vec<String>,
+        bodies: Vec<BodyId>,
     },
 }
 
@@ -509,7 +588,171 @@ impl Operation {
                     neutral_factor: *neutral,
                 },
             },
+            Self::Fillet { sets } => FeatureOperation::Fillet {
+                groups: sets
+                    .iter()
+                    .map(FilletSet::arena)
+                    .collect::<Option<Vec<_>>>()?
+                    .try_into()
+                    .ok()?,
+            },
+            Self::Chamfer { edges, size, flip } => operands::chamfer_arena(edges, size, *flip)?,
+            Self::Shell { removed, thickness } => FeatureOperation::Shell {
+                bodies: None,
+                removed_faces: removed.arena()?,
+                thickness: Some(*thickness),
+                outward: None,
+                mode: None,
+                join: None,
+                resolve_intersections: None,
+                allow_self_intersections: None,
+            },
+            Self::Thicken { faces, thickness } => {
+                FeatureOperation::thicken(faces.arena()?, Some(*thickness), None)
+            }
+            Self::OffsetFaces { faces, distance } => FeatureOperation::MoveFace {
+                faces: faces.arena()?,
+                motion: FaceMotion::Offset {
+                    distance: *distance,
+                },
+            },
+            Self::MoveFaces {
+                faces,
+                direction,
+                distance,
+            } => FeatureOperation::MoveFace {
+                faces: faces.arena()?,
+                motion: FaceMotion::Translate {
+                    direction: FeatureDirection3::from(*direction),
+                    distance: *distance,
+                },
+            },
+            Self::Hole(hole) => hole.arena()?,
+            Self::Thread {
+                face,
+                diameter,
+                pitch,
+                standard,
+                designation,
+            } => FeatureOperation::CosmeticThread {
+                face: face.arena()?,
+                diameter: *diameter,
+                extent: None,
+                standard: standard.clone(),
+                designation: designation.clone(),
+                pitch: *pitch,
+                modeled: None,
+            },
+            Self::MirrorBodies {
+                source,
+                origin,
+                normal,
+                plane,
+            } => FeatureOperation::MirrorShape {
+                source: source.arena()?,
+                plane_origin: *origin,
+                plane_normal: *normal,
+                plane_reference: plane.clone().map(FaceSelection::Native),
+            },
+            Self::Wall {
+                profile,
+                thickness,
+                side,
+            } => FeatureOperation::SheetMetalBaseFlange {
+                profile: profile.arena_planar()?,
+                thickness: Some(*thickness),
+                side: Some(side.arena()),
+            },
+            Self::AttachedPlate {
+                profile,
+                thickness,
+                side,
+                attachment,
+            } => FeatureOperation::SheetMetalAttachedPlate {
+                profile: profile.arena_planar()?,
+                thickness: *thickness,
+                side: side.arena(),
+                attachment: attachment.arena()?,
+            },
+            Self::Bend(bend) => bend.arena()?,
+            Self::Corner { bend } => FeatureOperation::SheetMetalCorner {
+                bend: bend.clone(),
+                effect: SheetMetalCornerEffect::Unchanged,
+            },
+            Self::Unfold { stationary, bends } => FeatureOperation::SheetMetalUnfold {
+                construction: SheetMetalUnfoldConstruction {
+                    stationary: Some(FaceSelection::Native(stationary.clone())),
+                    bends: Some(FaceSelection::Native(bends.clone())),
+                    all_bends: None,
+                    neutral_factor: None,
+                },
+            },
+            Self::Refold => FeatureOperation::SheetMetalRefold {
+                construction: SheetMetalRefoldConstruction::default(),
+            },
+            Self::Stored { .. } => FeatureOperation::StoredGeometry {},
         })
+    }
+
+    /// The v10 definition copied from this record.
+    pub(crate) fn definition(&self) -> Result<FeatureDefinition, CodecError> {
+        self.arena()
+            .map(FeatureDefinition::Operation)
+            .ok_or_else(|| CodecError::malformed("an Inventor operation record has no copy"))
+    }
+
+    /// Writes the v10 copy of this record to its feature.
+    pub(crate) fn copy_to(&self, feature: &mut Feature) -> Result<(), CodecError> {
+        feature.evaluation.set_definition(self.definition()?);
+        Ok(())
+    }
+
+    /// The edge operands of the record, in record order.
+    pub(crate) fn edges(&self) -> Vec<&EdgeRead> {
+        match self {
+            Self::Fillet { sets } => sets.iter().map(|set| &set.edges).collect(),
+            Self::Chamfer { edges, .. }
+            | Self::AttachedPlate {
+                attachment: edges, ..
+            } => vec![edges],
+            Self::Bend(bend) => vec![&bend.attachment],
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn edges_mut(&mut self) -> Vec<&mut EdgeRead> {
+        match self {
+            Self::Fillet { sets } => sets.iter_mut().map(|set| &mut set.edges).collect(),
+            Self::Chamfer { edges, .. }
+            | Self::AttachedPlate {
+                attachment: edges, ..
+            } => vec![edges],
+            Self::Bend(bend) => vec![&mut bend.attachment],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The operand of a kind that selects faces of its input state.
+    pub(crate) fn faces(&self) -> Option<&FaceRead> {
+        match self {
+            Self::Shell { removed: faces, .. }
+            | Self::Thicken { faces, .. }
+            | Self::OffsetFaces { faces, .. }
+            | Self::MoveFaces { faces, .. }
+            | Self::Thread { face: faces, .. } => Some(faces),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn faces_mut(&mut self) -> Option<&mut FaceRead> {
+        match self {
+            Self::Shell { removed: faces, .. }
+            | Self::Thicken { faces, .. }
+            | Self::OffsetFaces { faces, .. }
+            | Self::MoveFaces { faces, .. }
+            | Self::Thread { face: faces, .. } => Some(faces),
+            _ => None,
+        }
     }
 
     /// Resolve body operands against the body map and earlier features.
@@ -593,10 +836,19 @@ impl Operation {
             Self::Pattern { seeds, .. } => {
                 for seed in seeds {
                     if let Seed::Bodies(operand) = seed {
-                        let named = operand.phase_named(bodies, None);
-                        if operand.with_decision(&named).arena().is_some() {
-                            operand.decision = named;
-                        }
+                        resolve_named(operand, bodies);
+                    }
+                }
+            }
+            Self::MirrorBodies { source, .. } => resolve_named(source, bodies),
+            Self::Stored {
+                keys,
+                bodies: stored,
+            } => {
+                stored.clear();
+                for id in keys.iter().filter_map(|key| bodies.get(key)) {
+                    if !stored.contains(id) {
+                        stored.push(id.clone());
                     }
                 }
             }
@@ -606,14 +858,29 @@ impl Operation {
             | Self::Revolve { .. }
             | Self::Sweep { .. }
             | Self::Loft { .. }
-            | Self::Contour { .. } => {}
+            | Self::Contour { .. }
+            | Self::Fillet { .. }
+            | Self::Chamfer { .. }
+            | Self::Shell { .. }
+            | Self::Thicken { .. }
+            | Self::OffsetFaces { .. }
+            | Self::MoveFaces { .. }
+            | Self::Hole(_)
+            | Self::Thread { .. }
+            | Self::Wall { .. }
+            | Self::AttachedPlate { .. }
+            | Self::Bend(_)
+            | Self::Corner { .. }
+            | Self::Unfold { .. }
+            | Self::Refold => {}
         }
     }
 
-    /// The design family used when the typed form cannot be built.
-    pub(crate) fn family(&self) -> cadmpeg_ir::design::feature::OperationFamily {
+    /// The design family used when the typed form cannot be built. `None` for
+    /// stored bodies, whose typed form takes any record.
+    pub(crate) fn family(&self) -> Option<cadmpeg_ir::design::feature::OperationFamily> {
         use cadmpeg_ir::design::feature::OperationFamily;
-        match self {
+        Some(match self {
             Self::Combine { .. } => OperationFamily::Combine,
             Self::Trim { .. }
             | Self::TrimAtPlane { .. }
@@ -627,7 +894,23 @@ impl Operation {
             Self::Sweep { .. } => OperationFamily::Sweep,
             Self::Loft { .. } => OperationFamily::Loft,
             Self::Contour { .. } => OperationFamily::SheetMetal,
-        }
+            Self::Fillet { .. } => OperationFamily::Fillet,
+            Self::Chamfer { .. } => OperationFamily::Chamfer,
+            Self::Shell { .. } => OperationFamily::Shell,
+            Self::Thicken { .. } => OperationFamily::Thicken,
+            Self::OffsetFaces { .. } => OperationFamily::Offset,
+            Self::MoveFaces { .. } => OperationFamily::MoveFaces,
+            Self::Hole(_) => OperationFamily::Hole,
+            Self::Thread { .. } => OperationFamily::Thread,
+            Self::MirrorBodies { .. } => OperationFamily::Pattern,
+            Self::Wall { .. }
+            | Self::AttachedPlate { .. }
+            | Self::Bend(_)
+            | Self::Corner { .. }
+            | Self::Unfold { .. }
+            | Self::Refold => OperationFamily::SheetMetal,
+            Self::Stored { .. } => return None,
+        })
     }
 
     /// Drop the draft or neutral factor a partial statement retries without.
@@ -644,14 +927,19 @@ impl Operation {
         }
     }
 
-    /// An operand the record holds and the typed operation does not state.
+    /// An operand the record holds that this decoder does not read.
     pub(crate) fn marks_unstated(&self) -> bool {
         matches!(
             self,
             Self::Revolve {
                 unread_control: true,
                 ..
-            }
+            } | Self::Contour { .. }
+                | Self::Shell { .. }
+                | Self::Thicken { .. }
+                | Self::Thread { .. }
+                | Self::Unfold { .. }
+                | Self::Refold
         )
     }
 
@@ -663,6 +951,95 @@ impl Operation {
                 | Self::TrimAtPlane { .. }
                 | Self::SplitBody { .. }
         )
+    }
+
+    /// Whether an extrusion profile or a surface-loft section stays a native
+    /// selection.
+    pub(crate) fn has_native_section(&self) -> bool {
+        let native = |profile: &ProfileRead| matches!(profile, ProfileRead::Native(_));
+        match self {
+            Self::Extrude { profile, .. } => native(profile),
+            Self::Loft {
+                sections,
+                solid: false,
+                ..
+            } => sections.iter().any(native),
+            _ => false,
+        }
+    }
+
+    /// The body operands of the record.
+    pub(crate) fn body_operands(&self) -> Vec<&BodyOperand> {
+        match self {
+            Self::Combine { target, tools, .. }
+            | Self::Trim {
+                targets: target,
+                tools,
+                ..
+            } => vec![target, tools],
+            Self::TrimAtPlane {
+                targets: bodies, ..
+            }
+            | Self::SplitBody {
+                targets: bodies, ..
+            }
+            | Self::MoveBody { bodies, .. }
+            | Self::MirrorBodies { source: bodies, .. }
+            | Self::Stitch { bodies, .. } => vec![bodies],
+            Self::Pattern { seeds, .. } => seeds
+                .iter()
+                .filter_map(|seed| match seed {
+                    Seed::Bodies(bodies) => Some(bodies),
+                    Seed::Feature(_) => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The kind of the operation, as the feature-history-state arena names it.
+    pub(crate) fn tag(&self, node: &super::node::Node) -> &'static str {
+        use super::history_states::{BASE_TAG, DERIVED_TAG, LOFT_TAG, SPLIT_TAG};
+        match self {
+            Self::Combine { .. } => "combine",
+            Self::Trim { .. } | Self::TrimAtPlane { .. } => "trim_bodies",
+            Self::SplitBody { .. } => SPLIT_TAG,
+            Self::SplitFace { .. } => "split_face",
+            Self::MoveBody { .. } => "move_body",
+            Self::MoveFaces { .. } => "move_face",
+            Self::Pattern {
+                law: PatternLaw::Linear { .. },
+                ..
+            } => "rectangular_pattern",
+            Self::Pattern {
+                law: PatternLaw::Mirror { .. },
+                ..
+            }
+            | Self::MirrorBodies { .. } => "mirror",
+            Self::Stitch { .. } => super::stitch::TAG,
+            Self::Extrude { .. } => "extrude",
+            Self::Revolve { .. } => "revolve",
+            Self::Sweep { .. } => "sweep",
+            Self::Loft { .. } => LOFT_TAG,
+            Self::Contour { .. } => "sheet_metal_contour_flange",
+            Self::Fillet { .. } => "fillet",
+            Self::Chamfer { .. } => "chamfer",
+            Self::Shell { .. } => "shell",
+            Self::Thicken { .. } | Self::OffsetFaces { .. } => "thicken",
+            Self::Hole(_) => "hole",
+            Self::Thread { .. } => "thread",
+            Self::Wall { .. } => "sheet_metal_face",
+            Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
+            Self::Bend(_) => "sheet_metal_bend",
+            Self::Corner { .. } => "sheet_metal_corner",
+            Self::Unfold { .. } => "sheet_metal_unfold",
+            Self::Refold => "sheet_metal_refold",
+            Self::Stored { .. } if node.is_of(super::composite::CLASS_ID) => {
+                super::composite::SOURCE_TAG
+            }
+            Self::Stored { .. } if node.is_of(super::derived::CLASS_ID) => DERIVED_TAG,
+            Self::Stored { .. } => BASE_TAG,
+        }
     }
 
     pub(crate) fn is_combine(&self) -> bool {
@@ -798,38 +1175,18 @@ impl Operation {
     }
 }
 
-/// The design family of an arena operation this record owns.
-/// `None` for a kind the record does not state.
-pub(crate) fn family_of(
-    operation: &FeatureOperation,
-) -> Option<cadmpeg_ir::design::feature::OperationFamily> {
-    use cadmpeg_ir::design::feature::OperationFamily;
-    Some(match operation {
-        FeatureOperation::Combine { .. } => OperationFamily::Combine,
-        FeatureOperation::TrimBodies { .. }
-        | FeatureOperation::TrimBodiesAtPlane { .. }
-        | FeatureOperation::SplitBody { .. }
-        | FeatureOperation::SplitFace { .. } => OperationFamily::Split,
-        FeatureOperation::MoveBody { .. } => OperationFamily::TransformBodies,
-        FeatureOperation::Pattern { .. } => OperationFamily::Pattern,
-        FeatureOperation::SewBodies { .. } => OperationFamily::Knit,
-        FeatureOperation::Extrude { .. } => OperationFamily::Extrude,
-        FeatureOperation::Revolve { .. } => OperationFamily::Revolve,
-        FeatureOperation::Sweep { .. } => OperationFamily::Sweep,
-        FeatureOperation::Loft { .. } => OperationFamily::Loft,
-        FeatureOperation::SheetMetalContourFlange { .. } => OperationFamily::SheetMetal,
-        _ => return None,
-    })
-}
-
-/// Whether the arena operation is one of the kinds this record owns.
-pub(crate) fn migrated(operation: &FeatureOperation) -> bool {
-    family_of(operation).is_some()
-}
+/// The operation records, keyed by the record id of their feature.
+pub(crate) type Operations = std::collections::BTreeMap<String, Operation>;
 
 /// No operation records. Design tests that build none pass this.
-pub(crate) const NO_OPERATIONS: std::collections::BTreeMap<String, Operation> =
-    std::collections::BTreeMap::new();
+pub(crate) const NO_OPERATIONS: Operations = Operations::new();
+
+fn resolve_named(operand: &mut BodyOperand, bodies: &HashMap<String, BodyId>) {
+    let named = operand.phase_named(bodies, None);
+    if operand.with_decision(&named).arena().is_some() {
+        operand.decision = named;
+    }
+}
 
 fn resolve_one(
     operand: &mut BodyOperand,

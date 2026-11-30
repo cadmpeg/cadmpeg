@@ -21,7 +21,6 @@ fn normalized_appearance_bindings_remain_admissible_when_target_order_differs() 
         base_color: None,
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings = vec![
         AppearanceBinding {

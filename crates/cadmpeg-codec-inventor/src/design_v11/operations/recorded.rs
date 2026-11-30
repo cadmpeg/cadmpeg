@@ -8,28 +8,31 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::{body as body_ops, sheet_metal as sheet, swept as new};
-use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure, Thickness, WallSide};
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
+use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
+use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure};
 use cadmpeg_ir::features::extents::PlaneTargetSource;
 use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::features::operation_settings::BooleanOp as LegacyBoolean;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::maps::ProfileRead;
+use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, ContourSide, Extent, ExtrudeOrigin, Operation, PathRead, PlaneSource,
-    PlaneTarget, SplitTool, Termination, TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PathRead, PlaneSource, PlaneTarget,
+    SplitTool, Termination, TrimSide,
 };
 
 use super::selections::SketchData;
 use super::{body, selections, swept, Projected};
 
+mod dressup;
+mod sheet_metal;
+
 const DRAFT: &str = "the extrusion draft sign and neutral plane require a source reading";
-const NEUTRAL: &str =
-    "the contour flange has a feature-local neutral factor outside its v11 contract";
 
 /// The design operation this record states, the loss reason, and whether an
 /// absent operand is unknown rather than a default.
@@ -37,32 +40,65 @@ pub(super) fn stated(
     operation: &Operation,
     sketches: SketchData<'_>,
 ) -> (FeatureOperation, Option<&'static str>, bool) {
-    match project(operation, sketches) {
-        Ok(stated) => (stated, None, operation.marks_unstated()),
-        Err(reason) if reason == DRAFT || reason == NEUTRAL => {
-            let mut retry = operation.clone();
-            if retry.clear_partial() {
-                match project(&retry, sketches) {
-                    Ok(stated) => (stated, Some(reason), true),
-                    Err(_) => (
-                        FeatureOperation::unresolved(operation.family()),
-                        Some(reason),
-                        false,
-                    ),
-                }
-            } else {
-                (
-                    FeatureOperation::unresolved(operation.family()),
-                    Some(reason),
-                    false,
-                )
+    let reason = match project(operation, sketches) {
+        Ok(stated) => {
+            let missing = missing(operation);
+            return (
+                stated,
+                missing,
+                missing.is_some() || operation.marks_unstated(),
+            );
+        }
+        Err(reason) => reason,
+    };
+    if reason == DRAFT || reason == sheet_metal::NEUTRAL {
+        let mut retry = operation.clone();
+        if retry.clear_partial() {
+            if let Ok(stated) = project(&retry, sketches) {
+                return (stated, Some(reason), true);
             }
         }
-        Err(reason) => (
-            FeatureOperation::unresolved(operation.family()),
-            Some(reason),
-            false,
-        ),
+    }
+    (unresolved(operation), Some(reason), false)
+}
+
+fn unresolved(operation: &Operation) -> FeatureOperation {
+    match operation.family() {
+        Some(family) => FeatureOperation::unresolved(family),
+        None => stored(&[]),
+    }
+}
+
+fn stored(bodies: &[cadmpeg_ir::ids::BodyId]) -> FeatureOperation {
+    FeatureOperation::Stored {
+        bodies: (!bodies.is_empty()).then(|| bodies.to_vec()),
+        tessellations: Vec::new(),
+        origin: StoredOrigin::Base {},
+    }
+}
+
+/// The operand of the record that its typed operation leaves out.
+fn missing(operation: &Operation) -> Option<&'static str> {
+    match operation {
+        Operation::Chamfer {
+            size: ChamferSize::Unread { .. },
+            ..
+        } => Some("the support side of the chamfer is unresolved"),
+        Operation::Hole(hole) if matches!(hole.end, HoleEnd::ThroughNext) => {
+            Some("the next-material exit has no equivalent first-face limit")
+        }
+        Operation::Thread {
+            standard: None,
+            designation: Some(_),
+            ..
+        } => Some("the thread designation has no standard"),
+        Operation::MirrorBodies { .. } => {
+            Some("the mirror source has no v11 copy or replacement disposition")
+        }
+        Operation::AttachedPlate { .. } => {
+            Some("the attached plate has an attachment edge outside the v11 wall contract")
+        }
+        _ => None,
     }
 }
 
@@ -271,11 +307,53 @@ fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<Feature
                 source_settings: BTreeMap::default(),
             }))
         }
-        Operation::Contour { .. } => FeatureOperation::SheetMetal(Box::new(sheet::SheetMetal {
-            kind: contour(operation, sketches)?,
+        Operation::Fillet { sets } => dressup::fillet(sets)?,
+        Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
+        Operation::Shell { removed, thickness } => dressup::shell(removed, *thickness)?,
+        Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
+        Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
+        Operation::MoveFaces {
+            faces,
+            direction,
+            distance,
+        } => dressup::move_faces(faces, *direction, *distance)?,
+        Operation::Hole(hole) => dressup::hole(hole)?,
+        Operation::Thread {
+            face,
+            diameter,
+            pitch,
+            standard,
+            designation,
+        } => dressup::thread(
+            face,
+            *diameter,
+            *pitch,
+            standard.as_ref(),
+            designation.as_ref(),
+        )?,
+        Operation::MirrorBodies {
+            source,
+            origin,
+            normal,
+            plane,
+        } => FeatureOperation::Pattern(Box::new(body::patterns::mirrored_bodies(
+            source,
+            *origin,
+            *normal,
+            plane.as_deref(),
+        )?)),
+        Operation::Contour { .. }
+        | Operation::Wall { .. }
+        | Operation::AttachedPlate { .. }
+        | Operation::Bend(_)
+        | Operation::Corner { .. }
+        | Operation::Unfold { .. }
+        | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: sheet_metal::kind(operation, sketches)?,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
+        Operation::Stored { bodies, .. } => stored(bodies),
     })
 }
 
@@ -460,85 +538,4 @@ fn move_body(
             source_settings: BTreeMap::default(),
         },
     )))
-}
-
-fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::SheetMetalKind> {
-    let Operation::Contour {
-        profile,
-        direction,
-        distance,
-        thickness,
-        inside_radius,
-        side,
-        neutral,
-    } = operation
-    else {
-        return Err("the contour statement was given another operation");
-    };
-    if neutral.is_some() {
-        return Err(NEUTRAL);
-    }
-    let sketch = match profile {
-        ProfileRead::Entities { sketch, .. }
-        | ProfileRead::Selection { sketch, .. }
-        | ProfileRead::Regions { sketch, .. } => sketch,
-        ProfileRead::Native(_) => {
-            return Err("the contour profile has no oriented sketch plane");
-        }
-    };
-    let (_, normal, _) = sketches
-        .sketches
-        .iter()
-        .find(|item| &item.id == sketch)
-        .and_then(|item| item.placement.resolved())
-        .ok_or("the contour sketch plane is unresolved")?;
-    let normal =
-        UnitVector3::normalized_nonzero(normal).ok_or("the contour normal is degenerate")?;
-    let travel = swept::direction(FeatureDirection3::from(*direction))?
-        .resolved
-        .ok_or("the contour direction is unresolved")?;
-    let reversed = if travel == normal {
-        false
-    } else if travel == normal.reversed() {
-        true
-    } else {
-        return Err("the contour direction differs from both senses of its sketch normal");
-    };
-    let amount = Length::new(distance.get()).ok_or("the contour span is invalid")?;
-    let (start, end) = if reversed {
-        (Limit::Amount(Dimension::Literal(amount)), Limit::AtOrigin)
-    } else {
-        (Limit::AtOrigin, Limit::Amount(Dimension::Literal(amount)))
-    };
-    let thickness = Some(match *side {
-        ContourSide::Centered => Thickness::Symmetric(Dimension::Literal(*thickness)),
-        ContourSide::Left => Thickness::OneSide {
-            value: Some(Dimension::Literal(*thickness)),
-            side: Some(WallSide::Left),
-        },
-        ContourSide::Right => Thickness::OneSide {
-            value: Some(Dimension::Literal(*thickness)),
-            side: Some(WallSide::Right),
-        },
-    });
-    let radius = PositiveLength::new(inside_radius.get())
-        .map(Dimension::Literal)
-        .ok_or("the zero contour radius is outside the v11 radius contract")?;
-    Ok(sheet::SheetMetalKind::ContourFlange {
-        profile: selections::state_profile(Some(profile), sketches)?,
-        edges: None,
-        width: None,
-        extent: Some(Span::Between {
-            start: Box::new(start),
-            end: Box::new(end),
-        }),
-        thickness,
-        bend: sheet::BendSpec {
-            radius: Some(radius),
-            radius_side: Some(sheet::RadiusSide::Inside),
-            relief: None,
-        },
-        vertex_bends: Vec::new(),
-        rule: None,
-    })
 }

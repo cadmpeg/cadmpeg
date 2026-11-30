@@ -752,17 +752,20 @@ impl AsmEditSet {
                     tail,
                 )
             }
-            ProceduralCurveDefinition::Intersection {
-                context,
-                discontinuity_flag,
-                ..
-            } => patch_intersection_definition(
-                bytes,
-                self.ref_width,
-                record,
-                context,
-                *discontinuity_flag,
-            ),
+            ProceduralCurveDefinition::Intersection { context, asm, .. } => {
+                let Some(asm) = asm else {
+                    return Err(CodecError::Malformed(
+                        "intersection has no ASM record".into(),
+                    ));
+                };
+                patch_intersection_definition(
+                    bytes,
+                    self.ref_width,
+                    record,
+                    context,
+                    asm.discontinuity_flag,
+                )
+            }
             ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) => {
                 let context = definition_payload.context();
                 let selector = definition_payload.selector();
@@ -1206,6 +1209,11 @@ fn patch_two_sided_offset_definition(
     discontinuity_flag: bool,
     offsets: [f64; 2],
 ) -> Result<(), CodecError> {
+    let Some(lanes) = context.discontinuities() else {
+        return Err(CodecError::Malformed(
+            "two-sided offset layout is malformed".into(),
+        ));
+    };
     let record_bytes = record.bytes_in(bytes)?;
     let layout =
         crate::nurbs::proc_curve::two_sided_offset_patch_layout(record_bytes, stream_width)
@@ -1214,7 +1222,7 @@ fn patch_two_sided_offset_definition(
                     .discontinuities
                     .iter()
                     .map(Vec::len)
-                    .eq(context.discontinuities().iter().map(Vec::len))
+                    .eq(lanes.iter().map(Vec::len))
             })
             .ok_or_else(|| CodecError::Malformed("two-sided offset layout is malformed".into()))?;
     for (at, value) in layout
@@ -1224,7 +1232,7 @@ fn patch_two_sided_offset_definition(
     {
         AsmEditSet::patch_f64_payload(bytes, record.offset + at, value)?;
     }
-    for (locations, values) in layout.discontinuities.iter().zip(context.discontinuities()) {
+    for (locations, values) in layout.discontinuities.iter().zip(lanes) {
         for (at, value) in locations.iter().zip(values) {
             AsmEditSet::patch_f64_payload(bytes, record.offset + *at, value.get())?;
         }
@@ -1261,10 +1269,15 @@ fn patch_intcurve_context(
     context: &IntcurveSupportContext,
     label: &str,
 ) -> Result<(), CodecError> {
+    let Some(lanes) = context.discontinuities() else {
+        return Err(CodecError::malformed(format_args!(
+            "{label} context states no discontinuities"
+        )));
+    };
     if discontinuities
         .iter()
         .map(Vec::len)
-        .ne(context.discontinuities().iter().map(Vec::len))
+        .ne(lanes.iter().map(Vec::len))
     {
         return Err(CodecError::malformed(format_args!(
             "{label} context is incomplete"
@@ -1277,13 +1290,11 @@ fn patch_intcurve_context(
             .into_iter()
             .chain(discontinuities.into_iter().flatten())
             .zip(
-                context.parameter_range().endpoints().into_iter().chain(
-                    context
-                        .discontinuities()
-                        .iter()
-                        .flatten()
-                        .map(|value| value.get()),
-                ),
+                context
+                    .parameter_range()
+                    .endpoints()
+                    .into_iter()
+                    .chain(lanes.iter().flatten().map(|value| value.get())),
             ),
     )?;
     if let Some((offset, value)) = flag {
@@ -1396,11 +1407,16 @@ fn patch_projection_definition(
     let record_bytes = record.bytes_in(bytes)?;
     let layout = crate::nurbs::proc_curve::projection_patch_layout(record_bytes, stream_width)
         .ok_or_else(|| CodecError::Malformed("projection construction is malformed".into()))?;
+    let Some(lanes) = context.discontinuities() else {
+        return Err(CodecError::Malformed(
+            "projection context is incomplete".into(),
+        ));
+    };
     if layout
         .discontinuities
         .iter()
         .map(Vec::len)
-        .ne(context.discontinuities().iter().map(Vec::len))
+        .ne(lanes.iter().map(Vec::len))
     {
         return Err(CodecError::Malformed(
             "projection context is incomplete".into(),

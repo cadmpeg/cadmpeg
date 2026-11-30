@@ -3047,21 +3047,11 @@ impl<'a> Builder<'a> {
                 let ranges =
                     self.procedural_surfaces
                         .get(surface_id.as_str())
-                        .and_then(|procedural| {
-                            match procedural.definition() {
-                        ProceduralSurfaceDefinition::Exact(payload) => match payload.spline() {
-                            cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                                ranges,
-                                ..
-                            } => Some(
-                                ranges.map(|range| range.map(cadmpeg_ir::scalar::FiniteReal::get)),
-                            ),
-                            cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
-                                ..
-                            } => None,
-                        },
-                        _ => None,
-                    }
+                        .and_then(|procedural| match procedural.definition() {
+                            ProceduralSurfaceDefinition::Exact(payload) => payload
+                                .parameter_ranges()
+                                .map(cadmpeg_ir::scalar::FiniteReal::raw_grid),
+                            _ => None,
                         });
                 let reference = match ranges {
                     Some(ranges) => self.emit_rectangular_trim(

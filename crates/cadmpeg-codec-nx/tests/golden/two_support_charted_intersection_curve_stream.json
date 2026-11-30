@@ -157,11 +157,6 @@
                 "fit_tolerance": 0.01
               },
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   0.01
@@ -227,7 +222,6 @@
                   }
                 ]
               },
-              "discontinuity_flag": false,
               "kind": "intersection"
             },
             "id": "nx:s0:intersection#0"

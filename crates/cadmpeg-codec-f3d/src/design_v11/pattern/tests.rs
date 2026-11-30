@@ -217,6 +217,7 @@ fn pattern_feature(id: FeatureId) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some("f3d:Design/BulkStream.dat:design-parameter-scope#10".to_owned()),
     }
 }

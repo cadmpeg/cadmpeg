@@ -145,7 +145,6 @@ fn direct_body_fixture() -> (
         name: None,
         color: None,
         visible: Some(true),
-        native_ref: None,
         unstated: None,
     };
     let region = Region::new(

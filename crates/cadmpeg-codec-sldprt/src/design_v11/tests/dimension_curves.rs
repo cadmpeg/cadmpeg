@@ -173,7 +173,6 @@ fn cylinder(key: &str, origin: [f64; 3], axis: [f64; 3], radius: f64) -> Surface
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 

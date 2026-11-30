@@ -522,7 +522,6 @@ pub(crate) fn custom_property_attributes(
                 target: AttributeTarget::Document.into(),
                 name,
                 values: values.into_iter().map(Some).collect(),
-                native_ref: None,
             });
         }
     }

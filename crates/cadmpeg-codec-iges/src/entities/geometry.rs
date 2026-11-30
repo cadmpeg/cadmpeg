@@ -1825,13 +1825,11 @@ pub(crate) fn project_geometry(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         sequences.record_curve(&curve, entry.sequence);
@@ -1858,7 +1856,6 @@ pub(crate) fn project_geometry(
                 ),
             )),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_primitives")?;
@@ -1871,7 +1868,6 @@ pub(crate) fn project_geometry(
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         wire_edges.push(edge);
@@ -1957,7 +1953,6 @@ pub(crate) fn project_geometry(
                 id: vertex.clone(),
                 point,
                 tolerance: None,
-                native_ref: None,
             });
 
             free_vertices.push(vertex);
@@ -2085,7 +2080,6 @@ pub(crate) fn project_geometry(
                 id: vertex.clone(),
                 point,
                 tolerance: None,
-                native_ref: None,
             });
 
             free_vertices.push(vertex);
@@ -2194,7 +2188,6 @@ pub(crate) fn project_geometry(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(start, direction),
             )),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
         if entry.form != 0 {
             decoded.insert(entry.sequence);
@@ -2220,13 +2213,11 @@ pub(crate) fn project_geometry(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
 
@@ -2240,7 +2231,6 @@ pub(crate) fn project_geometry(
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         wire_edges.push(edge);
@@ -2674,13 +2664,11 @@ pub(crate) fn project_geometry(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         sequences.record_curve(&curve, entry.sequence);
@@ -2691,7 +2679,6 @@ pub(crate) fn project_geometry(
             id: curve.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_primitives")?;
@@ -2703,7 +2690,6 @@ pub(crate) fn project_geometry(
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         wire_edges.push(edge);
@@ -2784,7 +2770,6 @@ pub(crate) fn project_geometry(
             name: Some("IGES free geometry".into()),
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         let region_shells = vec![shell.clone()];
