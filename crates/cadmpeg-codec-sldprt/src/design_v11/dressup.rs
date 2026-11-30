@@ -129,13 +129,7 @@ fn chamfer(
         return None;
     };
     let edges = edges(&group.edges, &feature.id, order)?;
-    let record = feature.native_ref.as_deref().and_then(|native| {
-        context
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.id == native)
-    });
+    let record = context.read.record(feature);
     let mut bound = HashMap::new();
     let mut options = BTreeMap::new();
     let parameter = |distance| {
@@ -314,13 +308,7 @@ fn fillet(
         return None;
     }
     let edges = edges(&group.edges, &feature.id, order)?;
-    let record = feature.native_ref.as_deref().and_then(|native| {
-        context
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.id == native)
-    });
+    let record = context.read.record(feature);
     let mut bound = HashMap::new();
     let constant_parameter = |radius| {
         record.and_then(|record| {

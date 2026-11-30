@@ -228,13 +228,7 @@ fn revolve(
     if matches!(profile.differences, Err(Unchecked::NoProfileCurve)) {
         return Err("the revolve's sketch holds no profile curve");
     }
-    let record = feature.native_ref.as_deref().and_then(|native| {
-        context
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.id == native)
-    });
+    let record = context.read.record(feature);
     let (axis, line) = axis_construction(axis, sketch, context)?;
     if !stored && line.is_none() {
         return Err(
@@ -388,13 +382,7 @@ fn angle_dimension(
         Some(ParameterValue::Angle(value)) => Some(value.get()),
         _ => None,
     };
-    let record = feature.native_ref.as_deref().and_then(|native| {
-        context
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.id == native)
-    })?;
+    let record = context.read.record(feature)?;
     let names = if second {
         ["Angle2", "D2"]
     } else {

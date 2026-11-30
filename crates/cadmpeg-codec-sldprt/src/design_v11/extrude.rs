@@ -241,16 +241,9 @@ fn extrude(
             },
     } = extent
     {
-        let record = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| {
-                context
-                    .histories
-                    .iter()
-                    .flat_map(|history| &history.features)
-                    .find(|record| record.id == native)
-            })
+        let record = context
+            .read
+            .record(feature)
             .ok_or("the extrude's offset source is not stated")?;
         let source = ["Depth", "D1"]
             .iter()
@@ -291,16 +284,9 @@ fn extrude(
         ExtrudeExtent::TwoSided { .. } => return Err("the extrude's second draft is not stated"),
     };
     if let Some(draft) = draft {
-        let record = feature
-            .native_ref
-            .as_deref()
-            .and_then(|native| {
-                context
-                    .histories
-                    .iter()
-                    .flat_map(|history| &history.features)
-                    .find(|record| record.id == native)
-            })
+        let record = context
+            .read
+            .record(feature)
             .ok_or("the extrude's draft source is not stated")?;
         let source = record
             .parameters
@@ -501,13 +487,7 @@ struct Depths {
 
 impl Depths {
     fn new(feature: &Feature, context: &Context<'_>) -> Self {
-        let record = feature.native_ref.as_deref().and_then(|native| {
-            context
-                .histories
-                .iter()
-                .flat_map(|history| &history.features)
-                .find(|record| record.id == native)
-        });
+        let record = context.read.record(feature);
         let owned = |names: [&str; 2]| {
             names.iter().find_map(|name| {
                 record
