@@ -131,7 +131,7 @@ fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool 
 /// current and preceding history-state identities are null is suppressed. An
 /// active scope of these families changes ASM topology and carries both
 /// identities.
-pub(super) fn stateless_scope_is_suppressed(family: DesignFeatureFamily) -> bool {
+fn stateless_scope_is_suppressed(family: DesignFeatureFamily) -> bool {
     matches!(
         family,
         DesignFeatureFamily::Extrude
