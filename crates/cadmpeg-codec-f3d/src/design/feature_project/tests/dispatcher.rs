@@ -1143,7 +1143,7 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
 
     let mut cosmetic_scopes = scopes.clone();
     let crate::records::feature::scope::DesignScopePayloadMut::Thread(Some(cosmetic)) =
-        cosmetic_scopes[6].payload_mut()
+        cosmetic_scopes[5].payload_mut()
     else {
         panic!("the Thread scope carries its construction");
     };
