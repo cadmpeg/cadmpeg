@@ -1,0 +1,625 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The construction geometry, sweeps, shells, body operations and patterns of
+//! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
+//! scope records and their operand records.
+
+use std::collections::{BTreeMap, HashMap};
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation,
+    Subject,
+};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::body::{
+    Combine, DeleteFaces, Heal, Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool,
+    ToolExtension,
+};
+use cadmpeg_ir::design::ops::dressup::ShellFeature;
+use cadmpeg_ir::design::ops::shared::{OffsetJoin, ToolDisposition};
+use cadmpeg_ir::design::options::{
+    BooleanOp, NativeOption, NativeOptions, ProjectionDirection, Thickness, WallSide,
+};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::selection::{
+    MemberOrder, OrderedSelection, Picked, Selection, SetSelection, Unordered,
+};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::features::operation_settings::BooleanKind;
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::units::UnitVector3;
+
+use super::parameters::OwnerPlace;
+use super::read::{self, Read};
+use super::{pattern, selections, swept};
+use crate::loss::F3dLossCode;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::extrude_selection::DesignOperandRole;
+
+#[cfg(test)]
+pub(super) mod tests;
+
+pub(super) const MM_PER_CM: f64 = 10.0;
+
+/// What the operation of one feature is read from, and what of it the
+/// operation does not state.
+pub(super) struct Source<'a> {
+    pub(super) feature: &'a FeatureId,
+    pub(super) scope: &'a DesignParameterScope,
+    pub(super) read: &'a Read<'a>,
+    parameters: &'a [&'a DesignParameter],
+    places: &'a HashMap<String, OwnerPlace>,
+    pub(super) unread: Vec<&'static str>,
+    unstated: Vec<&'static str>,
+}
+
+impl<'a> Source<'a> {
+    /// The source holds `operand` and the selection of it is unread.
+    pub(super) fn unread<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
+        self.unread.push(operand);
+        selections::unread_empty()
+    }
+
+    /// The source holds `operand` and the operation does not state it.
+    pub(super) fn unstated(&mut self, operand: &'static str) {
+        self.unstated.push(operand);
+    }
+
+    /// The selection of `picks`, unread where there are none.
+    pub(super) fn selection<O: MemberOrder>(
+        &mut self,
+        picks: Vec<Picked>,
+        operand: &'static str,
+    ) -> Selection<O> {
+        if picks.is_empty() {
+            return self.unread(operand);
+        }
+        selections::selection(picks).unwrap_or_else(|_| self.unread(operand))
+    }
+
+    /// The selection of the operands at `records`.
+    pub(super) fn records<O: MemberOrder>(
+        &mut self,
+        records: impl IntoIterator<Item = u32>,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let picks = records
+            .into_iter()
+            .map(|record| self.read.pick(self.scope, record))
+            .collect();
+        self.selection(picks, operand)
+    }
+
+    /// The selection of the members of `group`.
+    pub(super) fn members<O: MemberOrder>(
+        &mut self,
+        group: Option<&DesignConstructionOperandGroup>,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let picks = group.map_or_else(Vec::new, |group| self.read.members(self.scope, group));
+        self.selection(picks, operand)
+    }
+
+    /// The one group of the scope that has members and `role`.
+    pub(super) fn group(
+        &self,
+        role: DesignOperandRole,
+    ) -> Option<&'a DesignConstructionOperandGroup> {
+        self.read.group(self.scope, role)
+    }
+
+    /// The parameters of `kind` that the feature owns and that `at` holds for.
+    fn parameters(
+        &self,
+        kind: &ValueKind,
+        at: impl Fn(&DesignParameter) -> bool,
+    ) -> Option<&'a DesignParameter> {
+        let mut found = self.parameters.iter().filter(|parameter| {
+            parameter.owner.as_ref() == Some(&ParameterOwner::Feature(self.feature.clone()))
+                && parameter.kind == *kind
+                && at(parameter)
+        });
+        let parameter = found.next()?;
+        found.next().is_none().then_some(*parameter)
+    }
+
+    /// The parameter of `kind` whose owner record is `record`.
+    pub(super) fn owner(&self, record: u32, kind: &ValueKind) -> Option<&'a DesignParameter> {
+        let stream = crate::ids::native_stream(&self.scope.id);
+        self.parameters(kind, |parameter| {
+            parameter
+                .native_ref
+                .as_ref()
+                .and_then(|id| self.places.get(id))
+                .is_some_and(|place| {
+                    Some(place.list.0.as_str()) == stream
+                        && place.list.1 == self.scope.record_index
+                        && place.owner_index == record
+                })
+        })
+    }
+
+    /// The scalar whose owner record is `record`: its parameter, else the
+    /// value that the owner record stores.
+    pub(super) fn scalar<T>(
+        &self,
+        record: u32,
+        quantity: Quantity,
+        literal: impl Fn(f64) -> Option<T>,
+    ) -> Option<Dimension<T>> {
+        if let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) {
+            return Some(Dimension::Parameter(parameter.id.clone()));
+        }
+        let owner = self.read.scalar_owner(self.scope, record)?;
+        literal(owner.evaluated_value().get()).map(Dimension::Literal)
+    }
+
+    /// The parameter of `kind` with the stored role `role`.
+    pub(super) fn role(&self, role: &str, kind: &ValueKind) -> Option<&'a DesignParameter> {
+        self.parameters(kind, |parameter| pattern::has_role(parameter, role))
+    }
+
+    /// The parameter whose owner record is `record` and whose value is `value`
+    /// in either sign, else the literal.
+    pub(super) fn owned<T>(
+        &self,
+        literal: T,
+        value: f64,
+        quantity: Quantity,
+        record: u32,
+    ) -> Dimension<T> {
+        const EPS_PARAMETER_MATCH: f64 = 1e-9;
+        let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) else {
+            return Dimension::Literal(literal);
+        };
+        let allowed = EPS_PARAMETER_MATCH * 1.0_f64.max(value.abs());
+        match &parameter.value {
+            Some(ParameterValue::Number(number)) if (number.get() - value).abs() <= allowed => {
+                Dimension::Parameter(parameter.id.clone())
+            }
+            Some(ParameterValue::Number(number)) if (number.get() + value).abs() <= allowed => {
+                Dimension::Negated(parameter.id.clone())
+            }
+            _ => Dimension::Literal(literal),
+        }
+    }
+}
+
+/// State the operation of each feature of `features` that the timeline left
+/// unresolved or native and whose operands the decoder read. The operation
+/// states every operand that was read, and the feature is marked where another
+/// operand that the source holds has no unread form (§5.10).
+pub(super) fn project(
+    ctx: &DecodeContext<'_>,
+    features: &mut [Feature],
+    read: &Read<'_>,
+    parameters: &[&DesignParameter],
+    scopes: &[DesignParameterScope],
+    places: &HashMap<String, OwnerPlace>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let mut by_id = HashMap::new();
+    for scope in scopes {
+        by_id
+            .entry(scope.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(scope));
+    }
+    let first = swept::first_features(read.model);
+    for feature in features {
+        if !matches!(
+            feature.definition.operation,
+            FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }
+        ) {
+            continue;
+        }
+        let Some(Some(scope)) = feature
+            .native_ref
+            .as_deref()
+            .and_then(|native| by_id.get(native))
+        else {
+            continue;
+        };
+        let mut source = Source {
+            feature: &feature.id,
+            scope,
+            read,
+            parameters,
+            places,
+            unread: Vec::new(),
+            unstated: Vec::new(),
+        };
+        let operation = operation(ctx, &mut source)?;
+        let Source {
+            unread, unstated, ..
+        } = source;
+        let marked = !unstated.is_empty();
+        if marked || !unread.is_empty() {
+            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                "feature {}: the design operation does not state {}.",
+                feature.id,
+                [unread, unstated].concat().join(", ")
+            )));
+        }
+        let Some(mut operation) = operation else {
+            continue;
+        };
+        if let FeatureOperation::Sweep(sweep) = &mut operation {
+            if first.contains(&feature.id) {
+                swept::first_solid(&mut sweep.output, &mut sweep.source_settings);
+            }
+        }
+        if marked {
+            feature.unstated = Some(Unstated::Members);
+        }
+        feature.definition.operation = operation;
+    }
+    Ok(())
+}
+
+fn operation(
+    ctx: &DecodeContext<'_>,
+    source: &mut Source<'_>,
+) -> Result<Option<FeatureOperation>, CodecError> {
+    let scope = source.scope;
+    Ok(match scope.payload() {
+        DesignScopePayload::Combine(_) => combine(source),
+        DesignScopePayload::Split(stored) => {
+            let extend = stored.extend_tool.map(|extend| extend.value);
+            split_body(extend, source)
+        }
+        DesignScopePayload::SplitFace(_) => split_face(source),
+        DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
+        DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
+        DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
+        DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
+        DesignScopePayload::Sweep(Some(stored)) => super::sweep::sweep(stored, source),
+        DesignScopePayload::Pipe(Some(stored)) => Some(super::sweep::pipe(stored, source)),
+        DesignScopePayload::RPattern(stored) | DesignScopePayload::RectangularPattern(stored) => {
+            match stored {
+                Some(stored) => pattern::rectangular(stored, source),
+                None => super::pattern_layouts::unread(source),
+            }
+        }
+        DesignScopePayload::CPattern(stored) | DesignScopePayload::CircularPattern(stored) => {
+            super::pattern_layouts::circular(stored.as_ref(), source)
+        }
+        DesignScopePayload::Mirror(stored) => {
+            super::pattern_layouts::mirror(stored.as_ref(), source)
+        }
+        DesignScopePayload::PathPattern(stored) => {
+            super::pattern_layouts::path(stored.as_ref(), source)
+        }
+        DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
+        DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
+        DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
+        _ => None,
+    })
+}
+
+/// An input that `selection` fixes by `role`.
+pub(super) fn input(
+    selection: OrderedSelection,
+    role: Option<(Subject, Relation)>,
+) -> ConstructionInput {
+    ConstructionInput {
+        role: role.map(|(subject, relation)| InputRole { subject, relation }),
+        reference: Some(InputReference::Picks(selection)),
+        value: None,
+        reversed: None,
+    }
+}
+
+pub(super) fn construction<K: ConstructionKind>(
+    inputs: Vec<ConstructionInput>,
+    resolved: Option<K::Value>,
+) -> Construction<K> {
+    Construction {
+        inputs,
+        resolved,
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved_in: BTreeMap::new(),
+    }
+}
+
+fn combine(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    use crate::records::feature::combine::DesignCombineDestination;
+    let stored = source.scope.combine_operation()?;
+    let mut native_options = NativeOptions::new();
+    if matches!(
+        stored.destination,
+        DesignCombineDestination::NewComponent { .. }
+    ) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:combine_new_component"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
+    }
+    Some(FeatureOperation::Combine(Box::new(Combine {
+        target: Some(source.records([stored.target_record_index], "the target body")),
+        tools: source.records(
+            stored.tools.iter().map(|tool| tool.record_index),
+            "the tool bodies",
+        ),
+        op: Some(match stored.operation {
+            BooleanKind::Join => BooleanOp::Join,
+            BooleanKind::Cut => BooleanOp::Cut,
+            BooleanKind::Intersect => BooleanOp::Intersect,
+        }),
+        tools_after: Some(if stored.keep_tools {
+            ToolDisposition::Kept
+        } else {
+            ToolDisposition::Consumed
+        }),
+        new_component: None,
+        native_options,
+        source_settings: NativeOptions::new(),
+    })))
+}
+
+/// A split of `targets` that keeps every piece in `form`.
+fn split(
+    targets: SetSelection,
+    tools: SplitTool,
+    method: Option<SplitMethod>,
+    form: PieceForm,
+    source_settings: NativeOptions,
+) -> FeatureOperation {
+    FeatureOperation::Split(Box::new(Split {
+        mode: SplitMode::ByTools {
+            targets: Some(targets),
+            tools,
+            method,
+            kept: Some(Kept::All { form: Some(form) }),
+        },
+        native_options: NativeOptions::new(),
+        source_settings,
+    }))
+}
+
+/// The tool that `group` selects: the plane of its one construction plane, else
+/// its members. The stored choice to extend the tool does not change a split by
+/// a plane, so there it is a source setting.
+fn split_tool(
+    group: &DesignConstructionOperandGroup,
+    extend: Option<bool>,
+    source_settings: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> SplitTool {
+    use cadmpeg_ir::design::selection::PickTarget;
+    const OPERAND: &str = "the splitting tool";
+    let picks = source.read.members(source.scope, group);
+    if let [Picked {
+        target: PickTarget::Datum { .. },
+        ..
+    }] = picks.as_slice()
+    {
+        if let Some(extend) = extend {
+            source_settings.insert(
+                cadmpeg_ir::codec_name!("f3d:extend_splitting_tool"),
+                NativeOption::Bool(Dimension::Literal(extend)),
+            );
+        }
+        return SplitTool::Plane(Box::new(construction(
+            vec![input(
+                source.selection(picks, OPERAND),
+                Some((Subject::Whole, Relation::Coincident)),
+            )],
+            None,
+        )));
+    }
+    SplitTool::Geometry {
+        tools: source.selection(picks, OPERAND),
+        extend: extend.map(|extend| {
+            if extend {
+                ToolExtension::Extended { method: None }
+            } else {
+                ToolExtension::Off
+            }
+        }),
+    }
+}
+
+/// A split of bodies stores its tool group before its target group.
+fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let [tool, targets] = source.read.groups(source.scope) else {
+        return None;
+    };
+    if targets.role() != DesignOperandRole::BODIES_A {
+        return None;
+    }
+    let (tool, targets) = (*tool, *targets);
+    let mut source_settings = NativeOptions::new();
+    let targets = source.members(Some(targets), "the target bodies");
+    let tools = split_tool(tool, extend, &mut source_settings, source);
+    Some(split(
+        targets,
+        tools,
+        None,
+        PieceForm::Bodies,
+        source_settings,
+    ))
+}
+
+/// A split of faces stores its tool group at ordinal 0 of its reference table
+/// and the faces to split in a group of role 0x10.
+fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    use crate::records::feature::split_face::{
+        DesignSplitFaceDirectionReference, DesignSplitFaceMethod, DesignSplitFaceOperation,
+    };
+    let groups = source.read.groups(source.scope);
+    let at_start = groups
+        .iter()
+        .copied()
+        .find(|group| group.scope_reference_ordinal == 0);
+    let tool = at_start.or_else(|| {
+        let mut tools = groups.iter().copied().filter(|group| {
+            matches!(
+                group.role(),
+                DesignOperandRole::ROLE_0X9 | DesignOperandRole::ROLE_0X21
+            )
+        });
+        tools.next().filter(|_| tools.next().is_none())
+    });
+    let mut faces = groups.iter().copied().filter(|group| {
+        group.role() == DesignOperandRole::ROLE_0X10
+            && tool.is_none_or(|tool| tool.record_index != group.record_index)
+    });
+    let targets = faces.next().filter(|_| faces.next().is_none());
+    if tool.is_none() && targets.is_none() {
+        return None;
+    }
+    let targets = source.members::<Unordered>(targets, "the target faces");
+    let direction = |source: &mut Source<'_>| {
+        let stored = source.scope.split_face_operation()?;
+        let resolved = stored
+            .direction
+            .as_ref()
+            .and_then(|direction| direction.value)
+            .and_then(|[x, y, z]| {
+                UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x.get(), y.get(), z.get()))
+            });
+        let references = std::iter::once(&stored.direction_reference)
+            .chain(stored.inputs.iter().map(|input| &input.value))
+            .filter(|reference| !matches!(reference, DesignSplitFaceDirectionReference::Null));
+        let inputs = references
+            .map(|reference| {
+                let selection = match reference.local_record_index() {
+                    Some(record) => read::record(record),
+                    None => source.unread("a reference of the split direction"),
+                };
+                input(selection, None)
+            })
+            .collect();
+        Some(SplitMethod::Project(Box::new(ProjectionDirection::Along(
+            construction::<kinds::Direction>(inputs, resolved),
+        ))))
+    };
+    let (extend, method) = match source.scope.split_face_operation().map_or(
+        DesignSplitFaceMethod::Unresolved,
+        DesignSplitFaceOperation::method,
+    ) {
+        DesignSplitFaceMethod::Unresolved => (None, None),
+        DesignSplitFaceMethod::SurfaceIntersection { extend } => {
+            (Some(extend), Some(SplitMethod::Intersect))
+        }
+        DesignSplitFaceMethod::ClosestPoint => (
+            None,
+            Some(SplitMethod::Project(Box::new(
+                ProjectionDirection::SurfaceNormal,
+            ))),
+        ),
+        DesignSplitFaceMethod::AlongVector => (None, direction(source)),
+    };
+    if method.is_none() {
+        source.unstated("the split method");
+    }
+    let mut source_settings = NativeOptions::new();
+    let tools = match tool {
+        Some(tool) => split_tool(tool, extend, &mut source_settings, source),
+        None => SplitTool::Geometry {
+            tools: source.unread("the splitting tool"),
+            extend: None,
+        },
+    };
+    Some(split(
+        targets,
+        tools,
+        method,
+        PieceForm::Faces,
+        source_settings,
+    ))
+}
+
+/// A face deletion stores its faces in its one group, at ordinal 0 of its
+/// reference table.
+fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
+    let faces = match source.read.groups(source.scope) {
+        [group]
+            if group.scope_reference_ordinal == 0
+                && group.role() == DesignOperandRole::ROLE_0X10 =>
+        {
+            Some(*group)
+        }
+        _ => None,
+    };
+    FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
+        faces: source.members(faces, "the faces to delete"),
+        heal: Some(heal),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+fn shell(
+    stored: &crate::records::feature::direct_face::DesignShellOperation,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    let mm = stored.thickness.get() * MM_PER_CM;
+    let slots = stored.wall_slots.as_ref();
+    let thickness = match slots.and_then(|slots| slots.outside.as_ref()) {
+        None => Thickness::OneSide {
+            value: Some(source.owned(
+                PositiveLength::new(mm)?,
+                mm,
+                Quantity::LENGTH,
+                stored.thickness_record_index,
+            )),
+            side: Some(if stored.outward {
+                WallSide::Outside
+            } else {
+                WallSide::Inside
+            }),
+        },
+        Some(outside) => {
+            let outer = outside.thickness.get() * MM_PER_CM;
+            Thickness::Offsets {
+                outside: Some(source.owned(
+                    Length::new(outer)?,
+                    outer,
+                    Quantity::LENGTH,
+                    outside.thickness_record_index,
+                )),
+                inside: Some(source.owned(
+                    Length::new(mm)?,
+                    mm,
+                    Quantity::LENGTH,
+                    stored.thickness_record_index,
+                )),
+            }
+        }
+    };
+    let bodies = source.group(DesignOperandRole::BODIES_A);
+    let removed = source.group(DesignOperandRole::ROLE_0X10);
+    let bodies = bodies.map(|bodies| source.members(Some(bodies), "the shelled bodies"));
+    let removed = match removed {
+        None if bodies.is_some() => {
+            selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread_empty())
+        }
+        removed => source.members(removed, "the removed faces"),
+    };
+    Some(FeatureOperation::Shell(Box::new(ShellFeature {
+        bodies,
+        removed,
+        thickness: Some(thickness),
+        faces: Vec::new(),
+        join: slots.map(|slots| {
+            if slots.rounded_corners {
+                OffsetJoin::Round
+            } else {
+                OffsetJoin::Sharp
+            }
+        }),
+        face_meeting: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })))
+}

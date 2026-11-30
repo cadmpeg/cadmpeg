@@ -6,11 +6,15 @@ use cadmpeg_core::{
     CodecError,
 };
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
 
 use super::operands;
+use crate::feature::operation::{
+    operands::{EdgeRead, InputEdge},
+    Operation, Operations,
+};
 use crate::feature::{FeatureInventory, PmDcFeature};
 
 fn state_id(source: &PmDcFeature) -> Result<FeatureInputTopologyId, CodecError> {
@@ -23,6 +27,7 @@ fn state_id(source: &PmDcFeature) -> Result<FeatureInputTopologyId, CodecError> 
 pub(in crate::feature) fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
+    operations: &mut Operations,
     inventory: &FeatureInventory,
 ) -> Result<Vec<FeatureInputTopology>, CodecError> {
     let sources = unique_index(
@@ -42,17 +47,17 @@ pub(in crate::feature) fn project(
     }));
     let mut states = Vec::new();
     for position in 0..features.len() {
-        let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
-            attachment,
-            ..
-        }) = features[position].evaluation.definition()
+        let Some(Operation::AttachedPlate { attachment, .. }) = features[position]
+            .native_ref
+            .as_deref()
+            .and_then(|record| operations.get(record))
         else {
             continue;
         };
         let (native, historical) = match attachment {
-            EdgeSelection::Generated { native, .. } => (native.as_str().to_owned(), false),
-            EdgeSelection::Historical { native, .. } => (native.as_str().to_owned(), true),
-            _ => {
+            EdgeRead::Generated { native, .. } => (native.clone(), false),
+            EdgeRead::Historical { native, .. } => (native.clone(), true),
+            EdgeRead::Native(_) => {
                 return Err(CodecError::malformed(
                     "Inventor attached plate lost its proven input edges",
                 ))
@@ -100,33 +105,40 @@ pub(in crate::feature) fn project(
                 carrier: None,
                 supports: Vec::new(),
             });
-            edges.push(edge);
+            edges.push(InputEdge {
+                id: edge,
+                selector: source,
+                sample: sample.clone(),
+            });
         }
         let plate_id = features[position].id.clone();
-        let targets = std::iter::once(position).chain(features.iter().enumerate().filter_map(|(index,feature)| {
-            matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::SheetMetalBend { plate,.. }) if plate==&plate_id).then_some(index)
-        })).collect::<Vec<_>>();
-        for target in targets {
-            let source = features[target]
-                .native_ref
-                .as_deref()
-                .and_then(|id| sources.get(id))
+        for (target, feature) in features.iter_mut().enumerate() {
+            let Some(record) = feature.native_ref.clone() else {
+                continue;
+            };
+            let Some(operation) = operations.get_mut(&record) else {
+                continue;
+            };
+            let attaches = target == position
+                || matches!(operation, Operation::Bend(bend) if bend.plate == plate_id);
+            if !attaches {
+                continue;
+            }
+            let source = sources
+                .get(record.as_str())
                 .and_then(Option::as_ref)
                 .ok_or_else(|| {
                     CodecError::malformed("Inventor sheet-metal feature has no source")
                 })?;
             let id = state_id(source)?;
-            let selection = EdgeSelection::historical(id.clone(), edges.clone(), native.clone())
-                .map_err(CodecError::malformed)?;
-            features[target].evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(
-                    FeatureOperation::SheetMetalAttachedPlate { attachment, .. }
-                    | FeatureOperation::SheetMetalBend { attachment, .. },
-                ) = definition
-                {
-                    *attachment = selection;
-                }
-            });
+            for attachment in operation.edges_mut() {
+                *attachment = EdgeRead::Historical {
+                    state: id.clone(),
+                    edges: edges.clone(),
+                    native: native.clone(),
+                };
+            }
+            operation.copy_to(feature)?;
             ctx.charge_entities(
                 1 + cadmpeg_core::decode::u64_from_index(geometry.len()),
                 "project Inventor historical attachment edges",
@@ -136,10 +148,15 @@ pub(in crate::feature) fn project(
                 face_geometry: Vec::new(),
                 body_writers: Vec::new(),
                 id,
-                input_of: features[target].id.clone(),
+                input_of: feature.id.clone(),
                 bodies: DistinctMembers::default(),
                 faces: DistinctMembers::default(),
-                edges: edges.clone().try_into().map_err(CodecError::malformed)?,
+                edges: edges
+                    .iter()
+                    .map(|edge| edge.id.clone())
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .map_err(CodecError::malformed)?,
                 vertices: DistinctMembers::default(),
                 edge_geometry: geometry.clone(),
                 native_ref: Some(native.clone()),

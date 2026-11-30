@@ -61,7 +61,6 @@ fn no_export_code_pins_a_strict_floor() {
         Code::DefinitionPlaced,
         Code::FitRestated,
         Code::FitDropped,
-        Code::GeneralToleranceRestated,
         Code::GeneralToleranceDropped,
         Code::FeatureLowered,
         Code::DependencyCycleBroken,

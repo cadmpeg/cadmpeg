@@ -231,6 +231,7 @@ pub(crate) struct ObjectAttributes {
     pub(crate) display_materials: Vec<(Uuid, Uuid)>,
     /// Active space selector.
     pub(crate) active_space: u8,
+    pub(crate) model_space: bool,
     /// Viewport selector.
     pub(crate) viewport_id: Uuid,
     /// Display order.
@@ -729,7 +730,7 @@ pub(crate) fn parse_user_string_list(
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < 0 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             list.body().start,
             "user-string list version is unsupported",
         ));
@@ -744,7 +745,7 @@ pub(crate) fn parse_user_string_list(
         let entry_major = entry_reader.i32()?;
         let entry_minor = entry_reader.i32()?;
         if entry_major != 1 || entry_minor < 0 {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 entry.body().start,
                 "user-string entry version is unsupported",
             ));
@@ -964,7 +965,7 @@ pub(crate) fn parse_attributes(
             && writer_version.is_some_and(|version| version >= LEGACY_OBJECT_ATTRIBUTES_CUTOFF))
             || version.1 > 8
         {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 body_range.start,
                 "unsupported fixed object-attributes version",
             ));
@@ -1091,6 +1092,7 @@ pub(crate) fn parse_attributes(
                 explicit_display_materials
             },
             active_space,
+            model_space: active_space != 1,
             viewport_id,
             display_order: 0,
             clip_participation_source: 0,
@@ -1123,7 +1125,7 @@ pub(crate) fn parse_attributes(
         });
     }
     if version.0 != 2 || archive.value() < 50 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             body_range.start,
             "unsupported tagged object-attributes version",
         ));
@@ -1161,6 +1163,7 @@ pub(crate) fn parse_attributes(
         groups: Vec::new(),
         display_materials: Vec::new(),
         active_space: 0,
+        model_space: true,
         viewport_id: Uuid::nil(),
         display_order: 0,
         clip_participation_source: 0,
@@ -1263,7 +1266,10 @@ pub(crate) fn parse_attributes(
                     attributes.groups.push(reader.i32()?);
                 }
             }
-            AttributeItem::ActiveSpace => attributes.active_space = reader.u8()?,
+            AttributeItem::ActiveSpace => {
+                attributes.active_space = reader.u8()?;
+                attributes.model_space = attributes.active_space == 1;
+            }
             AttributeItem::ViewportId => attributes.viewport_id = uuid(&mut reader)?,
             AttributeItem::DisplayMaterials => {
                 let count = reader.i32()?;
@@ -1368,7 +1374,7 @@ pub(crate) fn read_uuid_list(
         BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
     let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             payload.position(),
             "UUID list version is unsupported",
         ));
@@ -1550,7 +1556,7 @@ fn parse_per_object_mesh_userdata(
         let major = outer_reader.i32()?;
         let _minor = outer_reader.i32()?;
         if major != 1 {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 outer.body().start,
                 "per-object mesh userdata version is unsupported",
             ));

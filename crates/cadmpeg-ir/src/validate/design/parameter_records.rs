@@ -19,6 +19,9 @@ use crate::report::check::Finding;
 /// A parameter name's scope, owner kind and id, and the name.
 type NameKey<'a> = (&'a str, Option<(&'static str, &'a str)>, &'a str);
 
+/// A parameter position's scope, owner kind and id, and the position.
+type PositionKey<'a> = (&'a str, Option<(&'static str, &'a str)>, u32);
+
 pub(super) fn check_parameter_records(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let design = &index.ir.design;
     let cells: BTreeSet<&str> = design
@@ -28,9 +31,29 @@ pub(super) fn check_parameter_records(index: &DesignRecords<'_>, findings: &mut 
         .map(|cell| cell.parameter.as_str())
         .collect();
     let mut names: BTreeMap<NameKey<'_>, usize> = BTreeMap::new();
+    let mut positions: BTreeMap<PositionKey<'_>, usize> = BTreeMap::new();
     let mut unnamed = Vec::new();
     for parameter in &design.parameters {
         let id = parameter.id.as_str();
+        if let Some(position) = parameter.position {
+            if cells.contains(id) {
+                super::error(
+                    findings,
+                    id,
+                    crate::rule!(
+                        "design.parameter-cell-position",
+                        "spreadsheet cell parameter states a `position`; its sheet orders it"
+                    ),
+                );
+            }
+            *positions
+                .entry((
+                    parameter.scope.as_str(),
+                    parameter.owner.as_ref().map(owner_key),
+                    position,
+                ))
+                .or_default() += 1;
+        }
         match &parameter.name {
             Some(name) => {
                 *names
@@ -87,6 +110,22 @@ pub(super) fn check_parameter_records(index: &DesignRecords<'_>, findings: &mut 
             );
         }
     }
+    for ((scope, owner, position), count) in positions {
+        if count > 1 {
+            let owner = owner.map_or_else(
+                || "no owner".to_owned(),
+                |(kind, owner)| format!("owner {kind} {owner}"),
+            );
+            super::error(
+                findings,
+                scope,
+                crate::rule!(
+                    "design.parameters-position-distinct",
+                    "{count} parameters of the scope with {owner} state position {position}"
+                ),
+            );
+        }
+    }
     check_spreadsheets(index, findings);
 }
 
@@ -97,6 +136,12 @@ fn owner_key(owner: &ParameterOwner) -> (&'static str, &str) {
         ParameterOwner::Container(container) => ("container", container.as_str()),
         ParameterOwner::Attribute(attribute) => ("attribute", attribute.as_str()),
     }
+}
+
+fn may_be_in(index: &DesignRecords<'_>, member: MemberKey<'_>, scope: &str) -> bool {
+    index
+        .scope_of(member)
+        .map_or_else(|| index.members_unstated(), |its_scope| its_scope == scope)
 }
 
 /// A parameter's owner is a feature or an ordered container of its scope, or
@@ -121,7 +166,7 @@ fn check_owner(
                         "parameter's owner {feature} is no feature of the design"
                     ),
                 );
-            } else if index.scope_of(MemberKey::Feature(feature)) != Some(scope) {
+            } else if !may_be_in(index, MemberKey::Feature(feature), scope) {
                 super::error(
                     findings,
                     id,
@@ -151,8 +196,8 @@ fn check_owner(
                         "parameter's owner {container} is an unordered container"
                     ),
                 ),
-                Some(Container::Ordered { .. })
-                    if index.scope_of(MemberKey::Container(container)) != Some(scope) =>
+                Some(Container::Ordered { .. } | Container::Unstated { .. })
+                    if !may_be_in(index, MemberKey::Container(container), scope) =>
                 {
                     super::error(
                         findings,
@@ -163,7 +208,7 @@ fn check_owner(
                         ),
                     );
                 }
-                Some(Container::Ordered { .. }) => {}
+                Some(Container::Ordered { .. } | Container::Unstated { .. }) => {}
             }
         }
         Some(ParameterOwner::Attribute(attribute)) => {
@@ -192,23 +237,23 @@ fn check_owner(
     }
 }
 
+pub(super) fn follows_kind(kind: &ValueKind, value: &ParameterValue) -> bool {
+    matches!(
+        (kind, value),
+        (ValueKind::Quantity(_), ParameterValue::Number(_))
+            | (ValueKind::Integer, ParameterValue::Integer(_))
+            | (ValueKind::Boolean, ParameterValue::Boolean(_))
+            | (ValueKind::Text, ParameterValue::Text(_))
+            | (ValueKind::Native(_), _)
+    )
+}
+
 /// `value`'s variant follows `kind`, and `unit` occurs only with a quantity
 /// kind and has its exponents.
 fn check_kind(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
     let id = parameter.id.as_str();
     if let Some(value) = &parameter.value {
-        let matches = match (&parameter.kind, value) {
-            (ValueKind::Quantity(_), ParameterValue::Number(_))
-            | (ValueKind::Integer, ParameterValue::Integer(_))
-            | (ValueKind::Boolean, ParameterValue::Boolean(_))
-            | (ValueKind::Text, ParameterValue::Text(_))
-            | (ValueKind::Native(_), _) => true,
-            (
-                ValueKind::Quantity(_) | ValueKind::Integer | ValueKind::Boolean | ValueKind::Text,
-                _,
-            ) => false,
-        };
-        if !matches {
+        if !follows_kind(&parameter.kind, value) {
             super::error(
                 findings,
                 id,

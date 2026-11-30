@@ -47,7 +47,10 @@ fn profile_model(geometry: &Value, construction: bool) -> CadIr {
 }
 
 fn assert_curve_diagnostic(ir: &CadIr, missing: bool) {
-    let mut report = DecodeBody::new(DecodeTransfer::full(true));
+    let mut report = DecodeBody::new(DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
+        true,
+    ));
     crate::decode::append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         ir,

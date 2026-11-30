@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::stock::{StockRule, Wcs};
-use super::Choice;
+use super::{Choice, ProcessDimension};
 use crate::design::ids::{MachineId, OperationId, ProgramId, SetupId};
 use crate::design::selection::SetSelection;
 use crate::design::units::UnitSymbol;
@@ -81,6 +81,13 @@ pub struct Setup {
         deserialize_with = "deserialize_machine"
     )]
     pub machine: Option<MachineId>,
+    /// The source states operands of this setup that this record does not state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -214,7 +221,7 @@ pub struct FunctionStep {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_suppressed"
     )]
-    pub suppressed: Option<bool>,
+    pub suppressed: Option<ProcessDimension<bool>>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -282,6 +289,14 @@ pub struct Program {
     pub machine: Option<MachineId>,
     /// The output file.
     pub output: ProgramOutput,
+    /// Marks a program a record or value of which the document does not state
+    /// (§7.1).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -369,5 +384,6 @@ cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref"
 cadmpeg_core::named_optional_field!(deserialize_placement, Transform, "placement");
 cadmpeg_core::named_optional_field!(deserialize_post, NonBlankString, "post");
 cadmpeg_core::named_optional_field!(deserialize_stock, Choice<StockRule>, "stock");
-cadmpeg_core::named_optional_field!(deserialize_suppressed, bool, "suppressed");
+cadmpeg_core::named_optional_field!(deserialize_suppressed, ProcessDimension<bool>, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_unit, Choice<UnitSymbol>, "unit");
+cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");

@@ -1,8 +1,9 @@
 //! Reference-plane, reference-axis, reference-point, and coordinate-system geometry.
 
 use super::compact_reference_planes::principal_sketch_frame;
-use super::curves::{
-    sketch_plane_frames, SketchPlaneUAxisSource, REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY,
+use super::curves::SketchPlaneUAxisSource;
+use super::datums::{
+    plane_distance, AxesFrame, Axis, Plane, PlaneFace, PlaneFaceIdentity, PlaneFrame,
 };
 use super::scalars::FeatureObjectNames;
 use super::selections::{
@@ -12,7 +13,11 @@ use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
 use crate::classification::{
     classify, native_object_class, principal_plane_with_siblings, FeatureClass, NativeClassKind,
 };
-use crate::records::{FeatureInputLane, FeatureInputName, LEGACY_FACE_ALIAS_NATIVE};
+use crate::history::literals::{valid_direction, valid_plane_frame};
+use crate::history::project::{source_lookup_key, unique_source_bindings};
+use crate::records::{
+    Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
+};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
@@ -91,31 +96,41 @@ fn plane_frame_source(feature: &crate::records::Feature) -> String {
     }
 }
 
-/// Add validated reference-plane frames to a projection copy of history, and
-/// give each offset reference plane the distance its `D1` parameter object
-/// stores and the point and normal its plane-data object stores
-/// (`sldprt.md` §2). Where no lane stores the distance, a bare `D1` display
-/// is read in the document's length unit `length_unit`.
-pub(crate) fn enrich_history_reference_planes(
+/// The plane-data classes of a reference plane whose frame is written in
+/// place with no references (`sldprt.md` §2).
+const FIXED_PLANE_DATA_CLASSES: [&str; 2] = ["moFixedRefPlnData_c", "moAbsoluteRefPlnData_c"];
+
+/// Whether `class` declares the plane-data object of a reference plane.
+fn is_plane_data(class: &FeatureInputClass) -> bool {
+    class.name.ends_with("RefPlnData_c") || class.name.ends_with("RefplaneData_c")
+}
+
+/// What the object of each reference plane stores, by the id of its record.
+/// Where no lane stores the distance of an offset plane, its bare `D1`
+/// display is read in the document's length unit `length_unit`.
+pub(super) fn reference_planes(
     ctx: &DecodeContext<'_>,
-    histories: &mut [crate::records::FeatureHistory],
+    histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     length_unit: Option<UnitSymbol>,
-) -> Result<(), CodecError> {
+) -> Result<HashMap<String, Plane>, CodecError> {
+    let mut planes = HashMap::<String, Plane>::new();
+    let mut declared = HashMap::<(usize, usize), Vec<&str>>::new();
     let mut stored_distances = BTreeMap::<(usize, usize), Vec<Length>>::new();
     let mut data_heads = BTreeMap::<(usize, usize), Vec<(Point3, Vector3)>>::new();
-    let mut candidates = BTreeMap::<(usize, usize), Vec<(Point3, Vector3, Vector3)>>::new();
+    let mut candidates = BTreeMap::<(usize, usize), Vec<PlaneFrame>>::new();
     let mut candidate_sources = BTreeMap::<(usize, usize), Vec<SketchPlaneUAxisSource>>::new();
+    let mut tagged_candidates =
+        BTreeMap::<(usize, usize), Vec<(PlaneFrame, SketchPlaneUAxisSource)>>::new();
     let mut reference_candidates = BTreeMap::<(usize, usize), Vec<String>>::new();
-    let mut reference_frame_candidates =
-        BTreeMap::<(usize, usize), Vec<(Point3, Vector3, Vector3)>>::new();
+    let mut reference_frame_candidates = BTreeMap::<(usize, usize), Vec<PlaneFrame>>::new();
     let mut explicit_reference_indices = HashSet::new();
-    let mut face_feature_candidates = BTreeMap::<(usize, usize), Vec<String>>::new();
-    let mut face_native_candidates = BTreeMap::<(usize, usize), Vec<String>>::new();
+    let mut face_owner_candidates = BTreeMap::<(usize, usize), Vec<String>>::new();
+    let mut face_candidates = BTreeMap::<(usize, usize), Vec<PlaneFace>>::new();
     let mut known_sources = Vec::new();
     let mut features_by_source = Vec::new();
     let mut known_reference_plane_sources = Vec::new();
-    for history in histories.iter() {
+    for history in histories {
         let mut sources = HashSet::new();
         let mut by_source = HashMap::new();
         let mut reference_sources = HashSet::new();
@@ -146,9 +161,21 @@ pub(crate) fn enrich_history_reference_planes(
         starts.sort_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
-            if classify(feature) != Some(FeatureClass::ReferencePlane)
-                || principal_plane_with_siblings(feature, &histories[history_index].features)
-                    .is_some()
+            if classify(feature) != Some(FeatureClass::ReferencePlane) {
+                continue;
+            }
+            let key = (history_index, feature_index);
+            let next = starts.get(index + 1).map(|next| next.0);
+            declared.entry(key).or_default().extend(
+                lane.classes
+                    .iter()
+                    .filter(|class| {
+                        class.offset >= start && next.is_none_or(|next| class.offset < next)
+                    })
+                    .filter(|class| is_plane_data(class))
+                    .map(|class| class.name.as_str()),
+            );
+            if principal_plane_with_siblings(feature, &histories[history_index].features).is_some()
             {
                 continue;
             }
@@ -166,7 +193,6 @@ pub(crate) fn enrich_history_reference_planes(
             let Some(bytes) = lane.native_payload.get(start..end) else {
                 continue;
             };
-            let key = (history_index, feature_index);
             let displayed = feature
                 .parameters
                 .get("D1")
@@ -182,9 +208,6 @@ pub(crate) fn enrich_history_reference_planes(
             if let Some(head) = displayed.and_then(|_| plane_data_head(lane, start, end)) {
                 data_heads.entry(key).or_default().push(head);
             }
-            if feature.states_any(&crate::records::REFERENCE_PLANE_FRAME_PROPERTIES) {
-                continue;
-            }
             let self_source = feature.source_value();
             if let Some(source) = offset_plane_reference_source(
                 bytes,
@@ -199,46 +222,32 @@ pub(crate) fn enrich_history_reference_planes(
             }
             if let Some((relative_offset, identity, owner)) = legacy_offset_plane_face_alias(bytes)
             {
-                let native = format!(
-                    "{LEGACY_FACE_ALIAS_NATIVE}{}:{}:{identity}:{owner}",
-                    lane.id,
-                    start + relative_offset,
-                );
-                face_native_candidates
-                    .entry((history_index, feature_index))
-                    .or_default()
-                    .push(native);
-                if let Some(&target_index) = features_by_source[history_index].get(&owner) {
-                    let target = &histories[history_index].features[target_index].id;
-                    let target = target.clone();
-                    face_feature_candidates
-                        .entry((history_index, feature_index))
+                face_candidates.entry(key).or_default().push(PlaneFace {
+                    lane: lane.id.clone(),
+                    at: start + relative_offset,
+                    identity: PlaneFaceIdentity::Alias { identity, owner },
+                });
+                if let Some(&target) = features_by_source[history_index].get(&owner) {
+                    let target = &histories[history_index].features[target].id;
+                    face_owner_candidates
+                        .entry(key)
                         .or_default()
-                        .push(target);
+                        .push(target.clone());
                 }
             }
             if let Some((relative_offset, components)) =
                 component_face_reference_in_record(ctx, bytes)?
             {
-                let mut native = format!(
-                    "sldprt:feature-input:surface-component-ids#{}:{}:",
-                    lane.id,
-                    start + relative_offset,
-                );
-                for (position, local_id) in components
-                    .iter()
-                    .filter_map(|component| component.local_id)
-                    .enumerate()
-                {
-                    if position > 0 {
-                        native.push(',');
-                    }
-                    native.push_str(&local_id.to_string());
-                }
-                face_native_candidates
-                    .entry((history_index, feature_index))
-                    .or_default()
-                    .push(native);
+                face_candidates.entry(key).or_default().push(PlaneFace {
+                    lane: lane.id.clone(),
+                    at: start + relative_offset,
+                    identity: PlaneFaceIdentity::Components(
+                        components
+                            .iter()
+                            .filter_map(|component| component.local_id)
+                            .collect(),
+                    ),
+                });
             }
             let offset_frames = match stored.or(displayed) {
                 Some(distance) => offset_reference_plane_frame_pair(bytes, distance),
@@ -273,13 +282,26 @@ pub(crate) fn enrich_history_reference_planes(
                 reference_plane_frame_key(left).cmp(&reference_plane_frame_key(right))
             });
             anchored_frames.dedup_by_key(|frame| reference_plane_frame_key(frame));
+            let mut from_tag = false;
             let explicit = if offset_frames.is_some() {
                 None
             } else if anchored_frames.is_empty() {
+                let mut tagged = || {
+                    let frame = constraint
+                        .is_none()
+                        .then(|| tagged_plane_data_frame(lane, start, end))
+                        .flatten();
+                    from_tag = frame.is_some();
+                    frame
+                };
                 match explicit_reference_plane_frame(bytes) {
-                    Ok(frame) => frame,
-                    Err(()) if constraint.is_some() => None,
-                    Err(()) => continue,
+                    Ok(Some(frame)) => Some(frame),
+                    Ok(None) => tagged(),
+                    Err(()) => match tagged() {
+                        Some(frame) => Some(frame),
+                        None if constraint.is_some() => None,
+                        None => continue,
+                    },
                 }
             } else {
                 let [frame] = anchored_frames.as_slice() else {
@@ -294,6 +316,13 @@ pub(crate) fn enrich_history_reference_planes(
             };
             let (origin, normal, u_axis) = frame;
             let index = (history_index, feature_index);
+            if from_tag {
+                tagged_candidates
+                    .entry(index)
+                    .or_default()
+                    .push(((origin, normal, u_axis), u_axis_source));
+                continue;
+            }
             candidates
                 .entry(index)
                 .or_default()
@@ -304,65 +333,55 @@ pub(crate) fn enrich_history_reference_planes(
                 .push(u_axis_source);
         }
     }
-    record_offset_plane_distances(histories, &stored_distances, length_unit);
-    for ((history_index, feature_index), heads) in data_heads {
-        let [(point, normal), rest @ ..] = heads.as_slice() else {
-            continue;
-        };
-        if rest.iter().any(|head| head != &(*point, *normal)) {
+    for (index, tagged) in tagged_candidates {
+        if candidates.contains_key(&index) {
             continue;
         }
-        let feature = &mut histories[history_index].features[feature_index];
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("PlanePoint"),
-            format!("{}mm,{}mm,{}mm", point.x, point.y, point.z),
-        );
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("PlaneNormal"),
-            format!("{},{},{}", normal.x, normal.y, normal.z),
-        );
+        for (frame, source) in tagged {
+            candidates.entry(index).or_default().push(frame);
+            candidate_sources.entry(index).or_default().push(source);
+        }
     }
+    for (history_index, history) in histories.iter().enumerate() {
+        for (feature_index, feature) in history.features.iter().enumerate() {
+            if classify(feature) != Some(FeatureClass::ReferencePlane) {
+                continue;
+            }
+            let key = (history_index, feature_index);
+            let (d1, displayed) =
+                offset_plane_distance(feature, stored_distances.get(&key), length_unit);
+            planes.insert(
+                feature.id.clone(),
+                Plane {
+                    fixed: declared.get(&key).is_some_and(|classes| {
+                        !classes.is_empty()
+                            && classes
+                                .iter()
+                                .all(|class| FIXED_PLANE_DATA_CLASSES.contains(class))
+                    }),
+                    d1,
+                    displayed,
+                    ..Plane::default()
+                },
+            );
+        }
+    }
+    let distance = |(history_index, feature_index): (usize, usize)| {
+        let feature = &histories[history_index].features[feature_index];
+        plane_distance(feature, planes.get(&feature.id))
+    };
     let mut face_reference_indices = HashSet::new();
-    for &index in face_native_candidates
-        .keys()
-        .chain(face_feature_candidates.keys())
-    {
+    for &index in face_candidates.keys().chain(face_owner_candidates.keys()) {
         face_reference_indices.insert(index);
     }
     for index in &face_reference_indices {
         reference_candidates.remove(index);
         explicit_reference_indices.remove(index);
     }
-    for ((history_index, feature_index), mut native) in face_native_candidates {
-        native.sort_unstable_by(Ord::cmp);
-        native.dedup();
-        if let [native] = native.as_slice() {
-            histories[history_index].features[feature_index]
-                .properties
-                .insert(
-                    cadmpeg_core::nonblank_literal!("ReferenceFaceNative"),
-                    native.clone(),
-                );
-        }
-    }
-    for ((history_index, feature_index), mut targets) in face_feature_candidates {
-        targets.sort_unstable_by(Ord::cmp);
-        targets.dedup();
-        if let [target] = targets.as_slice() {
-            histories[history_index].features[feature_index]
-                .properties
-                .insert(
-                    cadmpeg_core::nonblank_literal!("ReferenceFaceFeature"),
-                    target.clone(),
-                );
-        }
-    }
     let mut unique_frames = HashMap::new();
     for (&index, frames) in &candidates {
-        if let Some(&frame) = frames.first() {
-            if frames.iter().skip(1).all(|candidate| *candidate == frame) {
-                unique_frames.insert(index, frame);
-            }
+        if let Some(&frame) = agreed(frames) {
+            unique_frames.insert(index, frame);
         }
     }
     let mut unique_u_axis_sources = HashMap::new();
@@ -378,10 +397,8 @@ pub(crate) fn enrich_history_reference_planes(
     }
     let mut unique_reference_frames = HashMap::new();
     for (&index, frames) in &reference_frame_candidates {
-        if let Some(&frame) = frames.first() {
-            if frames.iter().skip(1).all(|candidate| *candidate == frame) {
-                unique_reference_frames.insert(index, frame);
-            }
+        if let Some(&frame) = agreed(frames) {
+            unique_reference_frames.insert(index, frame);
         }
     }
     let mut frames_by_reference = Vec::new();
@@ -436,18 +453,10 @@ pub(crate) fn enrich_history_reference_planes(
         }
     }
     for (&index, &frame) in &unique_frames {
-        let feature = &histories[index.0].features[index.1];
-        if !feature.parameters.contains_key("D1")
-            || reference_candidates.contains_key(&index)
-            || face_reference_indices.contains(&index)
-        {
+        if reference_candidates.contains_key(&index) || face_reference_indices.contains(&index) {
             continue;
         }
-        let Some(distance) = feature
-            .parameters
-            .get("D1")
-            .and_then(|value| crate::history::literals::parse_dimension_length_mm(value))
-        else {
+        let Some(distance) = distance(index) else {
             continue;
         };
         if let Some(source) = select_reference_plane_frame_source(
@@ -463,15 +472,12 @@ pub(crate) fn enrich_history_reference_planes(
             reference_candidates.entry(index).or_default().push(source);
         }
     }
+    let mut sources_by_plane = HashMap::new();
     for ((history_index, feature_index), mut sources) in reference_candidates {
         let index = (history_index, feature_index);
         if !explicit_reference_indices.contains(&index) {
             if let Some(offset) = unique_frames.get(&index) {
-                if let Some(distance) = histories[history_index].features[feature_index]
-                    .parameters
-                    .get("D1")
-                    .and_then(|value| crate::history::literals::parse_dimension_length_mm(value))
-                {
+                if let Some(distance) = distance(index) {
                     let compatible = |source: &String| {
                         frames_by_reference.iter().any(
                             |(candidate_source, candidate_index, candidate)| {
@@ -496,60 +502,59 @@ pub(crate) fn enrich_history_reference_planes(
         let [source] = sources.as_slice() else {
             continue;
         };
-        histories[history_index].features[feature_index]
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Reference"), source.clone());
+        sources_by_plane.insert(index, source.clone());
     }
-    for ((history_index, feature_index), (origin, normal, u_axis)) in unique_reference_frames {
-        let feature = &mut histories[history_index].features[feature_index];
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("ReferenceFaceOrigin"),
-            format!("{}mm,{}mm,{}mm", origin.x, origin.y, origin.z),
+    for (history_index, history) in histories.iter().enumerate() {
+        let mut records = HashMap::new();
+        for (source, binding) in unique_source_bindings(history)? {
+            if let Some(binding) = binding {
+                records.insert(source_lookup_key(source), binding.native);
+            }
+        }
+        records.extend(
+            history
+                .features
+                .iter()
+                .map(|feature| (feature.id.clone(), feature.id.as_str())),
         );
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("ReferenceFaceNormal"),
-            format!("{},{},{}", normal.x, normal.y, normal.z),
-        );
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("ReferenceFaceUAxis"),
-            format!("{},{},{}", u_axis.x, u_axis.y, u_axis.z),
-        );
-    }
-    for ((history_index, feature_index), mut frames) in candidates {
-        frames.sort_by(|left, right| {
-            reference_plane_frame_key(left).cmp(&reference_plane_frame_key(right))
-        });
-        frames.dedup();
-        let [(origin, normal, u_axis)] = frames.as_slice() else {
-            continue;
-        };
-        let feature = &mut histories[history_index].features[feature_index];
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("Origin"),
-            format!("{}mm,{}mm,{}mm", origin.x, origin.y, origin.z),
-        );
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("Normal"),
-            format!("{},{},{}", normal.x, normal.y, normal.z),
-        );
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("UAxis"),
-            format!("{},{},{}", u_axis.x, u_axis.y, u_axis.z),
-        );
-        if unique_u_axis_sources.get(&(history_index, feature_index))
-            == Some(&SketchPlaneUAxisSource::ConstructedMidPlane)
-        {
-            feature.properties.insert(
-                cadmpeg_core::nonblank_const!(REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY),
-                crate::records::CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE.to_owned(),
-            );
-        } else {
-            feature
-                .properties
-                .remove(REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY);
+        for (feature_index, feature) in history.features.iter().enumerate() {
+            let Some(plane) = planes.get_mut(&feature.id) else {
+                continue;
+            };
+            let key = (history_index, feature_index);
+            plane.head = data_heads
+                .get(&key)
+                .and_then(|heads| agreed(heads))
+                .copied();
+            plane.support = unique_reference_frames.get(&key).copied();
+            plane.source = sources_by_plane
+                .get(&key)
+                .and_then(|source| records.get(source))
+                .map(|record| (*record).to_owned());
+            plane.face = face_candidates
+                .get(&key)
+                .and_then(|faces| agreed(faces))
+                .cloned();
+            plane.face_owner = face_owner_candidates
+                .get(&key)
+                .and_then(|owners| agreed(owners))
+                .cloned();
+            plane.frame = unique_frames
+                .get(&key)
+                .copied()
+                .filter(|(_, normal, u_axis)| valid_plane_frame(*normal, *u_axis));
+            plane.constructed = plane.frame.is_some()
+                && unique_u_axis_sources.get(&key)
+                    == Some(&SketchPlaneUAxisSource::ConstructedMidPlane);
         }
     }
-    Ok(())
+    Ok(planes)
+}
+
+/// The value that every one of `values` is.
+fn agreed<T: PartialEq>(values: &[T]) -> Option<&T> {
+    let (first, rest) = values.split_first()?;
+    rest.iter().all(|other| other == first).then_some(first)
 }
 
 /// The distance a `D1` display shows: a bare number in the document's length
@@ -627,104 +632,117 @@ fn display_shows(text: &str, distance: Length, unit: Option<UnitSymbol>) -> bool
 /// whose second triple is a unit vector and whose flag byte is `0` or `1`.
 fn plane_data_head(lane: &FeatureInputLane, start: usize, end: usize) -> Option<(Point3, Vector3)> {
     let payload: &[u8] = &lane.native_payload;
-    let units = usize::from(*payload.get(start.checked_add(NAME_MARKER.len())?)?);
-    let body = start
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)?;
     let declared = lane
         .classes
         .iter()
-        .filter(|class| {
-            class.name.ends_with("RefPlnData_c") || class.name.ends_with("RefplaneData_c")
-        })
+        .filter(|class| is_plane_data(class))
         .filter_map(|class| {
             usize::try_from(class.offset)
                 .ok()?
                 .checked_add(CLASS_MARKER.len() + 2 + class.name.len())
         })
         .collect::<HashSet<_>>();
-    let tagged = |at: usize| {
-        declared.contains(&at)
-            || at
-                .checked_sub(PLANE_DATA_TOKEN_ZEROS + 2)
-                .and_then(|zeros| payload.get(zeros..at - 2))
-                .is_some_and(|zeros| zeros.iter().all(|byte| *byte == 0))
-                && View::u16_le_at(payload, at - 2).is_some_and(is_class_token)
-    };
-    let head = |at: usize| {
-        let bytes = payload.get(at..at.checked_add(data_head::LEN)?)?;
-        let scalar = |offset| View::f64_le_at(bytes, offset).filter(|value| value.is_finite());
-        let point = Point3::new(
-            scalar(data_head::POINT)? * NATIVE_TO_MM,
-            scalar(data_head::POINT + 8)? * NATIVE_TO_MM,
-            scalar(data_head::POINT + 16)? * NATIVE_TO_MM,
-        );
-        let normal = Vector3::new(
-            scalar(data_head::NORMAL)?,
-            scalar(data_head::NORMAL + 8)?,
-            scalar(data_head::NORMAL + 16)?,
-        );
-        ((normal.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE
-            && bytes[data_head::FLAG] <= 1)
-            .then_some((point, normal))
-    };
-    (body..end.min(payload.len()))
-        .filter(|at| tagged(*at))
-        .find_map(head)
+    (plane_name_end(payload, start)?..end.min(payload.len()))
+        .filter(|at| declared.contains(at) || behind_class_token(payload, *at))
+        .find_map(|at| plane_data_head_at(payload, at))
 }
 
-/// Give each offset reference plane the distance its `D1` parameter object
-/// stores, where every lane that stores it agrees. A plane whose `D1` is a
-/// bare display with no stored distance takes the display in the document's
-/// length unit and keeps the display under `DistanceDisplayed`.
-fn record_offset_plane_distances(
-    histories: &mut [crate::records::FeatureHistory],
-    stored: &BTreeMap<(usize, usize), Vec<Length>>,
+/// The frame at the head of the plane-data object of the reference plane
+/// whose object spans `start..end`, where that object follows a class token
+/// behind six zero bytes (`sldprt.md` §2): the one frame that the 121-byte
+/// matrix form, the 97-byte pairwise-orthogonal form and the 81-byte form
+/// read there within the object, else the 97-byte repeated-normal reading.
+fn tagged_plane_data_frame(
+    lane: &FeatureInputLane,
+    start: usize,
+    end: usize,
+) -> Option<(Point3, Vector3, Vector3)> {
+    let payload = lane
+        .native_payload
+        .get(..end.min(lane.native_payload.len()))?;
+    let at = (plane_name_end(payload, start)?..payload.len()).find(|at| {
+        at.checked_sub(PLANE_DATA_TOKEN_ZEROS + 2)
+            .is_some_and(|zeros| zeros >= start)
+            && behind_class_token(payload, *at)
+            && plane_data_head_at(payload, *at).is_some()
+    })?;
+    let bytes = |len: usize| payload.get(at..at.checked_add(len)?);
+    let mut frames = [
+        bytes(matrix_plane::LEN).and_then(matrix_reference_plane_frame),
+        bytes(fixed_plane::LEN).and_then(fixed_reference_plane_frame),
+        bytes(minimal_plane::LEN).and_then(minimal_reference_plane_frame),
+    ]
+    .into_iter()
+    .flatten();
+    let Some(frame) = frames.next() else {
+        return bytes(fixed_plane::LEN).and_then(repeated_normal_reference_plane_frame);
+    };
+    frames
+        .all(|other| reference_plane_frame_key(&other) == reference_plane_frame_key(&frame))
+        .then_some(frame)
+}
+
+/// The offset after the name of the feature object that starts at `start`.
+fn plane_name_end(payload: &[u8], start: usize) -> Option<usize> {
+    let units = usize::from(*payload.get(start.checked_add(NAME_MARKER.len())?)?);
+    start
+        .checked_add(NAME_MARKER.len() + 1)?
+        .checked_add(units.checked_mul(2)?)
+}
+
+/// Whether the bytes before `at` are six zero bytes and a class token.
+fn behind_class_token(payload: &[u8], at: usize) -> bool {
+    at.checked_sub(PLANE_DATA_TOKEN_ZEROS + 2)
+        .and_then(|zeros| payload.get(zeros..at - 2))
+        .is_some_and(|zeros| zeros.iter().all(|byte| *byte == 0))
+        && View::u16_le_at(payload, at - 2).is_some_and(is_class_token)
+}
+
+/// The point and unit normal of a plane-data head at `at`, whose flag byte is
+/// `0` or `1`.
+fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
+    let bytes = payload.get(at..at.checked_add(data_head::LEN)?)?;
+    let scalar = |offset| View::f64_le_at(bytes, offset).filter(|value| value.is_finite());
+    let point = Point3::new(
+        scalar(data_head::POINT)? * NATIVE_TO_MM,
+        scalar(data_head::POINT + 8)? * NATIVE_TO_MM,
+        scalar(data_head::POINT + 16)? * NATIVE_TO_MM,
+    );
+    let normal = Vector3::new(
+        scalar(data_head::NORMAL)?,
+        scalar(data_head::NORMAL + 8)?,
+        scalar(data_head::NORMAL + 16)?,
+    );
+    ((normal.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE && bytes[data_head::FLAG] <= 1)
+        .then_some((point, normal))
+}
+
+/// The distance of an offset plane: the one its `D1` parameter object stores,
+/// where every lane that stores it agrees, else the one its bare `D1` display
+/// shows in the document's length unit, and whether it is the display's.
+fn offset_plane_distance(
+    feature: &Feature,
+    stored: Option<&Vec<Length>>,
     length_unit: Option<UnitSymbol>,
-) {
-    for (history_index, history) in histories.iter_mut().enumerate() {
-        for (feature_index, feature) in history.features.iter_mut().enumerate() {
-            if classify(feature) != Some(FeatureClass::ReferencePlane) {
-                continue;
-            }
-            let Some(text) = feature.parameters.get("D1").cloned() else {
-                continue;
-            };
-            let agreed = stored
-                .get(&(history_index, feature_index))
-                .and_then(|distances| {
-                    let (first, rest) = distances.split_first()?;
-                    rest.iter().all(|other| other == first).then_some(*first)
-                });
-            if let Some(distance) = agreed {
-                feature.parameters.insert(
-                    cadmpeg_core::nonblank_literal!("D1"),
-                    crate::history::literals::format_length_mm(distance),
-                );
-                continue;
-            }
-            if text.trim().parse::<f64>().is_err() {
-                continue;
-            }
-            if let Some(distance) = displayed_offset_distance(&text, length_unit) {
-                feature.parameters.insert(
-                    cadmpeg_core::nonblank_literal!("D1"),
-                    crate::history::literals::format_length_mm(distance),
-                );
-            }
-            feature
-                .properties
-                .insert(cadmpeg_core::nonblank_literal!("DistanceDisplayed"), text);
-        }
+) -> (Option<Length>, bool) {
+    if let Some(distance) = stored.and_then(|distances| agreed(distances)) {
+        return (Some(*distance), false);
     }
+    let displayed = feature
+        .parameters
+        .get("D1")
+        .filter(|text| text.trim().parse::<f64>().is_ok())
+        .and_then(|text| displayed_offset_distance(text, length_unit));
+    (displayed, displayed.is_some())
 }
 
-/// Add solved model-space positions to reference-point history records.
-pub(crate) fn enrich_history_reference_points(
-    histories: &mut [crate::records::FeatureHistory],
+/// The solved model-space position of each reference point, by the id of its
+/// record.
+pub(super) fn reference_points(
+    histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-) {
-    let mut candidates = BTreeMap::<(usize, usize), Option<Point3>>::new();
+) -> HashMap<String, Point3> {
+    let mut candidates = HashMap::<&str, Option<Point3>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
         let mut starts = Vec::new();
@@ -738,9 +756,7 @@ pub(crate) fn enrich_history_reference_points(
         starts.sort_by_key(|left| left.0);
         for (index, &(_, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
-            if feature.input_class.as_deref() != Some("moRefPoint_c")
-                || feature.properties.contains_key("Position")
-            {
+            if feature.input_class.as_deref() != Some("moRefPoint_c") {
                 continue;
             }
             let Some(name) = names.of(feature) else {
@@ -751,8 +767,8 @@ pub(crate) fn enrich_history_reference_points(
                 .and_then(|next| usize::try_from(next.0).ok())
                 .unwrap_or(lane.native_payload.len());
             if let Some(point) = resolved_reference_point(&lane.native_payload, name, record_end) {
-                let key = (history_index, feature_index);
-                if let Some(existing) = candidates.get_mut(&key) {
+                let key = feature.id.as_str();
+                if let Some(existing) = candidates.get_mut(key) {
                     if existing.is_some_and(|existing| {
                         reference_point_key(&existing) != reference_point_key(&point)
                     }) {
@@ -765,15 +781,10 @@ pub(crate) fn enrich_history_reference_points(
         }
     }
 
-    for ((history_index, feature_index), point) in candidates {
-        let Some(point) = point else {
-            continue;
-        };
-        let value = format!("{}mm,{}mm,{}mm", point.x, point.y, point.z);
-        histories[history_index].features[feature_index]
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Position"), value);
-    }
+    candidates
+        .into_iter()
+        .filter_map(|(id, point)| Some((id.to_owned(), point?)))
+        .collect()
 }
 
 fn resolved_reference_point(
@@ -852,14 +863,14 @@ fn reference_point_key(point: &Point3) -> [u64; 3] {
     ]
 }
 
-/// Add solved model-space frames to complete coordinate-system history records.
-pub(crate) fn enrich_history_coordinate_systems(
+/// The solved model-space frame of each coordinate system whose record is
+/// complete, by the id of its record.
+pub(super) fn coordinate_systems(
     ctx: &DecodeContext<'_>,
-    histories: &mut [crate::records::FeatureHistory],
+    histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> Result<(), CodecError> {
-    let mut candidates =
-        BTreeMap::<(usize, usize), Option<(Point3, Vector3, Vector3, Vector3)>>::new();
+) -> Result<HashMap<String, AxesFrame>, CodecError> {
+    let mut candidates = HashMap::<&str, Option<AxesFrame>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
         let mut starts = Vec::new();
@@ -873,9 +884,7 @@ pub(crate) fn enrich_history_coordinate_systems(
         starts.sort_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
-            if feature.input_class.as_deref() != Some("moCoordSys_c")
-                || feature.states_any(&crate::records::COORDINATE_SYSTEM_PROPERTIES)
-            {
+            if feature.input_class.as_deref() != Some("moCoordSys_c") {
                 continue;
             }
             let end = starts
@@ -889,8 +898,8 @@ pub(crate) fn enrich_history_coordinate_systems(
                 continue;
             };
             if let Some(frame) = resolved_coordinate_system(ctx, record)? {
-                let key = (history_index, feature_index);
-                if let Some(existing) = candidates.get_mut(&key) {
+                let key = feature.id.as_str();
+                if let Some(existing) = candidates.get_mut(key) {
                     if existing.is_some_and(|existing| {
                         coordinate_system_frame_key(&existing)
                             != coordinate_system_frame_key(&frame)
@@ -904,25 +913,10 @@ pub(crate) fn enrich_history_coordinate_systems(
         }
     }
 
-    for ((history_index, feature_index), frame) in candidates {
-        let Some((origin, x_axis, y_axis, z_axis)) = frame else {
-            continue;
-        };
-        let feature = &mut histories[history_index].features[feature_index];
-        let origin_text = format!("{}mm,{}mm,{}mm", origin.x, origin.y, origin.z);
-        feature
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Origin"), origin_text);
-        for (name, axis) in [
-            (cadmpeg_core::nonblank_literal!("XAxis"), x_axis),
-            (cadmpeg_core::nonblank_literal!("YAxis"), y_axis),
-            (cadmpeg_core::nonblank_literal!("ZAxis"), z_axis),
-        ] {
-            let text = format!("{},{},{}", axis.x, axis.y, axis.z);
-            feature.properties.insert(name, text);
-        }
-    }
-    Ok(())
+    Ok(candidates
+        .into_iter()
+        .filter_map(|(id, frame)| Some((id.to_owned(), frame?)))
+        .collect())
 }
 
 fn resolved_coordinate_system(
@@ -1872,11 +1866,15 @@ fn sketch_block_compact_local_id(
     (sketch_block_record_local_id(payload, name_start, record_end)? == header).then_some(header)
 }
 
-/// Add the two serialized construction-plane operands to plane-intersection axes.
-pub(crate) fn enrich_history_reference_axes(
-    histories: &mut [crate::records::FeatureHistory],
+/// What the object of each reference axis stores, by the id of its record.
+/// `planes` holds the frame of each plane by the source id of its record: the
+/// axis of two planes is their intersection.
+pub(super) fn reference_axes(
+    histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-) {
+    planes: &HashMap<u32, PlaneFrame>,
+) -> HashMap<String, Axis> {
+    let mut axes = HashMap::<String, Axis>::new();
     let mut known_sources = HashSet::new();
     for source in histories
         .iter()
@@ -1900,7 +1898,9 @@ pub(crate) fn enrich_history_reference_axes(
             let feature = &histories[history_index].features[feature_index];
             if native_object_class(feature.input_class.as_deref().unwrap_or_default())
                 != NativeClassKind::ReferenceAxis
-                || feature.properties.contains_key("Planes")
+                || axes
+                    .get(&feature.id)
+                    .is_some_and(|axis| axis.planes.is_some())
             {
                 continue;
             }
@@ -1956,120 +1956,59 @@ pub(crate) fn enrich_history_reference_axes(
                 _ if line_axes_only => explicit_reference_axis_frame(bytes),
                 _ => continue,
             };
-            if let Some((origin, direction)) = explicit_frame {
-                let feature = &mut histories[history_index].features[feature_index];
-                feature.properties.insert(
-                    cadmpeg_core::nonblank_literal!("Origin"),
-                    format!("{}mm,{}mm,{}mm", origin.x, origin.y, origin.z),
-                );
-                feature.properties.insert(
-                    cadmpeg_core::nonblank_literal!("Direction"),
-                    format!("{},{},{}", direction.x, direction.y, direction.z),
-                );
+            if let Some(line) = explicit_frame {
+                axes.entry(feature.id.clone()).or_default().line = Some(line);
                 continue;
             }
-            let Some([first, second]) = plane_intersection_axis_sources(bytes, &known_sources)
-            else {
-                continue;
-            };
-            histories[history_index].features[feature_index]
-                .properties
-                .insert(
-                    cadmpeg_core::nonblank_literal!("Planes"),
-                    format!("{first},{second}"),
-                );
-        }
-    }
-
-    for history in histories.iter_mut() {
-        for ReferenceAxisTriad(axes, pairs) in legacy_reference_axis_triads(&history.features) {
-            for (axis_index, planes) in axes.into_iter().zip(pairs) {
-                let axis = &mut history.features[axis_index];
-                if !axis.properties.contains_key("Planes") {
-                    axis.properties.insert(
-                        cadmpeg_core::nonblank_literal!("Planes"),
-                        format!("{},{}", planes[0], planes[1]),
-                    );
-                }
+            if let Some(planes) = plane_intersection_axis_sources(bytes, &known_sources) {
+                axes.entry(feature.id.clone()).or_default().planes = Some(planes);
             }
         }
     }
 
-    let Ok(projected) = crate::history::project::project_features(histories) else {
-        return;
-    };
-    let plane_frames = sketch_plane_frames(&projected, histories);
-    for feature in histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
-    {
-        if native_object_class(feature.input_class.as_deref().unwrap_or_default())
-            != NativeClassKind::ReferenceAxis
-            || feature.states_any(&crate::records::REFERENCE_AXIS_FRAME_PROPERTIES)
-        {
-            continue;
+    let triads = histories
+        .iter()
+        .flat_map(|history| {
+            legacy_reference_axis_triads(&history.features)
+                .into_iter()
+                .map(move |ReferenceAxisTriad(indices, pairs)| {
+                    (indices.map(|index| &history.features[index]), pairs)
+                })
+        })
+        .collect::<Vec<_>>();
+    for (triad, pairs) in &triads {
+        for (axis, planes) in triad.iter().zip(pairs) {
+            let axis = axes.entry(axis.id.clone()).or_default();
+            axis.planes = axis.planes.or(Some(*planes));
         }
-        let Some([first, second]) = feature.properties.get("Planes").and_then(|planes| {
-            let mut sources = planes.split(',').map(str::parse::<u32>);
-            let pair = [sources.next()?.ok()?, sources.next()?.ok()?];
-            sources.next().is_none().then_some(pair)
-        }) else {
+    }
+    for axis in axes.values_mut() {
+        let (None, Some([first, second])) = (axis.line, axis.planes) else {
             continue;
         };
-        let Some(frame) = plane_frames
+        axis.line = planes
             .get(&first)
-            .zip(plane_frames.get(&second))
-            .and_then(|(first, second)| {
-                plane_intersection_axis_frame(first.as_tuple(), second.as_tuple())
-            })
-        else {
-            continue;
-        };
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("Origin"),
-            format!("{}mm,{}mm,{}mm", frame.0.x, frame.0.y, frame.0.z),
-        );
-        feature.properties.insert(
-            cadmpeg_core::nonblank_literal!("Direction"),
-            format!("{},{},{}", frame.1.x, frame.1.y, frame.1.z),
-        );
+            .zip(planes.get(&second))
+            .and_then(|(first, second)| plane_intersection_axis_frame(*first, *second));
     }
-
-    for history in histories {
-        let mut completions = Vec::new();
-        for ReferenceAxisTriad(indices, _) in legacy_reference_axis_triads(&history.features) {
-            let Some(completion) = (|| {
-                let frames = indices.map(|index| {
-                    let feature = &history.features[index];
-                    Some((
-                        crate::history::literals::parse_point3_mm(
-                            feature.properties.get("Origin")?,
-                        )?
-                        .get(),
-                        crate::history::literals::parse_vector3(
-                            feature.properties.get("Direction")?,
-                        )?,
-                    ))
-                });
-                let (missing, frame) = complete_reference_axis_triad(frames)?;
-                Some((indices[missing], frame))
-            })() else {
-                continue;
-            };
-            completions.push(completion);
-        }
-        for (index, (origin, direction)) in completions {
-            let feature = &mut history.features[index];
-            feature.properties.insert(
-                cadmpeg_core::nonblank_literal!("Origin"),
-                format!("{}mm,{}mm,{}mm", origin.x, origin.y, origin.z),
-            );
-            feature.properties.insert(
-                cadmpeg_core::nonblank_literal!("Direction"),
-                format!("{},{},{}", direction.x, direction.y, direction.z),
-            );
-        }
+    let completions = triads
+        .iter()
+        .filter_map(|(triad, _)| {
+            let lines = triad.map(|axis| axes.get(&axis.id).and_then(|axis| axis.line));
+            let (missing, line) = complete_reference_axis_triad(lines)?;
+            Some((triad[missing].id.clone(), line))
+        })
+        .collect::<Vec<_>>();
+    for (axis, line) in completions {
+        axes.entry(axis).or_default().line = Some(line);
     }
+    axes.retain(|_, axis| {
+        axis.line = axis
+            .line
+            .filter(|(_, direction)| valid_direction(*direction));
+        axis.line.is_some() || axis.planes.is_some()
+    });
+    axes
 }
 
 fn complete_reference_axis_triad(
@@ -2624,8 +2563,6 @@ const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [
 /// The zero bytes that end a reference plane's own bytes before the class
 /// token of its plane-data object in the shorter form (`sldprt.md` §2).
 const PLANE_DATA_TOKEN_ZEROS: usize = 6;
-
-type PlaneFrame = (Point3, Vector3, Vector3);
 
 pub(super) fn explicit_reference_plane_frame(payload: &[u8]) -> Result<Option<PlaneFrame>, ()> {
     let mut first = None;

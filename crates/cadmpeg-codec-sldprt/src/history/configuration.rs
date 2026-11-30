@@ -20,7 +20,9 @@ use cadmpeg_ir::features::parameters::{
     ConfigurationEvaluation, DesignConfiguration, ParameterValue,
 };
 use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::{
+    ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -30,6 +32,7 @@ use crate::history::literals::valid_plane_frame;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{apply_evaluated_parameters, project_parameters};
 use crate::history::project::project_features;
+use crate::resolved_features::datums::Datums;
 
 const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 
@@ -152,8 +155,8 @@ pub(crate) fn enrich_history_parameters_values_only(
 /// sketch-block, split-line, parameter, reference-plane, reference-point,
 /// coordinate-system, PMI, evaluated-parameter, reference-axis, and
 /// revolution-input enrichments; the read path additionally applies
-/// hole-construction enrichment (selected by `mode`). Returns the loss notes
-/// of the enrichments.
+/// hole-construction enrichment (selected by `mode`). Returns the datums, and
+/// the loss notes of the enrichments.
 pub(crate) fn enrich_history_semantic(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     histories: &mut [FeatureHistory],
@@ -161,7 +164,7 @@ pub(crate) fn enrich_history_semantic(
     pmi_dimensions: &[crate::records::PmiDimension],
     mode: HistoryEnrichment,
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+) -> Result<(Datums, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
         ctx, histories, lanes,
     )?;
@@ -178,27 +181,17 @@ pub(crate) fn enrich_history_semantic(
     crate::resolved_features::direct_edits::enrich_history_move_body_translations(histories, lanes);
     enrich_history_parameters_semantic(histories, lanes);
     if matches!(mode, HistoryEnrichment::Read) {
-        crate::resolved_features::holes::enrich_history_hole_constructions(histories, lanes)?;
-        crate::resolved_features::holes::enrich_history_cosmetic_thread_diameters(
-            histories, lanes,
-        )?;
+        crate::resolved_features::holes::enrich_history_hole_constructions(histories, lanes);
+        crate::resolved_features::holes::enrich_history_cosmetic_thread_diameters(histories, lanes);
     } else {
         crate::resolved_features::holes::
-            enrich_history_cosmetic_thread_diameters_without_hole_constructions(histories, lanes)?;
+            enrich_history_cosmetic_thread_diameters_without_hole_constructions(histories, lanes, |_, _| {});
     }
-    crate::resolved_features::reference_geometry::enrich_history_reference_planes(
-        ctx,
-        histories,
-        lanes,
-        length_unit,
-    )?;
-    crate::resolved_features::reference_geometry::enrich_history_reference_points(histories, lanes);
-    crate::resolved_features::reference_geometry::enrich_history_coordinate_systems(
-        ctx, histories, lanes,
-    )?;
+    let mut datums = Datums::read(ctx, histories, lanes, length_unit)?;
+    datums.state_distances(histories);
     crate::pmi::enrich_history_parameters(histories, pmi_dimensions);
     apply_evaluated_parameters(ctx, histories)?;
-    crate::resolved_features::reference_geometry::enrich_history_reference_axes(histories, lanes);
+    datums.place(histories, lanes)?;
     let mut losses = Vec::new();
     if ambiguous_body_features > 0 {
         losses.push(crate::loss::SldprtLossCode::FeatureBodyPathAmbiguous.note(format!(
@@ -207,7 +200,7 @@ pub(crate) fn enrich_history_semantic(
     }
     losses
         .extend(crate::resolved_features::axes::enrich_history_revolution_inputs(histories, lanes));
-    Ok(losses)
+    Ok((datums, losses))
 }
 
 /// The shared compact/generated projection block, declared once for both codec
@@ -293,10 +286,20 @@ fn configuration_history_units(histories: &[FeatureHistory]) -> Option<usize> {
     })
 }
 
+pub(crate) type ConfigurationSamples = HashMap<ConfigurationId, HashSet<ParameterId>>;
+
+#[derive(Default)]
+pub(crate) struct ConfigurationProjection {
+    pub(crate) unprojected: usize,
+    pub(crate) observed: ConfigurationSamples,
+    /// The datums of each configuration that its own lane holds.
+    pub(crate) datums: Vec<(ConfigurationId, Datums)>,
+    pub(crate) unmatched: crate::loss::NamedCount,
+}
+
 /// Reproject configuration-local evaluated parameters and feature operations from native lanes.
 ///
-/// Returns how many configurations were left unprojected because the pass
-/// reached [`configuration_projection_work_limit`].
+/// Returns the lane observations and the work left at the projection cap.
 pub(crate) fn project_configuration_design_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -305,7 +308,7 @@ pub(crate) fn project_configuration_design_states(
     pmi_dimensions: &[crate::records::PmiDimension],
     form_padding: Option<usize>,
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
-) -> Result<usize, cadmpeg_core::CodecError> {
+) -> Result<ConfigurationProjection, cadmpeg_core::CodecError> {
     let work_limit = configuration_projection_work_limit(ir.model.configurations.len(), histories);
     project_configuration_design_states_within(
         ctx,
@@ -337,7 +340,7 @@ fn project_configuration_design_states_within(
     sources: ConfigurationSources<'_>,
     form_padding: Option<usize>,
     work_limit: usize,
-) -> Result<usize, cadmpeg_core::CodecError> {
+) -> Result<ConfigurationProjection, cadmpeg_core::CodecError> {
     let ConfigurationSources {
         histories,
         lanes,
@@ -371,9 +374,22 @@ fn project_configuration_design_states_within(
     let assignments = configuration_lane_assignments(&ir.model.configurations, lanes);
     let work = cadmpeg_core::decode::WorkBudget::new(work_limit);
     let history_units = configuration_history_units(histories);
+    let mut identities = HashMap::<&FeatureId, HashMap<&str, &ParameterId>>::new();
+    for parameter in &ir.model.parameters {
+        let Some(owner) = &parameter.owner else {
+            continue;
+        };
+        identities
+            .entry(owner)
+            .or_default()
+            .entry(&parameter.name)
+            .or_insert(&parameter.id);
+    }
+    let mut result = ConfigurationProjection::default();
     for (position, &(configuration_index, lane_index)) in assignments.iter().enumerate() {
         if !history_units.is_some_and(|units| work.charge_by(units)) {
-            return Ok(assignments.len() - position);
+            result.unprojected = assignments.len() - position;
+            break;
         }
         let scoped_lanes = &lanes[lane_index..=lane_index];
         let mut projection = histories.to_vec();
@@ -385,25 +401,70 @@ fn project_configuration_design_states_within(
             pmi_dimensions,
             &ir.model.features,
         );
-        enrich_history_parameters_semantic(&mut projection, scoped_lanes);
+        let mut observations = HashMap::<String, std::collections::BTreeSet<String>>::new();
+        let mut observe = |feature: &str, name: &str| {
+            observations
+                .entry(feature.to_owned())
+                .or_default()
+                .insert(name.to_owned());
+        };
+        crate::resolved_features::parameters::enrich_parameters(
+            &mut projection,
+            scoped_lanes,
+            true,
+            &mut observe,
+        );
         crate::resolved_features::holes::
-            enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut projection, scoped_lanes)?;
+            enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut projection, scoped_lanes, observe);
         crate::pmi::enrich_history_parameters_with_features(
             &mut projection,
             pmi_dimensions,
             &ir.model.features,
         );
         let mut parameter_values = BTreeMap::new();
+        let mut observed = HashSet::new();
+        for feature in projection
+            .iter_mut()
+            .flat_map(|history| &mut history.features)
+        {
+            let Some(names) = observations.get(&feature.id) else {
+                continue;
+            };
+            let owner = crate::history::project::neutral_feature_id(&feature.id)?;
+            for name in names {
+                if let Some(properties) = feature.dimension_properties.get_mut(name.as_str()) {
+                    properties.remove("Value");
+                }
+                if let Some(id) = identities
+                    .get(&owner)
+                    .and_then(|roster| roster.get(name.as_str()))
+                {
+                    observed.insert((*id).clone());
+                } else {
+                    result.unmatched.push(&format!("{owner}/{name}"));
+                }
+            }
+        }
         for parameter in project_parameters(ctx, &projection)? {
             let Some(value) = parameter.value else {
                 continue;
             };
-            parameter_values.insert(parameter.id, value);
+            let Some(id) = parameter
+                .owner
+                .as_ref()
+                .and_then(|owner| identities.get(owner))
+                .and_then(|roster| roster.get(parameter.name.as_str()))
+            else {
+                continue;
+            };
+            parameter_values.insert((*id).clone(), value);
         }
-        ir.model.configurations[configuration_index].parameter_values = parameter_values;
+        let configuration = &mut ir.model.configurations[configuration_index];
+        configuration.parameter_values = parameter_values;
+        result.observed.insert(configuration.id.clone(), observed);
 
         let mut projection = histories.to_vec();
-        enrich_history_semantic(
+        let (datums, _) = enrich_history_semantic(
             ctx,
             &mut projection,
             scoped_lanes,
@@ -411,7 +472,7 @@ fn project_configuration_design_states_within(
             HistoryEnrichment::Write,
             length_unit,
         )?;
-        let mut features = project_features(&projection)?;
+        let mut features = project_features(&projection, &datums)?;
         crate::resolved_features::bindings::bind_pattern_inputs(
             &mut features,
             &projection,
@@ -495,10 +556,12 @@ fn project_configuration_design_states_within(
             let (id, state) = configuration_feature_state(feature);
             feature_states.insert(id, state);
         }
-        ir.model.configurations[configuration_index].feature_states = feature_states;
+        let configuration = &mut ir.model.configurations[configuration_index];
+        configuration.feature_states = feature_states;
+        result.datums.push((configuration.id.clone(), datums));
     }
 
-    Ok(0)
+    Ok(result)
 }
 
 /// Project edge operands carried only by supplemental config-object lanes into
@@ -667,6 +730,7 @@ pub(super) fn restore_configuration_tree_node_definitions(
 
 /// Apply sketch ownership projection to configuration-local feature snapshots,
 /// and return its losses and the relation point decisions of its passes.
+#[cfg(test)]
 pub(crate) fn project_configuration_sketch_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -961,7 +1025,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 &ir.model.sketch_entities,
                 histories,
                 scoped_lanes,
-            )?;
+            );
             crate::resolved_features::holes::project_spatial_hole_position_sketches(
                 &mut features,
                 &ir.model.spatial_sketches,
@@ -1760,7 +1824,7 @@ impl ConfigurationSlots {
     }
 }
 
-pub(super) fn configuration_lane_assignments(
+pub(crate) fn configuration_lane_assignments(
     configurations: &[DesignConfiguration],
     lanes: &[crate::records::FeatureInputLane],
 ) -> Vec<(usize, usize)> {

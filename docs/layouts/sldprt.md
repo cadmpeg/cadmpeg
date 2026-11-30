@@ -12,7 +12,7 @@ inventory (§4), the entity common header (§5), and the Parasolid geometry
 carriers (§7.1-§7.4). §2 documents about 125 distinct ResolvedFeatures marker
 layouts in prose; the fixed-offset profile, sketch-input, reference-plane,
 temporary-axis, and
-cosmetic-thread carrier layouts are tabulated below, and the remaining layouts
+cosmetic-thread carrier layouts and Hole Wizard headers are tabulated below, and the remaining layouts
 are listed under "Not tabulated" with a coverage note.
 
 Endianness is stated per lane: §1 container words are little-endian, §4-§7
@@ -29,6 +29,33 @@ the table says `unstated` and says so in the field note.
 | `00 11` | oriented coedge | 21 B | bare body has no magic; deltas refs are nine [hi][lo][01] cells and the marker follows | §4 |
 | `00 12` | vertex-use | 26 B | sequence u32 BE at body +2; magic at body +16 | §4 |
 | `00 1d` | world point | 38 B | no magic; four references at body +6 and xyz as three f64 BE at body +14 | §4 |
+
+## `hole_wizard_data_header`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 18 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 6 | `native_cell` | `bytes[6]` | n/a | spec | six native bytes |
+| 6 | 8 | `diameter` | `f64` | little | spec | a little-endian f64 diameter slot |
+| 14 | 4 | `one` | `u32` | little | spec | and little-endian u32 `1` · value `1` |
+
+## `hole_wizard_catalog_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_one` | `u32` | little | spec | little-endian u32 `1`, u32 `1` · value `1` |
+| 4 | 4 | `second_one` | `u32` | little | spec | little-endian u32 `1`, u32 `1` · value `1` |
+| 8 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` · value `4294967295` |
+| 12 | 8 | `native_cell` | `bytes[8]` | n/a | spec | eight native bytes |
 
 ## `feature_input_shifted_scalar_trailer`
 
@@ -2810,6 +2837,52 @@ Parsed by:
 | 1 | 4 | `class_marker` | `bytes[4]` | little | spec | the class marker at `+1` · value `[255, 255, 1, 0]` |
 | 5 | 2 | `name_length` | `u16` | little | spec | name length at `+5` |
 
+## `cut_list_folder_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 43 B
+
+The bytes a cut-list folder writes after its last item.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `one` | `u32` | little | spec | u32 `1`, i32 `-1`, u32 `2` or `3` · value `1` |
+| 4 | 4 | `minus_one` | `i32` | little | spec | i32 `-1`, u32 `2` or `3` · value `-1` |
+| 8 | 4 | `word` | `u32` | little | spec | u32 `2` or `3` |
+| 12 | 23 | `zeros` | `bytes[23]` | little | spec | 23 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 35 | 4 | `one_after_zeros` | `u32` | little | spec | 23 zero bytes, u32 `1`, u32 `1` · value `1` |
+| 39 | 4 | `one_last` | `u32` | little | spec | 23 zero bytes, u32 `1`, u32 `1` · value `1` |
+
+## `cut_list_sort_head`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 10 B
+
+The bytes a solid-body folder that holds a cut list writes before its `moCutListSortOptions_c`.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `word` | `u32` | little | spec | u32 `0` or `1`, six zero bytes |
+| 4 | 6 | `zeros` | `bytes[6]` | little | spec | six zero bytes and a `moCutListSortOptions_c` · value `[0, 0, 0, 0, 0, 0]` |
+
+## `weldment_feature_own_bytes`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+The bytes a weldment feature writes after its feature-object block.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero` | `u32` | little | spec | writes little-endian u32 `0` · value `0` |
+| 4 | 4 | `one` | `u32` | little | spec | u32 `1` of its own · value `1` |
+
 ## `revolution_turn_block`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 9 B
@@ -3302,6 +3375,23 @@ Parsed by:
 | 16 | 4 | `record_id` | `u32` | little | spec | a little-endian u32 record identifier |
 | 20 | 16 | `marker` | `bytes[16]` | little | spec | the 16 bytes `7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54` · value `[125, 195, 148, 37, 173, 73, 178, 84, 125, 195, 148, 37, 173, 73, 178, 84]` |
 | 36 | 2 | `zero_tail` | `u16` | little | spec | and u16 `0` · value `0` |
+
+## `identity_hop_body`
+
+Spec §2.3 · layout: byte offsets · size: 14 B
+
+Head of an identity-representation object whose `moFR_c` object is tagged and refers to a document already written.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/hops.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `zero` | `u16` | little | spec | declaration: u16 `0` · value `0` |
+| 2 | 2 | `record_tag` | `u16` | little | spec | the u16 class tag of `moFR_c` |
+| 4 | 2 | `document` | `u16` | little | spec | the u16 reference to the `moExtObject_c` object |
+| 6 | 4 | `producer` | `u32` | little | spec | the u32 object identifier of the producing feature |
+| 10 | 4 | `timestamp` | `u32` | little | spec | and the u32 time stamp |
 
 ## `three_int_identity_own`
 

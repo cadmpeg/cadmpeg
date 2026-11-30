@@ -140,7 +140,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -151,7 +150,6 @@
           "id": "sldprt:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -161,8 +159,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "sldprt": {
@@ -206,7 +203,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -295,37 +292,35 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "record.unreadable",
+            "code": "record.undecoded",
             "kind": "decode_diagnostic",
-            "namespace": "decode",
-            "strict_floor": "error"
+            "namespace": "decode"
           }
         },
-        "message": "record sldprt:brep:edge#40 stream=\"Contents/Config-0-Partition\" offset=215 given up: sldprt/topology.vertex-record-unresolved: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#30, sldprt:brep:coedge#31, sldprt:brep:loop#20]",
+        "message": "record sldprt:brep:edge#40 stream=\"Contents/Config-0-Partition\" offset=215 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#30, sldprt:brep:coedge#31, sldprt:brep:loop#20]",
         "provenance": {
           "format": "sldprt",
           "offset": 215,
           "stream": "Contents/Config-0-Partition"
         },
-        "severity": "error"
+        "severity": "warning"
       },
       {
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "record.unreadable",
+            "code": "record.undecoded",
             "kind": "decode_diagnostic",
-            "namespace": "decode",
-            "strict_floor": "error"
+            "namespace": "decode"
           }
         },
-        "message": "record sldprt:brep:edge#42 stream=\"Contents/Config-0-Partition\" offset=275 given up: sldprt/topology.vertex-record-unresolved: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#32]",
+        "message": "record sldprt:brep:edge#42 stream=\"Contents/Config-0-Partition\" offset=275 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#32]",
         "provenance": {
           "format": "sldprt",
           "offset": 275,
           "stream": "Contents/Config-0-Partition"
         },
-        "severity": "error"
+        "severity": "warning"
       },
       {
         "code": {
@@ -383,7 +378,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -448,18 +443,7 @@
     },
     "codec_digests": {
       "brep_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_feature_states_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_parameter_values_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_native_configuration_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_native_history_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_native_parameter_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_native_sketch_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_neutral_configuration_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_feature_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_parameter_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_constraint_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_local_sha256": "<elided: digest over tolerantly compared geometry>"
+      "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "824f41c80d5961a38155a389d8ddbdc66e02a1ccf5f5926da7db93ec50ef8073",

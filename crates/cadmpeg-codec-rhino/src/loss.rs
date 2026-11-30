@@ -133,6 +133,7 @@ impl<'a> IntoIterator for &'a Diagnostics {
     }
 }
 
+cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one `.3dm` transfer loss.
 ///
 /// Variants are grouped by the record family whose transfer degraded. The
@@ -148,10 +149,6 @@ pub(crate) enum RhinoLossCode {
     /// A hidden carrier that no topology uses has no display colour, so no
     /// appearance binding states its visibility.
     FreeGeometryVisibilityNotStated,
-    /// A framed annotation record could not be transferred.
-    AnnotationRecordDropped,
-    /// A framed product occurrence could not be transferred to the native graph.
-    ProductOccurrenceDropped,
     /// A recognized annotation userdata payload could not be typed.
     AnnotationUserdataDropped,
     /// Viewport userdata has no typed CADIR owner.
@@ -168,11 +165,13 @@ pub(crate) enum RhinoLossCode {
     DuplicateRecordResolved,
     /// A stored quad was converted to neutral triangles.
     MeshQuadTopologyTriangulated,
+    /// A history value of a type with no grammar is not stated.
+    HistoryValueNotTransferred,
     /// Embedded history geometry could not be decoded.
     HistoryEmbeddedGeometryDropped,
     /// A dimension-style override object was not applied.
     DimensionOverrideDropped,
-    /// A history dependency points to a later producer and cannot enter ordered IR.
+    /// A history dependency names an object several records produce.
     HistoryDependencyDropped,
     /// Instance-definition records were malformed, ambiguous, or checksum-degraded.
     ContainerInstanceDefinitionDegraded,
@@ -182,8 +181,6 @@ pub(crate) enum RhinoLossCode {
     ObjectFamilyNotTransferred,
     /// Object attributes (name, layer, color, visibility) did not transfer whole.
     ObjectAttributesDegraded,
-    /// A framed object record could not be decoded from its payload.
-    ObjectFramingUndecodable,
     /// A decode phase surfaced a per-record diagnostic.
     ObjectDecodeDiagnostic,
     /// A discontinuous polycurve join moved both source endpoints to their midpoint.
@@ -198,10 +195,10 @@ pub(crate) enum RhinoLossCode {
     PolyedgeReferencesNotResolved,
     /// Detail-view projection state is retained as a digest, not a decoded view.
     DetailViewNotTransferred,
-    /// Trivariate cage control lattice is retained as text, not a typed deformation.
-    CageLatticeNotTransferred,
     /// Space-morph deformation is retained as native parameters, not applied.
     MorphDeformationNotApplied,
+    /// An insert of a native object states only some of the object's values.
+    ReferenceNativeValuesNotStated,
     /// Curve-on-surface trim binding is retained as native parameters.
     CurveOnSurfaceBindingNotTransferred,
     /// A dimension style reference does not resolve to a decoded style record.
@@ -285,72 +282,9 @@ pub(crate) enum RhinoLossCode {
     /// solid flag rather than from a flag the writer stamp vouches for.
     TopologyBodyKindGaugeSubstituted,
 }
+}
 
 impl RhinoLossCode {
-    /// Every code, in declaration order.
-    #[cfg(test)]
-    const ALL: &'static [RhinoLossCode] = &[
-        Self::ContainerScanDiagnostic,
-        Self::IntegrityFailure,
-        Self::PresentationRecordDropped,
-        Self::FreeGeometryVisibilityNotStated,
-        Self::AnnotationRecordDropped,
-        Self::ProductOccurrenceDropped,
-        Self::AnnotationUserdataDropped,
-        Self::ViewportUserdataDropped,
-        Self::MeshNgonGroupingDropped,
-        Self::EnumerationValueDegraded,
-        Self::RedundantFieldRepaired,
-        Self::BrepMeshCacheDegraded,
-        Self::DuplicateRecordResolved,
-        Self::MeshQuadTopologyTriangulated,
-        Self::HistoryEmbeddedGeometryDropped,
-        Self::DimensionOverrideDropped,
-        Self::HistoryDependencyDropped,
-        Self::ContainerInstanceDefinitionDegraded,
-        Self::ObjectRecordCensus,
-        Self::ObjectFamilyNotTransferred,
-        Self::ObjectAttributesDegraded,
-        Self::ObjectFramingUndecodable,
-        Self::ObjectDecodeDiagnostic,
-        Self::PolycurveJoinGap,
-        Self::TrimPcurveDropped,
-        Self::TopologyBrepFallback,
-        Self::HatchFillNotTransferred,
-        Self::PolyedgeReferencesNotResolved,
-        Self::DetailViewNotTransferred,
-        Self::CageLatticeNotTransferred,
-        Self::MorphDeformationNotApplied,
-        Self::CurveOnSurfaceBindingNotTransferred,
-        Self::DimensionStyleUnresolved,
-        Self::DimensionDetailReferenceUnresolved,
-        Self::ReferenceMemberUnresolved,
-        Self::ReferenceMemberAmbiguous,
-        Self::HistoryGeometryNotTransferred,
-        Self::MeshVertexPrecisionReduced,
-        Self::MeshNormalPrecisionReduced,
-        Self::WriterSupportGeometryWithheld,
-        Self::WriterBodyMeshWithheld,
-        Self::WriterSourceAssociationOmitted,
-        Self::WriterRecordOmitted,
-        Self::WriterMeshDataOmitted,
-        Self::WriterBodySplit,
-        Self::WriterEdgeUnjoined,
-        Self::WriterCurveSplit,
-        Self::WriterEdgeGapJoined,
-        Self::WriterEdgeSplit,
-        Self::WriterSubdControlMesh,
-        Self::WriterTsplineReduced,
-        Self::WriterSubdContentOmitted,
-        Self::WriterValueOmitted,
-        Self::WriterAttributesOmitted,
-        Self::EdgePcurveAgreementSampled,
-        Self::EdgePcurveSampledToBspline,
-        Self::SourceWriterStampUnverified,
-        Self::SourceDialectUnverified,
-        Self::TopologyBodyKindGaugeSubstituted,
-    ];
-
     /// The stable string identifier. This is the gating contract.
     #[must_use]
     pub(crate) const fn code(self) -> &'static str {
@@ -361,8 +295,6 @@ impl RhinoLossCode {
             Self::FreeGeometryVisibilityNotStated => {
                 "presentation.free-geometry-visibility-not-stated"
             }
-            Self::AnnotationRecordDropped => "annotation.record-dropped",
-            Self::ProductOccurrenceDropped => "product.occurrence-dropped",
             Self::AnnotationUserdataDropped => "annotation.userdata-dropped",
             Self::ViewportUserdataDropped => "viewport.userdata-dropped",
             Self::MeshNgonGroupingDropped => "mesh.ngon-grouping-dropped",
@@ -371,6 +303,7 @@ impl RhinoLossCode {
             Self::BrepMeshCacheDegraded => "brep.mesh-cache-degraded",
             Self::DuplicateRecordResolved => "container.duplicate-record-resolved",
             Self::MeshQuadTopologyTriangulated => "mesh.quad-topology-triangulated",
+            Self::HistoryValueNotTransferred => "history.value-not-transferred",
             Self::HistoryEmbeddedGeometryDropped => "history.embedded-geometry-dropped",
             Self::DimensionOverrideDropped => "dimension.override-dropped",
             Self::HistoryDependencyDropped => "history.dependency-dropped",
@@ -378,7 +311,6 @@ impl RhinoLossCode {
             Self::ObjectRecordCensus => "object.record-census",
             Self::ObjectFamilyNotTransferred => "object.family-not-transferred",
             Self::ObjectAttributesDegraded => "object.attributes-degraded",
-            Self::ObjectFramingUndecodable => "object.framing-undecodable",
             Self::ObjectDecodeDiagnostic => "object.decode-diagnostic",
             Self::PolycurveJoinGap => "curve.polycurve-join-gap",
             Self::TrimPcurveDropped => "brep.trim-pcurve-dropped",
@@ -386,11 +318,11 @@ impl RhinoLossCode {
             Self::HatchFillNotTransferred => "hatch.fill-not-transferred",
             Self::PolyedgeReferencesNotResolved => "polyedge.references-not-resolved",
             Self::DetailViewNotTransferred => "detail.view-not-transferred",
-            Self::CageLatticeNotTransferred => "cage.lattice-not-transferred",
             Self::MorphDeformationNotApplied => "morph.deformation-not-applied",
             Self::CurveOnSurfaceBindingNotTransferred => "curve-on-surface.binding-not-transferred",
             Self::DimensionStyleUnresolved => "dimension.style-unresolved",
             Self::DimensionDetailReferenceUnresolved => "dimension.detail-reference-unresolved",
+            Self::ReferenceNativeValuesNotStated => "reference.native-values-not-stated",
             Self::ReferenceMemberUnresolved => "reference.member-unresolved",
             Self::ReferenceMemberAmbiguous => "reference.member-ambiguous",
             Self::HistoryGeometryNotTransferred => "history.geometry-not-transferred",
@@ -424,9 +356,7 @@ impl RhinoLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::ObjectRecordCensus => Severity::Info,
-            Self::ObjectFramingUndecodable | Self::IntegrityFailure | Self::WriterRecordOmitted => {
-                Severity::Error
-            }
+            Self::IntegrityFailure | Self::WriterRecordOmitted => Severity::Error,
             _ => Severity::Warning,
         }
     }
@@ -436,9 +366,7 @@ impl RhinoLossCode {
         match self {
             Self::ContainerScanDiagnostic
             | Self::ContainerInstanceDefinitionDegraded
-            | Self::ObjectFramingUndecodable
             | Self::ObjectDecodeDiagnostic
-            | Self::AnnotationRecordDropped
             | Self::AnnotationUserdataDropped
             | Self::PolycurveJoinGap
             | Self::ReferenceMemberUnresolved
@@ -447,9 +375,7 @@ impl RhinoLossCode {
             Self::IntegrityFailure => LossTaxonomy::IntegrityFailure,
             Self::PresentationRecordDropped => LossTaxonomy::AssetNotTransferred,
             Self::FreeGeometryVisibilityNotStated => LossTaxonomy::MetadataNotTransferred,
-            Self::ViewportUserdataDropped | Self::ProductOccurrenceDropped => {
-                LossTaxonomy::RecordNotTyped
-            }
+            Self::ViewportUserdataDropped => LossTaxonomy::RecordNotTyped,
             Self::MeshNgonGroupingDropped | Self::MeshQuadTopologyTriangulated => {
                 LossTaxonomy::RecordNotTyped
             }
@@ -468,9 +394,10 @@ impl RhinoLossCode {
             Self::HatchFillNotTransferred
             | Self::PolyedgeReferencesNotResolved
             | Self::DetailViewNotTransferred
-            | Self::CageLatticeNotTransferred
             | Self::MorphDeformationNotApplied
+            | Self::ReferenceNativeValuesNotStated
             | Self::CurveOnSurfaceBindingNotTransferred
+            | Self::HistoryValueNotTransferred
             | Self::HistoryGeometryNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::DimensionStyleUnresolved | Self::DimensionDetailReferenceUnresolved => {
                 LossTaxonomy::PmiOmitted
@@ -504,6 +431,16 @@ impl RhinoLossCode {
         }
     }
 
+    /// The strict floor `rhino_3dm.md` §21 states: the repair of a redundant
+    /// count or index that disagrees with the data it describes, with the
+    /// data kept, pins Warning.
+    const fn strict_floor(self) -> Option<Severity> {
+        match self {
+            Self::RedundantFieldRepaired => Some(Severity::Warning),
+            _ => None,
+        }
+    }
+
     /// Namespaced [`LossKind`] for this local code.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
@@ -517,6 +454,7 @@ impl RhinoLossCode {
             self.code(),
             self.shared_taxonomy(),
         )
+        .with_strict_floor(self.strict_floor())
         .into()
     }
 
@@ -565,8 +503,6 @@ mod tests {
                 "container.integrity-failure",
                 "presentation.record-dropped",
                 "presentation.free-geometry-visibility-not-stated",
-                "annotation.record-dropped",
-                "product.occurrence-dropped",
                 "annotation.userdata-dropped",
                 "viewport.userdata-dropped",
                 "mesh.ngon-grouping-dropped",
@@ -575,6 +511,7 @@ mod tests {
                 "brep.mesh-cache-degraded",
                 "container.duplicate-record-resolved",
                 "mesh.quad-topology-triangulated",
+                "history.value-not-transferred",
                 "history.embedded-geometry-dropped",
                 "dimension.override-dropped",
                 "history.dependency-dropped",
@@ -582,7 +519,6 @@ mod tests {
                 "object.record-census",
                 "object.family-not-transferred",
                 "object.attributes-degraded",
-                "object.framing-undecodable",
                 "object.decode-diagnostic",
                 "curve.polycurve-join-gap",
                 "brep.trim-pcurve-dropped",
@@ -590,8 +526,8 @@ mod tests {
                 "hatch.fill-not-transferred",
                 "polyedge.references-not-resolved",
                 "detail.view-not-transferred",
-                "cage.lattice-not-transferred",
                 "morph.deformation-not-applied",
+                "reference.native-values-not-stated",
                 "curve-on-surface.binding-not-transferred",
                 "dimension.style-unresolved",
                 "dimension.detail-reference-unresolved",
@@ -679,12 +615,20 @@ mod tests {
         );
     }
 
-    /// `rhino_3dm.md` §21 states no strict floor for a Rhino code: a given-up
-    /// record refuses a pinned decode through `record.unreadable`.
+    /// `rhino_3dm.md` §21 states strict floor Warning for the repair of a
+    /// redundant field and for no other Rhino code: a given-up record
+    /// refuses a pinned decode only through `record.unreadable`.
     #[test]
-    fn no_rhino_code_pins_a_strict_floor() {
+    fn only_the_redundant_field_repair_pins_a_strict_floor() {
         for code in RhinoLossCode::ALL {
-            assert_eq!(code.kind().strict_floor(), None, "{}", code.code());
+            let expected = (*code == RhinoLossCode::RedundantFieldRepaired)
+                .then_some(cadmpeg_ir::report::Severity::Warning);
+            assert_eq!(code.kind().strict_floor(), expected, "{}", code.code());
         }
+        assert!(cadmpeg_ir::report::strictness::Strictness {
+            pinned: true,
+            ..Default::default()
+        }
+        .refuses(&RhinoLossCode::RedundantFieldRepaired.note("x"), false));
     }
 }

@@ -13,23 +13,23 @@
 //! A configuration whose partition is not stored charges a loss that names
 //! it.
 //!
-//! The states between features are deferred to unit `SW2b`, which builds on
-//! the Parasolid reader's delta replay (unit PS-R, #1634). The replay is
-//! established: a partition's Deltas stream replays as data, mark by mark
-//! along the main line, to the node set of every earlier state (§3.1, Stored
-//! states). What is not yet established is the join of a feature to its
-//! mark; the first word of a feature's `moPMarkRecord_c` matching a PMARK id
-//! of the chain is the candidate. Once both hold, a state joined to a feature
-//! is the state after it,
-//! `of: State(After(feature))`, its records those the partition's builder
-//! makes of that node set and its names those of [`Names::entries`], based on
-//! the next later stored state and the last one on `Current` (§5.4). Until
-//! then a state between two features has no evaluation, which §5.4 reads as
-//! not read.
+//! The states between features are in [`between`]. A configuration's
+//! partition stores them as its Deltas stream, which replays mark by mark
+//! along the main line to the node set of every earlier state (§3.1, Stored
+//! states). The first word of a feature's `moPMarkRecord_c` is the PMARK id
+//! of the mark set after it. A state joined to a feature is the state after
+//! it, `of: State(After(feature))`: its records those the partition's
+//! builder makes of that node set, its names those of [`Names::entries`],
+//! and its base the next later stated state, the last one on the
+//! configuration's latest state (§5.4). A stored state that is not stated
+//! has no evaluation, which §5.4 reads as not read, and charges a loss of
+//! its configuration.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{
+    DecodeContext, LimitScope, ResourceDimension, ResourceFailure, ResourceLimit,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -42,16 +42,22 @@ use cadmpeg_ir::design::ops::body::PatternInstances;
 use cadmpeg_ir::design::ops::surface::MeshKind;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::features::parameters::DesignConfiguration as ModelConfiguration;
 use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{EntityKind, EntitySchema};
 
 use super::names::Names;
+
+pub(super) mod between;
+use crate::history::project::neutral_configuration_id;
 use crate::loss::SldprtLossCode;
+use crate::records::FeatureHistory;
 
 /// The scope whose configurations' states are stated.
 pub(super) struct Scope<'a> {
+    pub(super) resolver: &'a CadIr,
     pub(super) definition: &'a ProductDefinitionId,
     pub(super) timeline: &'a ContainerId,
     /// The timeline's features, in member order.
@@ -65,6 +71,7 @@ pub(super) struct Scope<'a> {
 }
 
 /// The states of the configurations that are not active.
+#[derive(Default)]
 pub(super) struct States {
     /// The evaluation of each configuration whose state the source stores
     /// or flags.
@@ -90,7 +97,6 @@ pub(super) fn configuration_states(
     losses: &mut Vec<LossNote>,
 ) -> Result<States, CodecError> {
     let current = scope.current.iter().collect::<HashSet<_>>();
-    let (at, depended) = end_of_tree(scope);
     let mut evaluations = Vec::new();
     let mut records = 0;
     let mut held = BTreeMap::new();
@@ -99,14 +105,17 @@ pub(super) fn configuration_states(
         if Some(&configuration.id) == scope.active {
             continue;
         }
-        let native = ir.model.configurations.iter().find(|native| {
-            native.native_ref.is_some() && native.native_ref == configuration.native_ref
-        });
+        let (at, depended) = end_of_tree(scope, &configuration.id)?;
+        let native = configuration
+            .native_ref
+            .as_deref()
+            .and_then(|id| model_configuration(ir, id));
         let stale = native
             .is_some_and(|native| crate::decode::configuration_source_needs_update(ir, native));
         let bodies = native.and_then(|native| native.bodies.as_deref());
         let content = match bodies {
             Some(bodies) if bodies.iter().all(|body| !current.contains(body)) => {
+                admit_state(ctx, 0)?;
                 if index.is_none() {
                     index = Some(Reach::new(ctx, &ir.geometry)?);
                 }
@@ -174,22 +183,85 @@ pub(super) fn configuration_states(
             native_ref: None,
         });
     }
-    let retired = match &index {
-        Some(reach) if !held.is_empty() => {
-            let mut kept = BTreeSet::new();
-            topology_ids(&reach.state(ctx, scope.current)?, |id| {
-                kept.insert(id.as_str().to_owned());
-            });
-            held.retain(|id, _| !kept.contains(id));
-            held
-        }
-        _ => BTreeMap::new(),
-    };
+    if let Some(reach) = index.filter(|_| !held.is_empty()) {
+        let current = reach.state_ids(ctx, scope.current)?;
+        held.retain(|id, _| !current.contains(id.as_str()));
+    }
     Ok(States {
         evaluations,
         records,
-        retired,
+        retired: held,
     })
+}
+
+pub(super) fn model_configuration<'a>(ir: &'a CadIr, id: &str) -> Option<&'a ModelConfiguration> {
+    ir.model
+        .configurations
+        .iter()
+        .find(|native| native.native_ref.as_deref() == Some(id))
+}
+
+/// The geometry of inactive configurations that no current body reaches.
+pub(super) fn retired_records(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    histories: &[FeatureHistory],
+    current: &[BodyId],
+) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
+    let Some((configurations, active)) =
+        super::configurations::native_with_active(histories, ir.source.as_ref())
+    else {
+        return Ok(BTreeMap::new());
+    };
+    let mut index = None;
+    let mut retired = BTreeMap::new();
+    let active = &configurations[active].id;
+    for configuration in &configurations {
+        if &configuration.id == active {
+            continue;
+        }
+        let Some(bodies) = model_configuration(ir, &configuration.id)
+            .and_then(|native| native.bodies.as_deref())
+            .filter(|bodies| {
+                !bodies.is_empty() && bodies.iter().all(|body| !current.contains(body))
+            })
+        else {
+            continue;
+        };
+        if index.is_none() {
+            index = Some(Reach::new(ctx, &ir.geometry)?);
+        }
+        if let Some(reach) = &index {
+            let owner = neutral_configuration_id(&configuration.id)?;
+            for id in reach.state_ids(ctx, bodies)? {
+                retired
+                    .entry(id.to_owned())
+                    .or_insert_with(|| owner.clone());
+            }
+        }
+    }
+    if let Some(reach) = index {
+        let current = reach.state_ids(ctx, current)?;
+        retired.retain(|id, _| !current.contains(id.as_str()));
+    }
+    Ok(retired)
+}
+
+fn admit_state(ctx: &DecodeContext<'_>, base_depth: u64) -> Result<(), CodecError> {
+    let limit = ctx.policy().limits.max_state_chain_depth;
+    if base_depth < limit {
+        return Ok(());
+    }
+    Err(ResourceLimit {
+        scope: LimitScope::Session,
+        dimension: ResourceDimension::RecursionDepth,
+        reason: ResourceFailure::BudgetExceeded,
+        limit,
+        used: base_depth,
+        additional: 1,
+        operation: "SolidWorks evaluation-chain depth",
+    }
+    .into())
 }
 
 /// The loss of a configuration that is not active and whose partition the
@@ -223,22 +295,36 @@ fn not_stored(configuration: &DesignConfiguration, stale: bool, given_up: bool) 
 
 /// The state at the end of the tree, spelled after its last member that is
 /// not stateless (§5.4), and the features that state depends on.
-fn end_of_tree<'a>(scope: &Scope<'a>) -> (Position, HashSet<&'a FeatureId>) {
-    let last = scope
-        .features
-        .iter()
-        .rposition(|feature| !stateless(feature));
+fn end_of_tree<'a>(
+    scope: &Scope<'a>,
+    configuration: &ConfigurationId,
+) -> Result<(Position, HashSet<&'a FeatureId>), CodecError> {
+    let mut last = None;
+    for (index, feature) in scope.features.iter().enumerate() {
+        if !resolved_stateless(scope.resolver, feature, Some(configuration))? {
+            last = Some(index);
+        }
+    }
     let Some(last) = last else {
-        return (Position::Start(scope.timeline.clone()), HashSet::new());
+        return Ok((Position::Start(scope.timeline.clone()), HashSet::new()));
     };
     let depended = scope.features[..=last]
         .iter()
         .map(|feature| &feature.id)
         .collect();
-    (
+    Ok((
         Position::After(Member::Feature(scope.features[last].id.clone())),
         depended,
-    )
+    ))
+}
+
+fn resolved_stateless(
+    ir: &CadIr,
+    feature: &Feature,
+    configuration: Option<&ConfigurationId>,
+) -> Result<bool, CodecError> {
+    ir.is_stateless(&feature.id, configuration)
+        .map_err(|error| CodecError::malformed(error.to_string()))
 }
 
 /// `CadIr::is_stateless` in a configuration that overrides nothing (§5.4):
@@ -259,7 +345,7 @@ fn stateless(feature: &Feature) -> bool {
             matches!(pattern.instances, PatternInstances::Members(_))
         }
         FeatureOperation::Mesh(mesh) => matches!(mesh.kind, MeshKind::Section { .. }),
-        FeatureOperation::Unresolved { family } => matches!(
+        FeatureOperation::Unresolved { family, .. } => matches!(
             family,
             OperationFamily::Sketch
                 | OperationFamily::SpatialSketch
@@ -343,10 +429,9 @@ macro_rules! topology_arenas {
                 Ok(())
             }
 
-            /// The records that belong to the state of `bodies`, each arena
-            /// sorted by id: the records whose parent pointers lead to one of
-            /// them, and every record those reference.
-            fn state(&self, ctx: &DecodeContext<'_>, bodies: &[BodyId]) -> Result<Topology, CodecError> {
+            /// The records whose parent pointers lead to a body in `bodies`,
+            /// and every record those reference.
+            fn state_ids(&self, ctx: &DecodeContext<'_>, bodies: &[BodyId]) -> Result<HashSet<&'g str>, CodecError> {
                 let mut owned = HashSet::<&str>::new();
                 let mut pending = bodies
                     .iter()
@@ -364,6 +449,13 @@ macro_rules! topology_arenas {
                         self.references(ctx, id, &mut pending)?;
                     }
                 }
+                Ok(held)
+            }
+
+            /// The records that belong to the state of `bodies`, each arena
+            /// sorted by id.
+            fn state(&self, ctx: &DecodeContext<'_>, bodies: &[BodyId]) -> Result<Topology, CodecError> {
+                let held = self.state_ids(ctx, bodies)?;
                 let mut out = Topology::default();
                 $(
                     out.$field = self

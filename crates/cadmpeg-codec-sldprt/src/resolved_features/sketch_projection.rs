@@ -82,7 +82,8 @@ pub(crate) fn sketches(
                     .in_stream(source_stream.clone())
                     .costing(format!("{native_ref} states no sketch from this stream"))
                     .digest_only();
-                    given_up.push(ctx.give_up_part(part, error)?);
+                    let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                    given_up.push(ctx.give_up_part(part, cause, error)?);
                     continue;
                 }
             };
@@ -426,14 +427,14 @@ fn project_brep(
         let profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles)
             .ok()
             .filter(|profiles| !profiles.is_empty() || entities.len() > first_entity);
+        // An edge that does not project is a form the projection does not
+        // read, so each give-up here is undecoded.
         if profiles.is_none() && !refusals.is_empty() {
             losses.push(
                 cadmpeg_ir::unknown::part::GivenUpRecord::new(
                     sketch_id.clone(),
-                    format_args!(
-                        "{}: no edge of its face projects to a sketch entity",
-                        crate::loss::SldprtLossCode::SketchProfileRejected.kind()
-                    ),
+                    cadmpeg_ir::unknown::part::Cause::Undecoded,
+                    "no edge of its face projects to a sketch entity",
                 )
                 .at(cadmpeg_ir::SourceProvenance::in_stream(
                     "sldprt",
@@ -444,29 +445,23 @@ fn project_brep(
                 .loss(),
             );
         }
-        for (record, loop_id, entity) in refusals {
-            let consequence = match profiles {
-                Some(_) => format!(
-                    "sketch {sketch_id} states no entity for the edge and no profile for loop \
-                     {loop_id} or a later loop of face {}",
-                    face.id
-                ),
-                None => format!(
-                    "face {} of the feature-input stream states no sketch",
-                    face.id
-                ),
-            };
-            let why = crate::loss::SldprtLossCode::SketchProfileRejected
-                .note(format!("{record}; {consequence}"));
-            let given_up = profiles
-                .is_some()
-                .then(|| cadmpeg_ir::unknown::part::GivenUpRecord::caused_by(entity, &why).loss());
-            losses.push(why);
-            losses.extend(given_up);
-        }
         let Some(profiles) = profiles else {
             continue;
         };
+        for (record, loop_id, entity) in refusals {
+            losses.push(
+                cadmpeg_ir::unknown::part::GivenUpRecord::new(
+                    entity,
+                    cadmpeg_ir::unknown::part::Cause::Undecoded,
+                    format_args!(
+                        "{record}; sketch {sketch_id} states no entity for the edge and no \
+                         profile for loop {loop_id} or a later loop of face {}",
+                        face.id
+                    ),
+                )
+                .loss(),
+            );
+        }
         crate::annotations::note(
             annotations,
             &sketch_id,
@@ -639,7 +634,6 @@ mod projected_brep_output_tests {
                     .expect("plane frame"),
                 )),
                 source_object: None,
-                native_ref: None,
             }],
             faces: vec![Face {
                 id: FaceId::mint("test:model:face#plane").expect("face ID"),
@@ -650,13 +644,11 @@ mod projected_brep_output_tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             }],
             vertices: vec![Vertex {
                 id: VertexId::mint("test:model:vertex#free").expect("vertex ID"),
                 point: point_id.clone(),
                 tolerance: None,
-                native_ref: None,
             }],
             points: vec![Point::new(
                 point_id,
@@ -680,7 +672,6 @@ mod projected_brep_output_tests {
                 id: VertexId::mint(format!("test:model:vertex#{ordinal}")).unwrap(),
                 point: brep.points[0].id.clone(),
                 tolerance: None,
-                native_ref: None,
             });
         }
         // A missing point must not consume a projected entity ordinal.
@@ -690,7 +681,6 @@ mod projected_brep_output_tests {
                 id: VertexId::mint("test:model:vertex#missing").unwrap(),
                 point: PointId::mint("test:model:point#missing").unwrap(),
                 tolerance: None,
-                native_ref: None,
             },
         );
         let mut second_face = brep.faces[0].clone();

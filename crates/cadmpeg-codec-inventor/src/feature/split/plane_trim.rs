@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Work-plane body-trim operands.
 
-use cadmpeg_ir::features::operation_settings::BodyTrimSide;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::FeatureId;
 
 use crate::{
     feature::{
@@ -23,7 +21,7 @@ pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     plane: impl Fn(u32) -> Option<FeatureId>,
-) -> Option<FeatureDefinition> {
+) -> Option<super::super::operation::Operation> {
     if source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
     {
@@ -79,9 +77,11 @@ pub(super) fn definition<'a>(
             name_value: 0,
             value,
         }) if name.is_empty() => match value {
-            true if source.save_version_major == SIDE_TRUE_VERSION => BodyTrimSide::Forward,
+            true if source.save_version_major == SIDE_TRUE_VERSION => {
+                super::super::operation::TrimSide::Forward
+            }
             false if SIDE_FALSE_VERSIONS.contains(&source.save_version_major) => {
-                BodyTrimSide::Reverse
+                super::super::operation::TrimSide::Reverse
             }
             _ => return None,
         },
@@ -119,13 +119,12 @@ pub(super) fn definition<'a>(
         }
         _ => return None,
     }
-    Some(FeatureDefinition::Operation(
-        FeatureOperation::TrimBodiesAtPlane {
-            targets: BodySelection::Native(target.id()),
-            plane: plane(work_plane.record_ordinal()?)?,
-            keep,
-        },
-    ))
+    let name = target.id();
+    Some(super::super::operation::Operation::TrimAtPlane {
+        targets: super::super::maps::BodyOperand::one(name),
+        plane: plane(work_plane.record_ordinal()?)?,
+        keep,
+    })
 }
 
 #[cfg(test)]

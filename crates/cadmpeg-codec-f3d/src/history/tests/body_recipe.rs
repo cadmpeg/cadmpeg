@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::history::body_selections::{
     bind_direct_body_recipe_body_selection, FeatureBodySelectionInputs,
@@ -18,7 +17,6 @@ fn form33_without_unique_body_proof_remains_unresolved() {
         name: None,
         color: None,
         visible: Some(true),
-        native_ref: None,
         unstated: None,
     };
     let bodies = [body(1), body(2)];

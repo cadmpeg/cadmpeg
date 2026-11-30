@@ -377,7 +377,7 @@ pub(crate) mod design_parameter_legacy_287_prefix {
 /// Spec §3.1. Record length 35 B.
 ///
 /// ```text
-/// Offsets are relative to the class-372 parameter header through the expression length. The variable expression is followed by the class-287 expression trailer and remainder.
+/// Offsets are relative to the parameter header through the expression length. The variable expression is followed by a five-byte expression trailer and the class-287 remainder.
 /// ```
 pub(crate) mod design_parameter_compact_null_owner_prefix {
     /// Offset of `zero_run_15` (`bytes[15]`). Spec §3.1.
@@ -5047,6 +5047,8 @@ pub(crate) mod offset_23_extrude_prologue {
 pub(crate) mod current_extrude_operation_fields {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 42;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 0;
     /// Offset of `direction` (`u32`, little-endian). Spec §3.1.
     pub(crate) const DIRECTION: usize = 4;
     /// Offset of `face_extend` (`u32`, little-endian). Spec §3.1.
@@ -5091,6 +5093,28 @@ pub(crate) mod current_extrude_shape_target_extent_prefix {
     pub(crate) const ZERO_SEPARATOR: usize = 4;
     /// Offset of `first_side_extent` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FIRST_SIDE_EXTENT: usize = 5;
+}
+
+/// Byte offsets for the `sketch_extrude_boolean_scope_frame` record.
+///
+/// Spec §Records of a design with several sketch-driven Extrudes. Record length 371 B.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The feature item tail of 78 + 2L bytes starts at offset 371.
+/// ```
+pub(crate) mod sketch_extrude_boolean_scope_frame {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `flag` (`u8`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const FLAG: usize = 20;
+    /// Stated value of `flag` (`u8`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const FLAG_VALUE: u8 = 1;
+    /// Offset of `zero_run_6` (`bytes[6]`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const ZERO_RUN_6: usize = 21;
+    /// Offset of `prologue_byte` (`u8`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const PROLOGUE_BYTE: usize = 27;
+    /// Offset of `operation_fields` (`bytes[42]`). Spec §Records of a design with several sketch-driven Extrudes.
+    pub(crate) const OPERATION_FIELDS: usize = 28;
 }
 
 /// Byte offsets for the `early_distance_extrude_absent_prefix` record.
@@ -9260,6 +9284,34 @@ pub(crate) mod assembly_alternate_rigid_group_prefix {
     pub(crate) const FIRST_LOCATOR_REFERENCE: usize = 45;
 }
 
+/// Byte offsets for the `assembly_typed_alternate_rigid_group_prefix` record.
+///
+/// Spec §Assembly operands. Record length 187 B.
+///
+/// ```text
+/// The typed alternate prologue through its first two member references. Offsets are relative to the primary indexed header.
+/// ```
+pub(crate) mod assembly_typed_alternate_rigid_group_prefix {
+    /// Offset of `zero_run_8` (`bytes[8]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const ZERO_RUN_8: usize = 11;
+    /// Offset of `pathless_locator_reference` (`bytes[51]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const PATHLESS_LOCATOR_REFERENCE: usize = 26;
+    /// Offset of `zero_run_77` (`bytes[4]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const ZERO_RUN_77: usize = 77;
+    /// Offset of `locator_count` (`u32`, little-endian). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const LOCATOR_COUNT: usize = 81;
+    /// Offset of `first_locator_reference` (`bytes[51]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const FIRST_LOCATOR_REFERENCE: usize = 85;
+    /// Offset of `second_locator_reference` (`bytes[51]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const SECOND_LOCATOR_REFERENCE: usize = 136;
+}
+
 /// Byte offsets for the `assembly_compact_rigid_group_identity_locator` record.
 ///
 /// Spec §Assembly operands. Record length 52 B.
@@ -13398,6 +13450,13 @@ pub(crate) mod base_feature_protein_asset_manager {
 /// Record 0. Values are stated where every design agrees; the view block and the scene fields depend on the body.
 /// ```
 pub(crate) mod base_feature_asset_settings {
+    /// Offset of `key` (`bytes[17]`). Spec §Records of a Base Feature design.
+    pub(crate) const KEY: usize = 15;
+    /// Stated value of `key` (`bytes[17]`). Spec §Records of a Base Feature design.
+    pub(crate) const KEY_VALUE: [u8; 17] = [
+        0x0d, 0x00, 0x00, 0x00, 0x41, 0x73, 0x73, 0x65, 0x74, 0x53, 0x65, 0x74, 0x74, 0x69, 0x6e,
+        0x67, 0x73,
+    ];
     /// Offset of `unit_system` (`bytes[11]`). Spec §Records of a Base Feature design.
     pub(crate) const UNIT_SYSTEM: usize = 38;
     /// Offset of `view_a_extent_0` (`f64`, little-endian). Spec §Records of a Base Feature design.

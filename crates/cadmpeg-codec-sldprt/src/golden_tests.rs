@@ -222,6 +222,27 @@ fn fixtures_survive_the_semantic_write_path() {
             });
             continue;
         }
+        if name == "written_history_summary" {
+            // The part states no active configuration, so its partition is
+            // written from the document.
+            let source = decode_container(&bytes);
+            let fixture = bytes.as_slice();
+            semantic_roundtrip(&SldprtCodec, &name, &bytes, |outcome| match outcome {
+                SemanticOutcome::Written { report, bytes, .. } => {
+                    written_count += 1;
+                    assert_members_carried_or_named(&name, fixture, bytes, &report.losses);
+                    assert!(written_measures_agree(
+                        &name,
+                        &source,
+                        &decode_container(bytes)
+                    ));
+                }
+                SemanticOutcome::Refused { error } => {
+                    panic!("fixture `{name}`: the part writes: {error}")
+                }
+            });
+            continue;
+        }
         if name == "document_envelope" {
             // The part keeps its `SWObjects` member, and with it
             // every metadata record.
@@ -264,13 +285,13 @@ fn fixtures_survive_the_semantic_write_path() {
                     matches!(report.write_path(), WritePath::Patched { .. }),
                     "fixture `{name}`: retained records fed the write, so it patched rather than synthesized"
                 );
+                let written = decode_container(bytes);
                 let expected = match &source {
                     Ok(decoded) if omits_every_body(decoded.ir(), &report.losses) => {
                         brep_free_text(fixture, decoded)
                     }
                     _ => expected,
                 };
-                let written = decode_container(bytes);
                 if let Err(mismatch) = snapshots_agree(&expected, &neutral_text(bytes, &written)) {
                     panic!("fixture `{name}`: the semantically written container decodes to a different document: {mismatch}");
                 }
@@ -373,7 +394,9 @@ fn omits_every_body(
 }
 
 /// [`neutral_text`] of `decoded` without its B-rep: the document a write
-/// states when it omits every body.
+/// states when it omits every body. The write keeps the active
+/// configuration, and a part with configurations whose tree holds no feature
+/// states a scope, which types the part's root definition.
 fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     let mut ir = decoded.ir().clone();
     ir.geometry = cadmpeg_ir::document::Topology::default();
@@ -478,10 +501,16 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
             &bytes,
             ExpectedWritePath::Patched,
             |ir| {
-                visit_blind_extrude_lengths(ir, |depth| {
-                    *depth =
-                        cadmpeg_ir::scalar::NonZeroLength::new(depth.get() + MUTATION_MM).unwrap();
-                }) != 0
+                let depths = depths(ir);
+                for (_, depth) in &depths {
+                    crate::test_support::set_dimension(
+                        ir,
+                        "Depth",
+                        depth + MUTATION_MM,
+                        cadmpeg_ir::design::units::UnitSymbol::Mm,
+                    );
+                }
+                !depths.is_empty()
             },
             |outcome| match outcome {
                 MutationOutcome::Written {
@@ -494,10 +523,8 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
                         .unwrap_or_else(|error| {
                             panic!("fixture `{name}`: written container does not decode: {error}")
                         });
-                    let mut written = cadmpeg_test_support::EditableDecodeResult::from(written);
-                    let mut expected = edited.clone();
-                    let moved = depths(&mut expected);
-                    let returned = depths(&mut written.ir_mut());
+                    let moved = depths(edited);
+                    let returned = depths(written.ir());
                     assert_eq!(
                         returned.len(),
                         moved.len(),
@@ -506,7 +533,9 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
                         returned.len(),
                         moved.len()
                     );
-                    for (index, (returned, moved)) in returned.iter().zip(&moved).enumerate() {
+                    for (index, ((_, returned), (_, moved))) in
+                        returned.iter().zip(&moved).enumerate()
+                    {
                         assert!(
                             (returned - moved).abs() <= 1.0e-9,
                             "fixture `{name}`: blind depth {index} came back as {returned} rather than \
@@ -520,8 +549,10 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
                          or invented"
                     );
                     assert!(
-                        report.losses.iter().any(|loss| loss.code
-                            == crate::loss::SldprtLossCode::WriterSolidStaleAfterEdit.kind()),
+                        report
+                            .losses
+                            .iter()
+                            .any(|loss| loss.code.local_code() == "evaluation.stale"),
                         "fixture `{name}`: the stored B-rep shows the depth before the edit, and no \
                          loss says so: {:?}",
                         report.losses
@@ -539,15 +570,23 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
     assert_eq!(
         edited_count, FIXTURES_WITH_A_BLIND_DEPTH,
         "the number of fixtures carrying a one-sided blind extrusion changed; this lane is the only \
-         one that reaches `sync_neutral_features` from the corpus, so a drop here narrows it silently"
+         one that writes a design edit of the corpus, so a drop here narrows it silently"
     );
 }
 
-/// Every blind depth in `ir`, by value.
-fn depths(ir: &mut cadmpeg_ir::CadIr) -> Vec<f64> {
-    let mut values = Vec::new();
-    visit_blind_extrude_lengths(ir, |length| values.push(length.get()));
-    values
+/// Every design parameter `Depth` of `ir`, with its value.
+fn depths(ir: &cadmpeg_ir::CadIr) -> Vec<(cadmpeg_ir::features::ParameterId, f64)> {
+    ir.design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.name.as_ref().is_some_and(|name| *name == "Depth"))
+        .filter_map(|parameter| match parameter.value {
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => {
+                Some((parameter.id.clone(), value.get()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The size of each topological arena, so a rewrite that loses one fails.
@@ -572,15 +611,14 @@ const FIXTURES_WITH_A_BLIND_DEPTH: usize = 1;
 /// has the active configuration and B-rep required to exercise the edit guard.
 const LEGACY_FIXTURES_WITH_A_BLIND_DEPTH: usize = 1;
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. This codec has no geometry-depth cut, so every input delivers full.
+/// Geometry depth states the current model without its design or saved states.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(
         &SldprtCodec,
         &harness().fixture_inputs(),
     );
-    assert_eq!(summary.cut, 0, "{summary:?}");
+    assert_eq!(summary.cut, summary.inputs - summary.refused, "{summary:?}");
 }
 
 /// One frozen historical container intentionally has a cache header at the
@@ -625,7 +663,7 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
     let keywords = scan
         .blocks
         .iter()
-        .find(|block| block.section.name() == Some("Contents/Keywords"))
+        .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .expect("frozen Keywords block");
     assert_eq!(keywords.payload.as_slice(), br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel" DisplayState="Shaded"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension><EquationDrivenCurve Name="Profile" id="8"/></Extrusion></Keywords>"#);
     let partition = scan
@@ -670,9 +708,8 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
         .iter()
         .any(|loss| loss.code == crate::loss::SldprtLossCode::TopologyBodyHierarchyDerived.kind()));
     assert!(result.ir().source.is_some());
-    let mut ir = result.ir().clone();
     assert!(
-        !depths(&mut ir).is_empty(),
+        !depths(result.ir()).is_empty(),
         "legacy blind-depth coverage remains explicit"
     );
     verbatim_replay_holds(&SldprtCodec, "body_history", bytes);
@@ -762,10 +799,9 @@ fn complete_authored_golden_inputs_have_typed_geometry_and_active_configuration(
         }
         if name == "authored_complete_history" {
             assert_eq!(ir.model.features.len(), 2);
-            let mut ir = ir.clone();
-            let lengths = depths(&mut ir);
-            assert!(!lengths.is_empty());
-            assert!(lengths.iter().all(|length| *length == 12.5));
+            let depths = depths(ir);
+            assert!(!depths.is_empty());
+            assert!(depths.iter().all(|(_, depth)| *depth == 12.5));
         }
     }
     assert_eq!(

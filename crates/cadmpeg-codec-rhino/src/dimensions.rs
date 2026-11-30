@@ -204,12 +204,20 @@ fn scale_plane(
     let origin = value.origin.get();
     let mut scaled = [FiniteReal::ZERO; 3];
     for index in 0..3 {
-        scaled[index] = scaled_coordinate(origin[index], scale)
-            .ok_or_else(|| FramingError::structural(offset, "scaled dimension plane is invalid"))?;
+        scaled[index] = scaled_coordinate(origin[index], scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                offset,
+                "scaled dimension plane is invalid",
+            ))
+        })?;
     }
     value.origin = crate::settings::CoordinateLane::Admitted(scaled.into());
-    let constant = scaled_coordinate(value.equation[3], scale)
-        .ok_or_else(|| FramingError::structural(offset, "scaled dimension plane is invalid"))?;
+    let constant = scaled_coordinate(value.equation[3], scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            offset,
+            "scaled dimension plane is invalid",
+        ))
+    })?;
     value.equation = value.equation.with_fourth(constant);
     Ok(value)
 }
@@ -229,7 +237,7 @@ fn anonymous(
     }
     let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     if reader.i32()? != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             chunk.body().start,
             "unsupported dimension chunk major version",
         ));
@@ -353,10 +361,18 @@ fn scaled_point(
     offset: usize,
 ) -> Result<FiniteVector<2>, FramingError> {
     Ok([
-        scaled_coordinate(value[0], scale)
-            .ok_or_else(|| FramingError::structural(offset, "scaled dimension point is invalid"))?,
-        scaled_coordinate(value[1], scale)
-            .ok_or_else(|| FramingError::structural(offset, "scaled dimension point is invalid"))?,
+        scaled_coordinate(value[0], scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                offset,
+                "scaled dimension point is invalid",
+            ))
+        })?,
+        scaled_coordinate(value[1], scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                offset,
+                "scaled dimension point is invalid",
+            ))
+        })?,
     ]
     .into())
 }
@@ -404,7 +420,7 @@ pub(crate) fn legacy_annotation_direct(
 ) -> Result<LegacyAnnotation, FramingError> {
     let version = reader.u8()?;
     if version >> 4 != 1 || version & 0x0f != 0 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position() - 1,
             "unsupported direct legacy annotation version",
         ));
@@ -450,8 +466,11 @@ fn legacy_annotation_fields(
         }
     };
     let initial_style_index = annotation.i32()?;
-    let text_height = scaled_coordinate(annotation.f64()?, scale).ok_or_else(|| {
-        FramingError::structural(annotation.position() - 8, "invalid legacy text height")
+    let text_height = scaled_coordinate(annotation.f64()?, scale).map_err(|unscaled| {
+        unscaled.charge(FramingError::structural(
+            annotation.position() - 8,
+            "invalid legacy text height",
+        ))
     })?;
     let text_height = NonNegativeReal::from_finite(text_height).ok_or_else(|| {
         FramingError::structural(
@@ -587,7 +606,7 @@ pub(crate) fn v2_annotation_direct(
 ) -> Result<V2Annotation, FramingError> {
     let version_offset = reader.position();
     if reader.u8()? >> 4 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             version_offset,
             "unsupported direct V2 annotation version",
         ));
@@ -688,7 +707,7 @@ fn decode_legacy(
         let mut reader = BoundedReader::new(data, range.start, range.end)?;
         let version = reader.u8()?;
         if version >> 4 != 1 || version & 0x0f != 0 {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 range.start,
                 "unsupported direct legacy dimension version",
             ));
@@ -726,8 +745,11 @@ fn decode_legacy(
         LegacyDimensionFields::Radial
     } else if class == V5_ANGULAR {
         let angle = outer.f64()?;
-        let radius = scaled_coordinate(outer.f64()?, scale).ok_or_else(|| {
-            FramingError::structural(outer.position() - 8, "invalid legacy angular radius")
+        let radius = scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                outer.position() - 8,
+                "invalid legacy angular radius",
+            ))
         })?;
         let Some(angle) = NonNegativeReal::new(angle) else {
             return Err(FramingError::structural(
@@ -740,17 +762,17 @@ fn decode_legacy(
         let direction = outer.i32()?;
         let kink_offsets = if minor >= 1 {
             [
-                scaled_coordinate(outer.f64()?, scale).ok_or_else(|| {
-                    FramingError::structural(
+                scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
+                    unscaled.charge(FramingError::structural(
                         outer.position() - 8,
                         "invalid legacy ordinate kink offset",
-                    )
+                    ))
                 })?,
-                scaled_coordinate(outer.f64()?, scale).ok_or_else(|| {
-                    FramingError::structural(
+                scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
+                    unscaled.charge(FramingError::structural(
                         outer.position() - 8,
                         "invalid legacy ordinate kink offset",
-                    )
+                    ))
                 })?,
             ]
         } else {
@@ -985,8 +1007,12 @@ fn decode_v2(
         let angle = reader.f64()?;
         let radius_offset = reader.position();
         let raw_radius = reader.f64()?;
-        let radius = scaled_coordinate(raw_radius, scale)
-            .ok_or_else(|| FramingError::structural(radius_offset, "invalid V2 angular radius"))?;
+        let radius = scaled_coordinate(raw_radius, scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                radius_offset,
+                "invalid V2 angular radius",
+            ))
+        })?;
         // The scaled radius is admitted finite, and the unit scale is finite
         // and positive, so the stored radius is finite too.
         let angle = PositiveAngle::new(angle).filter(|value| value.get() <= V2_REALLY_BIG_NUMBER);
@@ -1027,7 +1053,7 @@ fn decode_v2(
             angle.get(),
         )
     } else {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             range.start,
             "unsupported V2 dimension class",
         ));
@@ -1159,12 +1185,20 @@ pub(crate) fn decode(
         }
         let first = point2(&mut outer)?;
         let second = point2(&mut outer)?;
-        let first_extension_offset = scaled_coordinate(outer.f64()?, scale).ok_or_else(|| {
-            FramingError::structural(outer.position() - 8, "angular extension offset is invalid")
-        })?;
-        let second_extension_offset = scaled_coordinate(outer.f64()?, scale).ok_or_else(|| {
-            FramingError::structural(outer.position() - 8, "angular extension offset is invalid")
-        })?;
+        let first_extension_offset =
+            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
+                unscaled.charge(FramingError::structural(
+                    outer.position() - 8,
+                    "angular extension offset is invalid",
+                ))
+            })?;
+        let second_extension_offset =
+            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
+                unscaled.charge(FramingError::structural(
+                    outer.position() - 8,
+                    "angular extension offset is invalid",
+                ))
+            })?;
         let offset = outer.position();
         let line = point2(&mut outer)?;
         let dimension_line_point = scaled_point(line, scale, offset)?;
@@ -1217,11 +1251,17 @@ pub(crate) fn decode(
             OrdinateAxis::Y
         };
         let kink_offsets = [
-            scaled_coordinate(outer.f64()?, scale).ok_or_else(|| {
-                FramingError::structural(outer.position() - 8, "invalid ordinate kink offset")
+            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
+                unscaled.charge(FramingError::structural(
+                    outer.position() - 8,
+                    "invalid ordinate kink offset",
+                ))
             })?,
-            scaled_coordinate(outer.f64()?, scale).ok_or_else(|| {
-                FramingError::structural(outer.position() - 8, "invalid ordinate kink offset")
+            scaled_coordinate(outer.f64()?, scale).map_err(|unscaled| {
+                unscaled.charge(FramingError::structural(
+                    outer.position() - 8,
+                    "invalid ordinate kink offset",
+                ))
             })?,
         ];
         Definition::Ordinate {
@@ -1237,14 +1277,15 @@ pub(crate) fn decode(
                 "invalid center-mark annotation type",
             ));
         }
-        let radius = scaled_coordinate(outer.f64()?, scale)
-            .and_then(NonNegativeReal::from_finite)
-            .ok_or_else(|| {
-                FramingError::structural(outer.position() - 8, "invalid center-mark radius")
-            })?;
+        let raw_radius = outer.f64()?;
+        let offset = outer.position() - 8;
+        let invalid = || FramingError::structural(offset, "invalid center-mark radius");
+        let radius = scaled_coordinate(raw_radius, scale)
+            .map_err(|unscaled| unscaled.charge(invalid()))
+            .and_then(|value| NonNegativeReal::from_finite(value).ok_or_else(invalid))?;
         Definition::CenterMark { radius }
     } else {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             range.start,
             "unsupported dimension class",
         ));
@@ -1339,18 +1380,19 @@ pub(crate) fn apply_userdata(
                 extra.payload_range.end,
                 archive,
             )?;
-            *first_extension_offset = scaled_coordinate(reader.f64()?, scale).ok_or_else(|| {
-                FramingError::structural(
-                    reader.position() - 8,
-                    "invalid V5 angular extension offset",
-                )
-            })?;
-            *second_extension_offset =
-                scaled_coordinate(reader.f64()?, scale).ok_or_else(|| {
-                    FramingError::structural(
+            *first_extension_offset =
+                scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+                    unscaled.charge(FramingError::structural(
                         reader.position() - 8,
                         "invalid V5 angular extension offset",
-                    )
+                    ))
+                })?;
+            *second_extension_offset =
+                scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+                    unscaled.charge(FramingError::structural(
+                        reader.position() - 8,
+                        "invalid V5 angular extension offset",
+                    ))
                 })?;
             reader.skip_remaining()?;
         }
@@ -1461,7 +1503,7 @@ pub(crate) fn project(
     key: &str,
     name: Option<&str>,
     object: &str,
-    order: u32,
+    model_space: bool,
 ) -> Result<
     (
         cadmpeg_ir::semantic_annotations::SemanticAnnotation,
@@ -1683,7 +1725,7 @@ pub(crate) fn project(
     }
 
     // Model-space text point via the dimension plane (stored UV, not world xyz).
-    let position = (!dimension.use_default_text_point)
+    let position = (model_space && !dimension.use_default_text_point)
         .then(|| {
             let [u, v] = dimension.user_text_point.get();
             let origin = dimension.plane.origin.get();
@@ -1764,39 +1806,11 @@ pub(crate) fn project(
             cadmpeg_ir::ids::Identity::try_from(object)
                 .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
             SemanticAnnotationKind::Dimension,
-            runtime_type.to_owned(),
-            order,
-            object.to_owned(),
+            Some(runtime_type.to_owned()),
+            Some(object.to_owned()),
         )
     };
     Ok((annotation, unresolved))
-}
-
-/// Serializes one decoded dimension without source-record identity.
-pub(crate) fn semantic_json(dimension: &Dimension) -> Result<String, cadmpeg_core::CodecError> {
-    struct DimensionJson<'a>(&'a cadmpeg_ir::semantic_annotations::SemanticAnnotation);
-    impl serde::Serialize for DimensionJson<'_> {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            use serde::ser::SerializeMap;
-            let mut map = serializer.serialize_map(Some(7))?;
-            map.serialize_entry("format", &self.0.format)?;
-            map.serialize_entry("kind", "dimension")?;
-            map.serialize_entry("parameters", &self.0.parameters)?;
-            map.serialize_entry("position", &self.0.position)?;
-            map.serialize_entry("references", &self.0.references)?;
-            map.serialize_entry("runtime_type", &self.0.runtime_type)?;
-            map.serialize_entry("value", &self.0.value)?;
-            map.end()
-        }
-    }
-    let (annotation, _) = project(
-        dimension,
-        "embedded-history-dimension",
-        None,
-        "rhino:dimension:annotation#embedded-history-dimension",
-        0,
-    )?;
-    crate::wire::canonical_json(&DimensionJson(&annotation))
 }
 
 #[cfg(test)]
@@ -1866,10 +1880,10 @@ pub(crate) mod tests {
 
     use super::{
         angular_measurement, apply_userdata, legacy_text_scaling, modern_annotation_type,
-        semantic_json, v2_annotation_direct, v2_effective_text, Definition, DimensionFamily,
-        OrdinateAxis, ANGULAR, ANONYMOUS, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR,
-        V2_LINEAR, V2_RADIAL, V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA,
-        V5_LINEAR, V5_ORDINATE, V5_RADIAL,
+        v2_annotation_direct, v2_effective_text, Definition, DimensionFamily, OrdinateAxis,
+        ANGULAR, ANONYMOUS, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
+        V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE,
+        V5_RADIAL,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::objects::ClassUserdata;
@@ -2336,15 +2350,16 @@ pub(crate) mod tests {
         .expect("required invariant");
         assert_eq!(linear.measurement, 60.0);
         assert_eq!(linear.horizontal_direction.get(), [1.0, 0.0]);
-        let semantic: serde_json::Value =
-            serde_json::from_str(&semantic_json(&linear).expect("required invariant"))
-                .expect("required invariant");
-        assert_eq!(semantic["kind"], "dimension");
-        assert_eq!(semantic["runtime_type"], "linear_dimension");
-        assert!(
-            (semantic["value"].as_f64().expect("required invariant") - 60.0).abs() < 1.0e-12,
-            "{semantic:?}"
-        );
+        let (annotation, _) = super::project(
+            &linear,
+            "linear-dimension",
+            None,
+            "rhino:dimension:annotation#linear-dimension",
+            false,
+        )
+        .expect("dimension projection");
+        assert_eq!(annotation.runtime_type.as_deref(), Some("linear_dimension"));
+        assert_eq!(annotation.value.map(FiniteReal::get), Some(60.0));
 
         let radial_family = [3.0_f64, 4.0, 8.0, 9.0]
             .into_iter()
@@ -2425,40 +2440,50 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn dimension_semantic_json_matches_the_projection() {
+    fn text_position_requires_model_space() {
         let family = [3.0_f64, 4.0, 8.0, 9.0]
             .into_iter()
             .flat_map(f64::to_le_bytes)
             .collect::<Vec<_>>();
-        let bytes = payload(1, &family);
+        let plane = plane_bytes(
+            [10.0, 20.0, 30.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0, -30.0],
+        );
+        let bytes = dimension_payload(1, &family, [0; 16], &plane, Some([2.0, 3.0]));
         let dimension = test_decode(
             &bytes,
             LINEAR,
             0..bytes.len(),
-            crate::test_support::millimeter_scale(10.0),
+            MillimeterScale::IDENTITY,
             ArchiveVersion::V8,
         )
-        .expect("valid linear dimension");
-        let (annotation, _) = super::project(
-            &dimension,
-            "embedded-history-dimension",
-            None,
-            "rhino:dimension:annotation#embedded-history-dimension",
-            0,
-        )
-        .expect("dimension projection");
-        let baseline = cadmpeg_core::json!({
-            "kind": "dimension",
-            "runtime_type": annotation.runtime_type,
-            "value": annotation.value,
-            "format": annotation.format,
-            "position": annotation.position,
-            "references": annotation.references,
-            "parameters": annotation.parameters,
-        })
-        .to_string();
-        let semantic = super::semantic_json(&dimension).expect("semantic JSON");
-        assert_eq!(semantic, baseline);
+        .unwrap();
+        let project = |model_space| {
+            super::project(
+                &dimension,
+                "test",
+                None,
+                "rhino:dimension:annotation#test",
+                model_space,
+            )
+            .unwrap()
+            .0
+        };
+        let model = project(true);
+        let page = project(false);
+        assert_eq!(model.position.unwrap().get(), [12.0, 23.0, 30.0]);
+        assert!(page.position.is_none());
+        for key in [
+            "user_text_point",
+            "plane_origin",
+            "plane_x_axis",
+            "plane_y_axis",
+        ] {
+            assert_eq!(page.parameters.get(key), model.parameters.get(key));
+            assert!(page.parameters.contains_key(key));
+        }
     }
 
     #[test]

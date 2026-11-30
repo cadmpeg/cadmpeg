@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split-face, body-modifier, and operation-identity projection tests.
-#![allow(clippy::unwrap_used)]
 
 use crate::history::bind::bind_definition_sketch;
 use crate::history::bind::derive_feature_outputs;
@@ -8,10 +7,12 @@ use crate::history::project::modify::project_fillet;
 use crate::history::project::neutral_feature_id;
 use crate::history::project::project_configurations;
 use crate::history::project::project_features;
-use crate::history::project::project_semantic_notes;
+use crate::history::project::project_notes;
 use crate::history::tests::feature;
 use crate::records::Configuration;
 use crate::records::FeatureHistory;
+use crate::resolved_features::datums::Plane;
+use crate::test_support::datums::placed;
 use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::direct_edit::SplitFaceTool;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
@@ -22,6 +23,7 @@ use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::FeatureDefinition;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::pmi::{PmiDefinition, PresentationForm};
 use std::collections::BTreeMap;
 
 #[test]
@@ -61,7 +63,11 @@ fn split_face_path_uses_the_prebound_source_sketch() {
         features: vec![split.clone(), sketch.clone()],
     };
 
-    let projected = project_features(std::slice::from_ref(&history)).unwrap();
+    let projected = project_features(
+        std::slice::from_ref(&history),
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let split_feature = projected
         .iter()
         .find(|candidate| candidate.native_ref.as_deref() == Some(split.id.as_str()))
@@ -108,12 +114,12 @@ fn split_face_path_binds_to_projected_sketch_geometry() {
 }
 
 #[test]
-fn standalone_history_note_projects_as_text_annotation_not_feature() {
+fn standalone_history_note_projects_as_presentation_not_feature() {
     let mut note = feature("sldprt:history:feature#7:3", Some("42"), 3);
     note.xml_tag = "Note".into();
     note.name = "Manufacturing note".into();
     note.kind = "Note".into();
-    note.text = Some("REMOVE ALL BURRS".into());
+    note.text = Some("REMOVE ALL BURRS\r\nBREAK EDGES\rDEGREASE".into());
     let history = FeatureHistory {
         id: "history".into(),
         part_name: None,
@@ -123,22 +129,29 @@ fn standalone_history_note_projects_as_text_annotation_not_feature() {
         features: vec![note.clone()],
     };
 
-    let annotations =
-        project_semantic_notes(std::slice::from_ref(&history)).expect("semantic note projection");
-    assert!(project_features(&[history]).unwrap().is_empty());
+    let notes = project_notes(std::slice::from_ref(&history)).expect("note projection");
+    assert!(project_features(
+        &[history],
+        &crate::resolved_features::datums::Datums::default()
+    )
+    .unwrap()
+    .is_empty());
+    let [projected] = notes.as_slice() else {
+        panic!("one note");
+    };
+    assert_eq!(projected.id.as_str(), "sldprt:history:note#7:3");
+    assert_eq!(projected.name.as_deref(), Some("Manufacturing note"));
+    assert_eq!(projected.native_ref.as_deref(), Some(note.id.as_str()));
+    assert!(projected.targets.is_empty());
+    let PmiDefinition::Presentation(presentation) = &projected.definition else {
+        panic!("a presentation");
+    };
+    assert_eq!(presentation.form, Some(PresentationForm::Note));
     assert_eq!(
-        annotations[0].id.as_str(),
-        "sldprt:semantic-annotation:note#7:3"
+        presentation.text.as_deref(),
+        Some("REMOVE ALL BURRS\nBREAK EDGES\nDEGREASE")
     );
-    assert!(matches!(
-        annotations.as_slice(),
-        [cadmpeg_ir::semantic_annotations::SemanticAnnotation {
-            kind: cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-            text,
-            native_ref,
-            ..
-        }] if text == &["REMOVE ALL BURRS"] && native_ref == &note.id
-    ));
+    assert_eq!(presentation.placement, None);
 }
 
 #[test]
@@ -240,10 +253,6 @@ fn source_less_offset_plane_resolves_a_native_feature_reference() {
     offset
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("D1"), "6".into());
-    offset.properties.insert(
-        cadmpeg_core::nonblank_literal!("Reference"),
-        principal.id.clone(),
-    );
     let history = FeatureHistory {
         id: "history".into(),
         part_name: None,
@@ -253,7 +262,13 @@ fn source_less_offset_plane_resolves_a_native_feature_reference() {
         features: vec![principal, offset],
     };
 
-    let projected = project_features(&[history]).unwrap();
+    let histories = [history];
+    let plane = Plane {
+        source: Some("principal-native".into()),
+        ..Plane::default()
+    };
+    let datums = placed(&histories, [("offset-native", plane)]);
+    let projected = project_features(&histories, &datums).unwrap();
     assert!(matches!(
         projected[1].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane {
@@ -279,7 +294,11 @@ fn body_modifier_uses_native_source_identity_instead_of_history_position() {
         configurations: Vec::new(),
         features: vec![first, second],
     }];
-    let mut projected = project_features(&histories).unwrap();
+    let mut projected = project_features(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let body_modifiers = vec![("sldprt:brep:body#333".into(), 900)];
 
     derive_feature_outputs(
@@ -316,7 +335,11 @@ fn a_history_position_does_not_resolve_a_body_modifier_source() {
             feature("second-native", Some("900"), 1),
         ],
     }];
-    let mut projected = project_features(&histories).unwrap();
+    let mut projected = project_features(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     derive_feature_outputs(
         &mut projected,
         &histories,
@@ -355,7 +378,11 @@ fn body_modifier_source_is_unresolved_when_history_is_ambiguous() {
             features: vec![feature("b", Some("900"), 0), feature("b-next", None, 1)],
         },
     ];
-    let mut projected = project_features(&histories).unwrap();
+    let mut projected = project_features(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     let body_modifiers = vec![("sldprt:brep:body#333".into(), 900)];
 
     derive_feature_outputs(
@@ -433,26 +460,29 @@ fn native_operation_identity_selects_surface_and_solid_projectors() {
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("D1"), "3deg".into());
 
-    let projected = project_features(&[FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            dome,
-            rib,
-            surface_loft,
-            cut_loft,
-            surface_extrude,
-            offset_surface,
-            knit_surface,
-            filled_surface,
-            trim_surface,
-            extend_surface,
-            draft,
-        ],
-    }])
+    let projected = project_features(
+        &[FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![
+                dome,
+                rib,
+                surface_loft,
+                cut_loft,
+                surface_extrude,
+                offset_surface,
+                knit_surface,
+                filled_surface,
+                trim_surface,
+                extend_surface,
+                draft,
+            ],
+        }],
+        &crate::resolved_features::datums::Datums::default(),
+    )
     .unwrap();
 
     assert!(matches!(

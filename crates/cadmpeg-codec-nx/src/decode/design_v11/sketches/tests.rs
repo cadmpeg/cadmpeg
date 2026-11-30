@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::selection::{Anchor, Picks};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::check::Check;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::topology::Unstated;
+
+use super::super::tests::{history, operation, project_history};
+use super::*;
+use crate::loss::NxLossCode;
+use crate::native::operation::{Definition, Operation, SketchEntityKind, SketchEntityRecord};
+
+const SKETCH: &str = "nx:feature-history:sketch#a";
+
+fn entity(key: &str, kind: SketchEntityKind) -> SketchEntityRecord {
+    SketchEntityRecord {
+        id: SketchEntityId::mint(format!("nx:feature-history:sketch-entity#{key}")).unwrap(),
+        kind,
+        native_ref: format!("nx:feature-history:point#{key}"),
+        source_offset: 0,
+    }
+}
+
+fn sketch(entities: Vec<SketchEntityRecord>) -> Operation {
+    let record = SketchRecord {
+        id: SketchId::mint(SKETCH).unwrap(),
+        native_ref: "nx:feature-history:operation-label#a".to_owned(),
+        entities,
+    };
+    operation("a", "SKETCH", Definition::Sketch(record))
+}
+
+fn projected(operation: Operation) -> (CadIr, Vec<LossNote>) {
+    let mut ir = CadIr::empty();
+    let losses = project_history(&mut ir, &history(vec![operation]));
+    let findings = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == Check::Design)
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+    assert_eq!(findings, Vec::<String>::new());
+    (ir, losses)
+}
+
+fn unprojected(losses: &[LossNote]) -> Vec<&str> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::SketchDesignUnprojected.kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
+fn a_sketch_operation_states_its_sketch_with_its_native_points() {
+    let (ir, losses) = projected(sketch(vec![
+        entity("g0", SketchEntityKind::PointGroup),
+        entity("p1", SketchEntityKind::FixedPoint),
+    ]));
+    let [feature] = ir.design.features.as_slice() else {
+        panic!("one feature");
+    };
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::Sketch(SketchId::mint(SKETCH).unwrap())
+    );
+    assert_eq!(feature.name.as_deref(), Some("SKETCH"));
+    assert_eq!(feature.unstated, Some(Unstated::Members));
+    let [sketch] = ir.design.sketches.as_slice() else {
+        panic!("one design sketch");
+    };
+    assert_eq!(sketch.owner.as_str(), "nx:feature-history:feature#a");
+    assert_eq!(sketch.name, None);
+    assert!(sketch.source_settings.is_empty());
+    assert_eq!(
+        sketch.native_ref.as_deref(),
+        Some("nx:feature-history:operation-label#a")
+    );
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("a placed plane");
+    };
+    assert_eq!(plane.resolved, None);
+    let [ConstructionInput {
+        role: None,
+        reference: Some(InputReference::Picks(selection)),
+        value: None,
+        reversed: None,
+    }] = plane.inputs.as_slice()
+    else {
+        panic!("one unread support input");
+    };
+    assert_eq!(selection.at, Anchor::Input);
+    assert_eq!(selection.picks, Picks::Unread);
+
+    let entities = ir
+        .design
+        .sketch_entities
+        .iter()
+        .map(|entity| {
+            let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
+                panic!("a defined entity with no solved curve");
+            };
+            let EntityForm::Native(kind) = form.as_ref() else {
+                panic!("a native entity");
+            };
+            (
+                entity.id.as_str(),
+                entity.sketch.as_str(),
+                kind.as_str(),
+                entity.construction,
+                entity.native_ref.as_deref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        entities,
+        [
+            (
+                "nx:feature-history:sketch-entity#g0",
+                SKETCH,
+                "nx:nx-point-group",
+                None,
+                Some("nx:feature-history:point#g0")
+            ),
+            (
+                "nx:feature-history:sketch-entity#p1",
+                SKETCH,
+                "nx:nx-fixed-point",
+                None,
+                Some("nx:feature-history:point#p1")
+            ),
+        ]
+    );
+    assert_eq!(unprojected(&losses), Vec::<&str>::new());
+}
+
+#[test]
+fn a_sketch_of_no_read_entity_is_stated_and_charges_a_loss_naming_it() {
+    let (ir, losses) = projected(sketch(Vec::new()));
+    assert_eq!(ir.design.sketches.len(), 1);
+    assert!(ir.design.sketch_entities.is_empty());
+    assert_eq!(
+        unprojected(&losses),
+        ["The decoder reads no entity of the sketch of NX feature nx:feature-history:feature#a."]
+    );
+}
+
+/// An expression that a sketch operation consumes is an option of its sketch.
+#[test]
+fn the_uses_of_a_sketch_operation_are_options_of_its_sketch() {
+    let mut operation = sketch(Vec::new());
+    operation.uses = vec![crate::native::operation::ParameterUse {
+        id: "nx:feature-history:parameter-use#a-p1".to_owned(),
+        expression: "nx:om-entry-0:expression#p1".to_owned(),
+    }];
+    let mut ir = CadIr::empty();
+    super::super::tests::install_expressions(&mut ir, &[("p1", "p1", "10", None)]);
+    project_history(&mut ir, &history(vec![operation]));
+    assert_eq!(
+        ir.design.sketches[0].native_options["nx:feature-history:parameter-use#a-p1"],
+        NativeOption::Length(Dimension::Parameter(ir.design.parameters[0].id.clone()))
+    );
+}

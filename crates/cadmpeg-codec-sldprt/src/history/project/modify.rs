@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet, chamfer, and body/face-edit projection.
 
-use crate::records::{Feature, FeatureContent};
+use crate::records::{BodyRetention, Feature, FeatureContent};
 use cadmpeg_ir::features::direct_edit::{
     AxisAngle, FaceMotion, FlexForm, FlexMode, ScaleCenter, ScaleFactors,
 };
@@ -22,7 +22,7 @@ fn property_text(feature: &Feature, name: &str) -> Option<String> {
     feature.properties.get(name).cloned()
 }
 
-pub(super) fn project_fillet(feature: &Feature) -> FeatureDefinition {
+pub(crate) fn project_fillet(feature: &Feature) -> FeatureDefinition {
     let radius = if let Some(radius) = feature
         .parameters
         .get("Radius")
@@ -137,7 +137,7 @@ pub(crate) fn fillet_radius_parameter_has_native_display(
         && dimension_display(expression).is_some()
 }
 
-fn variable_fillet(feature: &Feature) -> bool {
+pub(crate) fn variable_fillet(feature: &Feature) -> bool {
     feature.kind.eq_ignore_ascii_case("VarFillet")
         || feature
             .input_class
@@ -260,7 +260,7 @@ pub(super) fn project_combine(feature: &Feature) -> Option<FeatureDefinition> {
     }))
 }
 
-pub(in crate::history) fn body_retention_mode(feature: &Feature) -> Option<BodyRetentionMode> {
+pub(crate) fn body_retention_mode(feature: &Feature) -> Option<BodyRetention> {
     let value = feature
         .properties
         .get("Mode")
@@ -269,20 +269,29 @@ pub(in crate::history) fn body_retention_mode(feature: &Feature) -> Option<BodyR
         .iter()
         .any(|name| value.eq_ignore_ascii_case(name))
     {
-        Some(BodyRetentionMode::DeleteSelected)
+        Some(BodyRetention::DeleteSelected)
     } else if ["keep", "keepbody"]
         .iter()
         .any(|name| value.eq_ignore_ascii_case(name))
     {
-        Some(BodyRetentionMode::KeepSelected)
+        Some(BodyRetention::KeepSelected)
     } else if feature.xml_tag.eq_ignore_ascii_case("DeleteBody") {
-        Some(BodyRetentionMode::DeleteSelected)
+        Some(BodyRetention::DeleteSelected)
     } else if feature.xml_tag.eq_ignore_ascii_case("KeepBody") {
-        Some(BodyRetentionMode::KeepSelected)
+        Some(BodyRetention::KeepSelected)
     } else if feature.kind.trim().eq_ignore_ascii_case("Body-Delete/Keep") {
-        Some(BodyRetentionMode::Unresolved)
+        Some(BodyRetention::Unresolved)
     } else {
         None
+    }
+}
+
+/// The v10 form of `retention`.
+pub(crate) fn stated_retention(retention: BodyRetention) -> BodyRetentionMode {
+    match retention {
+        BodyRetention::Unresolved => BodyRetentionMode::Unresolved,
+        BodyRetention::DeleteSelected => BodyRetentionMode::DeleteSelected,
+        BodyRetention::KeepSelected => BodyRetentionMode::KeepSelected,
     }
 }
 
@@ -300,7 +309,7 @@ pub(super) fn project_cut_with_surface(feature: &Feature) -> FeatureDefinition {
 }
 
 pub(super) fn project_delete_body(feature: &Feature) -> Option<FeatureDefinition> {
-    let mode = body_retention_mode(feature)?;
+    let mode = stated_retention(body_retention_mode(feature)?);
     Some(FeatureDefinition::Operation(FeatureOperation::DeleteBody {
         bodies: property_text(feature, "Bodies")
             .map_or(BodySelection::Unresolved, BodySelection::Native),
@@ -515,7 +524,7 @@ pub(super) fn project_scale(feature: &Feature) -> FeatureDefinition {
     })
 }
 
-pub(super) fn project_chamfer(feature: &Feature) -> FeatureDefinition {
+pub(crate) fn project_chamfer(feature: &Feature) -> FeatureDefinition {
     let length = |name, positional| {
         feature
             .parameters

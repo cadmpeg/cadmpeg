@@ -846,10 +846,10 @@ const ATTACHMENT_STATE_REFERENCES: [[u8; 16]; 7] = [
 
 pub(crate) fn native_kind_losses(
     inventory: &super::FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::loss::InventorLossCode;
-    let (attached_plates, bends, corner_rounds) = native_kind_counts(inventory, features);
+    let (attached_plates, bends, corner_rounds) = native_kind_counts(inventory, nodes);
     let mut losses: Vec<_> = edge_inventory_loss(inventory).into_iter().collect();
     if !inventory.unread_style_versions.is_empty() {
         losses.push(InventorLossCode::FeatureSheetMetalStyleVersionUnread.note(format!(
@@ -877,13 +877,10 @@ pub(crate) fn native_kind_losses(
             "Retained {corner_rounds} sheet-metal corner round(s) as native: the edge selections, radius operands, controls, or result references do not close the neutral fillet."
         )));
     }
-    for feature in features {
-        if matches!(feature.evaluation.definition(),
-            cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Native { kind, .. })
-                if kind.as_str() == "SheetMetalCorner")
-        {
+    for (node, family) in nodes.native() {
+        if family == "SheetMetalCorner" {
             losses.push(InventorLossCode::FeatureSheetMetalCornerEffectNative.note(format!(
-                "Retained {} as native: the corner treatment, paired bend, controls, or complete generated-name evidence do not close the unchanged branch.", feature.id)));
+                "Retained {} as native: the corner treatment, paired bend, controls, or complete generated-name evidence do not close the unchanged branch.", node.id)));
         }
     }
     losses
@@ -893,23 +890,16 @@ pub(crate) fn native_kind_losses(
 /// with the first refused check.
 pub(crate) fn face_losses(
     refusals: &std::collections::BTreeMap<String, &'static str>,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    features
-        .iter()
-        .filter(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            )
-        })
-        .filter_map(|feature| {
-            let detail = refusals.get(feature.native_ref.as_deref()?)?;
+    nodes
+        .native()
+        .filter_map(|(node, _)| {
+            let detail = refusals.get(node.record.as_str())?;
             Some(
                 crate::loss::InventorLossCode::FeatureSheetMetalFaceRefused.note(format!(
                     "Retained {} as native: the first refused face-plate check is {detail}.",
-                    feature.id
+                    node.id
                 )),
             )
         })
@@ -921,10 +911,9 @@ pub(crate) fn face_losses(
 /// source record has an attached-plate, face, or contour-flange refusal.
 pub(crate) fn unexplained_losses(
     inventory: &super::FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: super::node::Nodes<'_>,
     refused: impl Fn(&str) -> bool,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let sources = cadmpeg_core::decode::unique_index(
         inventory
             .features
@@ -951,17 +940,9 @@ pub(crate) fn unexplained_losses(
         })
     };
     let mut losses = Vec::new();
-    for feature in features {
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
-            continue;
-        }
-        let Some(source) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| sources.get(id))
+    for (node, _) in nodes.native() {
+        let Some(source) = sources
+            .get(node.record.as_str())
             .and_then(Option::as_ref)
             .copied()
         else {
@@ -1021,7 +1002,7 @@ pub(crate) fn unexplained_losses(
         losses.push(
             crate::loss::InventorLossCode::FeatureSheetMetalNativeUnexplained.note(format!(
                 "Retained {} as native with no other sheet-metal note; the projection stage is {detail}.",
-                feature.id
+                node.id
             )),
         );
     }
@@ -1052,19 +1033,11 @@ fn edge_inventory_loss(
 
 pub(crate) fn native_kind_counts(
     inventory: &super::FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> (usize, usize, usize) {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let native: std::collections::HashSet<_> = features
-        .iter()
-        .filter_map(|feature| {
-            matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            )
-            .then_some(feature.native_ref.as_deref())
-            .flatten()
-        })
+    let native: std::collections::HashSet<_> = nodes
+        .native()
+        .map(|(node, _)| node.record.as_str())
         .collect();
     let labels = cadmpeg_core::decode::unique_index(inventory.labels.iter().map(|label| {
         (
@@ -1124,65 +1097,64 @@ const BEND_CLASS_ID: [u8; 16] = [
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn retained_control_losses<'a>(
-    features: impl IntoIterator<Item = &'a cadmpeg_ir::features::Feature>,
+pub(crate) fn retained_control_losses(
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use super::operation::Operation;
     use crate::loss::InventorLossCode;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    features.into_iter().flat_map(|feature| {
-        let (code, controls) = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate { .. }) => (
+    nodes.stated().flat_map(|(node, operation)| {
+        let (code, controls) = match operation {
+            Operation::AttachedPlate { .. } => (
                 InventorLossCode::FeatureSheetMetalAttachmentControlsRetained,
                 "plate slot-0 construction wire, plate slot-1 direction, attachment control, type-9 first and second modes, direction references, first and second options, state bytes, optional extension state, plate scalar, relief Boolean, and transition Boolean",
             ),
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalBend { .. }) => (
+            Operation::Bend(_) => (
                 InventorLossCode::FeatureSheetMetalBendControlsRetained,
                 "plate slot-0 construction wire, plate slot-1 direction, attachment control, type-9 first and second modes, direction references, first and second options, state bytes, optional extension state, bend scalar and state, slot-10 Boolean, relief Boolean, and transition Boolean",
             ),
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalContourFlange { .. }) => {
+            Operation::Contour { .. } => {
                 return vec![
                     InventorLossCode::FeatureSheetMetalContourControlsRetained.note(format!(
                         "Projected {} with the type-9 attachment modes, second attachment direction, attachment Booleans and state bytes, relief, transition, corner control, plate-side enumeration, and the bend and corner records retained in its native records; the neutral factor stays unresolved.",
-                        feature.id
+                        node.id
                     )),
                     InventorLossCode::FeatureSheetMetalStyleFormsNative.note(format!(
                         "Projected {} with relief and transition forms set by the document style; the form definitions remain in the native document style.",
-                        feature.id
+                        node.id
                     )),
                 ];
             }
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalUnfold { .. }) => {
+            Operation::Unfold { .. } => {
                 return vec![InventorLossCode::FeatureSheetMetalFoldControlsRetained.note(format!(
                     "Projected {} with the body selection, slot-3 Boolean, slot-4 list, and type-5 enumeration retained in its native records; the stationary face and the bend faces stay native face-item references, and the all-bends flag and the neutral factor stay unresolved.",
-                    feature.id
+                    node.id
                 ))];
             }
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalRefold { .. }) => {
+            Operation::Refold => {
                 return vec![
                     InventorLossCode::FeatureSheetMetalFoldControlsRetained.note(format!(
                         "Projected {} with the body selection, stationary face item, bend face collection, slot-3 Boolean, slot-4 list, and type-5 enumeration retained in its native records.",
-                        feature.id
+                        node.id
                     )),
                     InventorLossCode::FeatureSheetMetalRefoldSourceUnresolved.note(format!(
                         "Projected {} with no source Unfold: the Refold record stores no reference to an Unfold.",
-                        feature.id
+                        node.id
                     )),
                 ];
             }
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalCorner { .. }) => (
+            Operation::Corner { .. } => (
                 InventorLossCode::FeatureSheetMetalCornerControlsRetained,
                 "corner gap, size, Jacobi radius, relief-form and secondary-form enumerations, type-8 corner form, control and option Booleans, raw word, feature dimensions, and profile, attachment, and result references",
             ),
             _ => return Vec::new(),
         };
-        let mut losses = vec![code.note(format!("Projected {} with {controls} retained in its native records.", feature.id))];
-        if let FeatureDefinition::Operation(FeatureOperation::SheetMetalBend { relief, transition, .. }) = feature.evaluation.definition() {
-            if matches!(relief.form, cadmpeg_ir::features::sheet_metal_forms::SheetMetalReliefForm::StyleDefault)
-                || matches!(transition.form, cadmpeg_ir::features::sheet_metal_forms::SheetMetalTransitionForm::StyleDefault) {
-                losses.push(InventorLossCode::FeatureSheetMetalStyleFormsNative.note(format!(
-                    "Projected {} with relief or transition set to StyleDefault; the form definitions remain in the native document style.", feature.id
-                )));
-            }
+        let mut losses = vec![code.note(format!("Projected {} with {controls} retained in its native records.", node.id))];
+        // A bend record reads the radius of its relief and transition only, so
+        // both forms are the style's.
+        if matches!(operation, Operation::Bend(_)) {
+            losses.push(InventorLossCode::FeatureSheetMetalStyleFormsNative.note(format!(
+                "Projected {} with relief or transition set to StyleDefault; the form definitions remain in the native document style.", node.id
+            )));
         }
         losses
     }).collect()

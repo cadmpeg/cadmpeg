@@ -10,17 +10,26 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{
+    Anchor, Members, PickTarget, Picked, Picks, Selection, Witness,
+};
 use cadmpeg_ir::CadIr;
 
+use crate::design_v11::operations::edge_witness;
+use crate::feature::operation::operands::EdgeRead;
+use crate::feature::operation::{Operation, Operations};
 use crate::feature::sheet_metal::flange::{Flange, FlangeKind};
 use crate::feature::{FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind};
 use crate::pmdc::PmDcReference;
 
+/// The contour flange of the attached plate `source` under `parent`.
+/// `witness` gives the witness of the attachment edge with a selector
+/// source.
 pub(crate) fn definition<'a>(
     parent: &Flange,
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+    witness: impl Fn(u32) -> Option<Witness>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
     if FlangeKind::of(parent) != Some(FlangeKind::Contour)
         || parent.identity.segment_token != source.identity.segment_token
@@ -90,7 +99,7 @@ pub(crate) fn definition<'a>(
                 ]),
             }),
             domain: None,
-            witness: None,
+            witness: witness(edge.selector_source),
             resolved: None,
         });
     }
@@ -140,7 +149,11 @@ pub(crate) fn definition<'a>(
     }))))
 }
 
-pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<(), CodecError> {
+pub(crate) fn project(
+    ir: &mut CadIr,
+    inventory: &FeatureInventory,
+    operations: &Operations,
+) -> Result<(), CodecError> {
     let sources = unique_index(inventory.features.iter().map(|source| {
         (
             (
@@ -163,28 +176,60 @@ pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<()
         else {
             continue;
         };
-        let Some(operation) = definition(parent, source, |reference| {
-            properties
-                .get(&(token, reference.record_ordinal()?))
-                .and_then(Option::as_ref)
-                .copied()
-        })?
+        // The attached contour flange takes a plate that the operation stage
+        // keeps native or unresolved, and a plate whose wall leaves out the
+        // edges it attaches to.
+        let attachment = match operations.get(&source.id()) {
+            Some(Operation::AttachedPlate { attachment, .. }) => Some(attachment),
+            _ => None,
+        };
+        let Some(index) = ir.design.features.iter().position(|feature| {
+            feature.native_ref.as_deref() == Some(source.id().as_str())
+                && (attachment.is_some()
+                    || matches!(
+                        feature.definition.operation,
+                        FeatureOperation::Native { .. }
+                            | FeatureOperation::Unresolved {
+                                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                                ..
+                            }
+                    ))
+        }) else {
+            continue;
+        };
+        let Some(operation) = definition(
+            parent,
+            source,
+            |reference| {
+                properties
+                    .get(&(token, reference.record_ordinal()?))
+                    .and_then(Option::as_ref)
+                    .copied()
+            },
+            |selector| witness(attachment?, selector),
+        )?
         else {
             continue;
         };
-        // Only a plate that the operation stages retained in its native
-        // form takes the attached contour flange.
-        if let Some(feature) = ir.design.features.iter_mut().find(|feature| {
-            feature.native_ref.as_deref() == Some(source.id().as_str())
-                && matches!(
-                    feature.definition.operation,
-                    FeatureOperation::Native { .. }
-                )
-        }) {
-            feature.definition.operation = operation;
-        }
+        let feature = &mut ir.design.features[index];
+        feature.definition.operation = operation;
+        // The plate's extent, thickness, and bend stay in the controls record.
+        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     }
     Ok(())
+}
+
+/// The witness of the edge with selector source `selector` of the plate's
+/// attachment, where the attachment holds one sample of it.
+fn witness(attachment: &EdgeRead, selector: u32) -> Option<Witness> {
+    let mut samples = attachment
+        .input_edges()
+        .iter()
+        .filter(|edge| edge.selector == selector);
+    match (samples.next(), samples.next()) {
+        (Some(edge), None) => Some(edge_witness(&edge.sample)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -48,23 +48,32 @@ pub struct MachiningFeature {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MachiningFeatureClass {
     /// A planar face.
-    PlanarFace {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    PlanarFace,
     /// A closed pocket.
-    ClosedPocket {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    ClosedPocket,
     /// An open pocket.
-    OpenPocket {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    OpenPocket,
     /// A slot.
-    Slot {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Slot,
     /// A step.
-    Step {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Step,
     /// A round hole.
-    RoundHole {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    RoundHole,
     /// A boss.
-    Boss {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Boss,
     /// An outside profile.
-    OutsideProfile {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    OutsideProfile,
     /// A region.
-    Region {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Region,
     /// A pattern of a base feature, with its placements as parameters and
     /// geometry.
     Replicate {
@@ -78,7 +87,8 @@ pub enum MachiningFeatureClass {
     },
     /// A class that no arm states; the feature's `native_kind` holds the
     /// source's name.
-    Unclassified {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Unclassified,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");

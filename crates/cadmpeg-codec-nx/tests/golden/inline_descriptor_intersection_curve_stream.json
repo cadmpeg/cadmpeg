@@ -157,11 +157,6 @@
                 "fit_tolerance": 0.01
               },
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   0.01
@@ -199,7 +194,6 @@
                   {}
                 ]
               },
-              "discontinuity_flag": false,
               "kind": "intersection"
             },
             "id": "nx:s0:intersection#0"
@@ -273,7 +267,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -285,7 +278,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -295,8 +287,7 @@
         "rigid_bodies": [],
         "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -446,7 +437,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -560,7 +551,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -647,6 +638,11 @@
             "stream": "nx:parasolid#0:partition",
             "tag": "BODY"
           },
+          "nx:s0:chart-record#20-504": {
+            "offset": 504,
+            "stream": "nx:s0",
+            "tag": "CHART_s"
+          },
           "nx:s0:crv#0": {
             "offset": 322,
             "stream": "nx:parasolid#0:partition",
@@ -677,6 +673,11 @@
             "stream": "nx:parasolid#0:partition",
             "tag": "INTERSECTION"
           },
+          "nx:s0:intersection-record#12": {
+            "offset": 473,
+            "stream": "nx:s0",
+            "tag": "INTERSECTION"
+          },
           "nx:s0:loop#5": {
             "offset": 160,
             "stream": "nx:parasolid#0:partition",
@@ -697,10 +698,25 @@
             "stream": "nx:parasolid#0:partition",
             "tag": "SHELL"
           },
+          "nx:s0:support-uv-record#23": {
+            "offset": 721,
+            "stream": "nx:s0",
+            "tag": "values"
+          },
           "nx:s0:surf#0": {
             "offset": 231,
             "stream": "nx:parasolid#0:partition",
             "tag": "PLANE"
+          },
+          "nx:s0:term-use-record#21-628": {
+            "offset": 628,
+            "stream": "nx:s0",
+            "tag": "term_use"
+          },
+          "nx:s0:term-use-record#22-676": {
+            "offset": 676,
+            "stream": "nx:s0",
+            "tag": "term_use"
           },
           "nx:s0:vertex#10": {
             "offset": 389,

@@ -98,7 +98,7 @@ impl Brep {
 
     /// Bodies with at least one edge, whose every edge stores a sketch-curve
     /// link, and whose faces store no attribute.
-    fn sketch_region_bodies(&self) -> HashSet<BodyId> {
+    pub(crate) fn sketch_region_bodies(&self) -> HashSet<BodyId> {
         let mut linked_edges = HashSet::new();
         for link in &self.sketch_curve_links {
             if let AttributeTarget::Edge(edge) = &link.target {
@@ -176,7 +176,7 @@ impl Brep {
         regions
     }
 
-    fn retain_bodies(
+    pub(crate) fn retain_bodies(
         &mut self,
         ctx: &DecodeContext<'_>,
         selected: Vec<BodyId>,
@@ -372,7 +372,7 @@ impl Brep {
             .into_iter()
             .map(|record| {
                 let part = record.part("f3d").in_stream(stream.clone());
-                ctx.give_up_part(part, record.error())
+                ctx.give_up_part(part, record.cause, record.error())
             })
             .collect()
     }
@@ -443,7 +443,6 @@ mod tests {
                     name: Some("f3d:brep:entity#1".into()),
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 }],
                 points: vec![Point::new(
@@ -533,7 +532,6 @@ mod tests {
             id: support.clone(),
             geometry: geometry.surfaces[0].geometry.clone(),
             source_object: None,
-            native_ref: None,
         });
         let definition = ProceduralSurface::new(
             "f3d:brep:procedure#replica".try_into().unwrap(),

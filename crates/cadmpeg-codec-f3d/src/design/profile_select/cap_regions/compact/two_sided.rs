@@ -22,6 +22,19 @@ fn travel(sweep: Sweep<'_>, planes: &[PlaneSides], tolerance: f64) -> Option<(f6
     if !matches!(sweep.operation, BooleanOp::Join | BooleanOp::NewBody) {
         return None;
     }
+    if matches!(sweep.start, ExtrudeStart::OffsetProfilePlane { .. }) {
+        let (low, high) = super::extent_interval(&sweep)?;
+        return (high - low > tolerance
+            && [low, high].into_iter().all(|height| {
+                planes
+                    .iter()
+                    .any(|plane| (plane.offset - height).abs() <= tolerance)
+            }))
+        .then_some((low, high));
+    }
+    if !matches!(sweep.start, ExtrudeStart::ProfilePlane {}) {
+        return None;
+    }
     let base = match sweep.start {
         ExtrudeStart::ProfilePlane {} => 0.0,
         ExtrudeStart::OffsetProfilePlane { offset } => offset.get(),

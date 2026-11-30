@@ -58,9 +58,11 @@ fn historical_treatment_validation_checks_each_input_state_and_operand() -> Test
                             });
                     }
                     let mut features = vec![feature];
+                    let mut operations = crate::test_support::records::records(&features);
                     let mut states = crate::feature::edge_selection::historical::project(
                         &ctx,
                         &mut features,
+                        &mut operations,
                         &inventory,
                     )?;
                     assert_eq!(states.len(), 1);

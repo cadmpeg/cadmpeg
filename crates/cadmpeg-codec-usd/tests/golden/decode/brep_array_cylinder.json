@@ -3778,7 +3778,6 @@
         {
           "id": "usd:stage:occurrence#/Occurrence",
           "name": "Occurrence",
-          "native_ref": "/Occurrence",
           "overrides": [],
           "prototype": "usd:stage:definition#/Occurrence",
           "transform": [
@@ -3807,7 +3806,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -3818,9 +3816,7 @@
           "id": "usd:stage:definition#/Occurrence",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Occurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "Occurrence",
           "storage": {
             "kind": "embedded"
@@ -3834,7 +3830,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Occurrence"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3844,8 +3839,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -3864,13 +3858,12 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
         "default_prim": "Occurrence",
-        "meters_per_unit": "1",
-        "up_axis": "Z"
+        "meters_per_unit": "1"
       },
       "identity": {
         "dialects": {
@@ -3897,7 +3890,8 @@
       "length": "millimeter",
       "mass": "kilogram",
       "time": "second"
-    }
+    },
+    "up_axis": "z"
   },
   "report": {
     "coverage": {},
@@ -3920,7 +3914,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

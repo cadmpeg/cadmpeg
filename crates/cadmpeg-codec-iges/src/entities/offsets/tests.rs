@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -191,7 +190,6 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.points.extend([
         Point::new(
@@ -224,26 +222,22 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
             id: VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#wrong-start-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#wrong-end-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#matching-start-point")
                 .expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#matching-end-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.extend([
@@ -259,7 +253,6 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
                 VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
@@ -273,7 +266,6 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
                 VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -791,7 +783,7 @@ fn an_offset_of_a_given_up_source_is_dropped_with_the_source() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
         .collect::<Vec<_>>();
     assert_eq!(given_up.len(), 1, "{given_up:#?}");
     crate::test_support::assert_given_up(given_up[0], ("entity", 1));
@@ -825,8 +817,13 @@ fn an_offset_of_a_source_that_no_pass_projects_keeps_its_own_charge() {
         .report()
         .losses
         .iter()
-        .find(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .find(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
         .unwrap();
+    // A Type 134 source is a valid entity that no pass projects.
+    assert_eq!(
+        given_up.code,
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    );
     assert!(
         given_up.message.contains("offset source curve is missing"),
         "{}",

@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 
-use super::fields::{FeatureField, ModelFeatureField, ModelParameterField, ParameterField};
+use super::fields::{
+    ArrangementField, FeatureField, ModelConfigurationField, ModelFeatureField,
+    ModelParameterField, ParameterField,
+};
 use super::project_layer;
 use super::restated::Restater;
 use crate::design::scope::DesignScope;
@@ -12,7 +15,7 @@ use crate::ids::ProductDefinitionId;
 use crate::products::{ExternalDocument, ProductDefinition};
 use crate::report::loss::LossNote;
 use crate::report::Severity;
-use crate::unknown::part::record_unreadable_kind;
+use crate::unknown::part::{record_undecoded_kind, record_unreadable_kind};
 use crate::CadIr;
 
 fn definition(key: &str) -> ProductDefinitionId {
@@ -28,6 +31,7 @@ fn scope(definition: ProductDefinitionId) -> DesignScope {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     }
 }
 
@@ -64,8 +68,8 @@ fn a_failed_projection_leaves_the_document_as_it_was_with_one_loss() {
     assert_eq!(ir.design.entity_count(), 0);
     assert_eq!(losses.len(), 2);
     assert_eq!(losses[0], kept_loss());
-    assert_eq!(losses[1].code, record_unreadable_kind());
-    assert_eq!(losses[1].severity, Severity::Error);
+    assert_eq!(losses[1].code, record_undecoded_kind());
+    assert_eq!(losses[1].severity, Severity::Warning);
     assert_eq!(
         losses[1].message,
         "test v11 design layer is not stated: malformed container: the third record has no frame"
@@ -86,6 +90,74 @@ fn a_projection_that_succeeds_keeps_its_records() {
     .expect("projection");
     assert_eq!(ir.design.scopes.len(), 1);
     assert!(losses.is_empty());
+}
+
+/// The name belongs to the feature, the one tree node (§6.1). A sketch name
+/// that differs from it stays beside it, and a sketch inside a feature of
+/// another operation keeps its own.
+#[test]
+fn a_sketch_feature_takes_the_name_of_its_sketch() {
+    use crate::design::feature::{FeatureOperation, OperationFamily};
+    use crate::design::ops::sketch::{SketchSolve, SpatialSketch};
+    use crate::design::options::NativeOption;
+    use crate::validate::design::fixture;
+
+    let mut design = crate::document::Design::default();
+    for (key, owner_name, sketch_feature) in [
+        ("unnamed", None, true),
+        ("same", Some("Sketch1"), true),
+        ("other", Some("Sketch2"), true),
+        ("hole", None, false),
+    ] {
+        let sketch: crate::sketches::SpatialSketchId = fixture::id("spatial-sketch", key);
+        let mut feature = fixture::unresolved(key, OperationFamily::Hole);
+        feature.name = owner_name.map(str::to_owned);
+        if sketch_feature {
+            feature.definition.operation = FeatureOperation::SpatialSketch(sketch.clone());
+        }
+        design.spatial_sketches.push(SpatialSketch {
+            id: sketch,
+            owner: feature.id.clone(),
+            name: Some("Sketch1".to_owned()),
+            solve: SketchSolve {
+                state: None,
+                status: crate::design::evaluation::EvaluationStatus::Current,
+            },
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
+            native_ref: None,
+        });
+        design.features.push(feature);
+    }
+    super::name_sketch_owners(&mut design, "test");
+    let names = design
+        .features
+        .iter()
+        .zip(&design.spatial_sketches)
+        .map(|(feature, sketch)| (feature.name.as_deref(), sketch.name.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            (Some("Sketch1"), None),
+            (Some("Sketch1"), None),
+            (Some("Sketch2"), None),
+            (None, Some("Sketch1")),
+        ]
+    );
+    let settings = design
+        .spatial_sketches
+        .iter()
+        .map(|sketch| {
+            sketch
+                .source_settings
+                .get(&crate::codec_name!("test:sketch_name"))
+        })
+        .collect::<Vec<_>>();
+    let other = NativeOption::Text(crate::design::dimension::Dimension::Literal(
+        cadmpeg_core::nonblank_literal!("Sketch1"),
+    ));
+    assert_eq!(settings, [None, None, Some(&other), None]);
 }
 
 #[test]
@@ -144,8 +216,41 @@ fn restated_document() -> CadIr {
         pmi: None,
         native_ref: None,
     });
+    ir.design
+        .arrangements
+        .push(crate::design::configuration::Arrangement {
+            id: crate::design::ids::ArrangementId::mint(OPEN).unwrap(),
+            scope: ir.design.scopes[0].definition.clone(),
+            name: Some(cadmpeg_core::nonblank_literal!("Open")),
+            kind: Some(crate::design::configuration::ArrangementKind::Positional),
+            configuration: None,
+            overrides: crate::design::configuration::Overrides::default(),
+            appearances: Vec::new(),
+            moves: Vec::new(),
+            nested: Vec::new(),
+            native_ref: None,
+            unstated: None,
+        });
+    ir.model
+        .configurations
+        .push(crate::features::parameters::DesignConfiguration {
+            id: crate::features::ConfigurationId::mint(OPEN).unwrap(),
+            ordinal: 0,
+            active: true,
+            source_index: Some(0),
+            name: Some("Open".to_owned()),
+            material: None,
+            properties: BTreeMap::new(),
+            parameter_overrides: BTreeMap::new(),
+            bodies: None,
+            parameter_values: BTreeMap::new(),
+            feature_states: BTreeMap::new(),
+            native_ref: None,
+        });
     ir
 }
+
+const OPEN: &str = "test:design:arrangement#open";
 
 const FILLET: &str = "test:design:feature#fillet";
 
@@ -188,9 +293,7 @@ fn a_projection_states_the_fields_a_design_feature_leaves_out_of_its_model_featu
             .expect("design fillet");
         feature.name = None;
         feature.suppressed = None;
-        feature.definition.operation = FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet,
-        };
+        feature.definition.operation = FeatureOperation::unresolved(OperationFamily::Fillet);
         Ok(())
     })
     .expect("projection");
@@ -275,6 +378,8 @@ fn a_typed_operation_with_fewer_operands_leaves_out_its_definition_and_dependenc
         bodies: Some(bodies.iter().map(|key| body(key)).collect()),
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     let dependency = FeatureId::mint("test:design:feature#sketch").expect("valid id");
     let fewer = project_fillet(base(), Vec::new(), vec![dependency.clone()], stored(&["a"]));
@@ -287,11 +392,11 @@ fn a_typed_operation_with_fewer_operands_leaves_out_its_definition_and_dependenc
 }
 
 /// A model feature's outputs are carried where a design record states that
-/// the feature produced them, here the current state after the feature, and
-/// cut otherwise.
+/// the feature produced them, in its own stored operation or the current
+/// state after the feature.
 #[test]
-fn the_outputs_of_a_feature_are_carried_only_by_a_state_after_it() {
-    use crate::design::feature::{FeatureOperation, OperationFamily};
+fn the_outputs_of_a_feature_are_carried_by_its_stored_geometry_or_state() {
+    use crate::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
     use crate::features::{FeatureDefinition, FeatureOperation as ModelOperation};
 
     let current = restated_document().design.scopes[0].current[0]
@@ -302,15 +407,26 @@ fn the_outputs_of_a_feature_are_carried_only_by_a_state_after_it() {
             family: crate::features::UnresolvedFamily::Fillet,
         })
     };
-    let operation = || FeatureOperation::Unresolved {
-        family: OperationFamily::Fillet,
-    };
+    let operation = || FeatureOperation::unresolved(OperationFamily::Fillet);
     let stated = project_fillet(unresolved(), current.clone(), Vec::new(), operation());
     assert_eq!(cut_by_itself(&stated, FILLET), Some(Vec::new()));
     let mut more = current;
     more.push(body("elsewhere"));
-    let unstated = project_fillet(unresolved(), more, Vec::new(), operation());
+    let unstated = project_fillet(unresolved(), more.clone(), Vec::new(), operation());
     assert_eq!(cut_by_itself(&unstated, FILLET), Some(vec!["outputs"]));
+    let stored = project_fillet(
+        unresolved(),
+        more,
+        Vec::new(),
+        FeatureOperation::Stored {
+            bodies: Some(vec![body("elsewhere")]),
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        },
+    );
+    assert_eq!(cut_by_itself(&stored, FILLET), Some(Vec::new()));
 }
 
 /// A record restated by several restaters keeps each restater's cut apart:
@@ -431,13 +547,17 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::Dependencies,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component | FeatureField::DrivenBy => &[],
+        FeatureField::Placement
+        | FeatureField::Component
+        | FeatureField::DrivenBy
+        | FeatureField::Unstated => &[],
     }
 }
 
 fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
     match field {
         ParameterField::Owner => &[ModelParameterField::Owner],
+        ParameterField::Position => &[ModelParameterField::Ordinal],
         ParameterField::Name => &[ModelParameterField::Name],
         ParameterField::Kind | ParameterField::Unit => &[ModelParameterField::Properties],
         ParameterField::Definition => &[
@@ -457,9 +577,26 @@ fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
     }
 }
 
+fn arrangement_inputs(field: ArrangementField) -> &'static [ModelConfigurationField] {
+    match field {
+        ArrangementField::Name => &[ModelConfigurationField::Name],
+        ArrangementField::NativeRef => &[ModelConfigurationField::NativeRef],
+        ArrangementField::Scope
+        | ArrangementField::Unstated
+        | ArrangementField::Kind
+        | ArrangementField::Configuration
+        | ArrangementField::Overrides
+        | ArrangementField::Appearances
+        | ArrangementField::Moves
+        | ArrangementField::Nested => &[],
+    }
+}
+
 const RESTATEMENT: super::Restatement = super::Restatement {
     feature: feature_inputs,
     parameter: parameter_inputs,
+    arrangement: arrangement_inputs,
+    active_arrangements: &[ModelConfigurationField::Active],
 };
 const WIDTH: &str = "test:design:parameter#width";
 
@@ -676,6 +813,8 @@ fn a_mark_under_a_shared_name_folds_into_the_design_field_of_that_name() {
     let restatement = super::Restatement {
         feature: without_definition,
         parameter: parameter_inputs,
+        arrangement: arrangement_inputs,
+        active_arrangements: &[],
     };
     let [fillet] = <[_; 1]>::try_from(restated_with(
         restatement,
@@ -698,6 +837,62 @@ fn a_mark_under_a_shared_name_folds_into_the_design_field_of_that_name() {
     assert_eq!(fillet, (ByteExact, fields(&[("definition", Inferred)])));
 }
 
+/// An arrangement that takes the id of a model configuration restates it: a
+/// configuration mark moves to the arrangement field built from it, and a
+/// mark no arrangement field restates leaves. The arrangement states no
+/// native record, so the `native_ref` mark leaves too.
+#[test]
+fn an_arrangement_takes_the_marks_of_the_configuration_it_restates() {
+    use crate::provenance::Exactness::{ByteExact, Derived, Inferred};
+    let [open] = <[_; 1]>::try_from(restated(
+        &[],
+        &[
+            (OPEN, "name", Inferred),
+            (OPEN, "ordinal", Derived),
+            (OPEN, "active", Derived),
+            (OPEN, "source_index", Derived),
+            (OPEN, "native_ref", Derived),
+        ],
+        &[OPEN],
+    ))
+    .unwrap();
+    assert_eq!(open, (ByteExact, fields(&[("name", Inferred)])));
+}
+
+/// A scope's `active_arrangements` is built from the `active` field of each
+/// configuration its arrangements restate. Its mark is stated at the scope's
+/// key, the id of its definition, where that key claims more, and with a
+/// restatement that reads no configuration field there is none.
+#[test]
+fn a_scope_takes_the_active_marks_of_the_configurations_its_arrangements_restate() {
+    use crate::provenance::Exactness::{ByteExact, Derived, Inferred};
+    let scope = restated_document().design.scopes[0]
+        .definition
+        .as_str()
+        .to_owned();
+    let active = [(OPEN, "active", Derived)];
+    let [stated, covered, unmarked] = [
+        restated(&[], &active, &[&scope]),
+        restated(&[(&scope, Inferred)], &active, &[&scope]),
+        restated(&[], &[(OPEN, "name", Derived)], &[&scope]),
+    ]
+    .map(|marks| <[_; 1]>::try_from(marks).unwrap()[0].clone());
+    assert_eq!(
+        stated,
+        (ByteExact, fields(&[("active_arrangements", Derived)]))
+    );
+    assert_eq!(covered, (Inferred, Vec::new()));
+    assert_eq!(unmarked, (ByteExact, Vec::new()));
+    let unread = super::Restatement {
+        active_arrangements: &[],
+        ..RESTATEMENT
+    };
+    assert_eq!(
+        restated_with(unread, &[], &active, &[&scope]),
+        [(ByteExact, Vec::new())]
+    );
+}
+
 /// A mark under a shared name that the codec builds from no model field of
 /// that name may describe the model field, so the design field claims no
 /// more than its entity: a derived `definition` on an inferred fillet leaves,
@@ -714,6 +909,8 @@ fn an_unlisted_shared_name_mark_claims_no_more_than_its_entity() {
     let restatement = super::Restatement {
         feature: without_definition,
         parameter: parameter_inputs,
+        arrangement: arrangement_inputs,
+        active_arrangements: &[],
     };
     for (mark, expected) in [
         (Derived, vec![]),

@@ -141,9 +141,7 @@ fn nx_feature_source_content_orders_payload_text() {
 
 #[test]
 fn nx_boolean_projection_rejects_target_tool_alias_overlap() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use crate::native::operation::{BodyOperand, Definition};
     use std::collections::BTreeMap;
 
     let operation = FeatureBooleanOperation {
@@ -159,42 +157,29 @@ fn nx_boolean_projection_rejects_target_tool_alias_overlap() {
     let roots = BTreeMap::from([(10, 10), (20, 10)]);
 
     assert_eq!(
-        crate::native::attach::boolean_feature_definition(
+        crate::native::attach::boolean_operation_definition(
             &operation,
             &roots,
             &crate::native::segments::BooleanOffsetStoreResolution::None,
             &BTreeMap::new(),
-        )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine {
-            operands: cadmpeg_ir::features::CombineOperands::new(
-                BodySelection::Native("nx:om-object-index#10".to_string()),
-                BodySelection::Native("nx:om-object-indices#20".to_string()),
-            )
-            .unwrap(),
-
-            op: BooleanKind::Cut,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        })
+        ),
+        Definition::Combine {
+            kind: crate::native::features::FeatureBooleanKind::Subtract,
+            target: BodyOperand::Native("nx:om-object-index#10".to_string()),
+            tools: BodyOperand::Native("nx:om-object-indices#20".to_string())
+        }
     );
 
     let missing_tool = BTreeMap::from([(10, 10)]);
     assert!(matches!(
-        crate::native::attach::boolean_feature_definition(
+        crate::native::attach::boolean_operation_definition(
             &operation,
             &missing_tool,
             &crate::native::segments::BooleanOffsetStoreResolution::None,
             &BTreeMap::new(),
-        )
-        .unwrap(),
-        FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. })
-            if matches!(
-                (operands.target(), operands.tools()),
-                (BodySelection::Native(target), BodySelection::Native(tools))
-                    if target == "nx:om-object-index#10" && tools == "nx:om-object-indices#20"
-            )
+        ),
+        Definition::Combine { target: BodyOperand::Native(target), tools: BodyOperand::Native(tools), .. }
+            if target == "nx:om-object-index#10" && tools == "nx:om-object-indices#20"
     ));
 }
 

@@ -17,7 +17,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::history::write::features::generated_feature_record_id;
 use crate::history::write::xml::{valid_xml_name, xml_char};
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
@@ -59,13 +58,7 @@ pub(crate) fn readable_keywords(ir: &CadIr, native: &mut SldprtNative) -> Vec<Lo
         .model
         .features
         .iter()
-        .map(|feature| {
-            let record = feature
-                .native_ref
-                .clone()
-                .unwrap_or_else(|| generated_feature_record_id(&feature.id));
-            (record, feature)
-        })
+        .filter_map(|feature| Some((feature.native_ref.as_deref()?, feature)))
         .collect::<HashMap<_, _>>();
     let parameters = ir
         .model
@@ -114,7 +107,7 @@ pub(crate) fn readable_keywords(ir: &CadIr, native: &mut SldprtNative) -> Vec<Lo
             }
         }
         for feature in &mut history.features {
-            let source = features.get(&feature.id).copied();
+            let source = features.get(feature.id.as_str()).copied();
             let owner = source.map_or_else(
                 || feature.id.clone(),
                 |source| source.id.as_str().to_owned(),

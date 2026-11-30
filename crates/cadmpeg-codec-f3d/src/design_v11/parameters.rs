@@ -17,10 +17,11 @@
 //! states one; its record stores the value of its literal, which can differ
 //! (f3d.md §3.1, "Sketch dimensions"), and the source setting `f3d:literal`
 //! keeps that literal. The role Fusion stores on a model parameter is the
-//! source setting `f3d:role`.
+//! source setting `f3d:role`. A typed sketch diameter relation carries the
+//! diameter presentation for its bound parameter. Other diameter and radius
+//! presentations stay in the parameter's `display`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
@@ -29,11 +30,12 @@ use cadmpeg_ir::design::expr::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+    DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::features::parameters::{
-    DesignParameter as LegacyParameter, ParameterValue as LegacyValue,
+    DesignParameter as LegacyParameter, DimensionDisplay as LegacyDisplay,
+    ParameterValue as LegacyValue,
 };
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -43,13 +45,17 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use super::timeline::document_prefix;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
+use crate::records::parameters::{
+    DesignParameter as NativeParameter, DesignParameterOwner as NativeOwner,
+};
 
 /// The v10 property that holds the role Fusion stores on a model parameter.
 const ROLE: &str = "source_kind";
 /// The v10 property that holds the source's comment.
 const COMMENT: &str = "comment";
-/// The v10 property that holds a unit the v10 value does not type.
+/// The v10 property that holds the source unit.
 const UNIT: &str = "unit";
+const EVALUATED_SCALAR: &str = "evaluated_scalar";
 /// The v10 property that marks a model parameter whose owner is unresolved.
 const UNRESOLVED_OWNER: &str = "owner_record_index";
 /// The v10 property that marks the parameter of a driven dimension.
@@ -60,6 +66,51 @@ const MEASURED: &str = "measured_value";
 /// dimension's parameter stores.
 pub(crate) const LITERAL: &str = "f3d:literal";
 
+/// Where the owner record that an owned native parameter names lists it: the
+/// owner's stream and parameter scope record, and its local ordinal there.
+#[derive(Clone)]
+pub(crate) struct OwnerPlace {
+    pub(super) list: (String, u32),
+    pub(super) ordinal: u32,
+    pub(super) owner_index: u32,
+    pub(super) evaluated: FiniteReal,
+}
+
+/// The [`OwnerPlace`] of each owned native parameter, by the native
+/// parameter's id. A parameter whose owner record index names no owner
+/// record, or more than one, has none.
+pub(crate) fn owner_places(
+    owners: &[NativeOwner],
+    parameters: &[NativeParameter],
+) -> HashMap<String, OwnerPlace> {
+    let mut by_index = HashMap::<(&str, u32), Option<&NativeOwner>>::new();
+    for owner in owners {
+        let Some(stream) = native_stream(owner.id()) else {
+            continue;
+        };
+        by_index
+            .entry((stream, owner.record_index()))
+            .and_modify(|found| *found = None)
+            .or_insert(Some(owner));
+    }
+    parameters
+        .iter()
+        .filter_map(|parameter| {
+            let stream = native_stream(&parameter.id)?;
+            let owner = (*by_index.get(&(stream, parameter.owner_record_index()?))?)?;
+            Some((
+                parameter.id.clone(),
+                OwnerPlace {
+                    list: (stream.to_owned(), owner.scope_record_index()),
+                    ordinal: owner.local_ordinal(),
+                    owner_index: owner.record_index(),
+                    evaluated: parameter.evaluated_value(),
+                },
+            ))
+        })
+        .collect()
+}
+
 /// The parameters of the scopes keyed by document prefix in `scopes`.
 /// `features` holds the ids of the scopes' features. A parameter owned by a
 /// document's parameter scope, the root's or a referenced design's, is a user
@@ -67,9 +118,13 @@ pub(crate) const LITERAL: &str = "f3d:literal";
 /// such feature, or is unresolved, has no owner the scope states. A document
 /// in `hosted`, or one `scopes` does not key, has no scope of its own for its
 /// user parameters. These parameters, and those with a blank name, stay v10
-/// parameters, and one loss per class in `losses` names them.
-pub(super) fn project(
+/// parameters, and one loss per class in `losses` names them. A parameter of
+/// a feature takes the local ordinal of its owner record as its position,
+/// where the owner records of all the feature's parameters belong to one
+/// parameter scope and state distinct local ordinals.
+pub(crate) fn project(
     legacy: &[LegacyParameter],
+    places: &HashMap<String, OwnerPlace>,
     scopes: &BTreeMap<String, ProductDefinitionId>,
     hosted: &BTreeSet<String>,
     features: &BTreeSet<&str>,
@@ -162,10 +217,40 @@ pub(super) fn project(
         .iter()
         .map(|(parameter, ..)| (&parameter.id, parameter.name.as_str()))
         .collect::<HashMap<_, _>>();
+    let mut lists = HashMap::<_, Vec<Option<&OwnerPlace>>>::new();
+    for (parameter, scope, owner, _) in &scoped {
+        if let Some(owner) = owner {
+            lists.entry((*scope, *owner)).or_default().push(
+                parameter
+                    .native_ref
+                    .as_ref()
+                    .and_then(|native| places.get(native)),
+            );
+        }
+    }
+    let listed = lists
+        .into_iter()
+        .filter(|(_, members)| {
+            let ordinals = members
+                .iter()
+                .map(|place| place.map(|place| place.ordinal))
+                .collect::<Option<BTreeSet<_>>>();
+            ordinals.is_some_and(|ordinals| ordinals.len() == members.len())
+                && members.iter().all(|place| {
+                    place.map(|place| &place.list) == members[0].map(|place| &place.list)
+                })
+        })
+        .map(|(key, _)| key)
+        .collect::<BTreeSet<_>>();
     scoped
         .iter()
         .map(|(parameter, scope, owner, name)| {
-            record(parameter, (*scope).clone(), *owner, name.clone(), &names)
+            let mut record = record(parameter, (*scope).clone(), *owner, name.clone(), &names);
+            record.position = owner
+                .filter(|owner| listed.contains(&(*scope, *owner)))
+                .and_then(|_| places.get(parameter.native_ref.as_ref()?))
+                .map(|place| place.ordinal);
+            record
         })
         .collect()
 }
@@ -184,15 +269,30 @@ fn record(
             .find(|(name, _)| name.as_str() == key)
             .map(|(_, value)| value.as_str())
     };
+    let declared = property(UNIT).and_then(parse_unit);
     let (kind, value) = parameter.value.as_ref().map_or_else(
         || {
-            let kind = property(UNIT)
-                .and_then(|unit| NonBlankString::new(format!("f3d:{unit}")))
-                .map_or(ValueKind::Quantity(Quantity::REAL), ValueKind::Native);
-            (kind, None)
+            let kind = declared.as_ref().map_or_else(
+                || {
+                    property(UNIT)
+                        .and_then(|unit| NonBlankString::new(format!("f3d:{unit}")))
+                        .map_or(ValueKind::Quantity(Quantity::REAL), ValueKind::Native)
+                },
+                |(_, quantity)| ValueKind::Quantity(*quantity),
+            );
+            let scale = declared
+                .as_ref()
+                .map_or(1.0, |(_, quantity)| quantity.factor(10.0, 1.0, 1.0, 1.0));
+            let value = property(EVALUATED_SCALAR)
+                .and_then(|text| text.parse::<f64>().ok())
+                .and_then(|value| FiniteReal::new(value * scale))
+                .map(ParameterValue::Number);
+            (kind, value)
         },
         cache,
     );
+    let unit = declared
+        .and_then(|(unit, quantity)| (kind == ValueKind::Quantity(quantity)).then_some(unit));
     let mut source_settings = NativeOptions::new();
     let (definition, value) = if property(DRIVEN) == Some("true") {
         if let Some(literal) = NonBlankString::new(parameter.expression.clone()) {
@@ -225,12 +325,16 @@ fn record(
         id: parameter.id.clone(),
         scope,
         owner: owner.cloned().map(ParameterOwner::Feature),
+        position: None,
         name: Some(name),
         kind,
-        unit: None,
+        unit,
         definition,
         value,
-        display: None,
+        display: parameter.display.map(|display| match display {
+            LegacyDisplay::Diameter => DimensionDisplay::Diameter,
+            LegacyDisplay::Radius => DimensionDisplay::Radius,
+        }),
         tolerance: None,
         decimals: None,
         comment: property(COMMENT).map(str::to_owned),
@@ -240,8 +344,28 @@ fn record(
     }
 }
 
+fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
+    let Node::Number { ref unit, .. } =
+        cadmpeg_ir::design::expr::parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?
+    else {
+        return None;
+    };
+    let mut quantity = Quantity::REAL;
+    for factor in &unit.0 {
+        let (_, base) = factor.symbol.canonical();
+        let power = factor.power.get();
+        quantity.length = quantity
+            .length
+            .checked_add(base.length.checked_mul(power)?)?;
+        quantity.mass = quantity.mass.checked_add(base.mass.checked_mul(power)?)?;
+        quantity.angle = quantity.angle.checked_add(base.angle.checked_mul(power)?)?;
+        quantity.time = quantity.time.checked_add(base.time.checked_mul(power)?)?;
+    }
+    Some((unit.clone(), quantity))
+}
+
 /// The kind and canonical cache of a value the decoder read.
-pub(super) fn cache(value: &LegacyValue) -> (ValueKind, Option<ParameterValue>) {
+pub(crate) fn cache(value: &LegacyValue) -> (ValueKind, Option<ParameterValue>) {
     match value {
         LegacyValue::Length(length) => (
             ValueKind::Quantity(Quantity::LENGTH),
@@ -265,7 +389,7 @@ pub(super) fn cache(value: &LegacyValue) -> (ValueKind, Option<ParameterValue>) 
 
 /// The expression `text` states for a parameter of `kind`, whose names in
 /// `vocabulary` are references to those parameters.
-pub(super) fn expression(
+pub(crate) fn expression(
     text: &str,
     kind: &ValueKind,
     vocabulary: &HashMap<&str, &ParameterId>,
@@ -280,10 +404,12 @@ pub(super) fn expression(
         Ok(token) => Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens: token.into(),
+            unplaced: Vec::new(),
         },
         Err(tokens) => Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens,
+            unplaced: Vec::new(),
         },
     }
 }
@@ -308,42 +434,17 @@ pub(crate) fn literal(text: &str, kind: &ValueKind) -> Option<Node<ParameterRef>
         .ok()
         .filter(|value| value.is_finite())?;
     let unit = if unit.is_empty() {
-        (kind == &ValueKind::Quantity(Quantity::REAL)).then(Unit::default)?
+        matches!(
+            kind,
+            ValueKind::Quantity(Quantity::REAL) | ValueKind::Integer
+        )
+        .then(Unit::default)?
     } else {
-        let symbol = UnitSymbol::ALL
-            .into_iter()
-            .find(|symbol| symbol.name() == unit)?;
-        let quantity = match symbol {
-            UnitSymbol::Nm
-            | UnitSymbol::Um
-            | UnitSymbol::Mm
-            | UnitSymbol::Cm
-            | UnitSymbol::M
-            | UnitSymbol::Km
-            | UnitSymbol::In
-            | UnitSymbol::Ft
-            | UnitSymbol::Yd
-            | UnitSymbol::Mi => Quantity::LENGTH,
-            UnitSymbol::Rad
-            | UnitSymbol::Deg
-            | UnitSymbol::Grad
-            | UnitSymbol::Arcmin
-            | UnitSymbol::Arcsec
-            | UnitSymbol::Rev => Quantity::ANGLE,
-            UnitSymbol::S
-            | UnitSymbol::Min
-            | UnitSymbol::H
-            | UnitSymbol::G
-            | UnitSymbol::Kg
-            | UnitSymbol::Lb => return None,
-        };
+        let (unit, quantity) = parse_unit(unit)?;
         if kind != &ValueKind::Quantity(quantity) {
             return None;
         }
-        Unit(vec![UnitFactor {
-            symbol,
-            power: NonZeroI8::new(1)?,
-        }])
+        unit
     };
     let number = Node::Number {
         value: NonNegativeReal::new(signed.abs())?,
@@ -361,7 +462,7 @@ pub(crate) fn literal(text: &str, kind: &ValueKind) -> Option<Node<ParameterRef>
 
 /// The tokens of an expression's source text, each name of a parameter it
 /// reads a reference token.
-fn tokens(
+pub(crate) fn tokens(
     text: &str,
     references: &HashMap<&str, &ParameterId>,
 ) -> Vec<ExpressionToken<ParameterRef>> {

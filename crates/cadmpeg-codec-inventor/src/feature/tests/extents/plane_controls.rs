@@ -131,7 +131,7 @@ fn plane_target_sources_distinguish_face_work_plane_and_work_point() {
                 };
                 assert_eq!(actual, Some(expected));
                 assert_eq!(
-                    crate::feature::extrusion::native_face_targets(definition),
+                    super::face_targets::native_face_targets(definition),
                     usize::from(expected == PlaneTargetSource::FaceSurface)
                 );
                 for alternative in [
@@ -196,10 +196,7 @@ fn from_to_plane_sources_have_independent_polarity() {
                     panic!("from plane");
                 };
                 assert_eq!(*actual, Some(expected));
-                assert_eq!(
-                    crate::feature::extrusion::native_face_targets(definition),
-                    1
-                );
+                assert_eq!(super::face_targets::native_face_targets(definition), 1);
                 let mut changed = definition.clone();
                 let FeatureDefinition::Operation(FeatureOperation::Extrude {
                     start: ExtrudeStart::FromPlane { source: actual, .. },
@@ -375,7 +372,7 @@ fn two_face_surface_targets_have_two_identity_losses() {
     )
     .expect("two face targets");
     assert_eq!(
-        crate::feature::extrusion::native_face_targets(feature.evaluation.definition()),
+        super::face_targets::native_face_targets(feature.evaluation.definition()),
         2
     );
 }

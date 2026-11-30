@@ -15,7 +15,6 @@ use crate::ids::ProductDefinitionId;
 /// A value that a parameter can drive: a literal, or a binding to a
 /// parameter. A bound dimension stores no value.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
     content = "value",
@@ -35,6 +34,47 @@ pub enum Dimension<T, P = ParameterId> {
     /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
     /// `bool`.
     Negated(P),
+}
+
+/// A value that a parameter can drive: a literal, or a binding to a
+/// parameter. A bound dimension stores no value.
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+#[derive(JsonSchema)]
+#[schemars(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum DimensionSchema<T, P> {
+    /// The value itself.
+    Literal(T),
+    /// A binding to a parameter of the scope that holds the dimension.
+    Parameter(P),
+    /// A binding to a parameter with the opposite sign, or the complement
+    /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
+    /// `bool`.
+    Negated(P),
+}
+
+#[cfg(feature = "schema")]
+impl<T: JsonSchema, P: JsonSchema> JsonSchema for Dimension<T, P> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        let value = T::schema_name();
+        let quantity = match value.as_ref() {
+            "boolean" => "Boolean",
+            "int64" => "Integer",
+            "uint32" => "Count",
+            "NonBlankString" => "Text",
+            other => other,
+        };
+        format!("Dimension_{quantity}_{}", P::schema_name()).into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        DimensionSchema::<T, P>::json_schema(generator)
+    }
 }
 
 /// A reference to a design parameter of any scope.

@@ -17,7 +17,9 @@
 //! decode's: a cache the edit made stale. The restore leaves such an edit
 //! out and names its path, so that the writer writes every other edit and
 //! reports the ones it leaves out. An evaluation's `status` is derived and
-//! is never an edit.
+//! is never an edit. A codec whose history arenas restate the design
+//! configurations ([`HistoryText::restates_configurations`]) takes them, and
+//! each scope's active configuration, from the read document.
 //!
 //! [`ArenaName::WIRE_OMITTED`]: crate::document::ArenaName::WIRE_OMITTED
 
@@ -53,6 +55,19 @@ pub trait HistoryText {
     /// The text of a reference to `target` that no stored expression
     /// spells; `None` where the codec has none.
     fn reference(&self, target: &HistoryParameter, model: &Model) -> Option<String>;
+
+    /// Whether the codec writes parameter definitions and caches directly from
+    /// the saved design, with its own comparison against the retained source.
+    fn writes_design_parameter_fields(&self) -> bool {
+        false
+    }
+
+    /// Whether the codec restates the design configurations and the scopes'
+    /// active configurations in its history arenas. The restore then takes
+    /// them from the read document as edits the codec states.
+    fn restates_configurations(&self) -> bool {
+        false
+    }
 }
 
 /// The retained source image `id` of `input`'s document where it was read
@@ -138,6 +153,11 @@ pub fn restore_history(
         let ParameterDefinition::Expression(expression) = &parameter.definition else {
             continue;
         };
+        if text.writes_design_parameter_fields() {
+            // Replay derives state. The codec checks the authored fields.
+            drop(replayed.set_parameter_expression(&parameter.id, expression.clone()));
+            continue;
+        }
         let stated = restored
             .model
             .parameters
@@ -210,6 +230,24 @@ pub fn restore_history(
             history.name.clone_from(&feature.name);
         }
     }
+    if text.writes_design_parameter_fields() {
+        for parameter in &mut replayed.design.parameters {
+            if let Some(stated) = read.design.parameters.iter().find(|p| p.id == parameter.id) {
+                parameter.definition.clone_from(&stated.definition);
+                parameter.value.clone_from(&stated.value);
+            }
+        }
+        replayed.design.parameters.extend(
+            read.design
+                .parameters
+                .iter()
+                .filter(|p| !stored.contains_key(&p.id))
+                .cloned(),
+        );
+    }
+    if text.restates_configurations() {
+        adopt_configurations(&mut replayed.design, &read.design);
+    }
     let json = |design: &crate::document::Design| {
         cadmpeg_core::serde_erase::to_json_value(design).map_err(|error| {
             CodecError::malformed(format!("the design records have no JSON form: {error}"))
@@ -242,7 +280,12 @@ pub fn restore_history(
             history.dependencies = members;
         }
     }
-    for parameter in &replayed.design.parameters {
+    for parameter in replayed
+        .design
+        .parameters
+        .iter()
+        .filter(|_| !text.writes_design_parameter_fields())
+    {
         let Some(before) = stored.get(&parameter.id) else {
             continue;
         };
@@ -274,6 +317,23 @@ pub fn restore_history(
         ir: restored,
         unwritten,
     })
+}
+
+/// Give `design` the configurations of `read`, and to each of its scopes the
+/// active configuration of `read`'s scope of the same definition.
+pub fn adopt_configurations(design: &mut crate::document::Design, read: &crate::document::Design) {
+    design.configurations.clone_from(&read.configurations);
+    for scope in &mut design.scopes {
+        if let Some(stated) = read
+            .scopes
+            .iter()
+            .find(|stated| stated.definition == scope.definition)
+        {
+            scope
+                .active_configuration
+                .clone_from(&stated.active_configuration);
+        }
+    }
 }
 
 /// Adds to `out` the path of each value where `read` differs from `stored`,
@@ -445,7 +505,14 @@ fn history_expression(
                 _ => Err("it is a neutral expression other than a literal or one reference".into()),
             }
         }
-        Expression::Source { dialect, tokens } if *dialect == text.dialect() => {
+        Expression::Source {
+            dialect,
+            tokens,
+            unplaced,
+        } if *dialect == text.dialect() => {
+            if !unplaced.is_empty() {
+                return Err("its text has a reference whose place is not read".into());
+            }
             let mut spelled = String::new();
             let mut references = Vec::new();
             for token in tokens {

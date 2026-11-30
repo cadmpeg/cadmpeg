@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -64,7 +63,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.extend([
         Edge {
@@ -79,7 +77,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
                 VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
@@ -93,7 +90,6 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
                 VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -132,7 +128,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.edges.extend([
         Edge {
@@ -147,7 +142,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
                 VertexId::mint("test:model:vertex#first-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
         Edge {
             id: EdgeId::mint("test:model:edge#second-occurrence").expect("identity grammar"),
@@ -161,7 +155,6 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
                 VertexId::mint("test:model:vertex#second-end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         },
     ]);
 
@@ -360,8 +353,9 @@ fn decode_rejects_closed_shell_with_inconsistent_radial_sense() {
         .iter()
         .all(|body| body.id.as_str() != "iges:model:body#D55"));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.message
-            == "IGES entity type 186 form 0 geometry was not projected: closed shell does not use every edge exactly twice with opposite senses"
+        loss.message.contains(
+            "IGES entity type 186 form 0 geometry was not projected: closed shell does not use every edge exactly twice with opposite senses",
+        )
     }));
     assert_eq!(
         result.ir().native.namespace("iges").unwrap().arenas()["entities"].len(),
@@ -511,7 +505,7 @@ fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
         .collect::<Vec<_>>();
     for sequence in &dependents {
         assert!(
@@ -815,7 +809,6 @@ fn test_coedge(id: &str, sense: Sense) -> Coedge {
         sense,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     }
 }
 
@@ -1136,4 +1129,21 @@ fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
     let validation =
         cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("validate the neutral model");
     assert!(validation.is_ok());
+}
+
+#[test]
+fn a_brep_input_read_only_by_a_dropped_loop_is_lost_with_its_give_up() {
+    // The second edge use of the loop D17 names the parameter curve D15,
+    // whose Parameter Data is quarantined. The loop and the face D19 that
+    // uses it are dropped with D15, and so are the edge list D11 and the
+    // vertex list D9 that only the loop reads: the give-up of D15 is the one
+    // entry for the lost face.
+    let source = include_bytes!("../../../tests/golden/fixtures/explicit_cylinder_seam.igs");
+    let result = IgesCodec
+        .decode(&mut Cursor::new(source.to_vec()), &DecodeOptions::default())
+        .unwrap();
+    let losses = &result.report().losses;
+    assert_eq!(losses.len(), 1, "{losses:#?}");
+    assert!(cadmpeg_ir::unknown::part::gives_up(&losses[0].code));
+    assert!(losses[0].message.contains("\"D15\""), "{losses:#?}");
 }
