@@ -1813,33 +1813,6 @@ pub(crate) fn project(
     Ok((annotation, unresolved))
 }
 
-/// Serializes one decoded dimension without source-record identity.
-pub(crate) fn semantic_json(dimension: &Dimension) -> Result<String, cadmpeg_core::CodecError> {
-    struct DimensionJson<'a>(&'a cadmpeg_ir::semantic_annotations::SemanticAnnotation);
-    impl serde::Serialize for DimensionJson<'_> {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            use serde::ser::SerializeMap;
-            let mut map = serializer.serialize_map(Some(7))?;
-            map.serialize_entry("format", &self.0.format)?;
-            map.serialize_entry("kind", "dimension")?;
-            map.serialize_entry("parameters", &self.0.parameters)?;
-            map.serialize_entry("position", &self.0.position)?;
-            map.serialize_entry("references", &self.0.references)?;
-            map.serialize_entry("runtime_type", &self.0.runtime_type)?;
-            map.serialize_entry("value", &self.0.value)?;
-            map.end()
-        }
-    }
-    let (annotation, _) = project(
-        dimension,
-        "embedded-history-dimension",
-        None,
-        "rhino:dimension:annotation#embedded-history-dimension",
-        false,
-    )?;
-    crate::wire::canonical_json(&DimensionJson(&annotation))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
 
@@ -1907,10 +1880,10 @@ pub(crate) mod tests {
 
     use super::{
         angular_measurement, apply_userdata, legacy_text_scaling, modern_annotation_type,
-        semantic_json, v2_annotation_direct, v2_effective_text, Definition, DimensionFamily,
-        OrdinateAxis, ANGULAR, ANONYMOUS, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR,
-        V2_LINEAR, V2_RADIAL, V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA,
-        V5_LINEAR, V5_ORDINATE, V5_RADIAL,
+        v2_annotation_direct, v2_effective_text, Definition, DimensionFamily, OrdinateAxis,
+        ANGULAR, ANONYMOUS, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
+        V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE,
+        V5_RADIAL,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::objects::ClassUserdata;
@@ -2377,15 +2350,16 @@ pub(crate) mod tests {
         .expect("required invariant");
         assert_eq!(linear.measurement, 60.0);
         assert_eq!(linear.horizontal_direction.get(), [1.0, 0.0]);
-        let semantic: serde_json::Value =
-            serde_json::from_str(&semantic_json(&linear).expect("required invariant"))
-                .expect("required invariant");
-        assert_eq!(semantic["kind"], "dimension");
-        assert_eq!(semantic["runtime_type"], "linear_dimension");
-        assert!(
-            (semantic["value"].as_f64().expect("required invariant") - 60.0).abs() < 1.0e-12,
-            "{semantic:?}"
-        );
+        let (annotation, _) = super::project(
+            &linear,
+            "linear-dimension",
+            None,
+            "rhino:dimension:annotation#linear-dimension",
+            false,
+        )
+        .expect("dimension projection");
+        assert_eq!(annotation.runtime_type.as_deref(), Some("linear_dimension"));
+        assert_eq!(annotation.value.map(FiniteReal::get), Some(60.0));
 
         let radial_family = [3.0_f64, 4.0, 8.0, 9.0]
             .into_iter()
@@ -2510,43 +2484,6 @@ pub(crate) mod tests {
             assert_eq!(page.parameters.get(key), model.parameters.get(key));
             assert!(page.parameters.contains_key(key));
         }
-    }
-
-    #[test]
-    fn dimension_semantic_json_matches_the_projection() {
-        let family = [3.0_f64, 4.0, 8.0, 9.0]
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-        let bytes = payload(1, &family);
-        let dimension = test_decode(
-            &bytes,
-            LINEAR,
-            0..bytes.len(),
-            crate::test_support::millimeter_scale(10.0),
-            ArchiveVersion::V8,
-        )
-        .expect("valid linear dimension");
-        let (annotation, _) = super::project(
-            &dimension,
-            "embedded-history-dimension",
-            None,
-            "rhino:dimension:annotation#embedded-history-dimension",
-            false,
-        )
-        .expect("dimension projection");
-        let baseline = cadmpeg_core::json!({
-            "kind": "dimension",
-            "runtime_type": annotation.runtime_type,
-            "value": annotation.value,
-            "format": annotation.format,
-            "position": annotation.position,
-            "references": annotation.references,
-            "parameters": annotation.parameters,
-        })
-        .to_string();
-        let semantic = super::semantic_json(&dimension).expect("semantic JSON");
-        assert_eq!(semantic, baseline);
     }
 
     #[test]

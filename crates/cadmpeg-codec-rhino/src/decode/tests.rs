@@ -166,6 +166,7 @@ fn point_cloud_commits_one_vertex() {
                     .expect("finite point"),
             ],
             scaled: false,
+            has_channels: false,
             warnings: Diagnostics::new(),
         })
     };
