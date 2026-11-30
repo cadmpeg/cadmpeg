@@ -223,7 +223,7 @@ fn dimension_transfer_rejects_duplicate_owner_feature_ids() {
     assert!(carriers
         .features()
         .iter()
-        .all(|feature| feature.copy.source_content.is_empty()));
+        .all(|feature| feature.copy.source_parameters.is_empty()));
 }
 
 #[test]

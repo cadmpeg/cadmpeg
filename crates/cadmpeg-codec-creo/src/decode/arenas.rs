@@ -15,7 +15,7 @@ use cadmpeg_ir::features::evaluation::{
 };
 use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureId, FeatureSourceContent};
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureId, FeatureSourceContent, ParameterId};
 
 use super::build::design_v11::names::{Names, EDGE, FACE, SURFACE};
 use super::feature_history::dimensions::dimension_measurement_value;
@@ -80,7 +80,8 @@ pub(super) struct ArenaCopy {
     pub(super) source_properties: BTreeMap<String, String>,
     pub(super) source_tag: Option<String>,
     pub(super) source_text: Option<String>,
-    pub(super) source_content: Vec<FeatureSourceContent>,
+    /// The parameters that the record of the feature holds, in their order.
+    pub(super) source_parameters: Vec<ParameterId>,
     /// The recipe parent of the feature, which precedes it.
     pub(super) regeneration_parent: Option<FeatureId>,
 }
@@ -114,7 +115,13 @@ impl FeatureRecord {
             )?,
             source_tag: copy.source_tag.clone(),
             source_text: copy.source_text.clone(),
-            source_content: FeatureContent::try_from(copy.source_content.clone())?,
+            source_content: FeatureContent::try_from(
+                copy.source_parameters
+                    .iter()
+                    .cloned()
+                    .map(FeatureSourceContent::Parameter)
+                    .collect::<Vec<_>>(),
+            )?,
             evaluation: FeatureEvaluation::new(
                 self.operation.arena(&self.id, parameters)?,
                 DistinctMembers::try_from(self.outputs.clone()).map_err(distinct)?,

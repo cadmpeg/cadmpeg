@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature dimension parameters, relation tables, and transfer.
 
-use cadmpeg_ir::features::{FeatureSourceContent, ParameterId};
+use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -333,10 +333,7 @@ pub(in super::super) fn transfer_feature_dimensions(
                 .iter_mut()
                 .filter(|feature| feature.id == owner_id),
         ) {
-            feature
-                .copy
-                .source_content
-                .push(FeatureSourceContent::Parameter(id));
+            feature.copy.source_parameters.push(id);
         }
     }
     Ok((transferred, relation_parameters))
