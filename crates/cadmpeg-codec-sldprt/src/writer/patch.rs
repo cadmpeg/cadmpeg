@@ -370,22 +370,9 @@ impl Patcher<'_> {
             if feature.name != before.name {
                 let written = self.write_feature_name(before, feature.name.as_deref());
                 if written.is_ok() {
-                    let design = &mut self.replayed.design;
-                    design.features[at].name.clone_from(&feature.name);
-                    // A sketch takes the name of the feature that holds it.
-                    let planar = design
-                        .sketches
-                        .iter_mut()
-                        .map(|sketch| (&sketch.owner, &mut sketch.name));
-                    let spatial = design
-                        .spatial_sketches
-                        .iter_mut()
-                        .map(|sketch| (&sketch.owner, &mut sketch.name));
-                    for (owner, name) in planar.chain(spatial) {
-                        if *owner == feature.id && *name == before.name {
-                            name.clone_from(&feature.name);
-                        }
-                    }
+                    self.replayed.design.features[at]
+                        .name
+                        .clone_from(&feature.name);
                 }
                 self.settle(Edit::FeatureName(feature.id.clone()), path("name"), written)?;
             }

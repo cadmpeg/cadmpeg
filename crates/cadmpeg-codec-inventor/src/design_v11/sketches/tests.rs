@@ -170,6 +170,7 @@ fn run(ir: &mut CadIr) {
     );
     crate::design_v11::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
     project(&ctx, ir, &reads).expect("sketches");
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
     crate::design_v11::datums::project(&ctx, ir).expect("datums");
     assert_eq!(ir.model, model);
     assert_eq!(
@@ -571,6 +572,12 @@ fn shared_endpoint_roles_survive_legacy_arena_sorting() {
         ]
     );
     ir.model.finalize();
+    assert_check_accepts(&mut ir);
+}
+
+/// Asserts that the check finds the design of `ir` to be the projection of
+/// its records.
+fn assert_check_accepts(ir: &mut CadIr) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -582,9 +589,19 @@ fn shared_endpoint_roles_survive_legacy_arena_sorting() {
             Vec::<crate::feature::PmDcFeature>::new().as_slice(),
         )
         .expect("native arena");
-    assert!(crate::design_v11::tests::validate_from_native(&ctx, &ir)
+    assert!(crate::design_v11::tests::validate_from_native(&ctx, ir)
         .expect("validation")
         .is_empty());
+}
+
+#[test]
+fn the_check_accepts_a_feature_that_took_the_name_of_its_sketch() {
+    let mut ir = fixture();
+    ir.model.features[0].name = None;
+    run(&mut ir);
+    assert_eq!(ir.design.features[0].name.as_deref(), Some("Profile"));
+    assert_eq!(ir.design.sketches[0].name, None);
+    assert_check_accepts(&mut ir);
 }
 
 #[test]
