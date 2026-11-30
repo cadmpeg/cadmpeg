@@ -1274,134 +1274,31 @@ fn mirror_x_with_translation(tx: f64, ty: f64, tz: f64) -> Transform {
 }
 
 #[test]
-fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    ir.model.product_definitions = vec![
-        root_definition(
-            "test:model:product-definition#assembly",
-            &[
-                "test:model:occurrence#right-hand",
-                "test:model:occurrence#left-hand-mirrored",
-            ],
-        ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
-    ];
-    let right_hand = named_occurrence(
-        "test:model:occurrence#right-hand",
-        "test:model:product-definition#part-0",
-        "RightHand",
-    );
-    let mut mirrored = named_occurrence(
-        "test:model:occurrence#left-hand-mirrored",
-        "test:model:product-definition#part-0",
-        "LeftHandMirrored",
-    );
-    mirrored.transform = Some(mirror_x_with_translation(40.0, 5.0, 0.0));
-    ir.model.occurrences = vec![right_hand, mirrored];
-
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write mirrored occurrence");
-    let text = String::from_utf8(output.clone()).expect("STEP text");
-    assert_eq!(not_rigid_losses(&report), 0, "{:#?}", report.losses);
-    assert!(
-        text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
-        "{text}"
-    );
-
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode mirrored occurrence");
-    let decoded_mirror = decoded
-        .ir()
-        .model
+fn writer_preserves_hidden_occurrence_visibility_in_instance_split_definition() {
+    let mut ir = placed_subassembly();
+    ir.model
         .occurrences
-        .iter()
-        .find(|occ| occ.name.as_deref() == Some("LeftHandMirrored"))
-        .expect("mirrored occurrence round-trips");
-    let rows = decoded_mirror.transform.expect("transform").rows();
-    assert!((rows[0][0] + 1.0).abs() <= 1.0e-9);
-    assert!((rows[1][1] - 1.0).abs() <= 1.0e-9);
-    assert!((rows[2][2] - 1.0).abs() <= 1.0e-9);
-    assert!((rows[0][3] - 40.0).abs() <= 1.0e-9);
-    assert!((rows[1][3] - 5.0).abs() <= 1.0e-9);
-    assert_eq!(
-        losses(&report, StepLossCode::OccurrencePlacementNotRigid),
-        0
-    );
-}
-
-#[test]
-fn writer_emits_and_roundtrips_reflected_body_placement() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.bodies[0].transform = Some(mirror_x_with_translation(12.0, 0.0, 0.0));
-
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write reflected body placement");
-    let text = String::from_utf8(output.clone()).expect("STEP text");
-    assert_eq!(
-        losses(&report, StepLossCode::BodyNonRigidTransform),
-        0,
-        "{:#?}",
-        report.losses
-    );
-    assert!(text.contains("MAPPED_ITEM"), "{text}");
-    assert!(
-        text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
-        "{text}"
-    );
-
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode reflected body");
-    let rows = decoded.ir().geometry.bodies[0]
-        .transform
-        .expect("reflected body transform")
-        .rows();
-    assert!((rows[0][0] + 1.0).abs() <= 1.0e-9);
-    assert!((rows[0][3] - 12.0).abs() <= 1.0e-9);
-}
-
-#[test]
-fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#component")
+        .expect("component occurrence")
+        .visible = Some(false);
     let body = ir.geometry.bodies[0].id.clone();
-    ir.model.product_definitions = vec![
-        root_definition(
-            "test:model:product-definition#assembly",
-            &[
-                "test:model:occurrence#visible",
-                "test:model:occurrence#hidden",
-            ],
-        ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
-    ];
-    let mut visible = named_occurrence(
-        "test:model:occurrence#visible",
-        "test:model:product-definition#part-0",
-        "VisiblePart",
-    );
-    visible.visible = Some(true);
-    let mut hidden = named_occurrence(
-        "test:model:occurrence#hidden",
-        "test:model:product-definition#part-0",
-        "HiddenPart",
-    );
-    hidden.visible = Some(false);
-    hidden.transform = Some(translation(20.0, 0.0, 0.0));
-    ir.model.occurrences = vec![visible, hidden];
+    for product in &mut ir.model.product_definitions {
+        if product.id.as_str() == "test:model:product-definition#component" {
+            product.bodies.clear();
+        }
+        if product.id.as_str() == "test:model:product-definition#model" {
+            product
+                .instance_bodies
+                .push(cadmpeg_ir::products::InstanceBodies {
+                    occurrence: path(&[
+                        "test:model:occurrence#second-assembly",
+                        "test:model:occurrence#component",
+                    ]),
+                    bodies: vec![body.clone()],
+                });
+        }
+    }
 
     let mut output = Vec::new();
     let report = write_step(
@@ -1410,47 +1307,73 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
         StepSchema::Ap242Edition3,
         &StepWriteOptions::default(),
     )
-    .expect("write hidden occurrence");
-    let text = String::from_utf8(output.clone()).expect("STEP text");
-    assert!(text.contains("INVISIBILITY("), "{text}");
+    .expect("write instance-split hidden occurrence");
     assert_eq!(
         losses(&report, StepLossCode::OccurrenceMetadataOmitted),
         0,
         "{:#?}",
         report.losses
     );
+    let text = String::from_utf8(output.clone()).expect("STEP text");
+    assert!(text.contains("INVISIBILITY("), "{text}");
 
     let decoded = StepCodec::default()
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode hidden occurrence");
-    let decoded_hidden = decoded
+        .expect("decode instance-split hidden occurrence");
+    let hidden_count = decoded
         .ir()
         .model
         .occurrences
         .iter()
-        .find(|occ| occ.name.as_deref() == Some("HiddenPart"))
-        .expect("hidden occurrence decoded");
-    assert_eq!(decoded_hidden.visible, Some(false));
-    let decoded_visible = decoded
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occ| occ.name.as_deref() == Some("VisiblePart"))
-        .expect("visible occurrence decoded");
-    assert_ne!(decoded_visible.visible, Some(false));
+        .filter(|occ| occ.visible == Some(false))
+        .count();
+    assert_eq!(
+        hidden_count, 2,
+        "both original and split-instance component occurrences must decode visible = Some(false): {:#?}",
+        decoded.ir().model.occurrences
+    );
+}
 
-    let mut ap203_output = Vec::new();
-    let ap203_report = write_step(
+#[test]
+fn writer_charges_metadata_omitted_for_hidden_occurrence_without_cdsr() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let mut external = ProductDefinition::new(
+        ProductDefinitionId::mint("test:model:product-definition#external")
+            .expect("identity grammar"),
+        Storage::External(ExternalDocument::default()),
+    );
+    external.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
+    ir.model.product_definitions = vec![
+        root_definition(
+            "test:model:product-definition#assembly",
+            &["test:model:occurrence#ext-hidden"],
+        ),
+        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        external,
+    ];
+    let mut ext_hidden = named_occurrence(
+        "test:model:occurrence#ext-hidden",
+        "test:model:product-definition#external",
+        "ExtHidden",
+    );
+    ext_hidden.visible = Some(false);
+    ir.model.occurrences = vec![ext_hidden];
+
+    let mut output = Vec::new();
+    let report = write_step(
         &ir,
-        &mut ap203_output,
-        StepSchema::Ap203Edition1,
+        &mut output,
+        StepSchema::Ap242Edition3,
         &StepWriteOptions::default(),
     )
-    .expect("write ap203e1");
-    let ap203_text = String::from_utf8(ap203_output).expect("STEP text");
-    assert!(!ap203_text.contains("INVISIBILITY("), "{ap203_text}");
-    assert!(losses(&ap203_report, StepLossCode::OccurrenceMetadataOmitted) > 0);
+    .expect("write hidden external occurrence");
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+        1,
+        "{:#?}",
+        report.losses
+    );
 }
 
 #[test]

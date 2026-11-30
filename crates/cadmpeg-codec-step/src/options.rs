@@ -12,7 +12,7 @@ use crate::dialect::registry_ids::{
     STEP_AP203_E1, STEP_AP203_E2, STEP_AP214, STEP_AP242_E1, STEP_AP242_E2, STEP_AP242_E3,
 };
 
-/// Metadata written to the STEP `FILE_NAME` header record.
+/// Metadata written to the STEP `FILE_NAME` and `FILE_DESCRIPTION` header records.
 ///
 /// Default values produce deterministic output. They identify the file as
 /// `cadmpeg_model`, leave the author and organization empty, use `cadmpeg` as

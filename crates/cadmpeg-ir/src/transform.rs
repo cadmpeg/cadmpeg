@@ -229,6 +229,15 @@ impl Transform {
 
     /// Whether this is a finite, right-handed rigid transform.
     pub fn is_proper_rigid(&self) -> bool {
+        self.is_orthogonal_with_det(1.0)
+    }
+
+    /// Whether this is a finite, left-handed rigid reflection (`det(R) = -1`).
+    pub fn is_reflected_rigid(&self) -> bool {
+        self.is_orthogonal_with_det(-1.0)
+    }
+
+    fn is_orthogonal_with_det(&self, expected_det: f64) -> bool {
         const EPSILON: f64 = 1.0e-9;
         let x = [self.rows[0][0], self.rows[1][0], self.rows[2][0]];
         let y = [self.rows[0][1], self.rows[1][1], self.rows[2][1]];
@@ -250,7 +259,7 @@ impl Transform {
             && dot(x, y).abs() <= EPSILON
             && dot(x, z).abs() <= EPSILON
             && dot(y, z).abs() <= EPSILON
-            && (dot(cross, z) - 1.0).abs() <= EPSILON
+            && (dot(cross, z) - expected_det).abs() <= EPSILON
     }
 
     /// Whether `self` agrees with `other`: their translations lie within

@@ -48,7 +48,7 @@ catalog target before producing bytes and an export report.
 
 The encoder emits the Part 21 envelope for the named schema, product and
 representation context, and reachable shape. Coverage includes solid, sheet,
-and wire bodies plus standalone geometry; coedge pcurves; rigid body placement;
+and wire bodies plus standalone geometry; coedge pcurves; rigid and similarity body placement;
 products and occurrences; AP242 tessellation; visibility; layers; named colors;
 and semantic or presentation PMI where the target application protocol carries
 them. Supported surface carriers are planes, cylinders, cones, spheres, tori,

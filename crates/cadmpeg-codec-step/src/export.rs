@@ -195,36 +195,6 @@ mod tests {
     }
 }
 
-/// Orthonormality and determinant tolerance for reflected rigid transforms (`det(R) = -1`).
-const EPS_REFLECTED_RIGID: f64 = 1.0e-9;
-
-/// Whether `transform` is a finite, left-handed rigid reflection (`R^T R = I`, `det(R) = -1`)
-/// representable as a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`.
-fn is_reflected_rigid(transform: &cadmpeg_ir::transform::Transform) -> bool {
-    if !geometry::states_similarity(transform) {
-        return false;
-    }
-    let rows = transform.rows();
-    let x = [rows[0][0], rows[1][0], rows[2][0]];
-    let y = [rows[0][1], rows[1][1], rows[2][1]];
-    let z = [rows[0][2], rows[1][2], rows[2][2]];
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left.into_iter().zip(right).map(|(l, r)| l * r).sum::<f64>()
-    };
-    let cross = [
-        x[1] * y[2] - x[2] * y[1],
-        x[2] * y[0] - x[0] * y[2],
-        x[0] * y[1] - x[1] * y[0],
-    ];
-    [x, y, z]
-        .into_iter()
-        .all(|axis| (dot(axis, axis) - 1.0).abs() <= EPS_REFLECTED_RIGID)
-        && dot(x, y).abs() <= EPS_REFLECTED_RIGID
-        && dot(x, z).abs() <= EPS_REFLECTED_RIGID
-        && dot(y, z).abs() <= EPS_REFLECTED_RIGID
-        && (dot(cross, z) + 1.0).abs() <= EPS_REFLECTED_RIGID
-}
-
 fn write_header(
     w: &mut (impl Write + ?Sized),
     schema: StepSchema,
@@ -1780,10 +1750,15 @@ impl<'a> Builder<'a> {
                     occurrence.id.clone(),
                     OccurrencePlacement::Proper { from, to },
                 );
-            } else if is_reflected_rigid(&transform) {
+            } else if self.emitter.supports_operator_3d() && geometry::states_similarity(&transform)
+            {
                 if let Some(operator) =
                     geometry::transformation_operator(&mut self.emitter, transform)
                 {
+                    representation_placements
+                        .entry(parent_product.clone())
+                        .or_default()
+                        .push(operator);
                     occurrence_placements.insert(
                         occurrence.id.clone(),
                         OccurrencePlacement::Reflected { operator },
@@ -1946,7 +1921,9 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let transform = occurrence.transform.unwrap_or_default();
-            if !transform.is_proper_rigid() && !is_reflected_rigid(&transform) {
+            if !(transform.is_proper_rigid()
+                || (self.emitter.supports_operator_3d() && geometry::states_similarity(&transform)))
+            {
                 self.loss(
                     StepLossCode::OccurrencePlacementNotRigid,
                     format!("occurrence '{}' placement is not rigid", occurrence.id),
@@ -2842,8 +2819,10 @@ impl<'a> Builder<'a> {
             return item;
         };
         let frame = transform.proper_rigid_frame();
-        let reflected = frame.is_none() && is_reflected_rigid(&transform);
-        if frame.is_none() && !reflected {
+        let similarity = frame.is_none()
+            && self.emitter.supports_operator_3d()
+            && geometry::states_similarity(&transform);
+        if frame.is_none() && !similarity {
             self.loss(
                 StepLossCode::BodyNonRigidTransform,
                 format!("body '{body_id}' carries a non-rigid transform"),

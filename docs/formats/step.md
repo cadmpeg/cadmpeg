@@ -2280,7 +2280,16 @@ context-dependent pattern binds the occurrence through
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`; its shape relationship uses the child
 representation as `rep_1`, the parent representation as `rep_2`, and an
 `ITEM_DEFINED_TRANSFORMATION` whose `transform_item_1` is in the child context
-and whose `transform_item_2` is in the parent context.
+and whose `transform_item_2` is in the parent context. The relationship's
+`transformation_operator` may instead be a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`
+in `rep_2`; it maps from `rep_1` to `rep_2`, and when the relationship endpoints
+reverse child and parent (`rep_1` is the parent representation and `rep_2` is
+the child representation), the decoder inverts the operator. On schemas that
+support 3D transformation operators (all targets except AP203 edition 1), the
+writer emits `CARTESIAN_TRANSFORMATION_OPERATOR_3D` attached to the parent's
+`SHAPE_REPRESENTATION` for similarity occurrence placements that are not proper
+rigid, and charges `occurrence.placement-not-rigid` when AP203 edition 1 or a
+non-similarity transform prevents emission.
 ISO 10303-41 §23.4.4 defines `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` as the
 association of a shape-representation relationship with a product-definition
 relationship. Its generic entity declaration has no uniqueness proposition for
@@ -2389,6 +2398,14 @@ emitted hidden layer on schemas that support visibility. A target schema that
 does not support `INVISIBILITY` reports
 `presentation.hidden-layer-visibility-unsupported`, and a hidden layer with no
 emitted assignment reports `presentation.hidden-layer-omitted`.
+An `INVISIBILITY` targeting an occurrence's
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` (resolved through its
+`PRODUCT_DEFINITION_SHAPE`) or its `NEXT_ASSEMBLY_USAGE_OCCURRENCE` sets that
+occurrence's `visible=false`. On schemas that support visibility, the writer
+emits an `INVISIBILITY` entry targeting each emitted hidden occurrence's
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, and charges
+`occurrence.metadata-omitted` when the schema does not support visibility or the
+occurrence's relationship is not emitted.
 STEP has no layer hierarchy. The writer writes a sublayer as a top-level
 layer, hidden where it or a layer above it is hidden, and reports
 `layer.hierarchy-flattened`.
