@@ -575,6 +575,35 @@ fn a_part_with_no_item_does_not_take_the_items_of_the_whole() {
 }
 
 #[test]
+fn a_part_of_a_composite_does_not_take_the_items_of_another_aspect() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=COMPOSITE_SHAPE_ASPECT('','',#3,.T.);
+#61=SHAPE_ASPECT('','',#3,.T.);
+#62=SHAPE_ASPECT_RELATIONSHIP('','',#60,#12);
+#63=SHAPE_ASPECT_RELATIONSHIP('','',#60,#61);
+#64=SHAPE_ASPECT_RELATIONSHIP('','',#11,#61);
+#65=FLATNESS_TOLERANCE('','',#50,#60);",
+    );
+    assert_eq!(targets(&result, 65), [22, 61]);
+    assert_eq!(count(&result, StepLossCode::PmiAspectDirectionAssumed), 0);
+}
+
+#[test]
+fn a_feature_does_not_take_the_items_of_a_datum_target_on_it() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=SHAPE_ASPECT('','',#3,.T.);
+#61=PLACED_DATUM_TARGET_FEATURE('','point',#3,.T.,'1');
+#62=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#22);
+#63=SHAPE_ASPECT_RELATIONSHIP('','',#61,#60);
+#64=FLATNESS_TOLERANCE('','',#50,#60);",
+    );
+    assert_eq!(targets(&result, 64), [60]);
+    assert_eq!(count(&result, StepLossCode::PmiAspectDirectionAssumed), 0);
+}
+
+#[test]
 fn a_tolerance_of_a_dimension_that_is_the_feature_loses_nothing() {
     let result = decode(
         "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);

@@ -104,6 +104,15 @@ struct Drawn {
     partly: BTreeSet<u64>,
 }
 
+/// What one tessellated occurrence of the presentation `unit` draws.
+struct TessellatedWalk<'a> {
+    unit: u64,
+    name: Option<&'a str>,
+    curves: Vec<CurveId>,
+    /// Each item reached, and whether the presentation holds all that it draws.
+    visited: BTreeMap<u64, bool>,
+}
+
 struct Reader<'a, 'b> {
     source: Source<'a>,
     ir: &'b mut CadIr,
@@ -114,7 +123,7 @@ struct Reader<'a, 'b> {
     curves: &'b BTreeMap<u64, Vec<CurveId>>,
     typed: &'b mut HashSet<u64>,
     losses: &'b mut Vec<LossNote>,
-    charged: BTreeSet<u64>,
+    charged: BTreeSet<(u64, String)>,
     outcome: Outcome,
 }
 
@@ -363,9 +372,10 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// Charges, once for each record, what no member of a presentation holds.
+    /// Charges, once for each fact of a record, what no member of a presentation
+    /// holds.
     fn charge(&mut self, id: u64, what: &str) {
-        if self.charged.insert(id) {
+        if self.charged.insert((id, what.to_owned())) {
             let name = self.record(id).and_then(RawRecord::simple_name);
             let name = name.unwrap_or("record").to_owned();
             self.losses.push(
@@ -700,6 +710,7 @@ impl Reader<'_, '_> {
         ctx: &DecodeContext<'_>,
     ) -> Result<Drawn, CodecError> {
         let mut curves = Vec::new();
+        let mut distinct = BTreeSet::new();
         let mut leaders = Vec::new();
         let mut partly = BTreeSet::new();
         for &member in &unit.members {
@@ -713,9 +724,14 @@ impl Reader<'_, '_> {
                 .partial("TESSELLATED_ANNOTATION_OCCURRENCE")
                 .is_some()
             {
-                let mut drawn = Vec::new();
-                let complete = self.tessellated(item, (unit.id, name), &mut drawn, ctx)?;
-                (drawn, complete)
+                let mut walk = TessellatedWalk {
+                    unit: unit.id,
+                    name,
+                    curves: Vec::new(),
+                    visited: BTreeMap::new(),
+                };
+                let complete = self.tessellated(item, &mut walk, ctx)?;
+                (walk.curves, complete)
             } else {
                 self.drawn(item, name, ctx)?
             };
@@ -732,7 +748,7 @@ impl Reader<'_, '_> {
                 leaders.push((member, drawn.clone()));
             }
             for curve in drawn {
-                if !curves.contains(&curve) {
+                if distinct.insert(curve.clone()) {
                     curves.push(curve);
                 }
             }
@@ -821,24 +837,34 @@ impl Reader<'_, '_> {
     }
 
     /// Adds the curves that the tessellated `item` draws, and gives its meshes
-    /// to the presentation of `unit`. Returns whether they are all that it draws.
+    /// to the presentation. Returns whether they are all that it draws.
     fn tessellated(
         &mut self,
         item: u64,
-        unit: (u64, Option<&str>),
-        curves: &mut Vec<CurveId>,
+        walk: &mut TessellatedWalk<'_>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<bool, CodecError> {
+        if let Some(complete) = walk.visited.get(&item) {
+            return Ok(*complete);
+        }
+        walk.visited.insert(item, true);
+        let complete = self.tessellated_once(item, walk, ctx)?;
+        walk.visited.insert(item, complete);
+        Ok(complete)
+    }
+
+    fn tessellated_once(
+        &mut self,
+        item: u64,
+        walk: &mut TessellatedWalk<'_>,
         ctx: &DecodeContext<'_>,
     ) -> Result<bool, CodecError> {
         let _depth = ctx.enter_nested("step_pmi_tessellated_walk")?;
         if let Some(drawn) = self.curves.get(&item) {
             if self.source.geometry.unplaced_curve_sets.contains(&item) {
-                self.charge(
-                    item,
-                    "has no one placement, so no presentation holds its curves",
-                );
                 return Ok(false);
             }
-            curves.extend(drawn.iter().cloned());
+            walk.curves.extend(drawn.iter().cloned());
             return Ok(true);
         }
         let exchange = self.source.exchange;
@@ -849,7 +875,7 @@ impl Reader<'_, '_> {
             .and_then(|partial| partial.parameters.last())
             .and_then(ValueExt::list);
         if let Some(children) = children {
-            let mut read = self.holds_set_name(item, unit.1);
+            let mut read = self.holds_set_name(item, walk.name);
             let placement = exchange.records()[&item]
                 .partial("REPOSITIONED_TESSELLATED_ITEM")
                 .map(|partial| partial.parameters.last().and_then(ValueExt::reference));
@@ -859,7 +885,7 @@ impl Reader<'_, '_> {
             }
             let mut complete = true;
             for child in children.iter().filter_map(ValueExt::reference) {
-                complete &= self.tessellated(child, unit, curves, ctx)?;
+                complete &= self.tessellated(child, walk, ctx)?;
             }
             if complete && read {
                 self.typed.insert(item);
@@ -874,7 +900,7 @@ impl Reader<'_, '_> {
             );
             return Ok(false);
         };
-        Ok(self.mesh(item, index, unit.0))
+        Ok(self.mesh(item, index, walk.unit))
     }
 
     /// Gives a mesh to the presentation of `unit`, where nothing else has it.
@@ -1169,7 +1195,7 @@ fn contents(record: &RawRecord) -> Vec<u64> {
 }
 
 /// `styled_item.item` of an annotation occurrence.
-fn occurrence_item(record: &RawRecord) -> Option<u64> {
+pub(in crate::reader) fn occurrence_item(record: &RawRecord) -> Option<u64> {
     match record.partial("STYLED_ITEM") {
         Some(partial) => partial.parameters.last()?.reference(),
         None => record.parameter(2)?.reference(),

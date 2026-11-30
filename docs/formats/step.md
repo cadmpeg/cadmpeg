@@ -2498,7 +2498,8 @@ body-association loss. The placement applies in the same way to the line strips
 of a `TESSELLATED_CURVE_SET`. Unsupported annotation wrappers and unsupported
 descendants remain native records. If one detached leaf is reached through
 multiple distinct placement transforms, no transform is selected, source
-coordinates remain, and `tessellation.placement-ambiguous` is recorded. A curve
+coordinates remain, and `tessellation.placement-ambiguous` is recorded. An
+occurrence that draws a curve set directly places it at the identity. A curve
 set in that state belongs to no presentation.
 
 CADIR placement admission requires the location reference to resolve to an
@@ -2668,7 +2669,8 @@ a plain aspect with no usage of its own are those of the aspects it relates to.
 Where the direction of the relationships gives an aspect no part, its parts are
 the aspects with usages of their own that relate to it, and
 `pmi.aspect-direction-assumed` reports it. A datum is not a part of the feature
-that establishes it.
+that establishes it. A datum target is not a part of the feature on which it
+lies, and a member of a composite takes no part in this way.
 An aspect, or a part of one, that identifies no decoded item is one unresolved
 target that names it and reports `pmi.aspect-unresolved`. An item that does not
 decode as topology or as a carrier reports the same code, and its usage remains

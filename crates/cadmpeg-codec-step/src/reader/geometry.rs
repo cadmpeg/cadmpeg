@@ -2728,14 +2728,14 @@ fn decode_tessellated_curve_sets(
             [None] => {
                 unplaced.insert(id);
                 losses.push(StepLossCode::TessellationPlacementUnresolved.note(format!(
-                    "tessellated curve set #{id} is repositioned by no valid AXIS2_PLACEMENT_3D; its curves stay in the coordinates of the set"
+                    "tessellated curve set #{id} is repositioned by no valid AXIS2_PLACEMENT_3D; its curves stay in the coordinates of the set, and no presentation holds them"
                 )));
                 Transform::identity()
             }
             _ => {
                 unplaced.insert(id);
                 losses.push(StepLossCode::TessellationPlacementAmbiguous.note(format!(
-                    "tessellated curve set #{id} has distinct repositioning placements; its curves stay in the coordinates of the set"
+                    "tessellated curve set #{id} has distinct repositioning placements; its curves stay in the coordinates of the set, and no presentation holds them"
                 )));
                 Transform::identity()
             }
@@ -2839,8 +2839,9 @@ fn decode_tessellated_curve_sets(
     Ok(unplaced)
 }
 
-/// The tessellated geometric sets of an exchange and the placements that a
-/// `REPOSITIONED_TESSELLATED_ITEM` gives to what they contain.
+/// What holds each tessellated item, the sets and the occurrences that draw it
+/// directly, and the placements that a `REPOSITIONED_TESSELLATED_ITEM` gives to
+/// what it contains.
 struct TessellatedContainers<'a> {
     exchange: &'a Exchange,
     placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
@@ -2863,6 +2864,11 @@ impl<'a> TessellatedContainers<'a> {
                 if let Some(child) = child.reference() {
                     of.entry(child).or_default().push(id);
                 }
+            }
+        }
+        for (id, record) in exchange.entities("TESSELLATED_ANNOTATION_OCCURRENCE") {
+            if let Some(item) = super::pmi::occurrence_item(record) {
+                of.entry(item).or_default().push(id);
             }
         }
         Self {
