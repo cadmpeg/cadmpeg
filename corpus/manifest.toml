@@ -611,6 +611,58 @@ license = "CC0-1.0"
 sha256 = "215d76c07e95dd13f791b404eeacd6f625a0bbefa603e3653b007a73a853184c"
 notes = "Public CAD Fixture Recipes N10a: named sketch constraint expression dependency."
 
+[[file]]
+filename = "freecad_fcstd/fixtures/cam/cam-1.0.2.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+generator = "freecad_fcstd/author_cam_fixture.py"
+acquisition_date = "2026-11-30"
+license = "CC0-1.0"
+sha256 = "95b20b287f708b1df5ac5c960560d6552f6e695d5109b2c636d114a76259aa6d"
+notes = "A milling job over two placed model clones: each operation, dressup, array, copy, and step the reader reads, with values bound to spreadsheet cells."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/cam/cam-1.1.4.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_cam_fixture.py"
+acquisition_date = "2026-11-30"
+license = "CC0-1.0"
+sha256 = "035b7057a9ccc5e461be2b020ac3ba8dd6a541008ce349c9781a4ff7308865a2"
+notes = "A milling job over two placed model clones: each operation, dressup, array, copy, and step the reader reads, with values bound to spreadsheet cells."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/cam/cam-stock-1.0.2.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+generator = "freecad_fcstd/author_cam_fixture.py"
+acquisition_date = "2026-11-30"
+license = "CC0-1.0"
+sha256 = "62823c2b4d822a7f8142ba4cb6be426b06bfbe1654df79975344d9eb2cb386d7"
+notes = "Jobs of each other stock and job type, and two jobs that share a setup sheet and a stock."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/cam/cam-stock-1.1.4.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_cam_fixture.py"
+acquisition_date = "2026-11-30"
+license = "CC0-1.0"
+sha256 = "c205b1ee1299411b51f08e81e3e546afc9123c519ab317a9310da666a70a1034"
+notes = "Jobs of each other stock and job type, and two jobs that share a setup sheet and a stock."
+
 # NIST MBE PMI specimens, authored by NIST and tagged
 # LicenseRef-NIST-PD. corpus/nist-pmi/README.md records the spreadsheets under
 # nist-pmi/definitions/.
