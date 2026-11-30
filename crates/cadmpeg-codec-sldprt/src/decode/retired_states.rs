@@ -27,13 +27,14 @@ use cadmpeg_ir::design::evaluation::{StateBase, StateDelta};
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, DesignConfiguration};
+use cadmpeg_ir::features::parameters::ConfigurationEvaluation;
 use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 
+use crate::design_read::configurations::Configuration;
 use crate::design_v11::states::{remove_records, topology_ids};
 use crate::loss::SldprtLossCode;
 
@@ -66,6 +67,7 @@ fn annotate_state_records(ir: &CadIr, annotations: &mut Annotations) {
 /// unknown-record links to them.
 pub(super) fn retire(
     ir: &mut CadIr,
+    configurations: &mut [Configuration],
     annotations: &mut Annotations,
     unknowns: &mut [UnknownRecord],
     retired: &BTreeMap<String, ConfigurationId>,
@@ -76,6 +78,15 @@ pub(super) fn retire(
         return;
     }
     let gone = |id: &str| retired.contains_key(id);
+    for configuration in configurations {
+        if configuration
+            .bodies
+            .as_deref()
+            .is_some_and(|bodies| bodies.iter().any(|body| gone(body.as_str())))
+        {
+            configuration.bodies = None;
+        }
+    }
     let mut dropped = BTreeSet::new();
     let mut unbound = BTreeSet::new();
     {
@@ -319,23 +330,18 @@ fn name_features(name: &TopoName, found: &mut impl FnMut(&FeatureId)) {
     }
 }
 
-/// The state the design stores for a model configuration whose body list
-/// [`retire_model`] removed: the delta (its records and names) of the
-/// evaluation, based on `Empty`, of the design configuration with the same
-/// native record.
+/// The state the design stores for the configuration of the history record
+/// `native_ref`: the delta (its records and names) of its evaluation based on
+/// `Empty`.
 pub(crate) fn stored_state<'a>(
     ir: &'a CadIr,
-    configuration: &DesignConfiguration,
+    native_ref: &str,
 ) -> Option<(&'a ConfigurationId, &'a StateDelta)> {
-    if configuration.bodies.is_some() {
-        return None;
-    }
-    let native_ref = configuration.native_ref.as_ref()?;
     let design = ir
         .design
         .configurations
         .iter()
-        .find(|design| design.native_ref.as_ref() == Some(native_ref))?;
+        .find(|design| design.native_ref.as_deref() == Some(native_ref))?;
     ir.design.evaluations.iter().find_map(|evaluation| {
         let content = evaluation.content.as_ref()?;
         (evaluation.configuration.as_ref() == Some(&design.id) && content.base == StateBase::Empty)
