@@ -1523,23 +1523,29 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &bound_outputs.placements,
         geometry.primary_brep,
     );
-    let mut extrude_face_resolution = crate::design::face_resolve::ExtrudeFaceResolution {
-        faces: geometry.faces,
-        surfaces: geometry.surfaces,
-        groups: &design.design_construction_operand_groups,
-        operands: &mut design.design_face_operands,
-        linear_tolerance: geometry.tolerances.linear.get(),
-        angular_tolerance: geometry.tolerances.angular.get(),
-    };
-    crate::design::face_resolve::bind_extrude_start_planes(
-        &mut model.features,
+    let limit_faces = crate::history::extrude_faces::bind(
+        &extrusions,
         &sketches.planar,
-        &mut extrude_face_resolution,
-    );
-    crate::design::face_resolve::bind_extrude_target_faces(
+        &mut crate::history::extrude_faces::Inputs {
+            resolution: crate::design::face_resolve::ExtrudeFaceResolution {
+                faces: geometry.faces,
+                surfaces: geometry.surfaces,
+                groups: &design.design_construction_operand_groups,
+                operands: &mut design.design_face_operands,
+                linear_tolerance: geometry.tolerances.linear.get(),
+                angular_tolerance: geometry.tolerances.angular.get(),
+            },
+            targets: &targets,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+        },
+    )?;
+    crate::history::extrude_faces::arena(
         &mut model.features,
+        &limit_faces,
         &sketches.planar,
-        &mut extrude_face_resolution,
+        (geometry.faces, geometry.surfaces),
+        geometry.tolerances.angular.get(),
     );
     crate::history::face_admission::admit_feature_input_faces(
         &mut model.features,
