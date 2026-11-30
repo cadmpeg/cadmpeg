@@ -74,7 +74,6 @@ fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> cr
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         for (loop_id, vertex) in loop_ids.into_iter().zip(*vertices) {
             ir.geometry.loops.push(Loop {
@@ -84,7 +83,6 @@ fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> cr
                     vertex: VertexId::mint(format!("test:model:vertex#{vertex}")).unwrap(),
                     pcurves: Vec::new(),
                 },
-                native_ref: None,
             });
         }
     }
@@ -268,7 +266,6 @@ fn loopless_model(faces: &[(&str, usize, &str)], shell_count: usize) -> crate::C
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: FaceId::mint(format!("test:model:face#{face}")).unwrap(),
@@ -279,7 +276,6 @@ fn loopless_model(faces: &[(&str, usize, &str)], shell_count: usize) -> crate::C
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
     for index in 0..shell_count {

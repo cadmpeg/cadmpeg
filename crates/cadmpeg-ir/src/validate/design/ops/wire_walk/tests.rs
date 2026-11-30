@@ -22,7 +22,7 @@ use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{
     BinaryOp, Expression, Measure, MeasureKind, MeasureTarget, Neutral, Node,
 };
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, Link, StoredOrigin};
 use crate::design::ids::{ArrangementId, ContainerId, SheetMetalRuleId, SpatialSketchConstraintId};
 use crate::design::names::{CodecId, CodecName, NativeNameValue};
 use crate::design::ops::shared::Span;
@@ -319,6 +319,43 @@ fn wire_walk_matches_legacy_json_walk_identically() {
                 kind: CodecName::new(&codec(), "custom").unwrap(),
                 native_options: opt_map(&["sel", "nat_dup"], Some(("sk_nat", "bad_e7"))),
                 source_settings: opt_map(&["nat_dup"], None),
+            },
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: None,
+    });
+
+    ir.design.features.push(Feature {
+        unstated: None,
+        id: id("f_stored"),
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::Stored {
+                bodies: Some(Vec::new()),
+                tessellations: Vec::new(),
+                origin: StoredOrigin::Linked(Box::new(Link {
+                    source: Some(Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(
+                            Members::new(vec![region_pick("sk_link", "bad_link")]).unwrap(),
+                        ),
+                        native: None,
+                    }),
+                    document: None,
+                    transform: None,
+                    scale: None,
+                    associative: None,
+                    state: None,
+                    native_ref: None,
+                })),
+                native_options: opt_map(&["sel", "st_dup"], Some(("sk_st_nat", "bad_st_nat"))),
+                source_settings: opt_map(&["sel", "st_dup"], Some(("sk_st_set", "bad_st_set"))),
             },
             assembly: None,
             refine: None,

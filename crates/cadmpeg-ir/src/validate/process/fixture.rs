@@ -329,7 +329,7 @@ pub(crate) fn document() -> CadIr {
     process.tools.push(tool("1", ToolClass::FlatEndmill));
     process.presets.push(Preset {
         id: id("preset", "1"),
-        tool: id("tool", "1"),
+        tool: Some(id("tool", "1")),
         name: None,
         nc: no_numbers(),
         technology: empty_technology(),

@@ -58,7 +58,7 @@ use crate::product::{ProductNodes, UnresolvedLink};
 mod joints;
 mod native_values;
 mod operations;
-mod parameters;
+pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
 
@@ -969,6 +969,8 @@ fn operation(legacy: &LegacyFeature, operation: &LegacyOperation) -> FeatureOper
                 bodies: Some(legacy.evaluation.outputs().clone()),
                 tessellations: Vec::new(),
                 origin: StoredOrigin::Base {},
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
             }
         }
         LegacyOperation::Sketch { .. } => OperationFamily::Sketch,

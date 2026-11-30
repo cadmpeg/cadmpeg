@@ -274,7 +274,6 @@ pub fn recover_edge_curves<'a>(
                 geometry,
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             });
             if let Some(construction) = fit_construction {
                 fitted_candidates.push((ordinal, curve_index, curve.clone(), construction));

@@ -13,9 +13,8 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::assert_no_design_findings;
-use super::sketch_and_extrude_from;
 use super::state_zero::{entity, project, set_profiles};
+use super::{assert_no_design_findings, noted, sketch_and_extrude_from};
 use crate::loss::SldprtLossCode;
 
 const DIAMETER: &str = "sldprt:model:sketch-constraint#test:4";
@@ -174,7 +173,6 @@ fn cylinder(key: &str, origin: [f64; 3], axis: [f64; 3], radius: f64) -> Surface
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -199,11 +197,11 @@ fn a_dimension_circle_on_a_stored_circle_is_left_out_for_it() {
         )),
         "{message}"
     );
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
     assert_no_design_findings(&ir);
 }
 
@@ -318,11 +316,11 @@ fn a_dimension_circle_no_face_lies_on_is_construction_and_its_unnamed_twin_is_le
     ] {
         assert!(message.contains(&expected), "{message}");
     }
-    assert!(
-        typed.profile_differs.is_none(),
-        "{:?}",
-        typed.profile_differs
-    );
+    assert!(noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers
+    )
+    .is_none());
     assert_no_design_findings(&ir);
 }
 
@@ -592,9 +590,11 @@ fn a_dimension_circle_on_a_coaxial_cylinder_stays() {
         "{:?}",
         typed.dimension_circles
     );
-    let note = typed
-        .profile_differs
-        .expect("the hole the stored profile leaves out is reported");
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::DesignExtrudeProfileDiffers,
+    )
+    .expect("the hole the stored profile leaves out is reported");
     assert!(
         note.message
             .contains("missing region, a loop inside the stored profile is a hole"),

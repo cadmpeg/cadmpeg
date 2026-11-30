@@ -575,7 +575,6 @@ pub(super) fn transfer_closed_face_topology(
                 id: copied_id!(vertex_ids[index], VertexId),
                 point: copied_id!(point_ids[index], PointId),
                 tolerance: Some(MODEL_POINT_TOLERANCE),
-                native_ref: None,
             };
             ir.geometry.vertices.push(vertex);
         }
@@ -609,7 +608,6 @@ pub(super) fn transfer_closed_face_topology(
                     )?),
                     None,
                 ),
-                native_ref: None,
             };
             ir.geometry.pcurves.push(pcurve);
         }
@@ -692,7 +690,6 @@ pub(super) fn transfer_closed_face_topology(
                     copied_id!(oriented_vertices[1], VertexId),
                 )),
                 tolerance: Some(MODEL_POINT_TOLERANCE),
-                native_ref: None,
             };
             ir.geometry.edges.push(edge);
             edge_ids.push(edge_id);
@@ -766,7 +763,6 @@ pub(super) fn transfer_closed_face_topology(
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             };
             ir.geometry.faces.push(face_record);
 
@@ -824,7 +820,6 @@ pub(super) fn transfer_closed_face_topology(
                     id: copied_id!(loop_id, LoopId),
                     face: copied_id!(face_id, FaceId),
                     boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                    native_ref: None,
                 };
                 ir.geometry.loops.push(loop_entity);
 
@@ -936,7 +931,6 @@ pub(super) fn transfer_closed_face_topology(
                         sense,
                         pcurves,
                         use_curve,
-                        native_ref: None,
                     };
                     ir.geometry.coedges.push(coedge);
                     coedges_by_support.insert(support_record_ordinal, coedge_id);
@@ -983,7 +977,7 @@ pub(super) fn transfer_closed_face_topology(
             name: None,
             color: None,
             visible: None,
-            native_ref: None, unstated: None,
+            unstated: None,
         };
         ir.geometry.bodies.push(body);
         admitted!(annotate(
@@ -1342,7 +1336,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         for run in &runs {
             for support in &run.supports {
@@ -1363,7 +1356,6 @@ mod tests {
                         .expect("valid LineCurve fixture"),
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
             }
         }
@@ -1548,7 +1540,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         for run in &runs {
             for support in &run.supports {
@@ -1583,7 +1574,6 @@ mod tests {
                     id: curve_ids[&support.record_ordinal].clone(),
                     geometry,
                     source_object: None,
-                    native_ref: None,
                 });
             }
         }
@@ -1655,7 +1645,6 @@ mod tests {
                     .expect("valid plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let mut annotations = AnnotationBuilder::new();
             let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
@@ -1708,7 +1697,6 @@ mod tests {
                     .expect("valid plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             transfer_closed_face_topology(
                 &mut crate::families::FamilyEntityAdmission::new(ctx),

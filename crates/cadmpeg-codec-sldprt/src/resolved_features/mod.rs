@@ -5,7 +5,7 @@ const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
 
 const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
-const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
+pub(crate) const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
 
 const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 
@@ -87,12 +87,13 @@ pub(crate) mod extrusion_start;
 
 pub(crate) mod direct_edits;
 
-mod drafts;
+pub(crate) mod drafts;
 
 mod endpoints;
 
 mod helix;
 
+pub(crate) mod hole_profile;
 pub(crate) mod holes;
 
 pub(crate) mod hops;
@@ -111,6 +112,7 @@ pub(crate) mod parameter_classes;
 
 pub(crate) mod parameters;
 
+pub(crate) mod patterns;
 pub(crate) mod profile_data;
 pub(crate) mod profiles;
 
@@ -153,7 +155,7 @@ pub(crate) mod walked_patterns;
 pub(crate) mod sweeps;
 
 mod grid;
-mod transforms;
+pub(crate) mod transforms;
 
 pub(crate) mod turn_sense;
 

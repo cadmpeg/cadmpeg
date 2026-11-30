@@ -588,7 +588,6 @@ fn a_base_at_the_current_position_cannot_share_different_spline_bytes() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry = geometry.clone();
     state.unknowns = vec![spline(&[4, 5, 6])];

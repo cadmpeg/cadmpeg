@@ -60,7 +60,6 @@ fn generated_nurbs_extent_reconciles_native_and_transferred_planes() {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         };
         let local_plane =
             |surface_id, origin: [f64; 3], normal: [f64; 3]| crate::surface::PlaneLocalSystem {
@@ -99,7 +98,6 @@ fn generated_nurbs_extent_reconciles_native_and_transferred_planes() {
                     translated_surface(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             plane(32, Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)),
             plane(33, Point3::new(0.0, 0.0, 2.0), Vector3::new(0.0, 0.0, -1.0)),
@@ -108,14 +106,12 @@ fn generated_nurbs_extent_reconciles_native_and_transferred_planes() {
                     .expect("identity grammar"),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#35".to_string())
                     .expect("identity grammar"),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         assert_eq!(

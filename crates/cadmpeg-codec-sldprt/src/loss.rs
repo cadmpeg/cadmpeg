@@ -598,10 +598,9 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeOffsetSenseUnread,
     /// Extrude through-next limits without an equivalent neutral limit.
     DesignExtrudeThroughNextUnmapped,
-    /// Extrude directions whose source reference is unread.
-    DesignExtrudeDirectionReferenceUnread,
-    /// Chamfer dimensions whose reference face is not established.
-    DesignChamferReferenceUnread,
+    /// Operands that a feature's record states and the operation leaves
+    /// unstated.
+    DesignOperandUnread,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -641,10 +640,6 @@ pub(crate) enum SldprtLossCode {
     /// from the sketch's records or the solid's surfaces, and the axis states
     /// the line of the profile sketch that lies on it.
     DesignRevolveAxisDerived,
-    /// Typed revolves whose boolean the design leaves unstated: the decoder
-    /// reads no operation, or a revolve adds material after an earlier member
-    /// and no read field tells a new body from a join.
-    DesignRevolveBooleanUnstated,
     /// Typed revolves whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.
     DesignRevolveProfileDiffers,
@@ -667,6 +662,9 @@ pub(crate) enum SldprtLossCode {
     /// Typed datums whose geometry decodes differently in a configuration:
     /// the datum states the active configuration's geometry.
     DesignDatumConfigurationDropped,
+    /// Circular patterns whose angle is no full turn: it is read as the angle
+    /// between neighbours.
+    DesignPatternAngleAssumed,
 }
 }
 
@@ -925,21 +923,18 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
-            Self::DesignExtrudeDirectionReferenceUnread => {
-                "design.extrude-direction-reference-unread"
-            }
-            Self::DesignChamferReferenceUnread => "design.chamfer-reference-unread",
+            Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
-            Self::DesignRevolveBooleanUnstated => "design.revolve-boolean-unstated",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
             Self::DesignDatumConfigurationDropped => "design.datum-configuration-dropped",
+            Self::DesignPatternAngleAssumed => "design.pattern-angle-assumed",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
@@ -1158,8 +1153,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
-            | Self::DesignExtrudeDirectionReferenceUnread
-            | Self::DesignChamferReferenceUnread
+            | Self::DesignOperandUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignSketchDimensionCircle
             | Self::DesignSketchLocusUnplaced
@@ -1173,7 +1167,8 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped => Severity::Warning,
+            | Self::DesignDatumConfigurationDropped
+            | Self::DesignPatternAngleAssumed => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
@@ -1187,7 +1182,6 @@ impl SldprtLossCode {
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignRevolveAxisLineInferred
-            | Self::DesignRevolveBooleanUnstated
             | Self::DesignRevolveProfileUnchecked
             | Self::HistoryRollbackMarkClassInferred
             | Self::HistoryXmlNormalised
@@ -1291,8 +1285,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
-            | Self::DesignExtrudeDirectionReferenceUnread
-            | Self::DesignChamferReferenceUnread
+            | Self::DesignOperandUnread
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1304,13 +1297,13 @@ impl SldprtLossCode {
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveAxisDerived
-            | Self::DesignRevolveBooleanUnstated
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped => LossTaxonomy::DecodeDiagnostic,
+            | Self::DesignDatumConfigurationDropped
+            | Self::DesignPatternAngleAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
@@ -1838,8 +1831,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.extrude-through-next-unmapped",
-                "design.extrude-direction-reference-unread",
-                "design.chamfer-reference-unread",
+                "design.operand-unread",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
@@ -1851,13 +1843,13 @@ mod tests {
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
                 "design.revolve-axis-derived",
-                "design.revolve-boolean-unstated",
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
                 "design.datum-configuration-dropped",
+                "design.pattern-angle-assumed",
             ]
         );
     }

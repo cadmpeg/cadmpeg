@@ -15,6 +15,7 @@ fn select_instance_member(context: &mut DecodeContext<'_>) {
             0,
             &["root".to_string()],
             crate::wire::Uuid::from_wire([0x51; 16]),
+            cadmpeg_ir::transform::Transform::identity(),
         )
         .expect("valid selection key"),
     );
@@ -151,6 +152,7 @@ fn instance_selection_key_joins_path_and_member() {
         0,
         &["root".to_string(), "child".to_string()],
         crate::wire::Uuid::from_wire([0x51; 16]),
+        cadmpeg_ir::transform::Transform::identity(),
     )
     .expect("valid selection key");
     assert_eq!(selection.path, ["root", "child"]);
@@ -167,6 +169,7 @@ fn instance_selection_rejects_invalid_identity_key() {
             0,
             &["bad path".to_string()],
             crate::wire::Uuid::from_wire([0x51; 16]),
+            cadmpeg_ir::transform::Transform::identity(),
         )
         .expect_err("whitespace cannot enter an identity key");
         assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
@@ -192,6 +195,7 @@ fn point_cloud_commit_skips_the_instance_member_at_the_local_entity_limit() {
                 crate::curves::DecodedGeometry::PointCloud(crate::curves::PointCloud {
                     points: vec![point, point],
                     scaled: false,
+                    has_channels: false,
                     warnings: crate::loss::Diagnostics::new(),
                 }),
             )

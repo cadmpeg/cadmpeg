@@ -4370,7 +4370,6 @@ pub(super) fn attach_tolerant_edge_intersections_with_budget(
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
 
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
@@ -4699,7 +4698,6 @@ mod tests {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(
@@ -4739,7 +4737,6 @@ mod tests {
                 parameter_range: None,
             }],
             use_curve: None,
-            native_ref: None,
         });
 
         ({
@@ -4763,7 +4760,6 @@ mod tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.loops.push(Loop {
                 id: loop_id,
@@ -4775,7 +4771,6 @@ mod tests {
                     )
                     .expect("valid loop ring"),
                 ),
-                native_ref: None,
             });
             ir.geometry.edges.push(Edge {
                 id: edge_id,
@@ -4787,7 +4782,6 @@ mod tests {
                     vertex_id,
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.pcurves.push(Pcurve {
                 id: pcurve_id,
@@ -4799,7 +4793,6 @@ mod tests {
                     .unwrap(),
                 ),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             });
 
             index.complete_from_stream(&mut ir, later_starts);

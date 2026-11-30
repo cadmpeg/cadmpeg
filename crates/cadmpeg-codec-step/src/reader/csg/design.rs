@@ -150,6 +150,8 @@ pub(in crate::reader) fn attach(
                         bodies: Some(others.clone()),
                         tessellations: Vec::new(),
                         origin: StoredOrigin::Base {},
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
                     },
                     assembly: None,
                     refine: None,

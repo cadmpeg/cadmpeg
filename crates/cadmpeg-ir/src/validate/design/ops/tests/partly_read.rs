@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::design::ops::dressup::{Chamfer, ChamferSet, ChamferSize};
+use crate::design::ops::sketch::TextContent;
+use crate::design::ops::surface::{CurveDefinition, CurveFeature, TextCurve, TextPlacement};
 
 #[test]
 fn a_native_option_frame_is_checked_in_a_nested_list() {
@@ -151,6 +153,45 @@ fn each_member_of_a_size_is_read_alone() {
         let json = ir.to_canonical_json().expect("JSON");
         assert_eq!(CadIr::from_json(&json).expect("CADIR").design, ir.design);
     }
+}
+
+#[test]
+fn a_text_curve_leaves_its_placement_out_only_on_a_marked_feature() {
+    let absent = "TextCurve.placement is absent";
+    let text = |placement| {
+        FeatureOperation::Curve(Box::new(CurveFeature {
+            definition: CurveDefinition::Text(TextCurve {
+                text: TextContent {
+                    content: cadmpeg_core::nonblank_literal!("plate label"),
+                    font: None,
+                    height: None,
+                    width_factor: None,
+                    angle: None,
+                    horizontal: None,
+                    vertical: None,
+                    horizontal_box: None,
+                    vertical_box: None,
+                    tracking: None,
+                    oblique: None,
+                    filled: None,
+                },
+                placement,
+            }),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }))
+    };
+    let on_curve = TextPlacement::OnCurve { path: unread() };
+    assert_no_finding_containing(&with(text(Some(on_curve))), absent);
+    let mut unplaced = with(text(None));
+    assert_finding(&unplaced, absent);
+    unplaced.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&unplaced, absent);
+    let json = unplaced.to_canonical_json().expect("JSON");
+    assert_eq!(
+        CadIr::from_json(&json).expect("CADIR").design,
+        unplaced.design
+    );
 }
 
 #[test]

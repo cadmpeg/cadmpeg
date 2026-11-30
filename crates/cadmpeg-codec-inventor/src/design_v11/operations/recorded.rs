@@ -74,6 +74,8 @@ fn stored(bodies: &[cadmpeg_ir::ids::BodyId]) -> FeatureOperation {
         bodies: (!bodies.is_empty()).then(|| bodies.to_vec()),
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     }
 }
 

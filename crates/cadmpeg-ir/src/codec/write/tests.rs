@@ -142,7 +142,6 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
         target: entity.into(),
         name: "Part Number".into(),
         values,
-        native_ref: None,
     };
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.design

@@ -30,7 +30,6 @@ fn vertices_at(positions: &[Point3]) -> CadIr {
             id: VertexId::mint(format!("test:model:vertex#v{index}")).expect("identity grammar"),
             point,
             tolerance: None,
-            native_ref: None,
         });
     }
     ir

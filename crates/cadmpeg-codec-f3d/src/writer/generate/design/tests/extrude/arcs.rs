@@ -707,7 +707,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
                     id: mint(VertexId::mint, "vertex", &key),
                     point: mint(PointId::mint, "point", &key),
                     tolerance: None,
-                    native_ref: None,
                 });
             }
             let key = name(&format!("v{i}"));
@@ -872,7 +871,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
             id: mint(SurfaceId::mint, "surface", &key),
             geometry: SurfaceGeometry::Solved(solved),
             source_object: None,
-            native_ref: None,
         });
     }
     for (key, curve, range, [start, end]) in edges {
@@ -881,7 +879,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
             id: mint(CurveId::mint, "curve", &key),
             geometry: ModelCurve::Solved(curve),
             source_object: None,
-            native_ref: None,
         });
         geometry.edges.push(Edge {
             id: mint(EdgeId::mint, "edge", &key),
@@ -892,7 +889,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
                 mint(VertexId::mint, "vertex", &end),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     for (coedge, owner, edge, sense, partner) in coedges {
@@ -904,7 +900,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
             sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     for (owner, face, ring) in rings {
@@ -920,7 +915,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
                 )
                 .expect("a ring"),
             ),
-            native_ref: None,
         });
     }
     let shell = mint(ShellId::mint, "shell", "prism");
@@ -952,7 +946,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
             name: Some(face),
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
     geometry.shells.push(Shell::new(
@@ -971,7 +964,6 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
         name: Some("prism".into()),
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.finalize();

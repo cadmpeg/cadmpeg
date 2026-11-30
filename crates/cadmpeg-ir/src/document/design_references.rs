@@ -85,7 +85,7 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
         (
             "drawings",
             reading(&model.drawings, |drawing| {
-                references_read_design(drawing.relationships.values())
+                drawing.shows().iter().any(pmi_target_reads_design)
             }),
         ),
         (
@@ -288,7 +288,15 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
     each(
         "drawings",
         fates(&mut model.drawings, |drawing| {
-            kept_if(references(drawing.relationships.values_mut()))
+            let Some(shows) = drawing.shows_mut() else {
+                return Fate::Untouched;
+            };
+            let dropped = drop_features(shows);
+            let cleared = targets(shows);
+            if dropped {
+                drawing.unstated = Some(crate::topology::Unstated::Members);
+            }
+            kept_if(dropped || cleared)
         }),
     );
     each(

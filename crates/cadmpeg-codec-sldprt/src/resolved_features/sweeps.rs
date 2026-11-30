@@ -186,6 +186,79 @@ fn agrees(
     }
 }
 
+/// The path operand each lane that holds `record` stores, and whether a lane
+/// holds one that does not read.
+fn votes<'a>(
+    record: &crate::records::Feature,
+    histories: &[FeatureHistory],
+    lanes: &'a [FeatureInputLane],
+) -> (Vec<(&'a FeatureInputLane, Option<read::Operand>)>, bool) {
+    let mut votes = Vec::new();
+    let mut unreadable = false;
+    for lane in lanes {
+        let names = FeatureObjectNames::new(&lane.names);
+        if !names.has_candidate(record) {
+            continue;
+        }
+        let Some(name) = names.of(record) else {
+            votes.push((lane, None));
+            continue;
+        };
+        let Ok(start) = usize::try_from(name.offset) else {
+            votes.push((lane, None));
+            continue;
+        };
+        let end = histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .filter_map(|candidate| names.of(candidate))
+            .filter(|candidate| candidate.offset > name.offset)
+            .filter_map(|candidate| usize::try_from(candidate.offset).ok())
+            .min()
+            .unwrap_or(lane.native_payload.len());
+        let operand = read::path(lane, start, end);
+        unreadable |= operand.is_none()
+            && lane.classes.iter().any(|class| {
+                class.name == "moWireContact_c"
+                    && usize::try_from(class.offset)
+                        .is_ok_and(|offset| (start..end).contains(&offset))
+            });
+        votes.push((lane, operand));
+    }
+    (votes, unreadable)
+}
+
+/// The operands of a sweep that its lanes store.
+pub(crate) struct SweepOperands {
+    /// The record whose sketch or curve is the path.
+    pub(crate) path: Option<String>,
+    /// The radius of a generated circular section.
+    pub(crate) radius: Option<PositiveLength>,
+}
+
+/// The operands of the sweep `record` that every lane that holds it stores.
+pub(crate) fn operands(
+    record: &crate::records::Feature,
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> Option<SweepOperands> {
+    let (votes, _) = votes(record, histories, lanes);
+    let operand = votes.first()?.1.as_ref()?;
+    if votes
+        .iter()
+        .any(|(_, candidate)| candidate.as_ref() != Some(operand))
+    {
+        return None;
+    }
+    let source = operand.source;
+    Some(SweepOperands {
+        path: source
+            .and_then(|source| producer(source, record, histories))
+            .map(|feature| feature.id.clone()),
+        radius: operand.radius_mm.and_then(PositiveLength::new),
+    })
+}
+
 pub(crate) fn bind(
     features: &mut [Feature],
     histories: &[FeatureHistory],
@@ -215,38 +288,7 @@ pub(crate) fn bind(
         ) {
             continue;
         }
-        let mut votes = Vec::new();
-        let mut unreadable = false;
-        for lane in lanes {
-            let names = FeatureObjectNames::new(&lane.names);
-            if !names.has_candidate(record) {
-                continue;
-            }
-            let Some(name) = names.of(record) else {
-                votes.push((lane, None));
-                continue;
-            };
-            let Ok(start) = usize::try_from(name.offset) else {
-                votes.push((lane, None));
-                continue;
-            };
-            let end = histories
-                .iter()
-                .flat_map(|history| &history.features)
-                .filter_map(|candidate| names.of(candidate))
-                .filter(|candidate| candidate.offset > name.offset)
-                .filter_map(|candidate| usize::try_from(candidate.offset).ok())
-                .min()
-                .unwrap_or(lane.native_payload.len());
-            let operand = read::path(lane, start, end);
-            unreadable |= operand.is_none()
-                && lane.classes.iter().any(|class| {
-                    class.name == "moWireContact_c"
-                        && usize::try_from(class.offset)
-                            .is_ok_and(|offset| (start..end).contains(&offset))
-                });
-            votes.push((lane, operand));
-        }
+        let (votes, unreadable) = votes(record, histories, lanes);
         let Some((lane, Some(operand))) = votes.first() else {
             if unreadable {
                 losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(

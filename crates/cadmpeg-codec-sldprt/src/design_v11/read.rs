@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records the design is stated from.
 
+pub(super) mod objects;
 pub(super) mod selections;
 
 use cadmpeg_ir::design::feature::Feature;
 
+use crate::classification::{classify, FeatureClass};
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::projections::VariableFilletObjects;
 
-use self::selections::EdgeHops;
+use self::objects::Objects;
+use self::selections::Hops;
 
 /// The history and the `ResolvedFeatures` lanes of a part, and what is read
 /// from them.
@@ -19,10 +23,12 @@ pub(super) struct Read<'a> {
     /// The datums of each configuration that is not active, read from its own
     /// lane.
     pub(super) configured: Vec<&'a Datums>,
-    hops: EdgeHops,
+    hops: Hops,
+    pub(super) objects: Objects<'a>,
     /// The document's angular tolerance.
     pub(super) angular: f64,
     records: HistoryFeatures<'a>,
+    fillets: VariableFilletObjects<'a>,
 }
 
 impl<'a> Read<'a> {
@@ -31,7 +37,8 @@ impl<'a> Read<'a> {
         lanes: &'a [FeatureInputLane],
         datums: &'a Datums,
         configured: Vec<&'a Datums>,
-        hops: EdgeHops,
+        hops: Hops,
+        objects: Objects<'a>,
         angular: f64,
     ) -> Self {
         Self {
@@ -40,8 +47,10 @@ impl<'a> Read<'a> {
             datums,
             configured,
             hops,
+            objects,
             angular,
             records: HistoryFeatures::new(histories),
+            fillets: VariableFilletObjects::new(histories, lanes),
         }
     }
 
@@ -50,13 +59,82 @@ impl<'a> Read<'a> {
         self.records.get(feature.native_ref.as_deref()?)
     }
 
+    /// The history record whose id is `id`.
+    pub(super) fn record_of_id(&self, id: &str) -> Option<&'a records::Feature> {
+        self.records.get(id)
+    }
+
+    /// The sketches that the record `owner` lists as its children, in order.
+    pub(super) fn children(&self, owner: &records::Feature) -> Vec<&'a records::Feature> {
+        let Some(children) = owner.properties.get("DissectableChildren") else {
+            return Vec::new();
+        };
+        children
+            .split(',')
+            .filter_map(|source| self.record_of_source(source.trim().parse().ok()?))
+            .filter(|child| classify(child) == Some(FeatureClass::Sketch))
+            .collect()
+    }
+
+    /// The record of the profile of the extrusion or the revolution `owner`.
+    pub(super) fn profile(&self, owner: &records::Feature) -> Option<&str> {
+        if let [profile] = self.children(owner)[..] {
+            return Some(&profile.id);
+        }
+        if let Some(profile) = self.objects.profiles.get(owner.id.as_str()) {
+            return Some(profile);
+        }
+        let revolutions = &self.objects.revolutions;
+        let source = revolutions.inputs.get(&owner.id)?.profile?;
+        let profile = self.unique(|record| {
+            let assigned = revolutions.sources.get(record.id.as_str()).copied();
+            record.source_value().or(assigned) == Some(source)
+        })?;
+        Some(&profile.id)
+    }
+
+    /// The other sketch, where the two records after `hole` are `profile` and
+    /// one more sketch.
+    pub(super) fn beside(
+        &self,
+        hole: &records::Feature,
+        profile: &records::Feature,
+    ) -> Option<&'a records::Feature> {
+        let mut after = self
+            .histories
+            .iter()
+            .filter(|history| history.id == hole.parent)
+            .flat_map(|history| &history.features)
+            .filter(|record| {
+                record
+                    .ordinal
+                    .checked_sub(hole.ordinal)
+                    .is_some_and(|after| (1..=2).contains(&after))
+            })
+            .filter(|record| classify(record) == Some(FeatureClass::Sketch));
+        match (after.next(), after.next(), after.next()) {
+            (Some(first), Some(second), None) if first.id == profile.id => Some(second),
+            (Some(first), Some(second), None) if second.id == profile.id => Some(first),
+            _ => None,
+        }
+    }
+
+    /// The one history record whose name is `name`.
+    pub(super) fn record_of_name(&self, name: &str) -> Option<&'a records::Feature> {
+        self.unique(|record| record.name == name)
+    }
+
     /// The one history record whose source id is `source`.
     pub(super) fn record_of_source(&self, source: u32) -> Option<&'a records::Feature> {
+        self.unique(|record| record.source_value() == Some(source))
+    }
+
+    fn unique(&self, holds: impl Fn(&records::Feature) -> bool) -> Option<&'a records::Feature> {
         let mut found = self
             .histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|record| record.source_value() == Some(source));
+            .filter(|record| holds(record));
         let record = found.next()?;
         found.next().is_none().then_some(record)
     }

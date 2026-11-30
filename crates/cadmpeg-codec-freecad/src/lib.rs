@@ -31,6 +31,7 @@ mod mutation;
 mod native;
 mod persistence;
 mod placement;
+mod process;
 mod product;
 mod topology_transfer;
 mod visibility;
@@ -873,7 +874,8 @@ impl CodecBackend for FcstdCodec {
         let mut feature_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
-        let mut joints_beyond_depth = false;
+        let mut design_beyond_depth = false;
+        let mut process_beyond_depth = false;
         // One `classify` call feeds the report identity, loss, and notes. A
         // given-up `Document.xml` declares no dialect, so the source is not
         // stated.
@@ -979,13 +981,13 @@ impl CodecBackend for FcstdCodec {
             let drawings = drawing::transfer(ctx, &graph.objects, &graph.properties)?;
             let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
             let link_targets = drawing::LinkTargets::new(&drawings, &annotations)?;
-            drawing::transfer_neutral(
+            transfer_losses.extend(drawing::transfer_neutral(
                 ctx,
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
                 &link_targets,
-            )?;
+            )?);
             namespace.set_arena(ctx, "drawings", &drawings)?;
             annotation::transfer_neutral(
                 ctx,
@@ -1093,6 +1095,7 @@ impl CodecBackend for FcstdCodec {
             transfer_losses.extend(drawing_content::transfer(
                 ctx,
                 &mut ir,
+                &graph.objects,
                 &graph.properties,
                 &scan.data,
             )?);
@@ -1185,7 +1188,12 @@ impl CodecBackend for FcstdCodec {
             visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
             if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
-                joints_beyond_depth = true;
+                design_beyond_depth = true;
+            }
+            if ctx.depth() < DecodeDepth::Design
+                && process::holds_manufacturing(&graph.objects, &graph.properties)
+            {
+                process_beyond_depth = true;
             }
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::project(
@@ -1206,7 +1214,17 @@ impl CodecBackend for FcstdCodec {
                     &stored_sketches,
                     &mut transfer_losses,
                 )?;
+                process::project(
+                    &mut ir,
+                    &graph.objects,
+                    &graph.properties,
+                    &entry_records,
+                    &mut transfer_losses,
+                )?;
             }
+            drawing::resolve_shows(&mut ir);
+            design_beyond_depth |=
+                ctx.depth() < DecodeDepth::Design && drawing::shows_feature(&ir, &graph.objects);
             design::v11::states::state(
                 ctx,
                 &mut ir,
@@ -1376,8 +1394,11 @@ impl CodecBackend for FcstdCodec {
             notes: summary_notes,
             transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
         };
-        if joints_beyond_depth {
+        if design_beyond_depth {
             body.source_holds(cadmpeg_core::decode::ArenaClass::Design);
+        }
+        if process_beyond_depth {
+            body.source_holds(cadmpeg_core::decode::ArenaClass::Process);
         }
         Ok(Decoded {
             ir,

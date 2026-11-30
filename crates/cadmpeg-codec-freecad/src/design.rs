@@ -70,7 +70,7 @@ use self::v11::sketches::{
 use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
 
-mod cell_content;
+pub(crate) mod cell_content;
 mod extrude;
 mod first_feature;
 mod offset_parameters;
@@ -9380,7 +9380,7 @@ fn is_body(kind: &str) -> bool {
 fn is_spreadsheet(kind: &str) -> bool {
     kind == "Spreadsheet::Sheet"
 }
-fn is_design_object(kind: &str) -> bool {
+pub(crate) fn is_design_object(kind: &str) -> bool {
     is_spreadsheet(kind)
         || is_body(kind)
         || is_datum(kind)

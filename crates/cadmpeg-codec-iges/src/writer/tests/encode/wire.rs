@@ -53,7 +53,6 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
                 id: vertices[index].clone(),
                 point,
                 tolerance: None,
-                native_ref: None,
             });
         }
         let edge = EdgeId::mint("test:model:edge#child").unwrap();
@@ -66,7 +65,6 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
                 vertices[1].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     let second_start = decoded
