@@ -20,7 +20,7 @@ fn component(sketch: &Sketch) -> ProductDefinition {
     let mut definition: ProductDefinition = json::from_value(cadmpeg_core::json!({
         "id": "test:model:product#component",
         "kind": "part",
-        "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [], "representations": [],
+        "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [], "instance_bodies": [],
         "bodies": []
     }))
     .unwrap();

@@ -765,6 +765,7 @@ impl Projection<'_> {
                     tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                         parameter.value.to_string(),
                     )],
+                    unplaced: Vec::new(),
                 },
             },
         };
@@ -788,6 +789,7 @@ impl Projection<'_> {
             id: self.parameters[at].clone(),
             scope: self.scope.clone(),
             owner,
+            position: None,
             name: NonBlankString::new(parameter.name.clone()),
             kind,
             unit,
@@ -798,7 +800,6 @@ impl Projection<'_> {
             }),
             display: diameter.then_some(DimensionDisplay::Diameter),
             tolerance: None,
-            decimals: None,
             comment: None,
             native_options: BTreeMap::new(),
             source_settings,
@@ -932,6 +933,7 @@ pub(crate) fn project(
             sketch_constraints.extend(constraints);
         }
         features.push(Feature {
+            unstated: None,
             id: projection.features[at].clone(),
             name: Some(feature.name.clone()),
             suppressed: None,
@@ -943,7 +945,6 @@ pub(crate) fn project(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: None,
         });
     }

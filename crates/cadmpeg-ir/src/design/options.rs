@@ -9,10 +9,11 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::construction::{kinds, Construction};
+use super::construction::{kinds, Construction, FrameValue};
 use super::dimension::Dimension;
 use super::names::CodecName;
 use super::selection::{OrderedSelection, SetSelection};
+use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
@@ -54,10 +55,64 @@ pub enum NativeOption {
     Angle(Dimension<Angle>),
     /// A text.
     Text(Dimension<NonBlankString>),
+    /// A text the source stores with white space only, or empty.
+    Blank(BlankText),
     /// A selection with no order.
     Selection(SetSelection),
     /// A selection that keeps source order.
     OrderedSelection(OrderedSelection),
+    /// A position, a length per coordinate.
+    Point(FinitePoint3),
+    /// Three components with no unit.
+    Vector(FiniteVector3),
+    /// A right-handed orthonormal frame.
+    Frame(FrameValue),
+    /// Values in source order.
+    List(Vec<NativeOption>),
+}
+
+/// A text of white space only, the empty text included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct BlankText(String);
+
+impl BlankText {
+    /// `text`, where it holds white space only.
+    #[must_use]
+    pub fn new(text: String) -> Option<Self> {
+        text.chars().all(char::is_whitespace).then_some(Self(text))
+    }
+
+    /// The text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for BlankText {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::new(text).ok_or("a blank text holds a character other than white space")
+    }
+}
+
+impl From<BlankText> for String {
+    fn from(text: BlankText) -> Self {
+        text.0
+    }
+}
+
+#[cfg(feature = "schema")]
+impl JsonSchema for BlankText {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "BlankText".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "pattern": "^\\s*$" })
+    }
 }
 
 /// The turning sense of a helix, a thread, or a tool about its axis
@@ -186,7 +241,12 @@ pub enum Thickness {
     /// The whole thickness on one side.
     OneSide {
         /// The thickness.
-        value: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_value"
+        )]
+        value: Option<Dimension<PositiveLength>>,
         /// The side.
         #[serde(
             default,
@@ -200,9 +260,19 @@ pub enum Thickness {
     /// A thickness on each side.
     Offsets {
         /// The thickness outside.
-        outside: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_outside"
+        )]
+        outside: Option<Dimension<Length>>,
         /// The thickness inside.
-        inside: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_inside"
+        )]
+        inside: Option<Dimension<Length>>,
     },
     /// A source thickness whose meaning is not established.
     Native(NonBlankString),
@@ -550,3 +620,6 @@ cadmpeg_core::named_optional_field!(deserialize_solid, Solidify, "solid");
 cadmpeg_core::named_optional_field!(deserialize_support, Support, "support");
 cadmpeg_core::named_optional_field!(deserialize_targets, Targets, "targets");
 cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>, "weight");
+cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
+cadmpeg_core::named_optional_field!(deserialize_outside<T>, T, "outside");
+cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");

@@ -191,17 +191,21 @@ pub(super) fn print_fidelity_summary(summary: &FidelitySummary) {
 #[derive(Clone, Copy)]
 pub(super) enum CommandReportBody<'a> {
     Ok {
-        decode_report: Option<&'a DecodeReport>,
+        load: crate::application::document::LoadReports<'a>,
         check_report: Option<&'a ValidationReport>,
         export: Option<&'a ExportReport>,
     },
-    Refused(&'a ConversionRefusal),
+    Refused(
+        &'a ConversionRefusal,
+        Option<crate::application::document::LoadReports<'a>>,
+    ),
 }
 
 /// Reports completed by a command.
 #[derive(Serialize)]
 pub(super) struct Reports<'a> {
-    decode_report: Option<&'a DecodeReport>,
+    #[serde(flatten)]
+    load: crate::application::document::LoadReports<'a>,
     check_report: Option<&'a ValidationReport>,
     export: Option<&'a ExportReport>,
 }
@@ -215,19 +219,23 @@ impl CommandReportBody<'_> {
     pub(super) fn payload(&self) -> Payload<'_, Reports<'_>> {
         match self {
             Self::Ok {
-                decode_report,
+                load,
                 check_report,
                 export,
             } => Payload::Ok(Reports {
-                decode_report: *decode_report,
+                load: *load,
                 check_report: *check_report,
                 export: *export,
             }),
-            Self::Refused(refusal) => {
+            Self::Refused(refusal, load) => {
                 let reports = refusal.evidence().reports;
                 Payload::Refused(
                     Reports {
-                        decode_report: reports.decode,
+                        load: load.unwrap_or(crate::application::document::LoadReports {
+                            decode_report: reports.decode,
+                            read_report: None,
+                            sidecar_stale: None,
+                        }),
                         check_report: reports.check,
                         export: reports.export,
                     },

@@ -222,6 +222,27 @@ fn fixtures_survive_the_semantic_write_path() {
             });
             continue;
         }
+        if name == "written_history_summary" {
+            // The part states no active configuration, so its partition is
+            // written from the document.
+            let source = decode_container(&bytes);
+            let fixture = bytes.as_slice();
+            semantic_roundtrip(&SldprtCodec, &name, &bytes, |outcome| match outcome {
+                SemanticOutcome::Written { report, bytes, .. } => {
+                    written_count += 1;
+                    assert_members_carried_or_named(&name, fixture, bytes, &report.losses);
+                    assert!(written_measures_agree(
+                        &name,
+                        &source,
+                        &decode_container(bytes)
+                    ));
+                }
+                SemanticOutcome::Refused { error } => {
+                    panic!("fixture `{name}`: the part writes: {error}")
+                }
+            });
+            continue;
+        }
         if name == "document_envelope" {
             // The part keeps its `SWObjects` member, and with it
             // every metadata record.
@@ -264,13 +285,13 @@ fn fixtures_survive_the_semantic_write_path() {
                     matches!(report.write_path(), WritePath::Patched { .. }),
                     "fixture `{name}`: retained records fed the write, so it patched rather than synthesized"
                 );
+                let written = decode_container(bytes);
                 let expected = match &source {
                     Ok(decoded) if omits_every_body(decoded.ir(), &report.losses) => {
                         brep_free_text(fixture, decoded)
                     }
                     _ => expected,
                 };
-                let written = decode_container(bytes);
                 if let Err(mismatch) = snapshots_agree(&expected, &neutral_text(bytes, &written)) {
                     panic!("fixture `{name}`: the semantically written container decodes to a different document: {mismatch}");
                 }
@@ -373,7 +394,9 @@ fn omits_every_body(
 }
 
 /// [`neutral_text`] of `decoded` without its B-rep: the document a write
-/// states when it omits every body.
+/// states when it omits every body. The write keeps the active
+/// configuration, and a part with configurations whose tree holds no feature
+/// states a scope, which types the part's root definition.
 fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     let mut ir = decoded.ir().clone();
     ir.geometry = cadmpeg_ir::document::Topology::default();
@@ -572,15 +595,14 @@ const FIXTURES_WITH_A_BLIND_DEPTH: usize = 1;
 /// has the active configuration and B-rep required to exercise the edit guard.
 const LEGACY_FIXTURES_WITH_A_BLIND_DEPTH: usize = 1;
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. This codec has no geometry-depth cut, so every input delivers full.
+/// Geometry depth states the current model without its design or saved states.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(
         &SldprtCodec,
         &harness().fixture_inputs(),
     );
-    assert_eq!(summary.cut, 0, "{summary:?}");
+    assert_eq!(summary.cut, summary.inputs - summary.refused, "{summary:?}");
 }
 
 /// One frozen historical container intentionally has a cache header at the
@@ -625,7 +647,7 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
     let keywords = scan
         .blocks
         .iter()
-        .find(|block| block.section.name() == Some("Contents/Keywords"))
+        .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .expect("frozen Keywords block");
     assert_eq!(keywords.payload.as_slice(), br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel" DisplayState="Shaded"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension><EquationDrivenCurve Name="Profile" id="8"/></Extrusion></Keywords>"#);
     let partition = scan

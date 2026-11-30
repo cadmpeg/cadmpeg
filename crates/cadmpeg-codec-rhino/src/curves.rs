@@ -23,11 +23,14 @@ const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_DEGENERATE: f64 = 1.0e-10;
 
 /// Maximum embedded curve nesting depth.
+// resource-cap: MAX_CURVE_DEPTH = 2
 const MAX_CURVE_DEPTH: usize = 32;
 /// Highest degree a polycurve join raises its segments to. Bezier elevation
 /// costs the square of the degree per span; Rhino commands stop at degree 11.
+// resource-cap: MAX_JOIN_DEGREE = 2
 const MAX_JOIN_DEGREE: usize = 64;
 /// Elevated Bezier poles, `degree` per span, that one polycurve join produces.
+// resource-cap: MAX_JOIN_ELEVATED_POLES = 4
 const MAX_JOIN_ELEVATED_POLES: usize = 1 << 20;
 /// Acceptance tolerance for circle plane axes and evaluated radius points.
 const CIRCLE_TOLERANCE: f64 = EPS_CURVE_DEGENERATE;
@@ -195,10 +198,34 @@ impl GeometryError {
         Self::Malformed(FramingError::unpositioned(message))
     }
 
+    /// A payload the decoder has no reading for, or a count above a decoder
+    /// cap, that ends the decode of its record.
+    pub(crate) fn undecoded(offset: usize, message: impl Into<String>) -> Self {
+        Self::Malformed(FramingError::unsupported(offset, message))
+    }
+
     pub(crate) fn unsupported(offset: usize, message: impl Into<String>) -> Self {
         Self::UnsupportedVersion {
             offset,
             message: message.into(),
+        }
+    }
+
+    /// The cause of a give-up that this error ends.
+    pub(crate) const fn cause(&self) -> cadmpeg_ir::unknown::part::Cause {
+        match self {
+            Self::UnsupportedVersion { .. } => cadmpeg_ir::unknown::part::Cause::Undecoded,
+            Self::Malformed(error) => error.cause(),
+            Self::Codec(error) => cadmpeg_ir::unknown::part::Cause::Unreadable.of(error),
+        }
+    }
+}
+
+impl crate::wire::DecoderBound for GeometryError {
+    fn decoder_bound(self) -> Self {
+        match self {
+            Self::Malformed(error) => Self::Malformed(error.decoder_bound()),
+            other => other,
         }
     }
 }
@@ -452,7 +479,7 @@ pub(crate) fn decode_inner(
 ) -> Result<DecodedGeometry, GeometryError> {
     let _depth_guard = ctx.enter_nested("Rhino curve tree")?;
     if depth > MAX_CURVE_DEPTH {
-        return Err(GeometryError::malformed(
+        return Err(GeometryError::undecoded(
             range.start,
             "curve recursion limit exceeded",
         ));
@@ -553,7 +580,7 @@ pub(crate) fn decode_embedded_curve(
     depth: usize,
 ) -> Result<DecodedCurve, GeometryError> {
     if depth > MAX_CURVE_DEPTH {
-        return Err(GeometryError::malformed(
+        return Err(GeometryError::undecoded(
             reader.position(),
             "curve recursion limit exceeded",
         ));
@@ -612,7 +639,7 @@ pub(crate) fn decode_embedded_curve_2d(
     depth: usize,
 ) -> Result<DecodedCurve, GeometryError> {
     if depth > MAX_CURVE_DEPTH {
-        return Err(GeometryError::malformed(
+        return Err(GeometryError::undecoded(
             reader.position(),
             "plane-space curve recursion limit exceeded",
         ));
@@ -733,7 +760,7 @@ fn scale_decoded_curve(
                 ));
             }
             _ => {
-                return Err(GeometryError::malformed(
+                return Err(GeometryError::undecoded(
                     offset,
                     "unsupported plane-space analytic curve",
                 ));
@@ -886,11 +913,8 @@ pub(crate) fn points_coincident(first: Point3, second: Point3) -> bool {
     })
 }
 
-/// The transition into each piece of a polycurve whose pieces
-/// [`fit_polycurve_pieces`] fitted: `Continuous` where the piece before ends
-/// at a point coincident with the start of the piece in file units, which
-/// `scale` converts the child coordinates to, and `Discontinuous` for the
-/// first piece and at a gap.
+/// The transition from each fitted piece to the next, including the closing
+/// transition, measured in file units.
 pub(crate) fn polycurve_transitions(
     ctx: &DecodeContext<'_>,
     children: &[(FiniteReal, DecodedCurve)],
@@ -905,23 +929,22 @@ pub(crate) fn polycurve_transitions(
             point.z / scale.value(),
         )
     };
-    let mut previous_end = None;
-    children
+    let ends = children
         .iter()
-        .map(|(_, child)| {
-            let ends = piece_ends(ctx, child)?.map(|ends| ends.map(file_units));
-            let continuous = matches!(
-                (previous_end, ends),
-                (Some(end), Some([start, _])) if points_coincident(end, start)
-            );
-            previous_end = ends.map(|[_, end]| end);
-            Ok(if continuous {
+        .map(|(_, child)| Ok(piece_ends(ctx, child)?.map(|ends| ends.map(file_units))))
+        .collect::<Result<Vec<_>, GeometryError>>()?;
+    Ok(ends
+        .iter()
+        .enumerate()
+        .map(|(index, current)| {
+            let next = ends[(index + 1) % ends.len()];
+            if matches!((current, next), (Some([_, end]), Some([start, _])) if points_coincident(*end, start)) {
                 CompositeCurveTransition::Continuous
             } else {
                 CompositeCurveTransition::Discontinuous
-            })
+            }
         })
-        .collect()
+        .collect())
 }
 
 /// The start and end points of a fitted polycurve piece. A leaf other than a
@@ -1583,7 +1606,7 @@ pub(crate) fn decode_inner_2d(
 ) -> Result<DecodedGeometry, GeometryError> {
     let _depth_guard = ctx.enter_nested("Rhino C2 curve tree")?;
     if depth > MAX_CURVE_DEPTH {
-        return Err(GeometryError::malformed(
+        return Err(GeometryError::undecoded(
             range.start,
             "C2 curve recursion limit exceeded",
         ));
@@ -1723,8 +1746,12 @@ fn read_point(
     let version = reader.u8()?;
     require_major(version, reader.position() - 1)?;
     let point = native_point(reader)?;
-    crate::wire::scaled_point(point.0.get(), scale)
-        .ok_or_else(|| error(reader.position(), "scaled point coordinate is invalid"))
+    crate::wire::scaled_point(point.0.get(), scale).map_err(|unscaled| {
+        unscaled.charge(error(
+            reader.position(),
+            "scaled point coordinate is invalid",
+        ))
+    })
 }
 
 fn read_cloud(
@@ -1739,8 +1766,12 @@ fn read_cloud(
     for _ in 0..point_count {
         let point = native_point(reader)?;
         points.push(
-            crate::wire::scaled_point(point.0.get(), scale)
-                .ok_or_else(|| error(reader.position(), "scaled point coordinate is invalid"))?,
+            crate::wire::scaled_point(point.0.get(), scale).map_err(|unscaled| {
+                unscaled.charge(error(
+                    reader.position(),
+                    "scaled point coordinate is invalid",
+                ))
+            })?,
         );
     }
     plane(reader)?;
@@ -1807,10 +1838,20 @@ fn read_line(
     let version = reader.u8()?;
     require_major(version, reader.position() - 1)?;
     let from = crate::wire::scaled_point(native_point(reader)?.0.get(), scale)
-        .ok_or_else(|| error(reader.position(), "scaled line coordinate is invalid"))?
+        .map_err(|unscaled| {
+            unscaled.charge(error(
+                reader.position(),
+                "scaled line coordinate is invalid",
+            ))
+        })?
         .get();
     let to = crate::wire::scaled_point(native_point(reader)?.0.get(), scale)
-        .ok_or_else(|| error(reader.position(), "scaled line coordinate is invalid"))?
+        .map_err(|unscaled| {
+            unscaled.charge(error(
+                reader.position(),
+                "scaled line coordinate is invalid",
+            ))
+        })?
         .get();
     let domain = interval(reader)?.0.get();
     let dimension = reader.i32()?;
@@ -1849,8 +1890,12 @@ fn read_polyline(
     for _ in 0..point_count {
         let point = native_point(reader)?;
         points.push(
-            crate::wire::scaled_point(point.0.get(), scale)
-                .ok_or_else(|| error(reader.position(), "scaled polyline coordinate is invalid"))?,
+            crate::wire::scaled_point(point.0.get(), scale).map_err(|unscaled| {
+                unscaled.charge(error(
+                    reader.position(),
+                    "scaled polyline coordinate is invalid",
+                ))
+            })?,
         );
     }
     let parameter_count = crate::wire::element_count(reader, 8)?;
@@ -1982,8 +2027,9 @@ fn read_circle(
     let xaxis = vector(native.xaxis.get());
     let yaxis = vector(native.yaxis.get());
     let axis = vector(native.zaxis.get());
-    let center = crate::wire::scaled_point(native.origin.get(), scale)
-        .ok_or_else(|| error(reader.position(), "scaled circle center is invalid"))?;
+    let center = crate::wire::scaled_point(native.origin.get(), scale).map_err(|unscaled| {
+        unscaled.charge(error(reader.position(), "scaled circle center is invalid"))
+    })?;
     let norm_x = xaxis.norm();
     let norm_y = yaxis.norm();
     let norm_axis = axis.norm();

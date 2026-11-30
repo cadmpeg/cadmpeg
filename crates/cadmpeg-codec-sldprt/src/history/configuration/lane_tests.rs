@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration-lane membership and inherited-state tests.
-#![allow(clippy::unwrap_used)]
 
 use crate::history::bind::bind_unique_sketch_feature;
 use crate::history::configuration::align_configuration_parameter_kinds;
@@ -134,7 +133,7 @@ fn changing_shadowed_ordinal_does_not_steal_stored_id_lane() {
         design_configuration("fallback", 2, None, Some("fallback-native")),
     ];
 
-    sync_neutral_configurations(&configurations, &mut native);
+    sync_neutral_configurations(&configurations, &mut native).unwrap();
 
     assert_eq!(
         native.expect("required invariant").feature_input_lanes[0]
@@ -168,7 +167,7 @@ fn configuration_lane_index_swaps_are_simultaneous() {
         ),
     ];
 
-    sync_neutral_configurations(&configurations, &mut native);
+    sync_neutral_configurations(&configurations, &mut native).unwrap();
 
     assert_eq!(
         native
@@ -201,7 +200,8 @@ fn deleting_configuration_removes_its_uniquely_owned_lane() {
             1,
         )],
         &mut native,
-    );
+    )
+    .unwrap();
 
     let native = native.expect("required invariant");
     assert_eq!(native.feature_input_lanes.len(), 1);
@@ -218,7 +218,7 @@ fn deleting_configuration_removes_its_uniquely_owned_lane() {
         ],
     )
     .into();
-    sync_neutral_configurations(&[], &mut native);
+    sync_neutral_configurations(&[], &mut native).unwrap();
     let native = native.expect("required invariant");
     assert!(native.feature_histories[0].configurations.is_empty());
     assert_eq!(native.feature_input_lanes.len(), 1);
@@ -251,7 +251,7 @@ fn configuration_lane_follows_stored_id_or_ordinal_changes() {
             configuration = with_configuration_id(configuration, id);
         }
         configuration.active = true;
-        sync_neutral_configurations(&[configuration], &mut native);
+        sync_neutral_configurations(&[configuration], &mut native).unwrap();
 
         assert_eq!(
             native.expect("required invariant").feature_input_lanes[0]

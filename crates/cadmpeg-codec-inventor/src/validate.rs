@@ -129,6 +129,7 @@ const OPTIONAL_ARENAS: &[&str] = &[
     "body_wrapper_links",
     "composite_member_links",
     "feature_history_states",
+    "history_states",
     "pm_dc_sheet_metal_styles",
     "pm_dc_sheet_metal_flanges",
     "pm_app_sheet_metal_unfold_rules",
@@ -300,8 +301,11 @@ fn design_v11_findings(
         ir,
         &features,
         &sketches,
-        &data.pm_dc_parameters,
-        &data.pm_dc_units,
+        crate::design_v11::ParameterRecords {
+            parameters: &data.pm_dc_parameters,
+            units: &data.pm_dc_units,
+            tables: &data.pm_dc_parameter_tables,
+        },
     )?;
     findings.extend(crate::design_v11::validate_states(ir, &ctx.policy().limits));
     Ok(findings)
@@ -4090,27 +4094,10 @@ fn validate_assembly(
             None,
         ));
     }
-    if !ir.scope().design {
-        if !ir.model.assembly_joints.is_empty() {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor grounding is outside the document's design scope".into(),
-                None,
-            ));
-        }
+    if !ir.scope().design || !is_assembly_document(ir) {
         return Ok(());
     }
-    if !ir.model.assembly_joints.is_empty() {
-        findings.push(finding(
-            Check::NativeLinks,
-            "Inventor grounding joints remain at design depth".into(),
-            None,
-        ));
-    }
-    if !is_assembly_document(ir) {
-        return Ok(());
-    }
-    findings.extend(assembly_scope_findings(ir, &projected.joints));
+    findings.extend(assembly_scope_findings(ir, &projected.grounded));
     Ok(())
 }
 
@@ -4118,9 +4105,9 @@ fn validate_assembly(
 /// project: the same occurrences, grounding, and unproduced bodies.
 pub(crate) fn assembly_scope_findings(
     ir: &CadIr,
-    joints: &[cadmpeg_ir::products::AssemblyJoint],
+    grounded: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 ) -> Vec<Finding> {
-    let expected = crate::design_v11::assembly::scope(ir, joints);
+    let expected = crate::design_v11::assembly::scope(ir, grounded);
     if expected
         .as_ref()
         .is_ok_and(|expected| ir.design.scopes.as_slice() == expected.as_slice())

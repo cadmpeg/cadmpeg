@@ -158,6 +158,7 @@ impl LegacyCache {
     cadmpeg_derive::StructuralOrd,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "CacheContract_{F}"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CacheContract<F> {
     /// Legacy layout, which states its own solved-cache tolerance.

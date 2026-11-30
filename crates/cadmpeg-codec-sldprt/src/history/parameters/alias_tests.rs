@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter alias, equation, and configuration-index tests.
-#![allow(clippy::unwrap_used)]
 
 use crate::history::configuration::configuration_lane_assignments;
 use crate::history::parameters::expression_identifiers;
@@ -483,7 +482,7 @@ fn assigning_configuration_index_does_not_capture_global_input_lane() {
     let mut configuration =
         design_configuration("configuration", 0, Some(0), Some("native-configuration"));
     configuration.active = true;
-    sync_neutral_configurations(&[configuration], &mut native);
+    sync_neutral_configurations(&[configuration], &mut native).unwrap();
 
     let native = native.expect("required invariant");
     assert_eq!(

@@ -2,19 +2,571 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "configurations": [],
-      "containers": [],
+      "configurations": [
+        {
+          "active_arrangements": [],
+          "id": "sldprt:model:configuration#968:0",
+          "materials": [],
+          "name": "Default",
+          "native_ref": "sldprt:history:configuration#968:0",
+          "overrides": {
+            "definitions": {},
+            "features": {},
+            "occurrences": {},
+            "parameters": {}
+          },
+          "position": 0,
+          "scope": "sldprt:model:product-definition#root"
+        }
+      ],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "sldprt:model:container#sketches",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0"
+              },
+              {
+                "kind": "feature",
+                "value": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A1%3A0"
+              }
+            ]
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "sldprt:model:sketch#348:0:0"
+            }
+          },
+          "id": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0",
+          "name": "feature input spline sketch"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "sldprt:model:sketch#348:1:0"
+            }
+          },
+          "id": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A1%3A0",
+          "name": "feature input rational spline sketch"
+        }
+      ],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "active_configuration": "sldprt:model:configuration#968:0",
+          "current": [],
+          "definition": "sldprt:model:product-definition#root",
+          "occurrences": {},
+          "roots": [
+            "sldprt:model:container#sketches"
+          ],
+          "unproduced": [
+            "sldprt:brep:body#900"
+          ]
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_entities": [
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "nurbs",
+              "value": {
+                "degree": 2,
+                "knots": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "periodic": false,
+                "poles": {
+                  "kind": "polynomial",
+                  "points": [
+                    {
+                      "u": 0.0,
+                      "v": 0.0
+                    },
+                    {
+                      "u": 500.0,
+                      "v": 1000.0
+                    },
+                    {
+                      "u": 1000.0,
+                      "v": 0.0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:0",
+          "native_options": {},
+          "native_ref": "0:sldprt:brep:edge#40",
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 1000.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:0/end-point",
+          "native_options": {},
+          "native_ref": "0:sldprt:brep:point#61",
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:0",
+              "role": {
+                "kind": "end"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:1",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:0/start-point",
+          "native_options": {},
+          "native_ref": "0:sldprt:brep:point#60",
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:0",
+              "role": {
+                "kind": "start"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:2",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 1000.0
+                },
+                "start": {
+                  "u": 1000.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:1",
+          "native_options": {},
+          "native_ref": "0:sldprt:brep:edge#41",
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 1000.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:1/end-point",
+          "native_options": {},
+          "native_ref": "0:sldprt:brep:point#62",
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:1",
+              "role": {
+                "kind": "end"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:0:0:2",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 1000.0
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:0:0:2",
+          "native_options": {},
+          "native_ref": "0:sldprt:brep:edge#42",
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:0:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "nurbs",
+              "value": {
+                "degree": 2,
+                "knots": [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "periodic": false,
+                "poles": {
+                  "kind": "rational",
+                  "points": [
+                    {
+                      "point": {
+                        "u": 0.0,
+                        "v": 0.0
+                      },
+                      "weight": 1.0
+                    },
+                    {
+                      "point": {
+                        "u": 500.0,
+                        "v": 1000.0
+                      },
+                      "weight": 0.5
+                    },
+                    {
+                      "point": {
+                        "u": 1000.0,
+                        "v": 0.0
+                      },
+                      "weight": 1.0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:1:0:0",
+          "native_options": {},
+          "native_ref": "1:sldprt:brep:edge#40",
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:1:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 1000.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:1:0:0/end-point",
+          "native_options": {},
+          "native_ref": "1:sldprt:brep:point#61",
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:1:0:0",
+              "role": {
+                "kind": "end"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:1:0:1",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:1:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:1:0:0/start-point",
+          "native_options": {},
+          "native_ref": "1:sldprt:brep:point#60",
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:1:0:0",
+              "role": {
+                "kind": "start"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:1:0:2",
+              "role": {
+                "kind": "end"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:1:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 1000.0
+                },
+                "start": {
+                  "u": 1000.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:1:0:1",
+          "native_options": {},
+          "native_ref": "1:sldprt:brep:edge#41",
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:1:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 1000.0
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:1:0:1/end-point",
+          "native_options": {},
+          "native_ref": "1:sldprt:brep:point#62",
+          "roles": [
+            {
+              "of": "sldprt:model:sketch-entity#348:1:0:1",
+              "role": {
+                "kind": "end"
+              }
+            },
+            {
+              "of": "sldprt:model:sketch-entity#348:1:0:2",
+              "role": {
+                "kind": "start"
+              }
+            }
+          ],
+          "sketch": "sldprt:model:sketch#348:1:0",
+          "source_settings": {}
+        },
+        {
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 0.0,
+                  "v": 0.0
+                },
+                "start": {
+                  "u": 0.0,
+                  "v": 1000.0
+                }
+              }
+            }
+          },
+          "id": "sldprt:model:sketch-entity#348:1:0:2",
+          "native_options": {},
+          "native_ref": "1:sldprt:brep:edge#42",
+          "roles": [],
+          "sketch": "sldprt:model:sketch#348:1:0",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "sldprt:model:sketch#348:0:0",
+          "name": "feature input spline sketch",
+          "native_options": {},
+          "native_ref": "sldprt:feature-input:resolved-features#348",
+          "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  }
+                }
+              }
+            ],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        },
+        {
+          "id": "sldprt:model:sketch#348:1:0",
+          "name": "feature input rational spline sketch",
+          "native_options": {},
+          "native_ref": "sldprt:feature-input:resolved-features#348",
+          "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A1%3A0",
+          "plane": {
+            "after": [],
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  }
+                }
+              }
+            ],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
@@ -213,7 +765,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -223,8 +774,8 @@
           "bom_properties": {},
           "id": "sldprt:model:product-definition#root",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -234,8 +785,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "sldprt": {
@@ -438,7 +988,7 @@
         ],
         "unknowns": [
           {
-            "id": "sldprt:file:block#1088",
+            "id": "sldprt:file:block#1093",
             "links": []
           },
           {
@@ -456,23 +1006,9 @@
         ]
       }
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
@@ -604,6 +1140,18 @@
         },
         "message": "the document carries no swSolidWorks swVersion declaration, so no declared identity was verified. The document is read on the `sldprt:unknown` residual path without substituting a declared dialect grammar: the feature-operation form-code padding filter is not applied, and an operation code binds only where the four- and eight-byte candidates agree. Agreement is consistency, not a declaration.",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "design.sketch-relation-single-point",
+            "kind": "decode_diagnostic",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "6 sketch relations name one point entity for both operands of a coincidence; the point states the coincidence, and the design holds no relation record for them: sldprt:model:sketch-constraint#348:0:0:0, sldprt:model:sketch-constraint#348:0:0:1, sldprt:model:sketch-constraint#348:0:0:2, sldprt:model:sketch-constraint#348:1:0:3, sldprt:model:sketch-constraint#348:1:0:4, sldprt:model:sketch-constraint#348:1:0:5",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -627,6 +1175,46 @@
             "geometry.value.u_axis": "derived"
           },
           "kind": "fields"
+        },
+        "sldprt:model:sketch#348:0:0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch#348:1:0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:0:0:0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:0:0:1": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:0:0:2": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:1:0:0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:1:0:1": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "sldprt:model:sketch-entity#348:1:0:2": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
         }
       },
       "provenance": {
@@ -735,8 +1323,8 @@
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "ff_ff_1f_00_03"
         },
-        "sldprt:file:block#1088": {
-          "offset": 1088,
+        "sldprt:file:block#1093": {
+          "offset": 1093,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
@@ -752,7 +1340,7 @@
         },
         "sldprt:file:block#968": {
           "offset": 968,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
         "sldprt:file:source-image#0": {
@@ -762,13 +1350,53 @@
         },
         "sldprt:history:configuration#968:0": {
           "offset": 10,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "Configuration"
         },
         "sldprt:history:feature-history#968": {
           "offset": 0,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "Keywords"
+        },
+        "sldprt:model:sketch#348:0:0": {
+          "offset": 407,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile"
+        },
+        "sldprt:model:sketch#348:1:0": {
+          "offset": 1313,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile"
+        },
+        "sldprt:model:sketch-entity#348:0:0:0": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
+        },
+        "sldprt:model:sketch-entity#348:0:0:1": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
+        },
+        "sldprt:model:sketch-entity#348:0:0:2": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
+        },
+        "sldprt:model:sketch-entity#348:1:0:0": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
+        },
+        "sldprt:model:sketch-entity#348:1:0:1": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
+        },
+        "sldprt:model:sketch-entity#348:1:0:2": {
+          "offset": 0,
+          "stream": "Contents/Config-0-ResolvedFeatures",
+          "tag": "feature_input_profile_edge"
         }
       }
     },
@@ -788,10 +1416,10 @@
       "sldprt_neutral_sketch_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "59ad494ac5a68dc1c15a52bb6f2d45d71592e9b667c4ac691e1c8696a80e56bc",
+    "decode_digest": "9cb74f783d0ae64eefc7da819ebb2567f9aa955a1aaa89366410c6f411194219",
     "file_digests": {},
     "retained_records": {
-      "sldprt:file:block#1088": {
+      "sldprt:file:block#1093": {
         "bytes": {
           "data": "PHN3U29saWRXb3JrcyB4bWxucz0iaHR0cDovL3d3dy5zb2xpZHdvcmtzLmNvbS9zdzIwMDMvc2NoZW1hIj48c3dNb2RlbCBpZD0ibW9kZWwtMCIgc3dDb25maWd1cmF0aW9uTmFtZT0iRGVmYXVsdCIvPjxzd0NvbmZpZ3VyYXRpb25MaXN0Pjxzd0NvbmZpZ3VyYXRpb24gc3dJRD0iMCIgc3dNb2RlbFJlZj0ibW9kZWwtMCIgc3dNb3N0UmVjZW50Q29uZmlndXJhdGlvbj0iWUVTIi8+PC9zd0NvbmZpZ3VyYXRpb25MaXN0Pjwvc3dTb2xpZFdvcmtzPg==",
           "kind": "inline"
@@ -827,12 +1455,12 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "Contents/Keywords",
+        "stream": "swXmlContents/KeyWords",
         "untyped": []
       },
       "sldprt:file:source-image#0": {
         "bytes": {
-          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAELkeVwXAQAAvQIAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uYKCGZgYOArSCwqySzJzM9TSMpPqWRgEAp29ogPDo83NjY0MI43NDQwMGAwYkhhQAHaqFzcwP4DKo0B+Bi4IIxDeyb1z8yDiooAcQqyJfxgIRCQA2sQBNIgZfIMCgzGQJYGSEobKCwPFlYASpsAWZowYQWwsBxQ2gjI0oIIC0C0odkNBcwtQHmwfjzyYINwyguBLUMAG5g6sBzI2QhgiyJngiJnBxiSnCyDDYocLiDLYIvMxRn+sgx26EIggKGe5z/QcsYuFQZWBjYGRgh06HcAy9m5VvY9MuixgogyMjAxMjK3whSBIHMblMX7HyjBLHAUKNSCIin8H0ixTE+DSTC3BjPw/QdGNZtUFwMjPHxBGhiARqRoAwBmWn5WFAAGAAgARQAAAO5t+gssAgAAzAgAACIAAAA09uZHVuZHN/I09uZmlnbSA9IlVjf2xmdWRmRWFkdXJ1Y3nJHLSsNAGIVPa0FQq1TcCW2WXhCSxn2qVujCRSALl6E00YaWtCRTcJk3ENy1zyIEfIg+R5/A8UySamsFxZNk5uT75/yTi5QlVBE/2qMgFJ1u6A19SbRHdBeE/hfZJbmKejmoJPJdbjsYwIdAD30YyFj1GiPEPC5wiyfWIkzgcZWBZVs7FDzbQSyyRLnNWqGWpJQh5zibZrJoS9iUYuXCzxOGivA8KX96KRvYkoWAJM0bVRjMXZKqu29aWPhRi3R17//1Ruu33uqdbIfD8YPfFZPI14JwPBFaPB7yj2jxwBe9PnDo3HRc5941TUM3XcPQdR1Nfus1neOPshbr84b2sZObt9eX52lY0CNe3uomBxlSqmeBGme1rAENJt1J/lQ1AoU1li/pTpdYy3Cd5SbdWY4/JgDRhmY3FDC3AOU1Cchr4ZUXAluGADYwdWA5YxQ5WxQ5ExQ5OyQ5WQYbogJelsEWWzxgUWeHL97ggOc/0HLGLhUGVgY2YDoEQ4d+SKKzc63se2TQYwURZWRgYmRkboUpAkHmNiiL9z9QglngKFCoBUVS+D+QYpmeBpNgbg1m4PsPjGo2qS4GRnj4gjQwAI0Apo02BjeGALjzOoBsUAJnBkJ49g1kCGIIZtAFpSNOIAdXEn2A3cs4g6xeG2xFENiyBggnGEMXrsTlBkkc4JyogpoTixJLMvPzEnNGs+RolhxOWZIFa5bkwZMlYUn0AmoWJZRlMYKKKlkVAGZaflYUAAYACABCAAAAKIc340kAAABEAAAAEQAAADT25kdW5kc38rRWl3f2J0Y3AUQAu/88S2V5d29yZHM+PENvbmZpZ3VyYXRpb24gTmFtZT0iRGVmYXVsdCIgU291cmNlSW5kZXg9IjAiLz48L0tleXdvcmRzPmZaflYUAAYACABDAAAAfbYm45kAAAD9AAAAEQAAADT25kdW5kc38mRWFkdXJ1Y3bY+7DoJAEEV/hUwvS7QzLI1YmIgFFMZyA4ts3Idhhoyfr0vlRrvJnNx7ckvkLlgzXMP8wOzlrEcJE9FzLwQz5xghR5j3wQnkbVHsBPaTdgqqErkJg7aZGSS4eG0KyJAPwY/mvsyKTPAX5bSEWo9qsQQihhJ+Nkg/z0/JqZawtq2KVo+JoglIre61pyQn4XbsokT8tYjvudUbk/+tRwAAFAAGAAgAIAAAAELkeVwXAQAAvQIAABsAAAAAAAAAAQAAAAAAAAAAADT25kdW5kc38jT25maWdtID0gUWJ0eWR5b25pP/rUcAABQABgAIAEUAAADubfoLLAIAAMwIAAAiAAAAAAAAAAEAAAAAAFABAAA09uZHVuZHN/I09uZmlnbSA9IlVjf2xmdWRmRWFkdXJ1Y3k/+tRwAAFAAGAAgAQgAAACiHN+NJAAAARAAAABEAAAAAAAAAAQAAAAAAvAMAADT25kdW5kc38rRWl3f2J0Y3k/+tRwAAFAAGAAgAQwAAAH22JuOZAAAA/QAAABEAAAAAAAAAAQAAAAAANAQAADT25kdW5kc38mRWFkdXJ1Y3LDUHMQAAAAAEAAQAFwEAAPwEAAAAAA==",
+          "data": "AQAAAAAAAARmWn5WFAAGAAgAIAAAAELkeVwXAQAAvQIAABsAAAA09uZHVuZHN/I09uZmlnbSA9IFFidHlkeW9uYKCGZgYOArSCwqySzJzM9TSMpPqWRgEAp29ogPDo83NjY0MI43NDQwMGAwYkhhQAHaqFzcwP4DKo0B+Bi4IIxDeyb1z8yDiooAcQqyJfxgIRCQA2sQBNIgZfIMCgzGQJYGSEobKCwPFlYASpsAWZowYQWwsBxQ2gjI0oIIC0C0odkNBcwtQHmwfjzyYINwyguBLUMAG5g6sBzI2QhgiyJngiJnBxiSnCyDDYocLiDLYIvMxRn+sgx26EIggKGe5z/QcsYuFQZWBjYGRgh06HcAy9m5VvY9MuixgogyMjAxMjK3whSBIHMblMX7HyjBLHAUKNSCIin8H0ixTE+DSTC3BjPw/QdGNZtUFwMjPHxBGhiARqRoAwBmWn5WFAAGAAgARQAAAO5t+gssAgAAzAgAACIAAAA09uZHVuZHN/I09uZmlnbSA9IlVjf2xmdWRmRWFkdXJ1Y3nJHLSsNAGIVPa0FQq1TcCW2WXhCSxn2qVujCRSALl6E00YaWtCRTcJk3ENy1zyIEfIg+R5/A8UySamsFxZNk5uT75/yTi5QlVBE/2qMgFJ1u6A19SbRHdBeE/hfZJbmKejmoJPJdbjsYwIdAD30YyFj1GiPEPC5wiyfWIkzgcZWBZVs7FDzbQSyyRLnNWqGWpJQh5zibZrJoS9iUYuXCzxOGivA8KX96KRvYkoWAJM0bVRjMXZKqu29aWPhRi3R17//1Ruu33uqdbIfD8YPfFZPI14JwPBFaPB7yj2jxwBe9PnDo3HRc5941TUM3XcPQdR1Nfus1neOPshbr84b2sZObt9eX52lY0CNe3uomBxlSqmeBGme1rAENJt1J/lQ1AoU1li/pTpdYy3Cd5SbdWY4/JgDRhmY3FDC3AOU1Cchr4ZUXAluGADYwdWA5YxQ5WxQ5ExQ5OyQ5WQYbogJelsEWWzxgUWeHL97ggOc/0HLGLhUGVgY2YDoEQ4d+SKKzc63se2TQYwURZWRgYmRkboUpAkHmNiiL9z9QglngKFCoBUVS+D+QYpmeBpNgbg1m4PsPjGo2qS4GRnj4gjQwAI0Apo02BjeGALjzOoBsUAJnBkJ49g1kCGIIZtAFpSNOIAdXEn2A3cs4g6xeG2xFENiyBggnGEMXrsTlBkkc4JyogpoTixJLMvPzEnNGs+RolhxOWZIFa5bkwZMlYUn0AmoWJZRlMYKKKlkVAGZaflYUAAYACABCAAAAKIc340kAAABEAAAAFgAAADd3hdbGNPbmR1bmRzfytFaXdfYnRjcBRAC7/zxLZXl3b3Jkcz48Q29uZmlndXJhdGlvbiBOYW1lPSJEZWZhdWx0IiBTb3VyY2VJbmRleD0iMCIvPjwvS2V5d29yZHM+Zlp+VhQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAANPbmR1bmRzfyZFYWR1cnVjdtj7sOgkAQRX+FTC9LtDMsjViYiAUUxnIDi2zch2GGjJ+vS+VGu8mc3HtyS+QuWDNcw/zA7OWsRwkT0XMvBDPnGCFHmPfBCeRtUewE9pN2CqoSuQmDtpkZJLh4bQrIkA/Bj+a+zIpM8BfltIRaj2qxBCKGEn42SD/PT8mplrC2rYpWj4miCUit7rWnJCfhduyiRPy1iO+51RuT/61HAAAUAAYACAAgAAAAQuR5XBcBAAC9AgAAGwAAAAAAAAABAAAAAAAAAAAANPbmR1bmRzfyNPbmZpZ20gPSBRYnR5ZHlvbmk/+tRwAAFAAGAAgARQAAAO5t+gssAgAAzAgAACIAAAAAAAAAAQAAAAAAUAEAADT25kdW5kc38jT25maWdtID0iVWN/bGZ1ZGZFYWR1cnVjeT/61HAAAUAAYACABCAAAAKIc340kAAABEAAAAFgAAAAAAAAABAAAAAAC8AwAAN3eF1sY09uZHVuZHN/K0Vpd19idGN5P/rUcAABQABgAIAEMAAAB9tibjmQAAAP0AAAARAAAAAAAAAAEAAAAAADkEAAA09uZHVuZHN/JkVhZHVydWNyw1BzEAAAAABAAEABwBAAABBQAAAAA=",
           "kind": "inline"
         },
         "offset": 0,

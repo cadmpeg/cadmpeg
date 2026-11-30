@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
@@ -61,7 +60,7 @@ fn semantic_writer_round_trips_all_pattern_forms() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Seed" Type="NativeSeed" id="7"/>
             <Pattern Name="Rows" Type="LinearPattern" id="18" Seeds="7" Direction="1,0,0"><Dimension Name="Count">3</Dimension><Dimension Name="Spacing">10mm</Dimension></Pattern>
@@ -227,7 +226,7 @@ fn semantic_writer_round_trips_sparse_curve_driven_pattern() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Curve Pattern1" Type="CrvPattern" id="169"><Dimension Name="D3">397.6</Dimension><Dimension Name="D1">16</Dimension></Feature></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -315,7 +314,7 @@ fn semantic_writer_round_trips_sparse_localized_linear_pattern() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension><Dimension Name="D3">2.54</Dimension></Feature></Keywords>"#,
     ));
     source.extend(make_block(
@@ -410,7 +409,7 @@ fn semantic_writer_round_trips_pattern_count_pmi() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension><Dimension Name="D3">2.54</Dimension></Feature></Keywords>"#,
     ));
     source.extend(make_block(
@@ -529,7 +528,7 @@ fn semantic_writer_retains_unresolved_native_pattern_construction() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Unknown pattern" Type="Custom" id="132"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -598,7 +597,7 @@ fn semantic_writer_round_trips_generic_pattern_type() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Seed" Type="NativeSeed" id="61"/><Pattern Name="Rows" Type="CustomPattern" id="62" PatternType="Linear" Seeds="61" Direction="1,0,0"><Dimension Name="Count">2</Dimension><Dimension Name="Spacing">4mm</Dimension></Pattern></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -650,7 +649,7 @@ fn semantic_writer_round_trips_typed_sweep() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="ProfileA" Type="Sketch" id="21"/>
             <Sketch Name="Path" Type="Sketch" id="22"/>
@@ -763,7 +762,7 @@ fn semantic_writer_round_trips_sparse_surface_sweep() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Surface-Sweep1" Type="Surface-Sweep" id="137"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -831,7 +830,7 @@ fn semantic_writer_retains_native_solid_sweep_with_unresolved_operation() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Operacion1" Type="Personalizado" id="137"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -886,7 +885,7 @@ fn semantic_writer_round_trips_typed_loft() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="SectionA" Type="Sketch" id="31"/>
             <Sketch Name="SectionB" Type="Sketch" id="32"/>
@@ -979,7 +978,7 @@ fn semantic_writer_retains_unresolved_native_loft_construction() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Loft Name="Unknown loft" Type="Custom" id="151"/></Keywords>"#,
     ));
 
@@ -1036,7 +1035,7 @@ fn semantic_writer_round_trips_boundary_boss_as_loft() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="SectionA" Type="Sketch" id="41"/>
             <Sketch Name="SectionB" Type="Sketch" id="42"/>
@@ -1128,7 +1127,7 @@ fn semantic_writer_retains_partial_native_rib_construction() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Rib Name="Unknown web" Type="Rib" id="42" Direction="0,1,0"><Dimension Name="Thickness">NaNmm</Dimension><Dimension Name="Draft">NaNrad</Dimension></Rib></Keywords>"#,
     ));
 
@@ -1199,7 +1198,7 @@ fn semantic_writer_round_trips_typed_rib() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="RibProfile" Type="Sketch" id="41"/><Rib Name="Web" Type="Rib" id="42" Profile="41" Direction="0,1,0" BothSides="false" Operation="Join"><Dimension Name="Thickness">2mm</Dimension><Dimension Name="Draft">5deg</Dimension></Rib></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1427,7 +1426,7 @@ fn semantic_writer_accepts_matching_resolved_feature_edits() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1726,7 +1725,7 @@ fn semantic_writer_rewrites_feature_input_name_values() {
         lane,
         &native.feature_histories,
         std::slice::from_ref(&rename),
-        cadmpeg_core::decode::ResourceLimits::service(),
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
     .unwrap();
@@ -1757,7 +1756,7 @@ fn semantic_writer_refuses_a_feature_input_name_value_that_disagrees_with_its_pa
         &lane,
         &native.feature_histories,
         &[],
-        cadmpeg_core::decode::ResourceLimits::service(),
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
     .unwrap_err();
@@ -1799,7 +1798,7 @@ fn semantic_writer_updates_linked_resolved_feature_scalar() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1859,7 +1858,7 @@ fn semantic_writer_updates_resolved_scalar_from_feature_edit() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1928,7 +1927,7 @@ fn semantic_writer_types_resolved_relation_scalar() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(

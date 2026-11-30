@@ -12,16 +12,14 @@
 //! (`f3d:writer.integer-as-real`). A parameter that closes a cycle of
 //! references is written as its cached value
 //! (`export:dependency.cycle-broken`). A Fusion user parameter holds no
-//! tolerance, so a fit is written as none (`export:fit.dropped`), and so is
-//! the general tolerance of a `General` parameter
-//! (`export:general_tolerance.dropped`).
+//! tolerance, so a fit is written as none (`export:fit.dropped`).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    dependency_cycle_broken, fit_dropped, general_tolerance_dropped, parameter_flattened,
-    parameter_renamed, value_unwritable,
+    dependency_cycle_broken, edit_dropped, fit_dropped, parameter_flattened, parameter_renamed,
+    record_residual_unavailable, value_unwritable,
 };
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
@@ -34,6 +32,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::schema::EntityKind;
 
 use super::expression;
 use crate::loss::F3dLossCode;
@@ -42,8 +41,12 @@ use crate::records::identity::{Located, RecordedValue};
 use crate::records::parameters::{
     DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
 };
+use crate::writer::generate::configuration_table::columns::linked;
+use crate::writer::generate::configuration_table::{DestinationParameter, DestinationParameters};
 use crate::writer::generate::presentation::GeneratedDesignRegistry;
-use crate::writer::generate::records::{encode_document_parameters, ParameterRecords};
+use crate::writer::generate::records::{
+    encode_document_parameters, ParameterRecords, UserParameter,
+};
 use crate::writer::generate::reduce::named_loss;
 
 /// The parameter collection the native path's parameter tails name.
@@ -165,6 +168,7 @@ impl Unheld {
 /// A parameter a written feature owns, as its record holds it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct OwnedParameter {
+    pub(super) source: Option<ParameterId>,
     pub(super) name: String,
     pub(super) expression: String,
     pub(super) unit: UnitSymbol,
@@ -198,10 +202,84 @@ struct PlannedParameter {
 
 /// Where the native path takes its parameter records from.
 pub(in crate::writer::generate) enum ParameterSource {
-    /// The native records: the neutral parameters equal their projection.
-    Native,
-    /// The design scope's parameters: the neutral parameters were edited.
+    /// The native records with the names, values and comments their design
+    /// parameters state, and the records of the design parameters that name
+    /// none.
+    Native(NativeParameters),
+    /// The design scope's parameters: the document holds no native parameter
+    /// record.
     Neutral(ParameterPlan),
+}
+
+/// What the design states otherwise than a native parameter record, keyed by
+/// record id: its name, its expression and value in database units, and its
+/// comment.
+#[derive(Default)]
+struct RecordEdits {
+    names: BTreeMap<String, String>,
+    values: BTreeMap<String, (String, f64)>,
+    comments: BTreeMap<String, String>,
+}
+
+/// The record of a design parameter, as the write states it.
+struct Placed {
+    index: u32,
+    name: String,
+    expression: String,
+    evaluated: f64,
+}
+
+/// The parameter records the native path writes.
+pub(in crate::writer::generate) struct NativeParameters {
+    /// The native records in their user form, encoded.
+    records: ParameterRecords,
+    /// The design parameters whose records are native.
+    placed: BTreeMap<ParameterId, Placed>,
+    /// The design parameters that name no native record, with the record
+    /// index of each once [`encode`] allocates it.
+    appended: ParameterPlan,
+    indices: Vec<u32>,
+    /// The greatest source ordinal of the native records.
+    last_ordinal: u32,
+    /// The losses of the user form.
+    losses: Vec<LossNote>,
+}
+
+impl NativeParameters {
+    pub(in crate::writer::generate) fn destinations(&self) -> DestinationParameters<'_> {
+        self.placed
+            .iter()
+            .map(|(id, placed)| {
+                (
+                    id.clone(),
+                    DestinationParameter {
+                        index: placed.index,
+                        owner: None,
+                        name: &placed.name,
+                        expression: &placed.expression,
+                        evaluated: placed.evaluated,
+                    },
+                )
+            })
+            .chain(self.appended.destinations(&self.indices))
+            .collect()
+    }
+
+    pub(in crate::writer::generate) fn into_losses(self) -> Vec<LossNote> {
+        let mut losses = self.losses;
+        losses.extend(self.appended.into_losses());
+        losses
+    }
+}
+
+/// The written names and canonical values of the parameters that native
+/// records hold, which a planned parameter can reference, and the names a
+/// planned parameter cannot take.
+#[derive(Default)]
+struct Held {
+    names: BTreeMap<ParameterId, String>,
+    values: BTreeMap<ParameterId, f64>,
+    taken: BTreeSet<String>,
 }
 
 /// The quantity a Fusion user parameter holds.
@@ -281,11 +359,19 @@ pub(in crate::writer::generate) fn plan(
     target: &CadIr,
     definition: &ProductDefinitionId,
 ) -> ParameterPlan {
+    plan_beside(target, definition, &Held::default())
+}
+
+/// The plan for the parameters of the scope of `definition` that `held` does
+/// not hold.
+fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) -> ParameterPlan {
     let parameters = target
         .design
         .parameters
         .iter()
-        .filter(|parameter| parameter.scope == *definition)
+        .filter(|parameter| {
+            parameter.scope == *definition && !held.names.contains_key(&parameter.id)
+        })
         .collect::<Vec<_>>();
     let mut omitted_kind = Vec::new();
     let mut driven_candidates = Vec::new();
@@ -297,6 +383,8 @@ pub(in crate::writer::generate) fn plan(
             (Some(form), _) => candidates.push((parameter, form)),
         }
     }
+    in_owner_order(&mut candidates);
+    in_owner_order(&mut driven_candidates);
     // The driven parameters are named after the others, so that their names
     // change none of those.
     let names = Names::new(
@@ -305,6 +393,7 @@ pub(in crate::writer::generate) fn plan(
             .chain(&driven_candidates)
             .copied()
             .collect::<Vec<_>>(),
+        held.taken.clone(),
     );
     let driven = driven_candidates
         .iter()
@@ -328,8 +417,13 @@ pub(in crate::writer::generate) fn plan(
         })
         .collect();
     let (order, forced) = dependency_order(&candidates);
-    let mut written_names: HashMap<&ParameterId, &str> = HashMap::new();
-    let mut written_values: HashMap<&ParameterId, f64> = HashMap::new();
+    let mut written_names: HashMap<&ParameterId, &str> = held
+        .names
+        .iter()
+        .map(|(id, name)| (id, name.as_str()))
+        .collect();
+    let mut written_values: HashMap<&ParameterId, f64> =
+        held.values.iter().map(|(id, value)| (id, *value)).collect();
     let mut written = Vec::new();
     let mut flattened = Vec::new();
     let mut unwritten = Vec::new();
@@ -343,7 +437,6 @@ pub(in crate::writer::generate) fn plan(
     let mut integers = Vec::new();
     let mut broken = Vec::new();
     let mut fits = Vec::new();
-    let mut general = false;
     for index in order {
         let (parameter, form) = candidates[index];
         let mut unit = form.unit(parameter.unit.as_ref());
@@ -410,10 +503,8 @@ pub(in crate::writer::generate) fn plan(
         if matches!(parameter.kind, ValueKind::Integer) {
             integers.push(parameter.id.to_string());
         }
-        match parameter.tolerance {
-            Some(Tolerance::Fit { .. }) => fits.push(parameter.id.to_string()),
-            Some(Tolerance::General) => general = true,
-            _ => {}
+        if matches!(parameter.tolerance, Some(Tolerance::Fit { .. })) {
+            fits.push(parameter.id.to_string());
         }
         let references = references(&parameter.definition)
             .into_iter()
@@ -498,11 +589,6 @@ pub(in crate::writer::generate) fn plan(
         "writes these parameters without their fits: a Fusion user parameter holds no tolerance",
         fits,
     ));
-    losses.extend(general_tolerance_dropped(
-        "F3D",
-        "writes no general tolerance for the General parameters of this definition: a Fusion user parameter holds no tolerance",
-        general.then(|| definition.to_string()),
-    ));
     if !integers.is_empty() {
         integers.sort_unstable();
         losses.push(F3dLossCode::WriterIntegerAsReal.note(format!(
@@ -520,91 +606,382 @@ pub(in crate::writer::generate) fn plan(
     }
 }
 
-/// The native records when the neutral parameters equal their projection;
-/// otherwise the root scope's parameters, and a loss naming each neutral
-/// parameter that no scope parameter restates. It never refuses.
+/// The native parameter records with what their design parameters state, and
+/// a new record beside them for each other parameter of the root scope; the
+/// plan of the root scope where the document holds no native record.
+///
+/// Each native record is emitted at its record index, which a configuration
+/// column names (f3d.md §1.2). The design parameter it stores replaces its
+/// name, expression, cached value and comment
+/// where they differ, and an expression that names a renamed parameter is
+/// spelled with the new name. A difference of unit or display is a loss: the
+/// record keeps the unit it stores, and it holds no display flag.
 pub(in crate::writer::generate) fn native_or_neutral(
     target: &CadIr,
-    projected: &[cadmpeg_ir::features::parameters::DesignParameter],
-) -> ParameterSource {
-    if target.model.parameters == projected {
-        return ParameterSource::Native;
-    }
-    let mut plan = super::root_scope(target).map_or_else(
-        || ParameterPlan {
-            written: Vec::new(),
-            claimed: Vec::new(),
-            owned: Vec::new(),
-            driven: Vec::new(),
-            losses: Vec::new(),
-        },
-        |scope| plan(target, &scope.definition),
-    );
-    let restated = super::restated_parameters(target);
-    plan.losses.extend(named_loss(
-        F3dLossCode::WriterParameterOmitted,
-        "parameter",
-        "the neutral parameters differ from the native Design records and no design parameter restates them",
+    native: &F3dNative,
+) -> Result<ParameterSource, CodecError> {
+    let root = super::root_scope(target);
+    let planned = |held: &Held| {
+        root.map_or_else(
+            || ParameterPlan {
+                written: Vec::new(),
+                claimed: Vec::new(),
+                owned: Vec::new(),
+                driven: Vec::new(),
+                losses: Vec::new(),
+            },
+            |scope| plan_beside(target, &scope.definition, held),
+        )
+    };
+    let parameters = target
+        .design
+        .parameters
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<HashMap<_, _>>();
+    let sources = linked(
+        native
+            .design_parameters
+            .iter()
+            .map(|record| (record.id.as_str(), crate::ids::neutral_parameter_id(record))),
         target
-            .model
+            .design
             .parameters
             .iter()
-            .map(|row| row.id.to_string())
-            .filter(|id| !restated.contains(id.as_str())),
-    ));
-    ParameterSource::Neutral(plan)
-}
-
-/// The native records' features and parameters as the decoder projects them.
-pub(in crate::writer::generate) fn native_projection(
-    decode_ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    native: &F3dNative,
-) -> Result<crate::design::feature_project::ProjectedParameterDesign, CodecError> {
-    crate::design::feature_project::project_parameter_design_with_edge_identities(
-        decode_ctx,
-        &crate::design::feature_project::ProjectInputs {
-            native: &native.design_parameters,
-            source_parameters: &native.design_parameters,
-            owners: &native.design_parameter_owners,
-            scopes: &native.design_parameter_scopes,
-            timelines: &native.design_feature_timelines,
-            construction_groups: &native.design_construction_operand_groups,
-            fillet_radius_groups: &native.design_fillet_radius_groups,
-            edge_operands: &native.design_edge_operands,
-            edge_identity_operands: &native.design_edge_identity_operands,
-            edge_treatment_vertex_operands: &native.design_edge_treatment_vertex_operands,
-            entity_selection_operands: &native.design_entity_selection_operands,
-            design_types: &native.design_types,
-            curve_identities: &native.sketch_curve_identities,
-            face_operands: &native.design_face_operands,
-            face_source_groups: &native.design_face_source_groups,
-            body_recipe_operands: &native.design_body_recipe_operands,
-            placements: &native.design_sketch_placements,
-            placement_constructions: &native.design_placement_constructions,
-            body_bindings: &native.design_body_bindings,
-            component_naming_spaces: &native.design_component_naming_spaces,
-            histories: &native.asm_histories,
-            face_boundaries: &native.asm_face_boundaries,
-            sheet_metal_settings: &native.design_sheet_metal_settings,
-            construction_recipes: &native.construction_recipes,
-            persistent_subentity_tags: &native.persistent_subentity_tags,
-        },
+            .map(|parameter| (&parameter.id, parameter.native_ref.as_deref())),
     )
+    .into_iter()
+    .filter_map(|(record, id)| Some((record, *parameters.get(&id)?)))
+    .collect::<BTreeMap<_, _>>();
+    let recorded = sources
+        .values()
+        .map(|parameter| &parameter.id)
+        .collect::<BTreeSet<_>>();
+    let unplaced = target
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            !recorded.contains(&parameter.id)
+                && root.is_none_or(|root| root.definition != parameter.scope)
+        })
+        .map(|parameter| parameter.id.to_string())
+        .collect::<Vec<_>>();
+    let unplaced = named_loss(
+        F3dLossCode::WriterParameterOmitted,
+        "parameter",
+        "the written Design stream holds the user parameters of the root scope only",
+        unplaced,
+    );
+    if native.design_parameters.is_empty() {
+        let mut plan = planned(&Held::default());
+        plan.losses.extend(unplaced);
+        return Ok(ParameterSource::Neutral(plan));
+    }
+    let mut edits = RecordEdits::default();
+    let mut held = Held::default();
+    for record in &native.design_parameters {
+        let stated = sources
+            .get(record.id.as_str())
+            .and_then(|parameter| parameter.name.as_ref());
+        if stated.is_none_or(|name| name.as_str() == record.name()) {
+            held.taken.insert(record.name().to_owned());
+        }
+    }
+    let mut renamed = Vec::new();
+    for record in &native.design_parameters {
+        let Some(parameter) = sources.get(record.id.as_str()).copied() else {
+            continue;
+        };
+        let name = match &parameter.name {
+            Some(name) if name.as_str() != record.name() => {
+                let name = unique_name(legal_name(name.as_str()), &mut held.taken);
+                edits.names.insert(record.id.clone(), name.clone());
+                name
+            }
+            Some(_) | None => record.name().to_owned(),
+        };
+        renamed.extend(Unheld::of(parameter, &name).renamed);
+        held.names.insert(parameter.id.clone(), name);
+        if let Some(value) = cached(parameter) {
+            held.values.insert(parameter.id.clone(), value);
+        }
+    }
+    let appended = planned(&held);
+    let written_name = |id: &ParameterId| {
+        held.names
+            .get(id)
+            .map(String::as_str)
+            .or_else(|| appended.name(id))
+    };
+    let mut vocabularies = BTreeMap::<Option<&str>, HashMap<&str, &ParameterId>>::new();
+    for record in &native.design_parameters {
+        if let Some(parameter) = sources.get(record.id.as_str()) {
+            vocabularies
+                .entry(crate::ids::native_stream(&record.id))
+                .or_default()
+                .insert(record.name(), &parameter.id);
+        }
+    }
+    let no_names = HashMap::new();
+    let mut unwritable = Vec::new();
+    let mut units = Vec::new();
+    let mut displayed = Vec::new();
+    let mut removed = Vec::new();
+    for record in &native.design_parameters {
+        let vocabulary = vocabularies
+            .get(&crate::ids::native_stream(&record.id))
+            .unwrap_or(&no_names);
+        let respelled = |references: Vec<&ParameterRef>| {
+            references
+                .into_iter()
+                .filter_map(expression::referenced)
+                .any(|id| written_name(id).is_none_or(|name| vocabulary.get(name) != Some(&id)))
+        };
+        let Some(parameter) = sources.get(record.id.as_str()).copied() else {
+            let tokens = crate::design_v11::parameters::tokens(record.expression(), vocabulary);
+            let references = tokens
+                .iter()
+                .filter_map(|token| match token {
+                    ExpressionToken::Reference(reference) => Some(reference),
+                    ExpressionToken::Text(_) => None,
+                })
+                .collect();
+            if respelled(references) {
+                match expression::print_tokens(&tokens, &written_name) {
+                    Some(text) => {
+                        edits
+                            .values
+                            .insert(record.id.clone(), (text, record.evaluated_value().get()));
+                    }
+                    None => unwritable.push(record.id.clone()),
+                }
+            }
+            if root.is_some()
+                && matches!(record.source(), DesignParameterSource::User { .. })
+                && !record.name().trim().is_empty()
+                && crate::ids::member_key(&record.id).is_none()
+            {
+                removed.push(record.id.clone());
+            }
+            continue;
+        };
+        if parameter.comment.as_deref() != record.comment() {
+            edits.comments.insert(
+                record.id.clone(),
+                parameter.comment.clone().unwrap_or_default(),
+            );
+        }
+        if parameter.unit.as_ref().is_some_and(|unit| {
+            Form::of(&parameter.kind)
+                .and_then(|form| expression::fusion_unit(unit, form.quantity()))
+                .map(UnitSymbol::name)
+                != record.unit().map(|unit| unit.value.as_str())
+        }) {
+            units.push(parameter.id.to_string());
+        }
+        if let Some(display) = parameter.display {
+            displayed.push(format!("{} ({display:?})", parameter.id));
+        }
+        if matches!(parameter.definition, ParameterDefinition::Driven) {
+            if record.driving() != Some(false) {
+                unwritable.push(parameter.id.to_string());
+            }
+            continue;
+        }
+        let stored = ParameterDefinition::Expression(crate::design_v11::parameters::expression(
+            record.expression(),
+            &parameter.kind,
+            vocabulary,
+        ));
+        let text =
+            if parameter.definition == stored && !respelled(references(&parameter.definition)) {
+                record.expression().to_owned()
+            } else if let Some(text) = printed_expression(&parameter.definition, &written_name) {
+                text
+            } else {
+                unwritable.push(parameter.id.to_string());
+                continue;
+            };
+        if cached(parameter).is_none() && parameter.definition != stored {
+            unwritable.push(parameter.id.to_string());
+            continue;
+        }
+        let evaluated = match (Form::of(&parameter.kind), cached(parameter)) {
+            (Some(form), Some(value))
+                if form.canonical(record.evaluated_value().get()) == value =>
+            {
+                record.evaluated_value().get()
+            }
+            (Some(form), Some(value)) => form.database(value),
+            (_, None) => record.evaluated_value().get(),
+            (None, Some(_)) => {
+                unwritable.push(parameter.id.to_string());
+                continue;
+            }
+        };
+        if text != record.expression() || evaluated != record.evaluated_value().get() {
+            edits.values.insert(record.id.clone(), (text, evaluated));
+        }
+    }
+    let (form, last_ordinal, mut losses) = user_form(native, &edits)?;
+    losses.extend(parameter_renamed(
+        "F3D",
+        "renames these parameters to legal, unique Fusion names",
+        renamed,
+    ));
+    losses.extend(unplaced);
+    losses.extend(edit_dropped(
+        EntityKind::DesignParameter,
+        "F3D",
+        "writes these parameter records, which the design does not state: a record or a configuration column of the written Design stream can name them",
+        removed,
+    ));
+    losses.extend(value_unwritable(
+        "F3D",
+        "cannot write the stated expression or value of these parameters",
+        unwritable,
+    ));
+    losses.extend(value_unwritable(
+        "F3D",
+        "keeps the stored unit of these parameters where the design states another",
+        units,
+    ));
+    losses.extend(value_unwritable(
+        "F3D",
+        "writes these parameters without their diameter or radius display presentation: a Fusion user parameter holds no display flag",
+        displayed,
+    ));
+    let placed = form
+        .iter()
+        .filter_map(|written| {
+            Some((
+                sources.get(written.record.id.as_str())?.id.clone(),
+                Placed {
+                    index: written.record.record_index,
+                    name: written.name.to_owned(),
+                    expression: written.expression.to_owned(),
+                    evaluated: written.evaluated,
+                },
+            ))
+        })
+        .collect();
+    Ok(ParameterSource::Native(NativeParameters {
+        records: encode_document_parameters(&form, NATIVE_PARAMETER_COLLECTION)?,
+        placed,
+        appended,
+        indices: Vec::new(),
+        last_ordinal,
+        losses,
+    }))
 }
 
-/// The parameter records of `source`, encoded.
+/// The native parameter records in the user form the Design stream writes,
+/// with `edits`, the greatest source ordinal of that form, and its losses.
+/// The stream writes no parameter owner, so an owned parameter becomes a user
+/// parameter at the next source ordinal after those of the user parameters.
+/// A record that stores no family discriminator takes the one the other
+/// records share, or 0 where they share none.
+fn user_form<'a>(
+    native: &'a F3dNative,
+    edits: &'a RecordEdits,
+) -> Result<(Vec<UserParameter<'a>>, u32, Vec<LossNote>), CodecError> {
+    let parameters = &native.design_parameters;
+    let mut stored = parameters.iter().filter_map(|parameter| {
+        parameter
+            .family_discriminator()
+            .map(|located| located.value)
+    });
+    let first = stored.next();
+    let shared = match first {
+        Some(first) if stored.all(|value| value == first) => first,
+        _ => DesignParameterDiscriminator::Code0,
+    };
+    let mut ordinal = parameters
+        .iter()
+        .filter(|parameter| matches!(parameter.source(), DesignParameterSource::User { .. }))
+        .map(|parameter| parameter.source_ordinal)
+        .max()
+        .unwrap_or(0);
+    let mut owned = Vec::new();
+    let mut undiscriminated = Vec::new();
+    let mut written = Vec::with_capacity(parameters.len());
+    for record in parameters {
+        let source_ordinal = match record.source() {
+            DesignParameterSource::User { .. } => record.source_ordinal,
+            DesignParameterSource::Owned(_) => {
+                owned.push(record.id.clone());
+                ordinal = ordinal.checked_add(1).ok_or_else(|| {
+                    CodecError::NotImplemented("F3D parameter ordinal exceeds u32".into())
+                })?;
+                ordinal
+            }
+        };
+        let family_discriminator = match record.family_discriminator() {
+            Some(located) => located.value,
+            None => {
+                undiscriminated.push(record.id.clone());
+                shared
+            }
+        };
+        let (expression, evaluated) = edits.values.get(&record.id).map_or_else(
+            || (record.expression(), record.evaluated_value().get()),
+            |(expression, evaluated)| (expression.as_str(), *evaluated),
+        );
+        written.push(UserParameter {
+            record,
+            family_discriminator,
+            source_ordinal,
+            name: edits
+                .names
+                .get(&record.id)
+                .map_or_else(|| record.name(), String::as_str),
+            expression,
+            evaluated,
+            comment: edits.comments.get(&record.id).map(String::as_str),
+        });
+    }
+    let losses = value_unwritable(
+        "F3D",
+        "writes these owned parameters as user parameters, each at the next source ordinal after those of the user parameters: the written Design stream holds no parameter owner",
+        owned,
+    )
+    .into_iter()
+    .chain(record_residual_unavailable(
+        "F3D",
+        &format!(
+            "writes these parameters, whose records store no family discriminator, with family discriminator {}: the value the other parameter records share, or 0 where they share none",
+            shared.code()
+        ),
+        undiscriminated,
+    ))
+    .collect();
+    Ok((written, ordinal, losses))
+}
+
+/// The parameter records of `source`, encoded. It takes the encoded native
+/// records out of `source`.
 pub(in crate::writer::generate) fn encode(
-    source: &ParameterSource,
-    native: &F3dNative,
+    source: &mut ParameterSource,
     registry: &mut GeneratedDesignRegistry,
 ) -> Result<ParameterRecords, CodecError> {
     match source {
-        ParameterSource::Native => {
-            encode_document_parameters(&native.design_parameters, NATIVE_PARAMETER_COLLECTION)
+        ParameterSource::Native(parameters) => {
+            parameters.indices = parameters.appended.allocate(registry)?;
+            let appended = parameters.appended.encode(
+                registry,
+                &parameters.indices,
+                Some(NATIVE_PARAMETER_COLLECTION),
+                parameters.last_ordinal,
+            )?;
+            let mut records = std::mem::take(&mut parameters.records);
+            records.bytes.extend(appended.bytes);
+            records.indices.extend(appended.indices);
+            Ok(records)
         }
         ParameterSource::Neutral(plan) => {
             let indices = plan.allocate(registry)?;
-            plan.encode(registry, &indices, None)
+            plan.encode(registry, &indices, None, 0)
         }
     }
 }
@@ -614,11 +991,22 @@ impl ParameterPlan {
     pub(in crate::writer::generate) fn destinations(
         &self,
         indices: &[u32],
-    ) -> super::super::configuration_table::DestinationParameters<'_> {
+    ) -> DestinationParameters<'_> {
         self.written
             .iter()
             .zip(indices)
-            .map(|(parameter, &index)| (parameter.source.clone(), (index, parameter.name.as_str())))
+            .map(|(parameter, &index)| {
+                (
+                    parameter.source.clone(),
+                    DestinationParameter {
+                        index,
+                        owner: None,
+                        name: &parameter.name,
+                        expression: &parameter.expression,
+                        evaluated: parameter.evaluated,
+                    },
+                )
+            })
             .collect()
     }
 
@@ -633,12 +1021,13 @@ impl ParameterPlan {
 
     /// The user parameter records at `indices`, registered in `registry`,
     /// encoded with tails that name `collection`, or a collection index no
-    /// other record uses.
+    /// other record uses, and source ordinals after `last_ordinal`.
     pub(in crate::writer::generate) fn encode(
         &self,
         registry: &mut GeneratedDesignRegistry,
         indices: &[u32],
         collection: Option<u32>,
+        last_ordinal: u32,
     ) -> Result<ParameterRecords, CodecError> {
         if self.written.is_empty() {
             return Ok(ParameterRecords::default());
@@ -652,8 +1041,11 @@ impl ParameterPlan {
             .written
             .iter()
             .zip(indices.iter().copied())
-            .enumerate()
-            .map(|(ordinal, (parameter, record_index))| {
+            .zip(1..)
+            .map(|((parameter, record_index), position)| {
+                let ordinal = last_ordinal.checked_add(position).ok_or_else(|| {
+                    CodecError::NotImplemented("F3D parameter ordinal exceeds u32".into())
+                })?;
                 parameter.record(
                     class_tag.clone(),
                     record_index,
@@ -662,6 +1054,18 @@ impl ParameterPlan {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let records = records
+            .iter()
+            .map(|record| UserParameter {
+                record,
+                family_discriminator: DesignParameterDiscriminator::Code0,
+                source_ordinal: record.source_ordinal,
+                name: record.name(),
+                expression: record.expression(),
+                evaluated: record.evaluated_value().get(),
+                comment: None,
+            })
+            .collect::<Vec<_>>();
         encode_document_parameters(&records, collection)
     }
 
@@ -676,12 +1080,21 @@ impl ParameterPlan {
         discriminator: DesignParameterDiscriminator,
         out: &mut super::frames::DesignRecords,
     ) -> Result<(), CodecError> {
-        for (ordinal, (parameter, record_index)) in
-            self.written.iter().zip(indices.iter().copied()).enumerate()
+        for ((parameter, record_index), ordinal) in
+            self.written.iter().zip(indices.iter().copied()).zip(1..)
         {
             let record =
                 parameter.record(class_tag.clone(), record_index, ordinal, discriminator)?;
             out.primaries.push((record_index, out.bytes.len()));
+            let record = UserParameter {
+                record: &record,
+                family_discriminator: discriminator,
+                source_ordinal: record.source_ordinal,
+                name: record.name(),
+                expression: record.expression(),
+                evaluated: record.evaluated_value().get(),
+                comment: None,
+            };
             out.bytes
                 .extend(encode_document_parameters(&[record], collection)?.bytes);
         }
@@ -696,6 +1109,23 @@ impl ParameterPlan {
     /// The ids of the written parameters.
     pub(in crate::writer::generate) fn written(&self) -> impl Iterator<Item = &ParameterId> {
         self.written.iter().map(|parameter| &parameter.source)
+    }
+
+    /// The ids of the parameters a written record restates: the written
+    /// user parameters, those written features own, and the driven
+    /// parameters a written dimension binds.
+    pub(in crate::writer::generate) fn restated(&self) -> BTreeSet<ParameterId> {
+        self.written
+            .iter()
+            .chain(&self.claimed)
+            .map(|parameter| parameter.source.clone())
+            .chain(
+                self.driven
+                    .iter()
+                    .filter(|parameter| parameter.taken)
+                    .map(|parameter| parameter.source.clone()),
+            )
+            .collect()
     }
 
     pub(in crate::writer::generate) fn into_losses(self) -> Vec<LossNote> {
@@ -787,7 +1217,12 @@ impl ParameterPlan {
     ) -> OwnedParameter {
         let parameter = &mut self.driven[driven.index];
         parameter.taken = true;
+        parameter.literal = Some(RecordLiteral {
+            text: expression.clone(),
+            value,
+        });
         OwnedParameter {
+            source: Some(parameter.source.clone()),
             name: parameter.name.clone(),
             expression,
             unit: driven.unit,
@@ -856,6 +1291,7 @@ impl ParameterPlan {
         }
         let parameter = self.written.remove(position);
         let owned = OwnedParameter {
+            source: Some(parameter.source.clone()),
             name: parameter.name.clone(),
             expression: parameter.expression.clone(),
             unit,
@@ -886,6 +1322,7 @@ impl ParameterPlan {
             .unwrap_or(base);
         self.owned.push(name.clone());
         OwnedParameter {
+            source: None,
             name,
             expression,
             unit,
@@ -904,13 +1341,9 @@ impl PlannedParameter {
         &self,
         class_tag: crate::records::references::DesignClassTag,
         record_index: u32,
-        ordinal: usize,
+        source_ordinal: u32,
         discriminator: DesignParameterDiscriminator,
     ) -> Result<crate::records::parameters::DesignParameter, CodecError> {
-        let source_ordinal = u32::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| ordinal.checked_add(1))
-            .ok_or_else(|| CodecError::NotImplemented("F3D parameter count exceeds u32".into()))?;
         crate::records::parameters::DesignParameter::try_from(DesignParameterDraft {
             id: format!("f3d:generated:design-parameter#{record_index}"),
             byte_offset: 0,
@@ -948,6 +1381,20 @@ impl PlannedParameter {
     }
 }
 
+/// A decoded numeric parameter cache in the Design record's database units.
+pub(in crate::writer) fn database_value(
+    value: &cadmpeg_ir::features::parameters::ParameterValue,
+) -> Option<f64> {
+    use cadmpeg_ir::features::parameters::ParameterValue as Legacy;
+    let (form, value) = match value {
+        Legacy::Length(value) => (Form::Length, value.get()),
+        Legacy::Angle(value) => (Form::Angle, value.get()),
+        Legacy::Real(value) => (Form::Real, value.get()),
+        Legacy::Integer(_) | Legacy::Boolean(_) | Legacy::String(_) => return None,
+    };
+    Some(form.database(value))
+}
+
 /// The parameter's cached value in canonical units.
 fn cached(parameter: &DesignParameter) -> Option<f64> {
     match parameter.value.as_ref()? {
@@ -959,7 +1406,7 @@ fn cached(parameter: &DesignParameter) -> Option<f64> {
 
 /// The Fusion text of a definition, with each reference written as `name`
 /// gives it.
-fn printed_expression<'a>(
+pub(in crate::writer) fn printed_expression<'a>(
     definition: &ParameterDefinition,
     name: &impl Fn(&ParameterId) -> Option<&'a str>,
 ) -> Option<String> {
@@ -970,12 +1417,19 @@ fn printed_expression<'a>(
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens,
-        }) => expression::print_tokens(tokens, name),
+            unplaced,
+        }) if unplaced.is_empty() => expression::print_tokens(tokens, name),
         ParameterDefinition::Expression(Expression::Source { .. })
         | ParameterDefinition::Driven
-        | ParameterDefinition::Assigned(_)
         | ParameterDefinition::Unset => None,
     }
+}
+
+pub(in crate::writer) fn reference_ids(definition: &ParameterDefinition) -> BTreeSet<&ParameterId> {
+    references(definition)
+        .into_iter()
+        .filter_map(expression::referenced)
+        .collect()
 }
 
 /// The parameters a definition references.
@@ -985,17 +1439,42 @@ fn references(definition: &ParameterDefinition) -> Vec<&ParameterRef> {
         ParameterDefinition::Expression(Expression::Neutral(neutral)) => {
             expression::references(&neutral.0, &mut out);
         }
-        ParameterDefinition::Expression(Expression::Source { tokens, .. }) => {
-            out.extend(tokens.iter().filter_map(|token| match token {
-                ExpressionToken::Reference(reference) => Some(reference),
-                ExpressionToken::Text(_) => None,
-            }));
+        ParameterDefinition::Expression(Expression::Source {
+            dialect: _,
+            tokens,
+            unplaced,
+        }) => {
+            out.extend(
+                tokens
+                    .iter()
+                    .filter_map(ExpressionToken::reference)
+                    .chain(unplaced),
+            );
         }
-        ParameterDefinition::Driven
-        | ParameterDefinition::Assigned(_)
-        | ParameterDefinition::Unset => {}
+        ParameterDefinition::Driven | ParameterDefinition::Unset => {}
     }
     out
+}
+
+/// Orders `candidates` by owner, stated position, and id.
+fn in_owner_order(candidates: &mut [(&DesignParameter, Form)]) {
+    candidates.sort_by_cached_key(|(parameter, _)| {
+        (
+            owner_key(parameter).map(str::to_owned),
+            parameter.position.is_none(),
+            parameter.position,
+            parameter.id.clone(),
+        )
+    });
+}
+
+/// The id of `parameter`'s owner.
+fn owner_key(parameter: &DesignParameter) -> Option<&str> {
+    parameter.owner.as_ref().map(|owner| match owner {
+        ParameterOwner::Feature(id) => id.as_str(),
+        ParameterOwner::Container(id) => id.as_str(),
+        ParameterOwner::Attribute(id) => id.as_str(),
+    })
 }
 
 /// The candidates in the stable topological order of their references, ties
@@ -1046,8 +1525,7 @@ fn dependency_order(candidates: &[(&DesignParameter, Form)]) -> (Vec<usize>, BTr
 struct Names(Vec<String>);
 
 impl Names {
-    fn new(candidates: &[(&DesignParameter, Form)]) -> Self {
-        let mut taken = BTreeSet::new();
+    fn new(candidates: &[(&DesignParameter, Form)], mut taken: BTreeSet<String>) -> Self {
         let names = candidates
             .iter()
             .enumerate()
@@ -1056,12 +1534,7 @@ impl Names {
                     || format!("p{}", position + 1),
                     |name| legal_name(name.as_str()),
                 );
-                let name = std::iter::once(base.clone())
-                    .chain((2..=candidates.len() + 1).map(|suffix| format!("{base}_{suffix}")))
-                    .find(|name| !taken.contains(name))
-                    .unwrap_or(base);
-                taken.insert(name.clone());
-                name
+                unique_name(base, &mut taken)
             })
             .collect();
         Self(names)
@@ -1070,6 +1543,17 @@ impl Names {
     fn of(&self, position: usize) -> &str {
         &self.0[position]
     }
+}
+
+/// `base`, or `base` with the first numeric suffix that `taken` does not
+/// hold, which it then holds.
+fn unique_name(base: String, taken: &mut BTreeSet<String>) -> String {
+    let name = std::iter::once(base.clone())
+        .chain((2..=taken.len() + 2).map(|suffix| format!("{base}_{suffix}")))
+        .find(|name| !taken.contains(name))
+        .unwrap_or(base);
+    taken.insert(name.clone());
+    name
 }
 
 /// `name` as a Fusion identifier: ASCII letters, digits and `_`, not

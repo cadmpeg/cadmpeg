@@ -191,7 +191,7 @@ fn part_in_order(
         classes.push(("moProfileFeature_c", "Sketch1", 8));
     }
     let mut ir = part_with_history(keywords.as_bytes(), &classes);
-    let native = SldprtNative::load_under(
+    let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
@@ -267,6 +267,7 @@ fn typed(ir: &CadIr, native: &SldprtNative, name: &str) -> Result<Revolve, Strin
         FeatureOperation::Revolve(revolve) => Ok(revolve.as_ref().clone()),
         FeatureOperation::Unresolved {
             family: OperationFamily::Revolve,
+            ..
         } => Err(typed.loss.map_or_else(String::new, |note| note.message)),
         other => panic!("{name} is {other:?}"),
     }
@@ -523,7 +524,9 @@ fn a_mid_plane_angle_is_a_symmetric_total() {
     assert_eq!(
         revolve.span,
         Some(Span::Symmetric {
-            amount: Dimension::Parameter(entries.owned(&feature.id, "Angle").unwrap().clone()),
+            amount: Some(Dimension::Parameter(
+                entries.owned(&feature.id, "Angle").unwrap().clone()
+            )),
             measure: Some(SymmetricMeasure::Total),
         })
     );
@@ -865,7 +868,7 @@ fn only_a_sense_read_with_the_axis_that_the_solid_depends_on_is_named() {
             false,
             Some("less than a full turn on one side"),
         ),
-        (sensed(two_sided, "Stored"), true, Some("two-sided")),
+        (sensed(two_sided, "Stored"), true, None),
     ] {
         let (ir, native) = part("", &with_centreline(), &[revolve]);
         match (typed(&ir, &native, "Revolve1"), reason) {
@@ -876,4 +879,95 @@ fn only_a_sense_read_with_the_axis_that_the_solid_depends_on_is_named() {
         let (_, _, projected) = typed_timeline(&ir, &native);
         assert_eq!(projected.revolve_sense_assumed.is_some(), named);
     }
+}
+
+#[test]
+fn a_sensed_two_sided_turn_keeps_both_angles() {
+    let extent = json!({"kind": "two_sided",
+        "first": {"kind": "angle", "angle": PI},
+        "second": {"kind": "angle", "angle": 1.0}});
+    let (ir, native) = part(
+        "",
+        &with_centreline(),
+        &[sensed(
+            revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &extent, "join"),
+            "Stored",
+        )],
+    );
+    let revolve = typed(&ir, &native, "Revolve1").unwrap();
+    let Some(Span::Between { start, end }) = revolve.span else {
+        panic!("expected two limits")
+    };
+    assert!(matches!(*start, Limit::Amount(Dimension::Literal(value)) if value.get() == 1.0));
+    assert!(matches!(*end, Limit::Amount(Dimension::Literal(value)) if value.get() == PI));
+}
+
+#[test]
+fn a_two_sided_turn_binds_both_named_angles() {
+    let extent = json!({"kind": "two_sided",
+        "first": {"kind": "angle", "angle": PI},
+        "second": {"kind": "angle", "angle": FRAC_PI_2}});
+    let (ir, native) = part(
+        r#"<Dimension Name="Angle">180deg</Dimension><Dimension Name="Angle2">90deg</Dimension>"#,
+        &with_centreline(),
+        &[sensed(
+            revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &extent, "join"),
+            "Stored",
+        )],
+    );
+    let (timeline, entries, _) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Revolve1");
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("expected revolve")
+    };
+    let Some(Span::Between { start, end }) = &revolve.span else {
+        panic!("expected two limits")
+    };
+    assert_eq!(
+        **start,
+        Limit::Amount(Dimension::Parameter(
+            entries.owned(&feature.id, "Angle2").unwrap().clone()
+        ))
+    );
+    assert_eq!(
+        **end,
+        Limit::Amount(Dimension::Parameter(
+            entries.owned(&feature.id, "Angle").unwrap().clone()
+        ))
+    );
+}
+
+#[test]
+fn a_two_sided_turn_binds_the_ordered_source_angles() {
+    let extent = json!({"kind": "two_sided",
+        "first": {"kind": "angle", "angle": PI},
+        "second": {"kind": "angle", "angle": FRAC_PI_2}});
+    let (ir, native) = part(
+        r#"<Dimension Name="First">180deg</Dimension><Dimension Name="Second">90deg</Dimension>"#,
+        &with_centreline(),
+        &[sensed(
+            revolution([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], &extent, "join"),
+            "Stored",
+        )],
+    );
+    let (timeline, entries, _) = typed_timeline(&ir, &native);
+    let feature = timeline_feature(&timeline, "Revolve1");
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("expected revolve")
+    };
+    let Some(Span::Between { start, end }) = &revolve.span else {
+        panic!("expected two limits")
+    };
+    assert_eq!(
+        **start,
+        Limit::Amount(Dimension::Parameter(
+            entries.owned(&feature.id, "Second").unwrap().clone()
+        ))
+    );
+    assert_eq!(
+        **end,
+        Limit::Amount(Dimension::Parameter(
+            entries.owned(&feature.id, "First").unwrap().clone()
+        ))
+    );
 }

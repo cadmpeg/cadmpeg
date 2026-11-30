@@ -8,6 +8,7 @@ use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
+use cadmpeg_ir::design::projection::spatial_sketch;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::Model;
@@ -21,7 +22,7 @@ use super::profile_check::{Difference, Unchecked};
 use super::revolve::AxisPick;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{datum, extrude, pattern, revolve, sketch, swept};
+use super::{datum, dressup, extrude, pattern, revolve, sketch, swept};
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::records::{FeatureHistory, FeatureInputLane};
 
@@ -37,6 +38,11 @@ pub(super) struct Typed {
     /// The note of the extrudes whose depth is their record's only
     /// dimension, whatever its name.
     pub(super) assumed: Option<LossNote>,
+    pub(super) draft_sense_unread: Option<LossNote>,
+    pub(super) offset_sense_unread: Option<LossNote>,
+    pub(super) through_next_unmapped: Option<LossNote>,
+    pub(super) direction_reference_unread: Option<LossNote>,
+    pub(super) chamfer_reference_unread: Option<LossNote>,
     /// The note of the sketch curves stated construction for the state of
     /// their curve record.
     pub(super) state_construction: Option<LossNote>,
@@ -69,6 +75,9 @@ pub(super) struct Typed {
     /// The note of the revolves whose decoded axis carries the turn sense
     /// their record stores and whose solid depends on it.
     pub(super) revolve_sense_assumed: Option<LossNote>,
+    /// The notes of the sketches outside the timeline, the entities stated
+    /// by their native kind, and the dimensions that bind no parameter.
+    pub(super) sketch_notes: Vec<LossNote>,
     /// The notes of the unresolved user datums and of the typed datums that
     /// state an assumed value.
     pub(super) datums: Vec<LossNote>,
@@ -77,11 +86,13 @@ pub(super) struct Typed {
 /// The scope the typed records belong to, and what the decoder read of
 /// their sketches' profiles.
 pub(super) struct Scope<'a> {
+    pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     pub(super) definition: &'a ProductDefinitionId,
     /// The sketch entities read from a curve record of state `0`.
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
     /// The surfaces of the current geometry.
     pub(super) surfaces: &'a [cadmpeg_ir::geometry::Surface],
+    pub(super) linear: f64,
     /// The document's angular tolerance.
     pub(super) angular: f64,
 }
@@ -94,19 +105,21 @@ pub(super) fn project(
     timeline: &mut Timeline,
     entries: &Entries<'_>,
     scope: &Scope<'_>,
-) -> Typed {
+) -> Result<Typed, cadmpeg_core::decode::ResourceLimit> {
     let supports = supports(&model.features, histories, lanes, timeline);
     let mut sketches = sketch::project(
         &mut timeline.features,
         &sketch::Context {
+            ctx: scope.ctx,
             model,
             entries,
             scope: scope.definition,
             supports: &supports,
             outside_profile: scope.outside_profile,
             surfaces: scope.surfaces,
+            linear: scope.linear,
         },
-    );
+    )?;
     let stated = sketches
         .records
         .iter()
@@ -118,10 +131,12 @@ pub(super) fn project(
         entries,
         sketches: &stated,
         entities: &sketches.entities,
+        outside_profile: scope.outside_profile,
     };
     let datums = datum::project(&mut timeline.features, &context, lanes, scope.angular);
     let extrudes = extrude::project(&mut timeline.features, &context);
     let revolves = revolve::project(&mut timeline.features, &context);
+    let dressups = dressup::project(&mut timeline.features, &context);
     pattern::project(&mut timeline.features, &context);
     let mut bound = HashMap::<ParameterId, Option<Quantity>>::new();
     for (parameter, quantity) in sketches
@@ -129,6 +144,7 @@ pub(super) fn project(
         .iter()
         .chain(&extrudes.bound)
         .chain(&revolves.bound)
+        .chain(&dressups.bound)
     {
         bound
             .entry(parameter.clone())
@@ -145,6 +161,46 @@ pub(super) fn project(
         &revolves.unprojected,
     );
     let assumed = assumed(&extrudes.assumed);
+    let chamfer_reference_unread = (!dressups.reference_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignChamferReferenceUnread.note(format!(
+            "{} chamfers retain their dimensions as native options because their reference face and flip are not established: {}",
+            dressups.reference_unread.len(),
+            listed(dressups.reference_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let draft_sense_unread = (!extrudes.draft_sense_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeDraftSenseUnread.note(format!(
+            "{} extrudes retain their draft angle as a native option because its taper sense is not established: {}",
+            extrudes.draft_sense_unread.len(),
+            listed(extrudes.draft_sense_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let offset_sense_unread = (!extrudes.offset_sense_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeOffsetSenseUnread.note(format!(
+            "{} extrudes retain their face offset as a native option because its sense is not established: {}",
+            extrudes.offset_sense_unread.len(),
+            listed(extrudes.offset_sense_unread.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let through_next_unmapped = (!extrudes.through_next_unmapped.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeThroughNextUnmapped.note(format!(
+            "{} extrudes retain their through-next limit as a native kind because it has no equivalent neutral limit: {}",
+            extrudes.through_next_unmapped.len(),
+            listed(extrudes.through_next_unmapped.iter().map(|id| id.as_str().to_owned()))
+        ))
+    });
+    let direction_reference_unread = (!extrudes.direction_reference_unread.is_empty()).then(|| {
+        SldprtLossCode::DesignExtrudeDirectionReferenceUnread.note(format!(
+            "{} extrudes retain their resolved direction with an unread source reference: {}",
+            extrudes.direction_reference_unread.len(),
+            listed(
+                extrudes
+                    .direction_reference_unread
+                    .iter()
+                    .map(|id| id.as_str().to_owned())
+            )
+        ))
+    });
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let revolve_axis_lines = axis_lines(
@@ -187,9 +243,10 @@ pub(super) fn project(
         "extrudes",
         &unchecked,
     );
+    let sketch_notes = sketch_notes(&sketches);
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
-    Typed {
+    Ok(Typed {
         measured,
         references,
         bound: bound
@@ -199,6 +256,11 @@ pub(super) fn project(
         sketches,
         loss,
         assumed,
+        draft_sense_unread,
+        offset_sense_unread,
+        through_next_unmapped,
+        direction_reference_unread,
+        chamfer_reference_unread,
         state_construction,
         dimension_circles,
         profile_differs,
@@ -210,8 +272,107 @@ pub(super) fn project(
         revolve_profile_differs,
         revolve_profile_unchecked,
         revolve_sense_assumed,
+        sketch_notes,
         datums,
+    })
+}
+
+/// One note for each kind of sketch fact the design restates with a loss:
+/// entities and relations stated by their native kind, dimensions that bind
+/// no parameter of the design, unplaced and ambiguous points of curves, and
+/// coincidences of one point.
+fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
+    let spatial = |field: fn(&spatial_sketch::Restated) -> &Vec<String>| {
+        sketches
+            .spatial
+            .iter()
+            .flat_map(field)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let native_entities = sketches
+        .native_entities
+        .iter()
+        .map(|entity| entity.as_str().to_owned())
+        .chain(spatial(|restated| &restated.native_entities))
+        .collect::<Vec<_>>();
+    let unbound = sketches
+        .unbound
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .chain(spatial(|restated| &restated.unbound))
+        .collect::<Vec<_>>();
+    let native_relations = sketches
+        .native_relations
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .chain(spatial(|restated| &restated.native_relations))
+        .collect::<Vec<_>>();
+    let single_point = sketches
+        .single_point
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let unplaced = sketches
+        .unplaced
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let mut notes = Vec::new();
+    if !native_entities.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
+            "{} sketch entities have no planar or spatial curve and state their native kind \
+             with no solved curve: {}",
+            native_entities.len(),
+            listed(native_entities.into_iter()),
+        )));
     }
+    if !unbound.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchDimensionUnbound.note(format!(
+            "{} sketch dimensions bind no parameter of the design and state the value their \
+             parameter record stores, or no value: {}",
+            unbound.len(),
+            listed(unbound.into_iter()),
+        )));
+    }
+    if !unplaced.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchLocusUnplaced.note(format!(
+            "{} sketch relations name an end of a closed or unbounded curve, the center of a \
+             curve that has none, or a point whose minted id another entity holds, and state \
+             the curve: {}",
+            unplaced.len(),
+            listed(unplaced.into_iter()),
+        )));
+    }
+    if !native_relations.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchRelationNative.note(format!(
+            "{} sketch relations have no typed relation of their operands and value, and \
+             state their native kind: {}",
+            native_relations.len(),
+            listed(native_relations.into_iter()),
+        )));
+    }
+    if !sketches.ambiguous.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
+            "{} points of sketch curves hold two or more point entities that the curve \
+             record names alike: a center the record names by its position alone, or a \
+             point record that two point entities hold; no point entity holds the role \
+             there, and a relation on such a point names a point minted there: {}",
+            sketches.ambiguous.len(),
+            listed(sketches.ambiguous.iter().cloned()),
+        )));
+    }
+    if !single_point.is_empty() {
+        notes.push(
+            SldprtLossCode::DesignSketchRelationSinglePoint.note(format!(
+                "{} sketch relations name one point entity for both operands of a coincidence; \
+             the point states the coincidence, and the design holds no relation record for them: {}",
+                single_point.len(),
+                listed(single_point.into_iter()),
+            )),
+        );
+    }
+    notes
 }
 
 /// The text naming the first [`NAMED_INSTANCES_PER_NOTE`] of `named`, and

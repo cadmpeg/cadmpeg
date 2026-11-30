@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -58,6 +57,12 @@ fn cuts(ir: &CadIr) -> BTreeMap<String, BTreeSet<String>> {
                 .parameters
                 .iter()
                 .map(|parameter| parameter.id.as_str()),
+        )
+        .chain(
+            ir.model
+                .configurations
+                .iter()
+                .map(|configuration| configuration.id.as_str()),
         )
         .chain(
             ir.model
@@ -261,6 +266,32 @@ fn a_projected_entity_names_what_it_does_not_state() {
     );
 }
 
+/// A design entity states the center record of the model entity only where
+/// the design point of that record is its center.
+#[test]
+fn a_projected_entity_states_its_center_record_through_its_center_point() {
+    let mut ir = sketch_fixture();
+    let line = ir
+        .model
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| entity.id().as_str() == LINE)
+        .unwrap();
+    line.center_ref = Some("test:native#end".to_owned());
+    assert_eq!(cuts(&ir)[LINE], fields(["center_ref"]));
+    let end_point = ir
+        .design
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| entity.id.as_str() == END)
+        .unwrap();
+    end_point.roles.push(EntityRole {
+        of: entity_id(LINE),
+        role: DefiningRole::Center,
+    });
+    assert_eq!(cuts(&ir)[LINE], fields([]));
+}
+
 /// A design sketch on another frame names its placement.
 #[test]
 fn a_projected_sketch_on_another_frame_names_its_placement() {
@@ -403,6 +434,112 @@ fn a_projected_constraint_carries_its_driving_active_and_orientation_flags() {
     );
 }
 
+#[test]
+fn equivalent_coincident_constraint_carries_its_definition() {
+    use crate::design::ops::sketch::Operand;
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.design.sketch_constraints[0].relation = SketchRelation::Coincident {
+        a: Operand::Entity(entity_id(START)),
+        b: Operand::Entity(entity_id(END)),
+    };
+    ir.model.sketch_constraints[0].driving = None;
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+    ir.design.sketch_constraints[0].relation = SketchRelation::Coincident {
+        a: Operand::Entity(entity_id(START)),
+        b: Operand::Entity(entity_id(LINE)),
+    };
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields(["definition"]));
+}
+
+#[test]
+fn equivalent_horizontal_distance_carries_its_definition() {
+    use crate::design::ops::sketch::{DistanceAxis, Operand};
+    use crate::sketches::SketchLocus;
+
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.model.sketch_constraints[0].definition =
+        SketchConstraintDefinition::try_from(SketchConstraintDefinitionInput::HorizontalDistance {
+            first: SketchLocus::Entity(entity_id(START)),
+            second: SketchLocus::Entity(entity_id(END)),
+            parameter: parameter_id("length"),
+        })
+        .unwrap();
+    ir.design.sketch_constraints[0].relation = SketchRelation::Distance {
+        a: Operand::Entity(entity_id(START)),
+        b: Operand::Entity(entity_id(END)),
+        along: Some(DistanceAxis::Horizontal),
+        doubled: None,
+        value: Dimension::Parameter(parameter_id("length")),
+    };
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+    ir.design
+        .sketch_entities
+        .retain(|entity| entity.id != entity_id(END));
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields(["definition"]));
+}
+
+#[test]
+fn fusion_origin_constraint_carries_its_definition() {
+    use crate::design::ops::sketch::Operand;
+    use crate::design::selection::PrincipalEntity;
+    use crate::native::NativeRecord;
+
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.model.sketch_constraints[0].driving = None;
+    ir.design
+        .sketch_entities
+        .retain(|entity| entity.id != entity_id(START));
+    ir.design.sketch_constraints[0].relation = SketchRelation::Coincident {
+        a: Operand::Frame(PrincipalEntity::Origin),
+        b: Operand::Entity(entity_id(END)),
+    };
+    ir.model
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| entity.id().as_str() == START)
+        .unwrap()
+        .native_ref = Some("f3d:native:sketch-point#start".to_owned());
+    let record = NativeRecord::new(
+        "f3d:native:sketch-point#start".try_into().unwrap(),
+        cadmpeg_core::json!({"flags": "0000000000010000"})
+            .as_object()
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    ir.native
+        .namespace_mut(crate::codec_id!("f3d"))
+        .arenas_mut()
+        .insert(
+            NonBlankString::new("sketch_points".to_owned()).unwrap(),
+            vec![record],
+        );
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+    ir.native
+        .namespace_mut(crate::codec_id!("f3d"))
+        .arenas_mut()
+        .clear();
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields(["definition"]));
+}
+
+#[test]
+fn equivalent_radial_constraint_carries_its_definition() {
+    use crate::design::ops::sketch::RadialMeasure;
+    let mut ir = constraint_fixture(ParameterDefinition::Driven, true, 3);
+    ir.model.sketch_constraints[0].definition =
+        SketchConstraintDefinition::try_from(SketchConstraintDefinitionInput::Radius {
+            entity: entity_id(LINE),
+            parameter: parameter_id("length"),
+        })
+        .unwrap();
+    ir.design.sketch_constraints[0].relation = SketchRelation::Radial {
+        of: entity_id(LINE),
+        measure: RadialMeasure::Radius,
+        value: Dimension::Parameter(parameter_id("length")),
+    };
+    assert_eq!(cuts(&ir)[CONSTRAINT], fields([]));
+}
+
 const SCOPE: &str = "test:design:product-definition#root";
 const COMPONENT: &str = "test:design:product-definition#component";
 
@@ -434,6 +571,7 @@ fn design_parameter(key: &str, name: &str) -> DesignParameter {
         id: parameter_id(key),
         scope: ProductDefinitionId::mint(SCOPE).unwrap(),
         owner: None,
+        position: None,
         name: NonBlankString::new(name.to_owned()),
         kind: ValueKind::Quantity(Quantity::LENGTH),
         unit: None,
@@ -441,7 +579,6 @@ fn design_parameter(key: &str, name: &str) -> DesignParameter {
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -456,9 +593,9 @@ fn parameter_ir(models: Vec<ModelParameter>, designs: Vec<DesignParameter>) -> C
     ir
 }
 
-/// Only a spreadsheet orders design parameters: two parameters of one owner
-/// that no sheet lists name their ordinals, whichever order their ids take,
-/// and a parameter with no other of its owner keeps its ordinal.
+/// Two parameters of one owner that state no position and that no sheet
+/// lists name their ordinals, whichever order their ids take, and a
+/// parameter with no other of its owner keeps its ordinal.
 #[test]
 fn a_parameter_ordinal_is_carried_only_where_the_design_orders_it() {
     let designs = || {
@@ -486,6 +623,124 @@ fn a_parameter_ordinal_is_carried_only_where_the_design_orders_it() {
     assert_eq!(lone[parameter_id("sketch:7").as_str()], fields([]));
 }
 
+/// Parameters of one owner whose positions follow their ordinals keep the
+/// ordinals; those whose positions do not, or of which one states none, name
+/// them.
+#[test]
+fn a_parameter_ordinal_follows_the_positions_of_its_owner() {
+    let models = || {
+        vec![
+            model_parameter("sketch:7", 0),
+            model_parameter("sketch:10", 1),
+        ]
+    };
+    let placed = |first: Option<u32>, second: Option<u32>| {
+        let mut designs = vec![
+            design_parameter("sketch:7", "sketch:7"),
+            design_parameter("sketch:10", "sketch:10"),
+        ];
+        designs[0].position = first;
+        designs[1].position = second;
+        cuts(&parameter_ir(models(), designs))
+    };
+    let ordered = placed(Some(4), Some(9));
+    assert_eq!(ordered[parameter_id("sketch:7").as_str()], fields([]));
+    assert_eq!(ordered[parameter_id("sketch:10").as_str()], fields([]));
+    let reversed = placed(Some(1), Some(0));
+    assert_eq!(
+        reversed[parameter_id("sketch:7").as_str()],
+        fields(["ordinal"])
+    );
+    assert_eq!(
+        reversed[parameter_id("sketch:10").as_str()],
+        fields(["ordinal"])
+    );
+    let partial = placed(Some(0), None);
+    assert_eq!(
+        partial[parameter_id("sketch:7").as_str()],
+        fields(["ordinal"])
+    );
+}
+
+#[test]
+fn a_parameter_ordinal_requires_positions_in_one_design_list() {
+    let mut first = design_parameter("width", "width");
+    let mut second = design_parameter("height", "height");
+    first.position = Some(0);
+    second.position = Some(1);
+    let models = vec![model_parameter("width", 0), model_parameter("height", 1)];
+    let mut ir = parameter_ir(models, vec![first, second]);
+
+    ir.design.parameters[1].scope = ProductDefinitionId::mint(COMPONENT).unwrap();
+    let split_scope = cuts(&ir);
+    for key in ["width", "height"] {
+        assert!(split_scope[parameter_id(key).as_str()].contains("ordinal"));
+    }
+
+    ir.design.parameters[1].scope = ProductDefinitionId::mint(SCOPE).unwrap();
+    ir.design.parameters[1].owner = Some(ParameterOwner::Feature(
+        FeatureId::mint("test:design:feature#sketch").unwrap(),
+    ));
+    let split_owner = cuts(&ir);
+    for key in ["width", "height"] {
+        assert!(split_owner[parameter_id(key).as_str()].contains("ordinal"));
+    }
+
+    ir.design.parameters[1].owner = None;
+    ir.design.parameters[1].position = Some(0);
+    ir.model.parameters[0].ordinal = 1;
+    ir.model.parameters[1].ordinal = 0;
+    let duplicate_position = cuts(&ir);
+    for key in ["width", "height"] {
+        assert_eq!(
+            duplicate_position[parameter_id(key).as_str()],
+            fields(["ordinal"])
+        );
+    }
+}
+
+#[test]
+fn a_configuration_position_carries_the_same_model_ordinal() {
+    use crate::design::configuration::{DesignConfiguration, Overrides};
+    use crate::features::parameters::DesignConfiguration as ModelConfiguration;
+    use crate::features::ConfigurationId;
+
+    let id = ConfigurationId::mint("test:design:configuration#variant").unwrap();
+    let mut ir = CadIr::empty();
+    ir.model.configurations.push(ModelConfiguration {
+        id: id.clone(),
+        ordinal: 4,
+        active: true,
+        source_index: None,
+        name: Some("Variant".to_owned()),
+        material: None,
+        properties: BTreeMap::new(),
+        parameter_overrides: BTreeMap::new(),
+        bodies: None,
+        parameter_values: BTreeMap::new(),
+        feature_states: BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.design.configurations.push(DesignConfiguration {
+        id: id.clone(),
+        scope: ProductDefinitionId::mint(SCOPE).unwrap(),
+        name: cadmpeg_core::text::NonBlankString::new("Variant".to_owned()),
+        position: Some(4),
+        parent: None,
+        comment: None,
+        overrides: Overrides::default(),
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        native_ref: None,
+    });
+    assert_eq!(cuts(&ir)[id.as_str()], fields(["active"]));
+
+    for position in [Some(0), None] {
+        ir.design.configurations[0].position = position;
+        assert_eq!(cuts(&ir)[id.as_str()], fields(["active", "ordinal"]));
+    }
+}
+
 /// A design parameter named by the stored name the model keeps in
 /// `source_name` carries the model name the decoder generated; another name
 /// names it.
@@ -510,6 +765,26 @@ fn a_parameter_name_is_carried_by_its_stored_source_name() {
     assert_eq!(renamed[&id], fields(["name", "properties"]));
 }
 
+#[test]
+fn an_unnamed_source_parameter_does_not_charge_its_generated_name() {
+    let mut model = model_parameter("constraint:3", 0);
+    model.name = "Constraint3".to_owned();
+    model.properties.insert(
+        NonBlankString::new("generated_name".to_owned()).unwrap(),
+        "1".to_owned(),
+    );
+    let id = model.id.as_str().to_owned();
+    let mut design = design_parameter("constraint:3", "Width");
+    design.name = None;
+    let carried = cuts(&parameter_ir(vec![model.clone()], vec![design.clone()]));
+    assert!(!carried
+        .get(&id)
+        .is_some_and(|fields| fields.contains("name")));
+    design.name = NonBlankString::new("Width".to_owned());
+    let renamed = cuts(&parameter_ir(vec![model], vec![design]));
+    assert!(renamed[&id].contains("name"));
+}
+
 /// A design parameter owned by a feature the design lists under a component
 /// carries the model definition of that component; a feature listed under
 /// no component does not.
@@ -522,20 +797,18 @@ fn a_parameter_definition_is_carried_by_its_owner_feature_component() {
     let mut design = design_parameter("depth", "depth");
     design.owner = Some(ParameterOwner::Feature(owner.clone()));
     let feature = |component: Option<&str>| Feature {
+        unstated: None,
         id: owner.clone(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
         },
         placement: None,
         component: component.map(|key| ProductDefinitionId::mint(key).unwrap()),
-        driven_by: None,
         native_ref: None,
     };
     let id = model.id.as_str().to_owned();
@@ -576,17 +849,21 @@ fn a_cell_parameter_ordinal_follows_the_cells_of_its_sheet() {
         address: CellAddress::new(row, col).unwrap(),
         parameter: parameter_id(key),
     };
-    listed.design.spreadsheets.push(
+    let sheet = |id, cells| {
         crate::design::spreadsheet::Spreadsheet::new(
-            SpreadsheetId::mint("test:design:spreadsheet#sheet").unwrap(),
-            vec![cell(1, 2, "sheet:cell:B1"), cell(2, 1, "sheet:cell:A2")],
+            SpreadsheetId::mint(id).unwrap(),
+            cells,
             Vec::new(),
             Vec::new(),
             Vec::new(),
             None,
         )
-        .unwrap(),
-    );
+        .unwrap()
+    };
+    listed.design.spreadsheets.push(sheet(
+        "test:design:spreadsheet#a",
+        vec![cell(1, 2, "sheet:cell:B1"), cell(2, 1, "sheet:cell:A2")],
+    ));
     let written = listed
         .design
         .parameters
@@ -596,9 +873,59 @@ fn a_cell_parameter_ordinal_follows_the_cells_of_its_sheet() {
     assert!(
         same_id_cuts(&listed, &written)[parameter_id("sheet:cell:B1").as_str()].contains("ordinal")
     );
-    let listed = cuts(&listed);
-    assert_eq!(listed[parameter_id("sheet:cell:B1").as_str()], fields([]));
-    assert_eq!(listed[parameter_id("sheet:cell:A2").as_str()], fields([]));
+    let together = cuts(&listed);
+    assert_eq!(together[parameter_id("sheet:cell:B1").as_str()], fields([]));
+    assert_eq!(together[parameter_id("sheet:cell:A2").as_str()], fields([]));
+
+    listed.design.spreadsheets = vec![
+        sheet(
+            "test:design:spreadsheet#a",
+            vec![cell(1, 2, "sheet:cell:B1")],
+        ),
+        sheet(
+            "test:design:spreadsheet#b",
+            vec![cell(2, 1, "sheet:cell:A2")],
+        ),
+    ];
+    let split = cuts(&listed);
+    for key in ["sheet:cell:B1", "sheet:cell:A2"] {
+        assert_eq!(split[parameter_id(key).as_str()], fields(["ordinal"]));
+    }
+}
+
+#[test]
+fn an_absent_flag_compares_as_false() {
+    let mut ir = sketch_fixture();
+    let line = ir
+        .design
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| entity.id.as_str() == LINE)
+        .unwrap();
+    line.construction = None;
+    let model = ir
+        .model
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| entity.id().as_str() == LINE)
+        .unwrap();
+    model.construction = false;
+    assert_eq!(cuts(&ir)[LINE], fields([]));
+
+    ir.model
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| entity.id().as_str() == LINE)
+        .unwrap()
+        .read_construction(false);
+    assert_eq!(cuts(&ir)[LINE], fields([]));
+    ir.model
+        .sketch_entities
+        .iter_mut()
+        .find(|entity| entity.id().as_str() == LINE)
+        .unwrap()
+        .read_construction(true);
+    assert_eq!(cuts(&ir)[LINE], fields(["construction"]));
 }
 
 #[test]

@@ -8,8 +8,6 @@
       "features": [],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -110,7 +108,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -121,7 +118,6 @@
           "id": "sldprt:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -131,8 +127,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "sldprt": {
@@ -160,23 +155,9 @@
         ]
       }
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {
@@ -265,37 +246,35 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "record.unreadable",
+            "code": "record.undecoded",
             "kind": "decode_diagnostic",
-            "namespace": "decode",
-            "strict_floor": "error"
+            "namespace": "decode"
           }
         },
-        "message": "record sldprt:brep:edge#40 stream=\"Contents/Config-0-Partition\" offset=414 given up: sldprt/topology.vertex-record-unresolved: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#30, sldprt:brep:loop#20]",
+        "message": "record sldprt:brep:edge#40 stream=\"Contents/Config-0-Partition\" offset=414 given up: an end vertex of the edge does not resolve; dropped=[sldprt:brep:coedge#30, sldprt:brep:loop#20]",
         "provenance": {
           "format": "sldprt",
           "offset": 414,
           "stream": "Contents/Config-0-Partition"
         },
-        "severity": "error"
+        "severity": "warning"
       },
       {
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "record.unreadable",
+            "code": "record.undecoded",
             "kind": "decode_diagnostic",
-            "namespace": "decode",
-            "strict_floor": "error"
+            "namespace": "decode"
           }
         },
-        "message": "record sldprt:brep:loop#21 stream=\"Contents/Config-0-Partition\" offset=352 given up: sldprt/topology.fin-partner-unresolved: an edge of the loop has no canonical FIN the decode reads; dropped=[sldprt:brep:coedge#31]",
+        "message": "record sldprt:brep:loop#21 stream=\"Contents/Config-0-Partition\" offset=352 given up: an edge of the loop has no canonical FIN the decode reads; dropped=[sldprt:brep:coedge#31]",
         "provenance": {
           "format": "sldprt",
           "offset": 352,
           "stream": "Contents/Config-0-Partition"
         },
-        "severity": "error"
+        "severity": "warning"
       },
       {
         "code": {

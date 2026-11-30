@@ -19,6 +19,10 @@ use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 
+mod joints;
+mod native_values;
+mod operations;
+
 const DESIGN_HISTORY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../corpus/freecad_fcstd/fixtures/design_history.FCStd"
@@ -70,7 +74,7 @@ const GROUP: &str = "fcstd:design:container#document:group";
 
 /// The CADIR write of `ir` read back, and each record id an `arena.omitted`
 /// loss of the write names.
-fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
+pub(super) fn cadir_round_trip(ir: &CadIr) -> (CadIr, BTreeSet<String>) {
     use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
     let plan = CadirEncoder.plan(EncodeInput::new(ir, None)).unwrap();
     let omitted = plan
@@ -171,12 +175,11 @@ fn a_partdesign_body_is_an_ordered_body_container_at_its_tip() {
         .iter()
         .find(|feature| feature.id.as_str() == "fcstd:design:feature#PadSketch")
         .unwrap();
-    assert_eq!(
-        sketch.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Sketch
-        }
-    );
+    let FeatureOperation::Sketch(sketch) = &sketch.definition.operation else {
+        panic!("{:?}", sketch.definition.operation);
+    };
+    assert_eq!(sketch.as_str(), "fcstd:design:sketch#PadSketch");
+    assert!(design.sketches.iter().any(|record| record.id == *sketch));
 }
 
 /// The Body container restates the Body's model feature with its children as
@@ -503,7 +506,8 @@ fn a_part_section_states_its_placement() {
     assert!(matches!(
         section.definition.operation,
         FeatureOperation::Unresolved {
-            family: OperationFamily::Curve
+            family: OperationFamily::Curve,
+            ..
         }
     ));
     // A section applies its `Placement` to its result (§5.10).
@@ -764,9 +768,10 @@ fn objects_outside_a_body_are_group_members_with_their_parameters() {
     };
     assert_eq!(
         operation("fcstd:design:feature#Sheet"),
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Spreadsheet
-        }
+        FeatureOperation::Spreadsheet(
+            cadmpeg_ir::spreadsheets::SpreadsheetId::mint("fcstd:design:spreadsheet#Sheet")
+                .unwrap()
+        )
     );
     let length = ir
         .design
@@ -789,6 +794,61 @@ fn objects_outside_a_body_are_group_members_with_their_parameters() {
         assert!(!omitted.contains(id), "{id}: {omitted:?}");
     }
     assert_eq!(written.design.features, ir.design.features);
+    assert_eq!(written.design.parameters, ir.design.parameters);
+}
+
+#[test]
+fn a_spreadsheet_is_a_feature_naming_its_sheet_record() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Spreadsheet::Sheet" name="Sheet" id="1"/></Objects>
+<ObjectData Count="1">
+ <Object name="Sheet"><Properties Count="2">
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="3">
+   <Cell address="A1" alias="w" content="12mm"/>
+   <Cell address="A2" content="=w * 2"/>
+   <Cell address="C1" content="'Title" rowSpan="1" colSpan="2"/>
+  </Cells></Property>
+  <Property name="columnWidths" type="Spreadsheet::PropertyColumnWidths"><ColumnInfo Count="1"><Column name="C" width="140"/></ColumnInfo></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    let [sheet] = ir.design.spreadsheets.as_slice() else {
+        panic!("{:?}", ir.design.spreadsheets);
+    };
+    assert_eq!(sheet.id.as_str(), "fcstd:design:spreadsheet#Sheet");
+    let cells = sheet
+        .cells()
+        .iter()
+        .map(|cell| (cell.address.a1(), cell.parameter.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let cell = |address: &str| format!("fcstd:design:parameter#Sheet:cell:{address}");
+    assert_eq!(
+        cells,
+        ["A1", "A2", "C1"].map(|address| (address.to_owned(), cell(address)))
+    );
+    assert_eq!(sheet.column_widths().len(), 1);
+    assert_eq!(sheet.column_widths()[0].pixels, 140);
+    assert_eq!(sheet.merged_ranges().len(), 1);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str() == "fcstd:design:feature#Sheet")
+        .unwrap();
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::Spreadsheet(sheet.id.clone())
+    );
+    let (written, omitted) = cadir_round_trip(&ir);
+    for id in [
+        "fcstd:design:spreadsheet#Sheet".to_owned(),
+        cell("A1"),
+        cell("A2"),
+        cell("C1"),
+    ] {
+        assert!(!omitted.contains(&id), "{id}: {omitted:?}");
+    }
+    assert_eq!(written.design.spreadsheets, ir.design.spreadsheets);
     assert_eq!(written.design.parameters, ir.design.parameters);
 }
 
@@ -861,7 +921,7 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     };
     assert_eq!(
         factors.clone().map(|factor| match factor {
-            cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
             other => panic!("{other:?}"),
         }),
         [2.0, 3.0, 4.0]
@@ -938,7 +998,7 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     };
     assert_eq!(
         factors.clone().map(|factor| match factor {
-            cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
             other => panic!("{other:?}"),
         }),
         [2.0, 3.0, 4.0]
@@ -974,6 +1034,53 @@ fn a_link_that_follows_an_object_with_no_own_occurrence_is_a_loss() {
             .losses
             .iter()
             .any(|loss| loss.code == unresolved.code && loss.message.contains("Instance")),
+        "{:?}",
+        decoded.report().losses
+    );
+}
+
+#[test]
+fn a_joint_with_a_connector_that_names_no_object_is_a_loss() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="Assembly::AssemblyObject" name="Assembly" id="1"/>
+ <Object type="Part::Feature" name="BracketShape" id="2"/>
+ <Object type="App::Link" name="Bracket" id="3"/>
+ <Object type="App::FeaturePython" name="Broken" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Assembly"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Bracket"/><Link value="Broken"/></LinkList></Property></Properties></Object>
+ <Object name="BracketShape"><Properties Count="0"/></Object>
+ <Object name="Bracket"><Properties Count="1"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="BracketShape"/></Property></Properties></Object>
+ <Object name="Broken"><Properties Count="3">
+  <Property name="JointType" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Fixed"/></CustomEnumList></Property>
+  <Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Bracket"/></Property>
+  <Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name=""/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    assert!(
+        ir.design
+            .features
+            .iter()
+            .all(|feature| feature.name.as_deref() != Some("Broken")),
+        "{:?}",
+        ir.design.features
+    );
+    let unresolved = crate::loss::FreecadLossCode::FeatureJointUnresolved.note("");
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == unresolved.code && loss.message.contains("Broken")),
         "{:?}",
         decoded.report().losses
     );
@@ -1056,4 +1163,60 @@ fn an_app_link_array_places_its_elements_in_one_feature() {
         (place.placement, place.base, place.scale),
         (None, None, None)
     );
+}
+
+#[test]
+fn missing_unreadable_and_empty_tip_have_distinct_rollback() {
+    let template = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="Part::Feature" name="First" id="2"/></Objects><ObjectData Count="2"><Object name="Body"><Properties><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property>TIP</Properties></Object><Object name="First"><Properties Count="0"/></Object></ObjectData></Document>"#;
+    for (tip, empty) in [
+        ("", false),
+        (
+            r#"<Property name="Tip" type="App::PropertyLink"><Link/></Property>"#,
+            false,
+        ),
+        (
+            r#"<Property name="Tip" type="App::PropertyLink"><Link value=""/></Property>"#,
+            true,
+        ),
+    ] {
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&template.replace("TIP", tip))),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let ir = decoded.ir();
+        let Container::Ordered { id, rollback, .. } = ir
+            .design
+            .containers
+            .iter()
+            .find(|c| c.id().as_str() == "fcstd:design:container#Body")
+            .unwrap()
+        else {
+            panic!("body")
+        };
+        if empty {
+            assert_eq!(
+                *rollback,
+                Some(Rollback::Before(feature("fcstd:design:feature#First")))
+            );
+            assert_eq!(
+                ir.design.scopes[0].current[0].at,
+                Position::Start(id.clone())
+            );
+        } else {
+            assert_eq!(*rollback, None);
+            assert_eq!(
+                ir.design.scopes[0].current[0].at,
+                Position::After(Member::Container(id.clone()))
+            );
+        }
+        if tip.contains("<Link/>") {
+            assert!(decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string().contains("persistence")));
+        }
+    }
 }

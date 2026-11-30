@@ -2,7 +2,6 @@
 //! Configuration records for native write.
 
 use crate::records::{Configuration, FeatureHistory};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::parameters::{DesignConfiguration, ParameterValue};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -32,7 +31,7 @@ use crate::resolved_features::scalars::FeatureObjectNames;
 /// again for the write.
 ///
 /// Bitwise comparison against the codec digests the decode recorded in
-/// `digests`. Absent digest: sync lanes from the neutral side.
+/// `digests`. Absent digest: configurations are not written.
 pub(crate) fn prepare_configurations_for_write(
     ir: &cadmpeg_ir::CadIr,
     digests: &cadmpeg_ir::source_fidelity::CodecDigests,
@@ -88,7 +87,11 @@ pub(crate) fn prepare_configurations_for_write(
             (None, None) => false,
         };
     if baseline_neutral.is_none() && baseline_native.is_none() {
-        sync_neutral_configurations(&ir.model.configurations, native);
+        if !ir.model.configurations.is_empty() {
+            return Err(CodecError::NotImplemented(
+                "the decode sidecar holds no digest of the SLDPRT configurations".into(),
+            ));
+        }
     } else {
         match (neutral_changed, native_changed) {
             (false, _) => {}
@@ -104,8 +107,12 @@ pub(crate) fn prepare_configurations_for_write(
                     ));
                 }
             }
+            (true, false)
+                if edits.source().is_some_and(|source| {
+                    states_the_records_of(&ir.model.configurations, &source.model.configurations)
+                }) => {}
             (true, false) => {
-                sync_neutral_configurations(&ir.model.configurations, native);
+                sync_neutral_configurations(&ir.model.configurations, native)?;
             }
         }
     }
@@ -124,6 +131,23 @@ pub(crate) fn prepare_configurations_for_write(
         );
     }
     Ok(Vec::new())
+}
+
+/// Whether `configurations` state every Keywords record as `source` states it.
+fn states_the_records_of(
+    configurations: &[DesignConfiguration],
+    source: &[DesignConfiguration],
+) -> bool {
+    configurations.len() == source.len()
+        && configurations.iter().zip(source).all(|(current, stored)| {
+            current.id == stored.id
+                && current.native_ref == stored.native_ref
+                && current.ordinal == stored.ordinal
+                && current.source_index == stored.source_index
+                && current.name == stored.name
+                && current.material == stored.material
+                && current.properties == stored.properties
+        })
 }
 
 /// The notes of the relation points a configuration projection of the
@@ -153,7 +177,6 @@ fn sync_configuration_design_state(
     exact: Option<&crate::resolved_features::profiles::ExactProfiles>,
     edits: &mut super::edits::SourceEdits<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let policy = *edits.ctx().policy();
     let unbound = crate::resolved_features::profiles::ExactProfiles::default();
     let profiles = exact.unwrap_or(&unbound);
     let hash_ctx = edits.ctx();
@@ -176,17 +199,8 @@ fn sync_configuration_design_state(
         })
         .collect::<HashMap<_, _>>();
     let global_owners = global_parameter_owners(&ir.model.features);
-    let validation_bytes = native
-        .as_ref()
-        .into_iter()
-        .flat_map(|native| &native.feature_input_lanes)
-        .flat_map(|lane| lane.native_payload.iter().copied())
-        .collect::<Vec<_>>();
-    let validation_arena = DecodeArena::new();
-    let (validation_ctx, _) =
-        DecodeContext::from_root_bytes(&validation_bytes, &validation_arena, &policy)?;
     if parameters_with_incoherent_evaluated_values(
-        &validation_ctx,
+        hash_ctx,
         &ir.model.parameters,
         &feature_names,
         &global_owners,
@@ -203,15 +217,8 @@ fn sync_configuration_design_state(
         ));
     };
     let mut current_projection = ir.clone();
-    let design_bytes = native
-        .feature_input_lanes
-        .iter()
-        .flat_map(|lane| lane.native_payload.iter().copied())
-        .collect::<Vec<_>>();
-    let design_arena = DecodeArena::new();
-    let (design_ctx, _) = DecodeContext::from_root_bytes(&design_bytes, &design_arena, &policy)?;
-    let unprojected = project_configuration_design_states(
-        &design_ctx,
+    let projection = project_configuration_design_states(
+        hash_ctx,
         &mut current_projection,
         &native.feature_histories,
         &native.feature_input_lanes,
@@ -219,7 +226,7 @@ fn sync_configuration_design_state(
         form_padding,
         None,
     )?;
-    if unprojected > 0 {
+    if projection.unprojected > 0 {
         return Err(CodecError::NotImplemented(
             "SLDPRT configuration design states exceed the local projection work cap".into(),
         ));
@@ -227,15 +234,8 @@ fn sync_configuration_design_state(
     settle_projected_configurations(&mut current_projection);
     align_configuration_parameter_kinds(&mut current_projection);
     let mut current_annotations = annotations.clone();
-    let projection_bytes = native
-        .feature_input_lanes
-        .iter()
-        .flat_map(|lane| lane.native_payload.iter().copied())
-        .collect::<Vec<_>>();
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&projection_bytes, &arena, &policy)?;
     let (projection_losses, mut relation_points) = project_configuration_sketch_states(
-        &ctx,
+        hash_ctx,
         &mut current_projection,
         &native.feature_histories,
         &native.feature_input_lanes,
@@ -321,15 +321,8 @@ fn sync_configuration_design_state(
     patch_configuration_parameter_scalars(ir, native)?;
 
     let mut projected = ir.clone();
-    let design_bytes = native
-        .feature_input_lanes
-        .iter()
-        .flat_map(|lane| lane.native_payload.iter().copied())
-        .collect::<Vec<_>>();
-    let design_arena = DecodeArena::new();
-    let (design_ctx, _) = DecodeContext::from_root_bytes(&design_bytes, &design_arena, &policy)?;
-    let unprojected = project_configuration_design_states(
-        &design_ctx,
+    let projection = project_configuration_design_states(
+        hash_ctx,
         &mut projected,
         &native.feature_histories,
         &native.feature_input_lanes,
@@ -337,7 +330,7 @@ fn sync_configuration_design_state(
         form_padding,
         None,
     )?;
-    if unprojected > 0 {
+    if projection.unprojected > 0 {
         return Err(CodecError::NotImplemented(
             "SLDPRT configuration design states exceed the local projection work cap".into(),
         ));
@@ -345,15 +338,8 @@ fn sync_configuration_design_state(
     settle_projected_configurations(&mut projected);
     align_configuration_parameter_kinds(&mut projected);
     let mut projected_annotations = annotations.clone();
-    let projection_bytes = native
-        .feature_input_lanes
-        .iter()
-        .flat_map(|lane| lane.native_payload.iter().copied())
-        .collect::<Vec<_>>();
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&projection_bytes, &arena, &policy)?;
     let (projection_losses, projected_points) = project_configuration_sketch_states(
-        &ctx,
+        hash_ctx,
         &mut projected,
         &native.feature_histories,
         &native.feature_input_lanes,
@@ -510,29 +496,23 @@ fn patch_configuration_parameter_scalars(
     Ok(())
 }
 
-/// Resolve neutral/native parameter edit authority before writing.
-///
-/// Bitwise comparison against the machine-local document baseline; see
-/// [`cadmpeg_ir::hash::document_local_sha256`]. Absent baseline: sync lanes from
-/// the neutral side.
+/// Writes neutral configurations to the Keywords records of the source.
 pub(in crate::history) fn sync_neutral_configurations(
     configurations: &[DesignConfiguration],
     native: &mut Option<crate::native::SldprtNative>,
-) {
-    if configurations.is_empty() && native.is_none() {
-        return;
-    }
-    let native = native.get_or_insert_with(crate::native::SldprtNative::default);
-    if native.feature_histories.is_empty() {
-        native.feature_histories.push(FeatureHistory {
-            id: "sldprt:generated:feature-history#0".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: Vec::new(),
-        });
-    }
+) -> Result<(), CodecError> {
+    let Some(native) = native
+        .as_mut()
+        .filter(|native| !native.feature_histories.is_empty())
+    else {
+        return if configurations.is_empty() {
+            Ok(())
+        } else {
+            Err(CodecError::NotImplemented(
+                "the SLDPRT source holds no Keywords history to write the configurations in".into(),
+            ))
+        };
+    };
     let mut configurations = configurations.iter().collect::<Vec<_>>();
     configurations.sort_by_key(|configuration| configuration.ordinal);
     let desired_ids = configurations
@@ -631,6 +611,7 @@ pub(in crate::history) fn sync_neutral_configurations(
             .sort_by_key(|configuration| configuration.ordinal);
     }
     synchronize_history_content_order(native);
+    Ok(())
 }
 
 fn configuration_slot(

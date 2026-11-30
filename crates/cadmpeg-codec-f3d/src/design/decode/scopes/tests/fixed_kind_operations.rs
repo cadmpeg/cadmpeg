@@ -1428,7 +1428,7 @@ fn fixed_kind_edge_and_revolve_operations(
             &[],
             &[],
             &[],
-            (&[], &[]),
+            (&[], &[], &Default::default()),
             &[],
         ),
         None
@@ -1556,6 +1556,7 @@ fn fixed_kind_edge_and_revolve_operations(
         ),
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
     let projected = crate::design::feature_project::revolve::project_fixed_revolve_with_entities(
         &indexed_revolve_scope,
@@ -1567,7 +1568,7 @@ fn fixed_kind_edge_and_revolve_operations(
         &[],
         std::slice::from_ref(&axis_selection),
         &[],
-        (&[axis_placement], &[axis_curve]),
+        (&[axis_placement], &[axis_curve], &Default::default()),
         &[],
     );
     assert!(matches!(
@@ -1608,7 +1609,7 @@ fn fixed_kind_edge_and_revolve_operations(
             &[],
             std::slice::from_ref(&axis_selection),
             &[],
-            (&[], &[]),
+            (&[], &[], &Default::default()),
             &[],
         )
         .unwrap();
@@ -1785,7 +1786,7 @@ fn fixed_kind_edge_and_revolve_operations(
             &[],
             &[],
             std::slice::from_ref(&face_axis_operand),
-            (&[], &[]),
+            (&[], &[], &Default::default()),
             &[],
         )
         .expect("face-recipe axis retains a neutral Revolve before geometry binding");

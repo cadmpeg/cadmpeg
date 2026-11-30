@@ -357,7 +357,6 @@ fn authored_uniform_appearance_binds_every_box_edge_and_vertex() {
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::topology::Color;
 
-    const BOX_OBJECT: &str = "Box";
     let bytes =
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/uniform_appearance.FCStd");
     let decoded = FcstdCodec
@@ -440,22 +439,4 @@ fn authored_uniform_appearance_binds_every_box_edge_and_vertex() {
     }
     assert_eq!(bound_edge_targets, edge_targets);
     assert_eq!(bound_vertex_targets, vertex_targets);
-
-    let [view] = model.view_presentations.as_slice() else {
-        panic!("one authored box view presentation");
-    };
-    assert_eq!(
-        view.object.as_ref().map(cadmpeg_ir::ids::Identity::as_str),
-        Some(crate::native::native_id("object", BOX_OBJECT).as_str())
-    );
-    assert_eq!(
-        view.line_width
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(3.0)
-    );
-    assert_eq!(
-        view.point_size
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
-        Some(5.0)
-    );
 }

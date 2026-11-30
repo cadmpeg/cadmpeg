@@ -13,22 +13,22 @@ use super::fixtures::{
 };
 use super::round_trip;
 use crate::design::construction::{kinds, FrameAxis, InputRole, Relation, Subject};
-use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
+use crate::design::dimension::{Dimension, ParameterRef, RefTarget};
 use crate::design::expr::{
     AddOp, BendVariable, BinaryOp, Constant, ExpressionToken, Function, Measure, MeasureKind,
-    MeasureTarget, MulOp, Neutral, Node, UnaryOp,
+    MeasureTarget, MulOp, Neutral, UnaryOp,
 };
 use crate::design::names::{InstanceIndex, NativeName, NativeNameValue};
 use crate::design::options::{
-    BodyForm, Boolean, BooleanOp, CornerRound, Hand, LimitOffset, LoopNesting, NativeOption,
-    ProjectionDirection, SectionCondition, SheetOutput, SolidOutput, Solidify, Support,
-    SymmetricMeasure, Targets, Thickness, ThinEnds, ThinWall, WallSide,
+    BlankText, BodyForm, Boolean, BooleanOp, CornerRound, Hand, LimitOffset, LoopNesting,
+    NativeOption, ProjectionDirection, SectionCondition, SheetOutput, SolidOutput, Solidify,
+    Support, SymmetricMeasure, Targets, Thickness, ThinEnds, ThinWall, WallSide,
 };
 use crate::design::selection::{
     DatumPart, Fragment, OccurrencePath, Ordered, PathStep, StepRef, Unordered,
 };
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
-use crate::scalar::{Angle, FiniteReal, Length};
+use crate::scalar::{FiniteReal, Length};
 
 #[derive(Default)]
 struct Report {
@@ -54,8 +54,19 @@ fn native_options() -> Vec<NativeOption> {
         NativeOption::Length(Dimension::Parameter(id("parameter", 1))),
         NativeOption::Angle(Dimension::Negated(id("parameter", 2))),
         NativeOption::Text(Dimension::Literal(text("blind"))),
+        NativeOption::Blank(BlankText::new(" ".to_owned()).unwrap()),
         NativeOption::Selection(selections().remove(0)),
         NativeOption::OrderedSelection(selections().remove(1)),
+        NativeOption::Point(fixtures::point(1.0, 2.0, 3.0)),
+        NativeOption::Vector(
+            crate::features::geometry::FiniteVector3::new(crate::math::Vector3::new(1.0, 2.0, 3.0))
+                .unwrap(),
+        ),
+        NativeOption::Frame(fixtures::frame_value()),
+        NativeOption::List(vec![NativeOption::List(vec![
+            NativeOption::Length(Dimension::Parameter(id("parameter", 1))),
+            NativeOption::Selection(selections().remove(0)),
+        ])]),
     ]
 }
 
@@ -63,7 +74,7 @@ fn thin_walls() -> Vec<ThinWall> {
     vec![
         ThinWall {
             thickness: Thickness::OneSide {
-                value: Dimension::Literal(positive_length(1.0)),
+                value: Some(Dimension::Literal(positive_length(1.0))),
                 side: Some(WallSide::Inside),
             },
             ends: Some(ThinEnds::Capped(Dimension::Literal(positive_length(0.5)))),
@@ -153,18 +164,6 @@ fn measures() -> Vec<Measure> {
         .collect::<Vec<_>>();
     out.push(fixtures::measure());
     out
-}
-
-fn process_nodes() -> Vec<Node<ParamRef>> {
-    vec![
-        Node::Reference(ParamRef::Process(id("process-parameter", 1))),
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(Node::Reference(ParamRef::Design(fixtures::parameter_ref(
-                1,
-            )))),
-        },
-    ]
 }
 
 #[test]
@@ -284,14 +283,9 @@ fn every_design_type_round_trips() {
     );
     report.check("Quantity", vec![Quantity::AREA, Quantity::ANGLE]);
     report.check("Expression<ParameterRef>", fixtures::expressions());
-    report.check("Expression<ParamRef>", fixtures::process_expressions());
     report.check(
         "Neutral<ParameterRef>",
         fixtures::nodes().into_iter().map(Neutral).collect(),
-    );
-    report.check(
-        "Neutral<ParamRef>",
-        process_nodes().into_iter().map(Neutral).collect(),
     );
     report.check(
         "ExpressionToken<ParameterRef>",
@@ -299,13 +293,6 @@ fn every_design_type_round_trips() {
             ExpressionToken::Text("+ 1".to_owned()),
             ExpressionToken::Reference(fixtures::parameter_ref(1)),
         ],
-    );
-    report.check(
-        "ExpressionToken<ParamRef>",
-        vec![ExpressionToken::Reference(ParamRef::Process(id(
-            "process-parameter",
-            1,
-        )))],
     );
     report.check("ExpressionDialect", fixtures::dialects());
     report.check("ParameterRef", fixtures::parameter_refs());
@@ -319,15 +306,7 @@ fn every_design_type_round_trips() {
             },
         ],
     );
-    report.check(
-        "ParamRef",
-        vec![
-            ParamRef::Process(id("process-parameter", 1)),
-            ParamRef::Design(fixtures::parameter_ref(2)),
-        ],
-    );
     report.check("Node<ParameterRef>", fixtures::nodes());
-    report.check("Node<ParamRef>", process_nodes());
     report.check("Constant", vec![Constant::Pi, Constant::E]);
     report.check(
         "BendVariable",
@@ -375,13 +354,6 @@ fn every_design_type_round_trips() {
     );
     report.check("Dimension<bool>", vec![Dimension::<bool>::Literal(false)]);
     report.check(
-        "Dimension<Angle, ParamRef>",
-        vec![
-            Dimension::<Angle, ParamRef>::Literal(angle(0.5)),
-            Dimension::Parameter(ParamRef::Process(id("process-parameter", 1))),
-        ],
-    );
-    report.check(
         "Dimension<Hand>",
         vec![Dimension::<Hand>::Literal(Hand::Left)],
     );
@@ -399,13 +371,13 @@ fn every_design_type_round_trips() {
         vec![
             UnitSystem {
                 length: UnitSymbol::In,
-                angle: UnitSymbol::Deg,
+                angle: Some(UnitSymbol::Deg),
                 mass: Some(UnitSymbol::Lb),
                 time: Some(UnitSymbol::S),
             },
             UnitSystem {
                 length: UnitSymbol::Mm,
-                angle: UnitSymbol::Rad,
+                angle: None,
                 mass: None,
                 time: None,
             },
@@ -450,13 +422,13 @@ fn every_design_type_round_trips() {
         "Thickness",
         vec![
             Thickness::OneSide {
-                value: Dimension::Literal(positive_length(1.0)),
+                value: Some(Dimension::Literal(positive_length(1.0))),
                 side: None,
             },
             Thickness::Symmetric(Dimension::Literal(positive_length(1.0))),
             Thickness::Offsets {
-                outside: Dimension::Literal(length(1.0)),
-                inside: Dimension::Literal(length(-0.5)),
+                outside: Some(Dimension::Literal(length(1.0))),
+                inside: Some(Dimension::Literal(length(-0.5))),
             },
             Thickness::Native(text("creo:both")),
         ],

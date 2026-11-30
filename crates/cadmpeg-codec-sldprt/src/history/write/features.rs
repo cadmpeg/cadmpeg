@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral feature synchronization into native history records.
 
-use crate::records::{Feature, FeatureContent, FeatureHistory, HistoryContent};
+use crate::records::{Feature, FeatureContent, HistoryContent};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent};
@@ -192,6 +192,13 @@ pub(in crate::history) fn sync_neutral_features(
     edits: &mut super::edits::SourceEdits<'_>,
 ) -> Result<PreparedFeatures, CodecError> {
     let features = &ir.model.features;
+    let marked: HashSet<_> = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.unstated.is_some())
+        .map(|feature| &feature.id)
+        .collect();
     if features.is_empty() {
         if let Some(native) = native {
             for history in &mut native.feature_histories {
@@ -200,18 +207,14 @@ pub(in crate::history) fn sync_neutral_features(
         }
         return Ok(PreparedFeatures::default());
     }
-    let native = native.get_or_insert_with(|| crate::native::SldprtNative {
-        feature_histories: vec![FeatureHistory {
-            id: "sldprt:generated:feature-history#0".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: Vec::new(),
-        }],
-        feature_input_lanes: Vec::new(),
-        pmi_dimensions: Vec::new(),
-    });
+    let native = native
+        .as_mut()
+        .filter(|native| !native.feature_histories.is_empty())
+        .ok_or_else(|| {
+            CodecError::NotImplemented(
+                "the SLDPRT source holds no Keywords history to write the features in".into(),
+            )
+        })?;
     let contradicted_travel = crate::history::extrude_direction::contradicted_features(ir);
     let original_parameters = native
         .feature_histories
@@ -220,23 +223,13 @@ pub(in crate::history) fn sync_neutral_features(
         .map(|feature| (feature.id.clone(), feature.parameters.clone()))
         .collect::<HashMap<_, _>>();
     let mut resolved_histories = native.feature_histories.clone();
-    let lane_bytes = native
-        .feature_input_lanes
-        .iter()
-        .flat_map(|lane| lane.native_payload.iter().copied())
-        .collect::<Vec<_>>();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane_bytes,
-        &arena,
-        edits.ctx().policy(),
-    )?;
+    let ctx = edits.ctx();
     // The end specs whose reversal flag an edit clears, read from the stored
     // records as the decoder read them; `None` where the context refuses the
     // scan.
     let reversed_end_specs = if features.iter().any(cleared_reversal) {
         crate::resolved_features::terminations::reversed_end_specs(
-            &ctx,
+            ctx,
             &native.feature_histories,
             &native.feature_input_lanes,
         )
@@ -256,22 +249,12 @@ pub(in crate::history) fn sync_neutral_features(
             )
         })
         .collect::<HashMap<_, _>>();
-    apply_evaluated_parameters(&ctx, &mut resolved_histories)?;
+    apply_evaluated_parameters(ctx, &mut resolved_histories)?;
     let evaluated_parameters = resolved_histories
         .iter()
         .flat_map(|history| &history.features)
         .map(|feature| (feature.id.clone(), feature.parameters.clone()))
         .collect::<HashMap<_, _>>();
-    if native.feature_histories.is_empty() {
-        native.feature_histories.push(FeatureHistory {
-            id: "sldprt:generated:feature-history#0".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: Vec::new(),
-        });
-    }
 
     let renames = synchronize_feature_input_names(features, native)?;
     // The millimetre value of each length parameter of the decoded source,
@@ -410,6 +393,10 @@ pub(in crate::history) fn sync_neutral_features(
     // a source feature, each with whether it moves no record field.
     let mut edited_constructions = HashMap::<FeatureId, Vec<(ConstructionEdit, bool)>>::new();
     for feature in features {
+        if marked.contains(&feature.id) {
+            content_kept.insert(feature.id.clone());
+            continue;
+        }
         let mut existing = native
             .feature_histories
             .iter_mut()
@@ -765,8 +752,7 @@ pub(in crate::history) fn sync_neutral_features(
             &mut record.parameters,
         );
     }
-    let projected_features =
-        project_features_with_native_inputs(native, edits.ctx().policy().limits)?;
+    let projected_features = project_features_with_native_inputs(native, edits.ctx())?;
     let projected_features = projected_features
         .into_iter()
         .map(|feature| (feature.id.clone(), feature))
@@ -865,7 +851,8 @@ pub(in crate::history) fn sync_neutral_features(
     // reads back as the source is named above. With a decoded source, the
     // full decoder reads the written part back and judges its dependencies.
     for feature in features.iter().filter(|feature| {
-        !edits.has_source()
+        !marked.contains(&feature.id)
+            && !edits.has_source()
             && !edits.operands_kept(&feature.id)
             && !dependencies_unwritten.contains(&feature.id)
             && !edits.feature_construction_unedited(feature)
@@ -1240,7 +1227,7 @@ mod tests {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension></Feature></Keywords>"#,
         ));
         source.extend(make_block(
@@ -1496,7 +1483,7 @@ mod tests {
             let mut source = sldprt_with_body(&triangle_body());
             source.extend(make_block(
                 0x42,
-                "Contents/Keywords",
+                "swXmlContents/KeyWords",
                 br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension></Feature></Keywords>"#,
             ));
             source.extend(make_block(
@@ -1541,7 +1528,7 @@ mod tests {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Feature Name="MatrizL1" Type="MatrizL" id="132"><Dimension Name="D1">15</Dimension></Feature></Keywords>"#,
         ));
         source.extend(make_block(
@@ -1561,7 +1548,7 @@ mod tests {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><Feature Name="Low" Type="MatrizL" id="1"><Dimension Name="D1">15</Dimension></Feature><Feature Name="High" Type="MatrizL" id="4294967294"><Dimension Name="D1">15</Dimension></Feature></Keywords>"#,
         ));
         let written = written_with_an_added_datum_point(&source);

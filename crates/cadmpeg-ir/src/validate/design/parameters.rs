@@ -46,9 +46,7 @@ fn value_in(
     let record = index.parameters.get(parameter.as_str())?;
     let expression = match &record.definition {
         ParameterDefinition::Expression(expression) => Some(expression),
-        ParameterDefinition::Driven
-        | ParameterDefinition::Assigned(_)
-        | ParameterDefinition::Unset => None,
+        ParameterDefinition::Driven | ParameterDefinition::Unset => None,
     };
     if !reads_override(index, chain, parameter) {
         if let Some(value) = &record.value {
@@ -111,14 +109,6 @@ fn reads_override(
         Stated::of(chain),
         &|target| nearest_override(chain, target).is_some(),
         &|target| index.parameters.get(target.as_str()).copied(),
-        &|program| {
-            index
-                .ir
-                .design
-                .programs
-                .iter()
-                .find(|candidate| &candidate.id == program)
-        },
     )
 }
 
@@ -126,12 +116,14 @@ fn reads_override(
 pub(super) fn references(expression: &Expression) -> Vec<&ParameterRef> {
     match expression {
         Expression::Neutral(Neutral(root)) => node_references(root),
-        Expression::Source { tokens, .. } => tokens
+        Expression::Source {
+            dialect: _,
+            tokens,
+            unplaced,
+        } => tokens
             .iter()
-            .filter_map(|token| match token {
-                ExpressionToken::Reference(reference) => Some(reference),
-                ExpressionToken::Text(_) => None,
-            })
+            .filter_map(ExpressionToken::reference)
+            .chain(unplaced)
             .collect(),
     }
 }

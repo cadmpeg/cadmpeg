@@ -28,8 +28,8 @@ use cadmpeg_core::decode::{DecodeContext, DepthGuard};
 use cadmpeg_core::CodecError;
 
 use crate::design::construction::{
-    kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, InputReference,
-    PostStep, ScalarDimension,
+    kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameValue,
+    InputReference, PostStep, ScalarDimension,
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, MeasureTarget, Neutral, Node};
@@ -39,6 +39,7 @@ use crate::design::selection::{
 };
 use crate::design::units::Quantity;
 use crate::features::{ConfigurationId, ParameterId};
+use crate::scalar::Angle;
 
 use super::dimensions::{value_type, Bound, ValueType};
 
@@ -69,12 +70,21 @@ pub(super) struct Collect<'a, 'c> {
     pub(super) selections: Vec<SelectionView<'a>>,
     /// The constructions, nested ones included, in walk order.
     pub(super) constructions: Vec<ConstructionView<'a>>,
+    /// Native option frames, including frames in lists.
+    pub(super) native_frames: Vec<&'a FrameValue>,
     /// The expressions held inside feature operations and sheet-metal rules.
     pub(super) expressions: Vec<(ExpressionPlace<'a>, &'a Expression)>,
     /// The dimensions that bind a parameter.
     pub(super) dimensions: Vec<BoundDimension<'a>>,
+    /// The operands an operation needs and the record does not state, each
+    /// with the feature whose configured definition holds the operation.
+    pub(super) unread: Vec<(Option<&'a str>, &'static str)>,
+    /// The feature whose configured definition the walk is inside.
+    configured: Option<&'a str>,
     /// Whether the walk is inside an assembly context's participants.
     in_participants: bool,
+    /// Whether the walk is inside the angle of a rotation step.
+    in_rotation: bool,
 }
 
 impl<'a, 'c> Collect<'a, 'c> {
@@ -83,9 +93,13 @@ impl<'a, 'c> Collect<'a, 'c> {
             ctx,
             selections: Vec::new(),
             constructions: Vec::new(),
+            native_frames: Vec::new(),
             expressions: Vec::new(),
             dimensions: Vec::new(),
+            unread: Vec::new(),
+            configured: None,
             in_participants: false,
+            in_rotation: false,
         }
     }
 
@@ -95,6 +109,28 @@ impl<'a, 'c> Collect<'a, 'c> {
         expression: &'a Expression,
     ) {
         self.expressions.push((place, expression));
+    }
+
+    /// Walks `value`, an operand that only a feature marked `unstated` leaves
+    /// out.
+    fn operand<T: Walk>(
+        &mut self,
+        value: Option<&'a T>,
+        operand: &'static str,
+    ) -> Result<(), CodecError> {
+        if let Some(value) = value {
+            return value.walk(self);
+        }
+        self.unread.push((self.configured, operand));
+        Ok(())
+    }
+
+    /// Walks the angle of a rotation step.
+    fn rotation(&mut self, angle: &'a Dimension<Angle>) -> Result<(), CodecError> {
+        self.in_rotation = true;
+        let walked = angle.walk(self);
+        self.in_rotation = false;
+        walked
     }
 
     /// Enters one level of a recursive design type.
@@ -111,6 +147,9 @@ pub(super) struct BoundDimension<'a> {
     pub(super) negated: bool,
     /// The dimension's value type.
     pub(super) value: ValueType,
+    /// Whether the dimension is the angle of a rotation step, which a turn
+    /// more or less leaves the same.
+    pub(super) rotation: bool,
 }
 
 /// One selection, with its order marker erased.
@@ -433,11 +472,10 @@ impl Walk for PostStep {
         match self {
             Self::Flip(f0) => f0.walk(into),
             Self::Translate { axis: _, distance } => distance.walk(into),
-            Self::Rotate { axis: _, angle } => angle.walk(into),
+            Self::Rotate { axis: _, angle } => into.rotation(angle),
             Self::AxisRotate { axis, angle } => {
                 axis.walk(into)?;
-                angle.walk(into)?;
-                Ok(())
+                into.rotation(angle)
             }
             Self::Fixed(_) => Ok(()),
         }
@@ -506,7 +544,14 @@ impl<T: Bound> Walk for Dimension<T> {
             parameter,
             negated,
             value: value_type::<T>(),
+            rotation: into.in_rotation,
         });
+        Ok(())
+    }
+}
+
+impl Walk for bool {
+    fn walk<'a>(&'a self, _: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         Ok(())
     }
 }

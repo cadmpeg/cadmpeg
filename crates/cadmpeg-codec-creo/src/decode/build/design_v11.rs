@@ -129,7 +129,7 @@ fn regeneration_order(ir: &CadIr) -> impl Iterator<Item = &LegacyFeature> {
 }
 
 /// One ordered timeline holding every model feature in regeneration order.
-/// The decoder reads no insert position (part 11, entry B.95), so the
+/// The decoder reads no insert position (part 11, entry B.94), so the
 /// rollback of a timeline with members is unstated and the current geometry
 /// is its current state at `After(Container(timeline))` (§5.3). A timeline
 /// with no member has no member to stand before: it is built through its end,
@@ -202,6 +202,7 @@ fn project_feature(
         } => (operation, Some(*refine)),
     };
     Ok(Feature {
+        unstated: None,
         id: feature.id.clone(),
         name: feature.name.clone(),
         suppressed: None,
@@ -216,7 +217,6 @@ fn project_feature(
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: feature.native_ref.clone(),
     })
 }
@@ -368,7 +368,7 @@ fn operation(
         LegacyOperation::Unresolved { family } => return unresolved_family(*family),
         LegacyOperation::Native { kind, .. } => return native(kind.as_str()),
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 fn unresolved_family(family: UnresolvedFamily) -> Result<FeatureOperation, CodecError> {
@@ -402,7 +402,7 @@ fn unresolved_family(family: UnresolvedFamily) -> Result<FeatureOperation, Codec
         UnresolvedFamily::TopologyOptimization => return native("topology_optimization"),
         UnresolvedFamily::MoveObject => OperationFamily::TransformBodies,
     };
-    Ok(FeatureOperation::Unresolved { family })
+    Ok(FeatureOperation::unresolved(family))
 }
 
 #[cfg(test)]

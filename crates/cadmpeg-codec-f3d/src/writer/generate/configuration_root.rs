@@ -100,13 +100,13 @@ struct Candidate<'a> {
 /// the table whose rows `source` projects.
 ///
 /// A design scope's active configuration takes precedence over the row that
-/// the earlier arena states active. A Design stream holds one root record, so
+/// the stored table names active. A Design stream holds one root record, so
 /// a second active row is written inactive.
 pub(super) fn plan(
     target: &CadIr,
     source: &[DesignConfiguration],
     projected: Option<(usize, usize)>,
-    written: &Written<'_>,
+    written: &Written<'_, '_>,
     configurations: &[Configuration],
 ) -> Plan {
     let documents = written.documents.as_ref();
@@ -179,7 +179,7 @@ pub(super) fn plan(
     ));
     losses.extend(value_unwritable(
         "F3D",
-        "writes these configurations inactive, which the earlier arena states active: a design scope states another row of their table active",
+        "writes these configurations inactive, which the stored configuration table names active: a design scope states another row of their table active",
         overridden,
     ));
     losses.extend(value_unwritable(
@@ -411,6 +411,11 @@ fn unique(stated: &str, taken: &BTreeSet<&str>) -> String {
 }
 
 impl Plan {
+    pub(super) fn without_source(mut self) -> Self {
+        self.source = None;
+        self
+    }
+
     /// The configuration whose row the root record names.
     pub(super) fn active(&self) -> Option<&str> {
         self.active.as_deref()
@@ -420,6 +425,17 @@ impl Plan {
     pub(super) fn active_ids(&self) -> Option<(&str, &str)> {
         let root = self.root.as_ref()?;
         Some((&root.table_id, &root.row_id))
+    }
+
+    pub(super) fn placed_row<'a>(&'a self, document: usize, table: usize, row: &'a str) -> &'a str {
+        self.root
+            .as_ref()
+            .and_then(|root| {
+                let rename = root.renamed.as_ref()?;
+                (rename.document == document && rename.table == table && rename.row_id == row)
+                    .then_some(root.row_id.as_str())
+            })
+            .unwrap_or(row)
     }
 
     /// The payload of `configuration`, the written document at `index`, with

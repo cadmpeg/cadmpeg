@@ -9,14 +9,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::saved::{restore_history, saved_source, HistoryText};
 use cadmpeg_ir::codec::write::target::ResolvedWrite;
 use cadmpeg_ir::codec::write::EncodeInput;
-use cadmpeg_ir::codec::DecodeFailure;
 use cadmpeg_ir::design::expr::ExpressionDialect;
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::document::{CadIr, Model};
-use cadmpeg_ir::features::parameters::{DesignConfiguration, DesignParameter};
+use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::primitives::{configuration_targets, decoded_configurations, f3d_native};
+use super::primitives::f3d_native;
+use crate::design::configurations::{attach, body_producers};
 use crate::ids;
 use crate::loss::F3dLossCode;
 
@@ -26,34 +26,33 @@ use crate::loss::F3dLossCode;
 /// fails for a reason other than a limit, leaves the document as read, which
 /// the generator writes from its `design` records, adds the reason to
 /// `notes`, and charges it as `f3d:writer.history-unrestored` to `losses`.
-pub(crate) fn restore(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    input: EncodeInput<'_>,
+/// A restored document comes with the decode of the archive, which the patch
+/// compares it with.
+pub(crate) fn restore<'a>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'a>,
+    input: EncodeInput<'a>,
     target: &ResolvedWrite<'_>,
     notes: &mut Vec<String>,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<CadIr>, CodecError> {
+) -> Result<Option<(CadIr, super::RetainedArchive<'a>)>, CodecError> {
     let replays = target.entry().is_none() || target.preserves_source();
     let Some(image) = saved_source(ctx, input, ids::FILE_SOURCE_IMAGE_ID, replays)? else {
         return Ok(None);
     };
-    let restored = super::decode_retained_source(image, *ctx.policy())
-        .map_err(|failure| match failure {
-            DecodeFailure::Codec(error) => error,
-            other => CodecError::malformed(format!(
-                "the retained F3D archive cannot be decoded: {other}"
-            )),
-        })
-        .and_then(|decoded| restore_history(input.ir, decoded.ir(), &FusionText))
-        .and_then(|restored| {
-            let rows = reproject(ctx, &restored.ir)?;
-            Ok((restored, rows))
-        });
-    match restored {
-        Ok((mut restored, rows)) if restored.unwritten.is_empty() => {
-            restored.ir.model.configurations = rows;
-            Ok(Some(restored.ir))
+    let restored = super::RetainedArchive::read(ctx, image).and_then(|source| {
+        let mut restored = restore_history(input.ir, source.decoded.ir(), &FusionText)?;
+        super::patch::parameters::adopt_status(&mut restored.ir.design, &input.ir.design);
+        if let Some(native) = f3d_native(ctx, &restored.ir)? {
+            let model = &mut restored.ir.model;
+            let producers = body_producers(&model.features);
+            let features = model.features.clone();
+            attach(&native, model, &producers, &mut Vec::new())?;
+            model.features = features;
         }
+        Ok((restored, source))
+    });
+    match restored {
+        Ok((restored, source)) if restored.unwritten.is_empty() => Ok(Some((restored.ir, source))),
         Ok((restored, _)) => {
             let reason = format!(
                 "the document was read from CADIR, and its history arenas cannot state these \
@@ -63,30 +62,12 @@ pub(crate) fn restore(
             unrestored(reason, notes, losses);
             Ok(None)
         }
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             unrestored(error.to_string(), notes, losses);
             Ok(None)
         }
     }
-}
-
-/// The rows of the configuration tables `ir` was read with, as the decoder
-/// states them.
-fn reproject(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<Vec<DesignConfiguration>, CodecError> {
-    Ok(match f3d_native(ctx, ir)? {
-        Some(native) => {
-            decoded_configurations(
-                &native.design_configurations,
-                &configuration_targets(ir, &native),
-            )?
-            .configurations
-        }
-        None => Vec::new(),
-    })
 }
 
 /// Records and charges why the history arenas were not restored.
@@ -118,6 +99,10 @@ impl HistoryText for FusionText {
 
     fn reference(&self, target: &DesignParameter, _model: &Model) -> Option<String> {
         Some(target.name.clone())
+    }
+
+    fn writes_design_parameter_fields(&self) -> bool {
+        true
     }
 
     fn restates_configurations(&self) -> bool {

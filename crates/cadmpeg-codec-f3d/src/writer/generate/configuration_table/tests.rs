@@ -17,6 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::columns::Columns;
 use super::{evaluated, regenerate, row_id, Written};
 use crate::design::configurations::{project, reconcile_active_configurations, Projection};
 use crate::ids::neutral_configuration_id;
@@ -33,6 +34,15 @@ use crate::test_support::configuration_table::{
 };
 use crate::writer::primitives::projects;
 
+/// The columns of `natives`.
+fn columns(natives: &Natives) -> Columns<'_> {
+    Columns::linked(
+        natives.records(),
+        natives.neutral_parameters.clone(),
+        natives.neutral_features.clone(),
+    )
+}
+
 /// The write of `configurations` over `documents`, which project as
 /// `decoded`, in a document whose design scope states `scoped` active: the
 /// written documents, and the losses of the table and of its read-back with
@@ -43,9 +53,10 @@ fn write_scoped<'a>(
     configurations: &'a [Configuration],
     natives: &Natives,
     scoped: Option<&ConfigurationId>,
-) -> (Written<'a>, Vec<LossNote>) {
-    let targets = natives.targets();
-    let (written, mut losses) = regenerate(documents, decoded, configurations, &targets).unwrap();
+) -> (Written<'a, 'a>, Vec<LossNote>) {
+    let columns = columns(natives);
+    let (written, mut losses) =
+        regenerate(documents, decoded, configurations, &columns, None).unwrap();
     let mut ir = CadIr::empty();
     ir.design.scopes.extend(scoped.map(|scoped| DesignScope {
         definition: ProductDefinitionId::mint("test:design:product#0").unwrap(),
@@ -63,7 +74,7 @@ fn write_scoped<'a>(
         &written,
         configurations,
     );
-    losses.extend(written.compare_in_memory(plan.active(), &targets).unwrap());
+    losses.extend(written.feature_losses(plan.active(), &columns));
     (written, losses)
 }
 
@@ -73,7 +84,7 @@ fn write<'a>(
     decoded: &Projection,
     configurations: &'a [Configuration],
     natives: &Natives,
-) -> (Written<'a>, Vec<LossNote>) {
+) -> (Written<'a, 'a>, Vec<LossNote>) {
     write_scoped(documents, decoded, configurations, natives, None)
 }
 
@@ -209,44 +220,6 @@ fn an_unedited_projection_writes_every_document_as_stated() {
 }
 
 #[test]
-fn a_definition_the_table_cannot_hold_is_charged_in_each_configuration() {
-    let natives = natives();
-    let feature = natives.neutral_features[0].id.clone();
-    let outcome = regenerated(&natives, &documents(), |configurations| {
-        for state in configurations
-            .iter_mut()
-            .flat_map(|configuration| configuration.feature_states.values_mut())
-        {
-            state.definition = FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Revolve".into(),
-                parameters: std::collections::BTreeMap::new(),
-            });
-            state.dependencies = DistinctMembers::default();
-        }
-    });
-    assert!(outcome.unchanged);
-    assert_eq!(outcome.losses.len(), 1, "{:#?}", outcome.losses);
-    let (code, message) = &outcome.losses[0];
-    assert_eq!(code, "export/edit.dropped");
-    for row in ["tall", "c1"] {
-        assert!(
-            message.contains(&format!(
-                "{}: feature_states.{feature}.definition stated ",
-                id(row)
-            )),
-            "{message}"
-        );
-    }
-    assert!(message.contains("Revolve"), "{message}");
-    assert!(
-        message.contains(&format!(
-            "feature_states.{feature}.dependencies stated [], reads back [\""
-        )),
-        "{message}"
-    );
-}
-
-#[test]
 fn a_decoded_definition_equal_to_the_feature_s_is_not_charged() {
     let mut natives = natives();
     let other = neutral_feature(&scope(2), "f3d:test:feature#a");
@@ -285,6 +258,9 @@ fn active_row_suppression(state: State, change: Change) -> (Feature, Vec<(String
                 }));
         }
         State::Decided => natives.neutral_features[0].suppressed = Some(false),
+    }
+    if !matches!(state, State::Undecided) {
+        store_active_feature_state(&mut natives.scopes[0]);
     }
     let feature = natives.neutral_features[0].clone();
     let mut documents = documents();
@@ -355,23 +331,12 @@ fn a_feature_the_written_active_row_suppresses_is_charged() {
             assert_eq!(losses.len(), 1, "{state:?} {change:?}: {losses:#?}");
             let (code, message) = &losses[0];
             assert_eq!(code, "export/value.unwritable");
-            let decided = !matches!(state, State::Undecided);
-            let row = if decided {
-                "the active row states"
-            } else {
-                "reads back"
-            };
             assert!(
                 message.contains(&format!(
-                    "{} stated {{\"kind\":\"active\",\"outputs\":[]}}, {row} {{\"kind\":\"suppressed\"}}",
+                    "{} stated {{\"kind\":\"active\",\"outputs\":[]}}, the active row states {{\"kind\":\"suppressed\"}}",
                     feature.id
                 )),
                 "{state:?} {change:?}: {losses:#?}"
-            );
-            assert_eq!(
-                message.contains("states these features otherwise than the document"),
-                decided,
-                "{state:?} {change:?}: {message}"
             );
         }
     }
@@ -491,17 +456,7 @@ fn a_producer_the_active_row_suppresses_is_charged_with_the_condition_of_the_rea
 fn a_stored_state_the_source_row_contradicts_is_charged_only_where_the_write_changes_the_row() {
     for sketch in [false, true] {
         let mut natives = natives();
-        let offset = natives.scopes[0].feature_ordinal_offset();
-        natives.scopes[0].tail_flags = Some(DesignScopeTailFlags {
-            suppression: [false, false],
-            unevaluated: false,
-            wide_state: None,
-            state_offset: offset + 1,
-            no_result: false,
-            rolled_back: false,
-            no_result_offset: offset + 4,
-            envelope_offset: None,
-        });
+        store_active_feature_state(&mut natives.scopes[0]);
         if sketch {
             natives.neutral_features[0]
                 .evaluation
@@ -537,6 +492,20 @@ fn a_stored_state_the_source_row_contradicts_is_charged_only_where_the_write_cha
             "sketch {sketch}: {losses:#?}"
         );
     }
+}
+
+fn store_active_feature_state(scope: &mut DesignParameterScope) {
+    let offset = scope.feature_ordinal_offset();
+    scope.tail_flags = Some(DesignScopeTailFlags {
+        suppression: [false, false],
+        unevaluated: false,
+        wide_state: None,
+        state_offset: offset + 1,
+        no_result: false,
+        rolled_back: false,
+        no_result_offset: offset + 4,
+        envelope_offset: None,
+    });
 }
 
 /// The table documents of [`documents`] with `row` active.
@@ -801,7 +770,11 @@ fn configurations_with_an_empty_table_document_are_written_into_a_new_table() {
         .collect::<Vec<_>>();
     rows.sort_unstable();
     assert_eq!(rows, ["c1", "tall"]);
-    assert!(projects(&configurations, &written.documents, &natives.targets()).unwrap());
+    assert!(projects(
+        &configurations,
+        &written.projection.configurations,
+        &columns(&natives).bases(),
+    ));
     for configuration in &configurations {
         let read = written
             .projection
@@ -948,7 +921,7 @@ fn a_state_the_features_no_longer_hold_is_charged_in_any_configuration() {
 }
 
 #[test]
-fn moving_the_active_row_is_charged_where_the_features_contradict_the_row() {
+fn moving_the_active_row_charges_the_feature_state_the_row_changes() {
     let (mut natives, documents, _, mut configurations) = tall_active();
     let decoded = reconciled(&natives, &documents);
     configuration(&mut configurations, "tall").active = false;
@@ -1184,7 +1157,11 @@ fn every_table_shape_written_unedited_is_written_as_stated_with_no_charge() {
             );
         }
         assert_eq!(
-            projects(&neutral, &documents, &natives.targets()).unwrap(),
+            projects(
+                &neutral,
+                &decoded.configurations,
+                &columns(&natives).bases()
+            ),
             !shape.moved,
             "{shape:?}"
         );
@@ -1209,11 +1186,12 @@ fn a_row_id_is_recovered_from_its_configuration_id() {
 #[test]
 fn a_length_is_written_in_the_centimetres_nearest_the_length() {
     let natives = natives();
+    let columns = columns(&natives);
     let parameter = natives.neutral_parameters[0].id.clone();
     let read_back = |millimetres: f64| {
         let value = ParameterValue::Length(Length::new(millimetres).unwrap());
-        let written = evaluated(&parameter, &value, &natives.targets()).unwrap();
-        match natives.targets().parameter_value(&parameter, written) {
+        let written = evaluated(&parameter, &value, &columns).unwrap();
+        match columns.parameter_value(&parameter, written) {
             Some(ParameterValue::Length(length)) => length.get(),
             other => panic!("{millimetres} reads back as {other:?}"),
         }
@@ -1229,7 +1207,7 @@ fn a_length_is_written_in_the_centimetres_nearest_the_length() {
         );
     }
     assert_eq!(
-        evaluated(&parameter, &ParameterValue::Integer(3), &natives.targets()),
+        evaluated(&parameter, &ParameterValue::Integer(3), &columns),
         None
     );
 }
@@ -1306,7 +1284,7 @@ fn owner_conflict() -> (
             cadmpeg_core::serde_erase::json::from_value(json!({
                 "id": crate::ids::neutral_component_id(&space.context_uuid), "kind": "part",
                 "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [],
-                "instance_bodies": [], "representations": [], "bodies": []
+                "instance_bodies": [], "bodies": []
             }))
             .unwrap(),
         );
@@ -1330,11 +1308,11 @@ fn owner_conflict() -> (
     }
     ir.model.sketches.push(sketch);
     let mut losses = Vec::new();
-    let archive = crate::test_support::zip_test::f3d_with_configurations(
-        &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(),
+    let archive = crate::test_support::zip_fixture::f3d_with_configurations(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
         &[],
     );
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
             crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut losses)
         })
@@ -1371,12 +1349,8 @@ fn configurations_decoded_after_an_owner_conflict_are_written_as_stated() {
             scopes: native.design_parameter_scopes.clone(),
             neutral_parameters: ir.model.parameters.clone(),
             neutral_features: features,
+            producers: BTreeSet::new(),
         };
-        assert!(
-            projects(&ir.model.configurations, &documents, &natives.targets()).unwrap(),
-            "edited {edited}: {:#?}",
-            ir.model.configurations
-        );
         let decoded = reconciled(&natives, &documents);
         let (written, losses) = write(&documents, &decoded, &ir.model.configurations, &natives);
         assert!(
@@ -1392,7 +1366,7 @@ fn configurations_decoded_after_an_owner_conflict_are_written_as_stated() {
 #[test]
 fn a_moved_active_row_writes_the_test_rows_of_its_row() {
     let natives = natives();
-    let targets = natives.targets();
+    let columns = columns(&natives);
     let mut documents = active_in_source("c1");
     let mut payload = documents[0].payload().clone();
     payload.insert(
@@ -1406,18 +1380,18 @@ fn a_moved_active_row_writes_the_test_rows_of_its_row() {
         .to_string()]),
     );
     documents[0] = documents[0].with_payload(payload).unwrap();
-    let decoded = project(&documents, &targets).unwrap();
+    let decoded = columns.decoded(&documents).unwrap();
     let mut configurations = decoded.configurations.clone();
     configuration(&mut configurations, "c1").active = false;
     configuration(&mut configurations, "tall").active = true;
-    let (written, _) = regenerate(&documents, &decoded, &configurations, &targets).unwrap();
+    let (written, _) = regenerate(&documents, &decoded, &configurations, &columns, None).unwrap();
     let tall = id("tall");
     let stored = id("c1");
     let mut losses = Vec::new();
     let test_rows = written
         .test_rows(
             Some(tall.as_str()),
-            &targets,
+            &columns,
             None,
             &BTreeSet::new(),
             &mut losses,
@@ -1453,7 +1427,7 @@ fn a_moved_active_row_writes_the_test_rows_of_its_row() {
     assert!(written
         .test_rows(
             Some(stored.as_str()),
-            &targets,
+            &columns,
             None,
             &BTreeSet::new(),
             &mut Vec::new()

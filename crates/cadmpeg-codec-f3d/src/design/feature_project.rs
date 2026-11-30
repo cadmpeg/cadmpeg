@@ -166,6 +166,9 @@ pub(crate) struct ProjectInputs<'a> {
     pub(crate) face_source_groups: &'a [DesignFaceSourceGroup],
     pub(crate) body_recipe_operands: &'a [DesignBodyRecipeOperand],
     pub(crate) placements: &'a [DesignSketchPlacement],
+    /// Ids of the placements that measure from the foot of the design origin;
+    /// `None` is the empty set.
+    pub(crate) foot_origin: Option<&'a std::collections::BTreeSet<String>>,
     pub(crate) placement_constructions:
         &'a [crate::records::placement_construction::DesignPlacementConstruction],
     pub(crate) body_bindings: &'a [DesignBodyBinding],
@@ -271,6 +274,8 @@ pub(crate) fn project_parameter_design_with_edge_identities(
         persistent_subentity_tags,
         ..
     } = inputs;
+    let no_foot_origin = std::collections::BTreeSet::new();
+    let foot_origin = inputs.foot_origin.unwrap_or(&no_foot_origin);
     let mut projection_losses = Vec::new();
     let unruled_flange_thicknesses = std::cell::Cell::new(0_usize);
 
@@ -472,7 +477,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                         edge_operands,
                         entity_selection_operands,
                         face_operands,
-                        (placements, curve_identities),
+                        (placements, curve_identities, foot_origin),
                         design_types,
                     )
                     .unwrap_or(FeatureDefinition::Operation(FeatureOperation::Unresolved {
@@ -1288,28 +1293,34 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                 matches!(operation.support, crate::records::feature::surface_ops::DesignSurfaceOffsetSupport::BodyCarrier { .. })
             });
             let outputs = inserted_bodies;
+            let name = match scope
+                .display_name
+                .as_deref()
+                .or_else(|| scope.label.as_ref().map(|l| l.value.as_str()))
+            {
+                Some(name) => name.to_owned(),
+                None => paste_copy::timeline_name(scope).unwrap_or_else(|| {
+                    let name = format!("{}{}", scope.source_kind_name(), scope.feature_ordinal);
+                    if matches!(
+                        scope.kind(),
+                        crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                            | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+                            | crate::records::feature::scope::DesignFeatureKind::WorkPoint
+                    ) {
+                        projection_losses.push(crate::loss::F3dLossCode::FeatureConstructionNameComposed.note(format!(
+                            "{} scope {} takes the name {name:?} composed from its stored kind spelling and feature ordinal; Fusion shows a construction family name in the language of the reading session.",
+                            scope.kind_name(),
+                            scope.id
+                        )));
+                    }
+                    name
+                }),
+            };
             Ok(Feature {
                 product_definition: None,
                 id: scope_ids[&(native_scope, scope.record_index)].clone(),
                 ordinal: source_ordinals[&(native_scope, scope.record_index)],
-                name: Some(
-                    scope
-                        .display_name
-                        .as_deref()
-                        .or_else(|| scope.label.as_ref().map(|l| l.value.as_str()))
-                        .map_or_else(
-                            || {
-                                paste_copy::timeline_name(scope).unwrap_or_else(|| {
-                                    format!(
-                                        "{}{}",
-                                        scope.source_kind_name(),
-                                        scope.feature_ordinal
-                                    )
-                                })
-                            },
-                            str::to_owned,
-                        ),
-                ),
+                name: Some(name),
                 suppressed: Some(match (scope.tail_flags, scope.companion_suppressed) {
                     (Some(flags), _) => {
                         projection_losses
@@ -1678,6 +1689,9 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     comment.to_owned(),
                 );
             }
+            if let Some(unit) = parameter.unit().filter(|_| parameter.text_value().is_none()) {
+                properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.value.to_string());
+            }
             let value = match parameter.unit().map(|field| field.value.as_str()) {
                 _ if parameter.text_value().is_some() => parameter
                     .text_value()
@@ -1690,8 +1704,7 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     Angle::new(parameter.evaluated_value().get()).map(ParameterValue::Angle)
                 }
                 None => Some(ParameterValue::Real(parameter.evaluated_value())),
-                Some(unit) => {
-                    properties.insert(cadmpeg_core::nonblank_literal!("unit"), unit.to_owned());
+                Some(_) => {
                     properties.insert(
                         cadmpeg_core::nonblank_literal!("evaluated_scalar"),
                         format!("{}", parameter.evaluated_value().get()),

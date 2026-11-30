@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writer-domain synthetic tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -23,9 +22,9 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::configuration_table::{project, set_active_row};
-use crate::test_support::native_test::{f3d_native, f3d_native_mut, update_f3d_native};
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::zip_test::{f3d_with_configuration, f3d_with_smbh};
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut, update_f3d_native};
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::{f3d_with_configuration, f3d_with_smbh};
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use configuration_root::{assert_active_row_written, write_and_decode};
@@ -47,7 +46,7 @@ fn assert_invalid_configuration_is_contained(name: &str, payload: &[u8], expecte
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::F3dLossCode::ConfigurationDocumentUndecoded.kind())
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
         .collect::<Vec<_>>();
     assert_eq!(undecoded.len(), 1, "{expected}");
     assert!(
@@ -231,7 +230,12 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         .expect("medium configuration")
         .active = true;
     let (_, inconsistent_round_trip) = write_and_decode(&inconsistent);
-    assert_active_row_written(&inconsistent_round_trip, &inconsistent, "medium");
+    assert!(
+        f3d_native(inconsistent_round_trip.ir()).design_configurations[0]
+            .active_row()
+            .is_none(),
+        "an active flag only on the old configuration arena writes no root record"
+    );
     let mut rooted = source_less.clone();
     set_active_row(&mut rooted, "medium");
     let (rooted_report, rooted_round_trip) = write_and_decode(&rooted);
@@ -765,13 +769,14 @@ fn generated_source_less_f3d_drops_unbacked_design_parameters() {
             native_ref: None,
         });
 
-    crate::test_support::assert_written_with_loss(
-        &source_less,
-        None,
-        &crate::loss::F3dLossCode::WriterParameterOmitted
-            .kind()
-            .to_string(),
-        "test:f3d:parameter#0",
+    let (report, _) = write_and_decode(&source_less);
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains("test:f3d:parameter#0")),
+        "a parameter of the old arena is not a design record: {:#?}",
+        report.losses
     );
 }
 

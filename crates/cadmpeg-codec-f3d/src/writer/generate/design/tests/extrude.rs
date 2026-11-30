@@ -300,13 +300,71 @@ fn the_extrude_replaces_the_base_feature() {
     );
 }
 
+#[test]
+fn a_marked_extrude_is_not_written_as_complete() {
+    let mut ir = sketch_and_extrude(blind(), false);
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id.as_str() == EXTRUDE)
+        .unwrap();
+    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let (report, decoded) = write(&ir);
+    assert!(!kinds(&decoded).contains(&"extrude"));
+    let missing = loss(&report, EVALUATION_MISSING).join("\n");
+    assert!(missing.contains(EXTRUDE), "{missing}");
+}
+
+#[test]
+fn an_extrude_with_an_unread_limit_is_not_written_as_blind() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Unread),
+    };
+    let (report, decoded) = write(&sketch_and_extrude(span, false));
+    assert!(!kinds(&decoded).contains(&"extrude"));
+    let missing = loss(&report, EVALUATION_MISSING).join("\n");
+    assert!(
+        missing.contains(EXTRUDE) && missing.contains("extent"),
+        "{missing}"
+    );
+}
+
+#[test]
+fn an_extrude_with_an_unread_native_option_is_not_written_as_undrafted() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::scalar::Angle;
+
+    let mut ir = sketch_and_extrude(blind(), false);
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id.as_str() == EXTRUDE)
+        .unwrap();
+    let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
+        panic!("expected extrude")
+    };
+    extrude.native_options.insert(
+        cadmpeg_ir::codec_name!("sldprt:draft_angle"),
+        NativeOption::Angle(Dimension::Literal(Angle::new(0.1).unwrap())),
+    );
+    let (report, decoded) = write(&ir);
+    assert!(!kinds(&decoded).contains(&"extrude"));
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains(EXTRUDE)));
+}
+
 /// The decode of a written design holds native feature scopes, which hold
 /// no byte form without the source file: the rewrite takes the design from
 /// its neutral records and names that reason (cadir-v11.md §3.4, W2).
 #[test]
 fn a_decoded_design_is_rewritten_from_its_neutral_records() {
     let (_, mut decoded) = write(&sketch_and_extrude(blind(), false));
-    assert!(!crate::test_support::native_test::f3d_native(&decoded)
+    assert!(!crate::test_support::native_fixture::f3d_native(&decoded)
         .design_parameter_scopes
         .is_empty());
     decoded.source = None;
@@ -331,7 +389,7 @@ fn a_decoded_design_is_rewritten_from_its_neutral_records() {
 #[test]
 fn a_rewritten_design_replaces_the_decoded_names_of_the_entities_it_names() {
     let (_, mut decoded) = write(&sketch_and_extrude(blind(), false));
-    let native = crate::test_support::native_test::f3d_native(&decoded);
+    let native = crate::test_support::native_fixture::f3d_native(&decoded);
     let tag = native
         .persistent_subentity_tags
         .first()
@@ -361,7 +419,7 @@ fn a_rewritten_design_replaces_the_decoded_names_of_the_entities_it_names() {
             "{id}: {omitted:#?}"
         );
     }
-    let rewritten = crate::test_support::native_test::f3d_native(&rewritten);
+    let rewritten = crate::test_support::native_fixture::f3d_native(&rewritten);
     assert!(!rewritten.persistent_subentity_tags.is_empty());
     assert!(!rewritten.persistent_design_links.is_empty());
 }
@@ -684,7 +742,7 @@ fn planes(decoded: &CadIr) -> Vec<(&cadmpeg_ir::ids::FaceId, [f64; 3], [f64; 3])
 #[test]
 fn caps_and_sides_are_named_by_the_walk() {
     let (_, decoded) = write(&sketch_and_extrude(blind(), false));
-    let native = crate::test_support::native_test::f3d_native(&decoded);
+    let native = crate::test_support::native_fixture::f3d_native(&decoded);
     let planes = planes(&decoded);
     // Token, the axis the face is normal to, and its offset along it: the
     // walk starts on l4 (the line written last, at x = 0) and runs
@@ -780,7 +838,7 @@ fn a_cap_link_takes_the_traversal_flag_of_its_loop_entry() {
         "{:#?}",
         report.losses
     );
-    let native = crate::test_support::native_test::f3d_native(&decoded);
+    let native = crate::test_support::native_fixture::f3d_native(&decoded);
     let mut senses = native
         .sketch_curve_links
         .iter()
@@ -903,7 +961,7 @@ fn the_records_follow_fusions_sketch_and_extrude_design() {
 #[test]
 fn a_symmetric_extrude_is_written_in_the_base_feature() {
     let span = Span::Symmetric {
-        amount: Dimension::Parameter(parameter_id("d1")),
+        amount: Some(Dimension::Parameter(parameter_id("d1"))),
         measure: Some(SymmetricMeasure::Total),
     };
     let (report, decoded) = write(&sketch_and_extrude(span, false));

@@ -9,8 +9,6 @@
         "features": [],
         "names": [],
         "parameters": [],
-        "programs": [],
-        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -163,7 +161,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -175,7 +172,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -185,8 +181,7 @@
         "rigid_bodies": [],
         "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -364,23 +359,9 @@
           ]
         }
       },
-      "process": {
-        "features": [],
-        "groups": [],
-        "machines": [],
-        "operations": [],
-        "parameters": [],
-        "presets": [],
-        "programs": [],
-        "setups": [],
-        "states": [],
-        "toolpaths": [],
-        "tools": []
-      },
       "scope": {
         "design": true,
-        "model": true,
-        "process": true
+        "model": true
       },
       "source": {
         "attributes": {
@@ -590,6 +571,26 @@
             "offset": 0,
             "stream": "nx:container",
             "tag": "derived_point_topology"
+          },
+          "nx:external-reference:/Root/ExternalReferences#0": {
+            "offset": 445,
+            "stream": "nx:container",
+            "tag": "EXTREFSTREAM_STRING"
+          },
+          "nx:external-reference:/Root/ExternalReferences#1": {
+            "offset": 456,
+            "stream": "nx:container",
+            "tag": "EXTREFSTREAM_STRING"
+          },
+          "nx:external-reference:/Root/ExternalReferences#2": {
+            "offset": 462,
+            "stream": "nx:container",
+            "tag": "EXTREFSTREAM_STRING"
+          },
+          "nx:external-reference:/Root/ExternalReferences#3": {
+            "offset": 468,
+            "stream": "nx:container",
+            "tag": "EXTREFSTREAM_STRING"
           },
           "nx:s0:crv#0": {
             "offset": 319,

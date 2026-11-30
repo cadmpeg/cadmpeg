@@ -93,9 +93,8 @@ fn a_sheet_cut_extrude_follows_a_sheet_metal_feature() {
     });
     ir.design.features[1].definition.operation = cutting();
     assert_eq!(ruled(&ir, rule), 0);
-    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
-        family: OperationFamily::Extrude,
-    };
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(OperationFamily::Extrude);
     assert_eq!(ruled(&ir, rule), 0);
 }
 
@@ -422,14 +421,15 @@ fn a_feature_after_the_delete_keeps_no_sheet() {
         ir
     };
     let delete = || delete_extrude(Retention::DeleteSelected, None);
-    assert_eq!(
-        ruled(&document(delete(), FeatureOperation::MaterialRemoval), rule),
-        1
-    );
-    assert_eq!(
-        ruled(&document(FeatureOperation::MaterialRemoval, delete()), rule),
-        0
-    );
+    let reshape = || {
+        let FeatureOperation::Extrude(mut extrude) = cutting() else {
+            unreachable!()
+        };
+        extrude.sheet_cut = None;
+        FeatureOperation::Extrude(extrude)
+    };
+    assert_eq!(ruled(&document(delete(), reshape()), rule), 1);
+    assert_eq!(ruled(&document(reshape(), delete()), rule), 0);
 }
 
 #[test]

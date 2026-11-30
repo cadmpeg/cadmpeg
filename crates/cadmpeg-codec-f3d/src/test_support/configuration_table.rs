@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic configuration-table documents and Design configuration root records.
-#![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -13,7 +12,7 @@ use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::{Map, Value};
 
-use crate::design::configurations::ConfigurationTargets;
+use crate::design::configurations::{ConfigurationTargets, NeutralTargets};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
@@ -250,7 +249,7 @@ pub(crate) fn with_root_segment(archive: Vec<u8>, root: Vec<u8>) -> Vec<u8> {
 pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8>) -> Vec<u8> {
     use std::io::Write;
 
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
             "11111111-2222-3333-4444-555555555555",
             "",
@@ -280,15 +279,17 @@ pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8
 pub(crate) fn project(
     ir: &cadmpeg_ir::CadIr,
 ) -> Vec<cadmpeg_ir::features::parameters::DesignConfiguration> {
-    let native = crate::test_support::native_test::f3d_native(ir);
+    let native = crate::test_support::native_fixture::f3d_native(ir);
     crate::design::configurations::project(
         &native.design_configurations,
-        &crate::design::configurations::ConfigurationTargets {
-            parameters: &native.design_parameters,
-            owners: &native.design_parameter_owners,
-            scopes: &native.design_parameter_scopes,
-            neutral_parameters: &ir.model.parameters,
-            neutral_features: &ir.model.features,
+        &NeutralTargets {
+            targets: ConfigurationTargets {
+                parameters: &native.design_parameters,
+                owners: &native.design_parameter_owners,
+                scopes: &native.design_parameter_scopes,
+            },
+            parameters: &ir.model.parameters,
+            features: &ir.model.features,
         },
     )
     .expect("configuration projection")
@@ -298,7 +299,7 @@ pub(crate) fn project(
 /// Attach the active row `row_id` of table `1` to the first native
 /// configuration document and project again.
 pub(crate) fn set_active_row(ir: &mut cadmpeg_ir::CadIr, row_id: &str) {
-    crate::test_support::native_test::update_f3d_native(ir, |native| {
+    crate::test_support::native_fixture::update_f3d_native(ir, |native| {
         native.design_configurations[0]
             .set_active_row(
                 crate::records::configuration::DesignConfigurationActiveRow {
@@ -323,7 +324,10 @@ pub(crate) fn parameter(index: u32, name: &str) -> DesignParameter {
         1.0,
     );
     frame[7..11].copy_from_slice(&index.to_le_bytes());
-    crate::design::decode::parameters::parse_design_parameter_record(&frame).unwrap()
+    let mut parameter =
+        crate::design::decode::parameters::parse_design_parameter_record(&frame).unwrap();
+    parameter.id = format!("{STREAM}:design-parameter#{index}");
+    parameter
 }
 
 pub(crate) fn owner(stream: &str, index: u32, parameter: u32) -> DesignParameterOwner {
@@ -400,6 +404,7 @@ pub(crate) struct Natives {
     pub(crate) scopes: Vec<DesignParameterScope>,
     pub(crate) neutral_parameters: Vec<NeutralParameter>,
     pub(crate) neutral_features: Vec<Feature>,
+    pub(crate) producers: BTreeSet<FeatureId>,
 }
 
 impl Natives {
@@ -409,6 +414,7 @@ impl Natives {
         Self {
             neutral_parameters: parameters.iter().map(neutral_parameter).collect(),
             neutral_features: vec![neutral_feature(&scopes[0], "f3d:model:feature#sketch")],
+            producers: BTreeSet::new(),
             owners: vec![owner(STREAM, 330, 329)],
             parameters,
             scopes,
@@ -432,11 +438,12 @@ impl Natives {
         let mut ir = cadmpeg_ir::CadIr::empty();
         ir.model.parameters = self.neutral_parameters.clone();
         ir.model.features = std::mem::take(&mut self.neutral_features);
-        let archive = super::zip_test::f3d_with_configurations(
-            &super::smbh_geometry_test::synthetic_geometry_smbh(),
+        self.producers = crate::design::configurations::body_producers(&ir.model.features);
+        let archive = super::zip_fixture::f3d_with_configurations(
+            &super::smbh_geometry_fixture::synthetic_geometry_smbh(),
             &[],
         );
-        super::zip_test::with_scan(&archive, |scan| {
+        super::zip_fixture::with_scan(&archive, |scan| {
             super::with_decode_context(|ctx| {
                 crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut Vec::new())
             })
@@ -446,13 +453,19 @@ impl Natives {
         ir.model.configurations
     }
 
-    pub(crate) fn targets(&self) -> ConfigurationTargets<'_> {
+    pub(crate) fn records(&self) -> ConfigurationTargets<'_> {
         ConfigurationTargets {
             parameters: &self.parameters,
             owners: &self.owners,
             scopes: &self.scopes,
-            neutral_parameters: &self.neutral_parameters,
-            neutral_features: &self.neutral_features,
+        }
+    }
+
+    pub(crate) fn targets(&self) -> NeutralTargets<'_> {
+        NeutralTargets {
+            targets: self.records(),
+            parameters: &self.neutral_parameters,
+            features: &self.neutral_features,
         }
     }
 }

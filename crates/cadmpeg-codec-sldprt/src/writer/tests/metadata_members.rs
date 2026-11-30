@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
@@ -192,7 +191,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
         lane,
         &native.feature_histories,
         &renames,
-        cadmpeg_core::decode::ResourceLimits::service(),
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
     .unwrap();
@@ -252,7 +251,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
 fn identical_outputs_and_both_insertion_orders_reconcile_one_member() {
     for name in [
         MEMBER,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         "Contents/DisplayLists",
         "Contents/Config-0-Partition",
     ] {
@@ -513,6 +512,8 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
             active_configuration: false,
             edited_parameters: &HashSet::new(),
             native: None,
+            source: None,
+            member_reads: &crate::writer::default_properties::PropertyReads::default(),
             stale: &std::collections::BTreeSet::new(),
             ctx: &ctx,
         },
@@ -599,7 +600,7 @@ fn legacy_marker_metadata_edits_preserve_the_complete_marker_bytes() {
                 lane,
                 &native.feature_histories,
                 &[],
-                cadmpeg_core::decode::ResourceLimits::service(),
+                &cadmpeg_core::decode::test_support::service_decode_context(),
                 cadmpeg_ir::units::Tolerances::default().linear
             )
             .unwrap(),
@@ -667,7 +668,7 @@ fn marker_replay_requires_reparsed_membership_identity_and_values() {
                 &changed,
                 &native.feature_histories,
                 &[],
-                cadmpeg_core::decode::ResourceLimits::service(),
+                &cadmpeg_core::decode::test_support::service_decode_context(),
                 cadmpeg_ir::units::Tolerances::default().linear
             )
             .is_err(),
@@ -731,7 +732,7 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
 </Keywords>"#;
     let (mut decoded, _) = shared_member_with_sections(
         resolved_features_payload(&[0]),
-        &[("Contents/Keywords", history)],
+        &[("swXmlContents/KeyWords", history)],
     );
     let native = sldprt_native(decoded.ir());
     assert_eq!(native.feature_histories.len(), 1);
@@ -748,7 +749,7 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
     let blocks: Vec<_> = scan
         .blocks
         .iter()
-        .filter(|block| block.section.name() == Some("Contents/Keywords"))
+        .filter(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .collect();
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].payload, history);
@@ -757,15 +758,15 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
     let mut losses = Vec::new();
     let regenerated = crate::history::write::keywords::history_member(
         &changed,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         &[(
             &native.feature_histories[0],
-            "Contents/Keywords".into(),
+            "swXmlContents/KeyWords".into(),
             history.to_vec(),
         )],
         &[],
         &mut losses,
-        cadmpeg_core::decode::ResourceLimits::desktop(),
+        &cadmpeg_core::decode::test_support::desktop_decode_context(),
     )
     .unwrap()
     .unwrap();
@@ -927,7 +928,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         let (mut decoded, _) = shared_member_with_partition(
             resolved_features_payload(&[0]),
             &[
-                ("Contents/Keywords", history),
+                ("swXmlContents/KeyWords", history),
                 ("swXmlContents/Features", xml),
             ],
             partition,
@@ -978,7 +979,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         let original_history = scan
             .blocks
             .iter()
-            .find(|block| block.section.name() == Some("Contents/Keywords"))
+            .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
             .unwrap();
         assert_eq!(original_history.payload, history);
         if rename {
@@ -1013,7 +1014,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             let changed_history = scan
                 .blocks
                 .iter()
-                .find(|block| block.section.name() == Some("Contents/Keywords"))
+                .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
                 .unwrap();
             assert_ne!(changed_history.payload, history);
             let readback = SldprtCodec

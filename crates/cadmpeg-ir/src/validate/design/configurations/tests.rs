@@ -35,6 +35,16 @@ fn a_scope_names_an_active_configuration_of_its_own() {
 }
 
 #[test]
+fn configuration_positions_are_distinct_per_scope() {
+    let mut ir = document();
+    ir.design.configurations[0].position = Some(0);
+    ir.design.configurations[1].position = Some(1);
+    assert_no_design_finding(&ir);
+    ir.design.configurations[1].position = Some(0);
+    assert_finding(&ir, "2 configurations of the scope state position 0");
+}
+
+#[test]
 fn configuration_parents_stay_in_one_scope_without_cycles() {
     let mut ir = document();
     ir.design.configurations[0].parent = Some(id("configuration", "large"));
@@ -156,7 +166,6 @@ fn parameter_tolerances_need_a_quantity() {
     let mut ir = document();
     let mut text = parameter("text", ValueKind::Text);
     text.tolerance = Some(Tolerance::Basic);
-    text.decimals = Some(2);
     let mut angle = parameter("angle", ValueKind::Quantity(Quantity::ANGLE));
     angle.tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
@@ -175,7 +184,6 @@ fn parameter_tolerances_need_a_quantity() {
     }));
     ir.design.parameters.extend([angle, length, text]);
     assert_finding(&ir, "states a tolerance but its kind is no quantity");
-    assert_finding(&ir, "states `decimals` but its kind is no quantity");
     assert_finding(&ir, "states a fit but its kind is no length");
     assert_finding(&ir, "is not below its upper deviation");
 }
@@ -359,4 +367,73 @@ fn occurrence_keys_name_occurrences_of_spanned_definitions() {
         .occurrences
         .insert(id("occurrence", "foreign"), unchanged());
     assert_finding(&ir, "test:design:occurrence#foreign is owned by");
+}
+
+#[test]
+fn parameter_override_values_follow_the_parameter_kind() {
+    use crate::design::parameter::ParameterValue;
+
+    let mut ir = document();
+    ir.design
+        .parameters
+        .push(parameter("length", ValueKind::Quantity(Quantity::LENGTH)));
+    ir.design.configurations[0].overrides.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    let has_mismatch = |ir: &CadIr| {
+        design_findings(ir)
+            .iter()
+            .any(|f| f.rule.as_str() == "design.override-value-does-not-follow-kind")
+    };
+    assert!(has_mismatch(&ir));
+    ir.design.configurations[0]
+        .overrides
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
+    place(&mut ir, "part", "instance", "part");
+    let mut occurrence = unchanged();
+    occurrence.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    ir.design.scopes[0]
+        .occurrences
+        .insert(id("occurrence", "instance"), occurrence);
+    assert!(has_mismatch(&ir));
+    ir.design.scopes[0]
+        .occurrences
+        .get_mut(&id("occurrence", "instance"))
+        .unwrap()
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
+    let mut shown = arrangement("shown", ArrangementKind::Positional);
+    shown.overrides.parameters.insert(
+        id("parameter", "length"),
+        ParameterOverride {
+            expression: None,
+            value: Some(ParameterValue::Integer(1)),
+        },
+    );
+    ir.design.arrangements.push(shown);
+    assert!(has_mismatch(&ir));
+    ir.design.arrangements[0]
+        .overrides
+        .parameters
+        .get_mut(&id("parameter", "length"))
+        .unwrap()
+        .value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    assert!(!has_mismatch(&ir));
 }

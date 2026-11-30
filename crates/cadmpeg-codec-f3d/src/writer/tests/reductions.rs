@@ -15,12 +15,12 @@ use cadmpeg_ir::topology::{EdgeCarrier, ShellMember};
 
 use crate::loss::F3dLossCode;
 use crate::test_support::assert_written_with_loss;
-use crate::test_support::native_test::{f3d_native, f3d_native_mut};
-use crate::test_support::smbh_geometry_test::{
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_two_body_smbh, synthetic_wire_body_smbh,
 };
-use crate::test_support::smbh_pcurves_test::synthetic_geometry_with_pcurve_smbh;
-use crate::test_support::zip_test::f3d_with_smbh;
+use crate::test_support::smbh_pcurves_fixture::synthetic_geometry_with_pcurve_smbh;
+use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
 fn source_less(smbh: &[u8]) -> CadIr {
@@ -235,7 +235,7 @@ fn a_pcurve_with_no_native_form_is_omitted_and_the_face_written() {
 }
 
 #[test]
-fn configurations_without_native_design_records_are_dropped_by_name() {
+fn configurations_only_in_the_old_arena_are_not_named() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/golden/fixtures/design_configuration.f3d"
@@ -247,12 +247,17 @@ fn configurations_without_native_design_records_are_dropped_by_name() {
     let (mut ir, _, _) = decoded.into_parts();
     ir.source = None;
     ir.native = cadmpeg_ir::native::Native::default();
+    assert!(ir.design.scopes.is_empty());
+    assert!(ir.design.configurations.is_empty());
     let configuration = ir.model.configurations[0].id.to_string();
-    assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterConfigurationOmitted.kind().to_string(),
-        &configuration,
+    let (report, _) = write(&ir);
+    assert!(
+        report.losses.iter().all(|loss| {
+            loss.code.to_string() != F3dLossCode::WriterConfigurationOmitted.kind().to_string()
+                && !loss.message.contains(&configuration)
+        }),
+        "{:#?}",
+        report.losses
     );
 }
 

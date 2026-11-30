@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part parameters and formulas in the v11 design layer.
 
-#![allow(clippy::unwrap_used)]
-
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -77,6 +75,21 @@ fn a_literal_parameter_holds_its_stored_value() {
     assert_eq!(thickness.native_ref, legacy.native_ref);
 }
 
+/// A user parameter takes its rank in the stored order of the user
+/// parameters as its position.
+#[test]
+fn a_user_parameter_is_placed_by_its_stored_rank() {
+    let result = decode(standard_catpart_with_formula_relation(4, false));
+    let legacy = &result.ir().model.parameters;
+    assert!(legacy.len() > 1);
+    for model in legacy {
+        assert_eq!(
+            parameter(&result, &model.name).position,
+            Some(model.ordinal)
+        );
+    }
+}
+
 #[test]
 fn a_formula_of_unit_arithmetic_is_neutral() {
     let result = decode(standard_catpart_with_formula_relation(4, false));
@@ -145,6 +158,7 @@ fn a_predicate_keeps_its_source_text_with_resolved_bindings() {
                 ExpressionToken::Reference(x),
                 ExpressionToken::Text(">=0)".into()),
             ],
+            unplaced: Vec::new(),
         })
     );
 }
@@ -212,6 +226,7 @@ fn a_formula_whose_tree_disagrees_with_its_stored_value_keeps_its_source_text() 
                 ExpressionToken::Reference(width),
                 ExpressionToken::Text("+1mm".into()),
             ],
+            unplaced: Vec::new(),
         })
     );
 }
@@ -276,6 +291,7 @@ fn a_formula_that_is_one_input_of_another_kind_keeps_its_text() {
             Expression::Source {
                 dialect: ExpressionDialect::Catia,
                 tokens: vec![ExpressionToken::Text("#1_".into())],
+                unplaced: Vec::new(),
             }
         );
     }
@@ -303,6 +319,7 @@ fn a_formula_that_is_one_input_with_no_neutral_reading_is_named_as_dropping_it()
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Catia,
             tokens: vec![ExpressionToken::Text("#1_ /2".into())],
+            unplaced: Vec::new(),
         })
     );
     let input = &parameter(&result, "Thickness").id;
@@ -347,6 +364,7 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Catia,
         tokens,
+        unplaced: Vec::new(),
     };
     let tree = |text: &str, refs: &[ParameterRef]| {
         Expression::Neutral(Neutral(expr::parse(text, refs, &[]).unwrap()))

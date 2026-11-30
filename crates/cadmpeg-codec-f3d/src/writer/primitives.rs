@@ -4,10 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::design::configurations::{ConfigurationTargets, Projection};
-use crate::design::decode::record::is_fatal;
 use crate::native::F3dNative;
-use crate::records::configuration::DesignConfiguration;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -28,87 +25,6 @@ pub(super) fn f3d_native(
         .map(|namespace| F3dNative::load_inner(ctx, namespace))
         .transpose()
         .map_err(Into::into)
-}
-
-/// The records that the configured objects of `native` name, in `native`
-/// and in `target`.
-pub(super) fn configuration_targets<'a>(
-    target: &'a CadIr,
-    native: &'a F3dNative,
-) -> ConfigurationTargets<'a> {
-    ConfigurationTargets {
-        parameters: &native.design_parameters,
-        owners: &native.design_parameter_owners,
-        scopes: &native.design_parameter_scopes,
-        neutral_parameters: &target.model.parameters,
-        neutral_features: &target.model.features,
-    }
-}
-
-/// The projection of the configuration tables `documents`, as the decoder
-/// makes it: a projection the decoder recovers from states no
-/// configuration and no table.
-pub(super) fn projection(
-    documents: &[DesignConfiguration],
-    targets: &ConfigurationTargets<'_>,
-) -> Result<Projection, CodecError> {
-    match crate::design::configurations::project(documents, targets) {
-        Ok(projection) => Ok(projection),
-        Err(error) if is_fatal(&error) => Err(error),
-        Err(_) => Ok(Projection::default()),
-    }
-}
-
-/// `projection` with its active configuration reconciled with `features`,
-/// and `features` with the suppression that the active configuration gives
-/// them. The active row supplies the state of a feature that states none;
-/// every other feature keeps its state. A reconciliation that fails leaves
-/// both as they are.
-pub(super) fn reconciled(
-    projection: Projection,
-    features: &mut [Feature],
-) -> Result<Projection, CodecError> {
-    if !projection
-        .configurations
-        .iter()
-        .any(|configuration| configuration.active)
-    {
-        return Ok(projection);
-    }
-    let mut configurations = projection.configurations.clone();
-    let mut reconciled = features.to_vec();
-    let undecided = features
-        .iter()
-        .filter(|feature| feature.suppressed.is_none())
-        .map(|feature| feature.id.clone())
-        .collect::<BTreeSet<_>>();
-    match crate::design::configurations::reconcile_active_configurations(
-        &mut reconciled,
-        &mut configurations,
-        &undecided,
-    ) {
-        Ok(()) => {
-            features.clone_from_slice(&reconciled);
-            Ok(Projection {
-                configurations,
-                ..projection
-            })
-        }
-        Err(error) if is_fatal(&error) => Err(error),
-        Err(_) => Ok(projection),
-    }
-}
-
-/// The configurations the decoder states for `documents`, and the table
-/// whose rows they project.
-pub(super) fn decoded_configurations(
-    documents: &[DesignConfiguration],
-    targets: &ConfigurationTargets<'_>,
-) -> Result<Projection, CodecError> {
-    reconciled(
-        projection(documents, targets)?,
-        &mut targets.neutral_features.to_vec(),
-    )
 }
 
 /// The property prefix of a suppressed state that the decoder infers in an
@@ -228,8 +144,7 @@ fn differing<'k, K: Ord, V: PartialEq>(
 
 /// The fields that a table row states, other than its name, which `read`
 /// states otherwise than `stated`: material, bodies, properties, parameter
-/// expressions and values, and the evaluation, definition and dependencies
-/// of each feature state. A configuration that states no override of a
+/// expressions and values, and the evaluation of each feature state. A configuration that states no override of a
 /// feature or a parameter resolves it to its base in `bases`.
 pub(super) fn differences(
     stated: &Configuration,
@@ -308,20 +223,6 @@ pub(super) fn differences(
                         Some(&read.evaluation),
                     ));
                 }
-                if stated.definition != read.definition {
-                    fields.push(Difference::of(
-                        format!("{field}.definition"),
-                        Some(&stated.definition),
-                        Some(&read.definition),
-                    ));
-                }
-                if stated.dependencies != read.dependencies {
-                    fields.push(Difference::of(
-                        format!("{field}.dependencies"),
-                        Some(&stated.dependencies),
-                        Some(&read.dependencies),
-                    ));
-                }
             }
             (stated, read) => fields.push(Difference::of(
                 field,
@@ -339,16 +240,14 @@ pub(super) fn same_row(left: &Configuration, right: &Configuration, bases: &Base
     left.name == right.name && differences(left, right, bases).is_empty()
 }
 
-/// Whether `configurations` are the ones the decoder states for
-/// `documents`: the same ids, positions, activity, source slots and native
-/// records, and the same rows ([`same_row`]).
+/// Whether `configurations` are the rows `decoded`: the same ids, positions,
+/// activity, source slots and native records, and the same rows
+/// ([`same_row`]).
 pub(super) fn projects(
     configurations: &[Configuration],
-    documents: &[DesignConfiguration],
-    targets: &ConfigurationTargets<'_>,
-) -> Result<bool, CodecError> {
-    let decoded = decoded_configurations(documents, targets)?.configurations;
-    let bases = bases(targets.neutral_features, targets.neutral_parameters);
+    decoded: &[Configuration],
+    bases: &Bases<'_>,
+) -> bool {
     let identity = |configuration: &Configuration| {
         (
             configuration.id.clone(),
@@ -358,10 +257,11 @@ pub(super) fn projects(
             configuration.native_ref.clone(),
         )
     };
-    Ok(configurations.len() == decoded.len()
-        && configurations.iter().zip(&decoded).all(|(left, right)| {
-            identity(left) == identity(right) && same_row(left, right, &bases)
-        }))
+    configurations.len() == decoded.len()
+        && configurations
+            .iter()
+            .zip(decoded)
+            .all(|(left, right)| identity(left) == identity(right) && same_row(left, right, bases))
 }
 
 pub(crate) fn validate_assembly_projection(
@@ -414,29 +314,11 @@ pub(crate) fn validate_assembly_projection(
     );
     let mut selected = target.model.assembly_joints.clone();
     let parents = crate::tree::parent_ids(&expanded.definitions, &expanded.occurrences);
-    let keys = native
-        .design_component_occurrences
-        .iter()
-        .map(|carrier| (carrier.id.as_str(), carrier.occurrence_guid.as_str()))
-        .chain(native.xref_references.iter().filter_map(|reference| {
-            Some((
-                reference.id.as_str(),
-                reference
-                    .placement_source
-                    .as_ref()?
-                    .occurrence_guid
-                    .as_ref()?
-                    .as_str(),
-            ))
-        }))
-        .chain(native.design_parameter_scopes.iter().filter_map(|scope| {
-            let key = scope
-                .component_insert_construction()?
-                .occurrence_key
-                .as_ref()?;
-            Some((scope.id.as_str(), key.value.as_str()))
-        }))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let keys = crate::design::assembly::operand_keys::OperandKeys::new(
+        &native.design_component_occurrences,
+        &native.xref_references,
+        &native.design_parameter_scopes,
+    );
     for connector in selected
         .iter_mut()
         .flat_map(cadmpeg_ir::products::AssemblyJoint::connectors_mut)
@@ -446,25 +328,7 @@ pub(crate) fn validate_assembly_projection(
             occurrence_path,
         } = &mut connector.operand.container
         {
-            let mut consumed = 0;
-            for key in occurrence_path.iter() {
-                let mut children = expanded.occurrences.iter().filter(|child| {
-                    parents.get(&child.id) == Some(occurrence)
-                        && child
-                            .native_ref
-                            .as_deref()
-                            .and_then(|id| keys.get(id))
-                            .is_some_and(|native_key| native_key.eq_ignore_ascii_case(key))
-                });
-                match (children.next(), children.next()) {
-                    (Some(child), None) => {
-                        *occurrence = child.id.clone();
-                        consumed += 1;
-                    }
-                    _ => break,
-                }
-            }
-            occurrence_path.drain(..consumed);
+            keys.descend(&expanded.occurrences, &parents, occurrence, occurrence_path);
         }
     }
     if selected != projected.joints {

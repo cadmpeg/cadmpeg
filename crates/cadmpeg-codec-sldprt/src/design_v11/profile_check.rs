@@ -23,6 +23,7 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse, SketchId};
 
@@ -88,7 +89,7 @@ impl Difference {
 /// Why the check did not compare a `Sketch` pick's regions with the stored
 /// profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Unchecked {
+pub(crate) enum Unchecked {
     /// The sketch holds no curve other than points and construction curves,
     /// so the pick takes no region.
     NoProfileCurve,
@@ -117,7 +118,7 @@ impl Unchecked {
 
 /// The curve of each non-construction entity of `sketch` other than a
 /// point.
-pub(super) fn curves<'a>(
+pub(crate) fn curves<'a>(
     sketch: &SketchId,
     entities: &'a [SketchEntity<Planar>],
 ) -> Result<HashMap<&'a SketchEntityId, &'a PlanarCurve>, Unchecked> {
@@ -137,6 +138,58 @@ pub(super) fn curves<'a>(
         }
     }
     Ok(curves)
+}
+
+/// The closed chains of `curves`, where each curve is in one and no curve
+/// touches another between its ends: each chain by its curves in walking
+/// order, the chains by their first curve. `None` where the curves are no
+/// such set.
+pub(crate) fn whole_chains<'a>(
+    curves: &HashMap<&'a SketchEntityId, &PlanarCurve>,
+) -> Option<Vec<Vec<&'a SketchEntityId>>> {
+    let arrangement = Arrangement::new(curves, |_| false).ok()?;
+    let pieces = &arrangement.pieces;
+    if pieces.len() != arrangement.ids.len()
+        || pieces.iter().any(|piece| {
+            piece.repeats.is_some() || piece.joints.is_some_and(|[start, end]| start == end)
+        })
+    {
+        return None;
+    }
+    let mut at_joint = vec![Vec::new(); arrangement.joints.len()];
+    for (index, piece) in pieces.iter().enumerate() {
+        for joint in piece.joints.into_iter().flatten() {
+            at_joint[joint].push(index);
+        }
+    }
+    if at_joint.iter().any(|pieces| pieces.len() != 2) {
+        return None;
+    }
+    let mut walked = vec![false; pieces.len()];
+    let mut chains = Vec::new();
+    for first in 0..pieces.len() {
+        let mut chain = Vec::new();
+        let mut next = Some((first, pieces[first].joints.map(|[_, end]| end)));
+        while let Some((index, end)) = next.filter(|(index, _)| !walked[*index]) {
+            walked[index] = true;
+            chain.push(arrangement.ids[pieces[index].entity]);
+            next = end.and_then(|joint| {
+                let other = at_joint[joint]
+                    .iter()
+                    .copied()
+                    .find(|&other| other != index)?;
+                let far = pieces[other]
+                    .joints?
+                    .into_iter()
+                    .find(|&far| far != joint)?;
+                Some((other, Some(far)))
+            });
+        }
+        if !chain.is_empty() {
+            chains.push(chain);
+        }
+    }
+    Some(chains)
 }
 
 /// How the closed regions of the sketch whose curves are `curves` differ
@@ -194,6 +247,110 @@ pub(super) fn check(
     found.sort();
     found.dedup();
     Ok(found)
+}
+
+pub(super) fn stored_regions(
+    loops: &[Vec<SketchEntityUse>],
+    curves: &HashMap<&SketchEntityId, &PlanarCurve>,
+) -> Option<Vec<SketchRegion>> {
+    let boundary = loops
+        .iter()
+        .flatten()
+        .map(|usage| {
+            let id = &usage.entity;
+            Some((id, *curves.get(id)?))
+        })
+        .collect::<Option<HashMap<_, _>>>()?;
+    if boundary.len() != loops.iter().map(Vec::len).sum::<usize>() {
+        return None;
+    }
+    let arrangement = Arrangement::new(&boundary, |_| false).ok()?;
+    if arrangement.pieces.len() != boundary.len()
+        || arrangement
+            .pieces
+            .iter()
+            .any(|piece| piece.repeats.is_some())
+    {
+        return None;
+    }
+    let mut degree = vec![0_u32; arrangement.joints.len()];
+    for joint in arrangement
+        .pieces
+        .iter()
+        .filter_map(|piece| piece.joints)
+        .flatten()
+    {
+        degree[joint] += 1;
+    }
+    if degree.iter().any(|&degree| degree != 2) {
+        return None;
+    }
+    let rings = loops
+        .iter()
+        .map(|uses| ring(uses, &arrangement))
+        .collect::<Option<Vec<_>>>()?;
+    if rings
+        .iter()
+        .map(Vec::len)
+        .sum::<usize>()
+        .checked_mul(rings.len())?
+        > CLASSIFY_BUDGET
+    {
+        return None;
+    }
+    let mut parents = vec![Vec::new(); rings.len()];
+    for (index, ring) in rings.iter().enumerate() {
+        let point = *ring.first()?;
+        let area = edges(ring)
+            .map(|(a, b)| {
+                (a[0] - point[0]) * (b[1] - point[1]) - (a[1] - point[1]) * (b[0] - point[0])
+            })
+            .sum::<f64>();
+        if !area.is_finite() || area == 0.0 {
+            return None;
+        }
+        for (other, boundary) in rings.iter().enumerate() {
+            if index == other {
+                continue;
+            }
+            if on_boundary(boundary, point) {
+                return None;
+            }
+            if contains(boundary, point) {
+                parents[index].push(other);
+            }
+        }
+    }
+    let uses = |index: usize| {
+        loops[index]
+            .iter()
+            .map(|usage| BoundaryUse {
+                entity: usage.entity.clone(),
+                fragment: None,
+            })
+            .collect()
+    };
+    let mut regions = Vec::new();
+    let mut outer = HashMap::new();
+    for (index, containers) in parents.iter().enumerate() {
+        if containers.len() % 2 == 0 {
+            outer.insert(index, regions.len());
+            regions.push(SketchRegion {
+                outer: uses(index),
+                holes: Vec::new(),
+            });
+        }
+    }
+    for (index, containers) in parents.iter().enumerate() {
+        if containers.len() % 2 != 0 {
+            let parent = containers
+                .iter()
+                .copied()
+                .find(|&candidate| parents[candidate].len() + 1 == containers.len())?;
+            regions[*outer.get(&parent)?].holes.push(uses(index));
+        }
+    }
+    (!regions.is_empty()).then_some(regions)
 }
 
 /// The curves of `state_zero`, where a curve of `live` closes in the whole

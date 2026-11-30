@@ -30,6 +30,7 @@ fn design_parameter(key: &str, kind: ValueKind) -> DesignParameter {
         id: parameter_id(key),
         scope: ProductDefinitionId::mint("test:model:definition#part").expect("valid identity"),
         owner: None,
+        position: None,
         name: Some(NonBlankString::new(key).expect("nonblank name")),
         kind,
         unit: None,
@@ -37,7 +38,6 @@ fn design_parameter(key: &str, kind: ValueKind) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -402,7 +402,6 @@ fn basic_and_single_limit_need_a_stated_nominal() {
             Some(Tolerance::SingleLimit(LimitSide::Minimum)),
             None,
         ),
-        stating(PmiDimensionKind::Size, None, Some(Tolerance::General), None),
     ]);
     assert_errors(&mut ir, "", 0);
 
@@ -464,7 +463,7 @@ fn warnings(ir: &mut CadIr) -> Vec<Finding> {
 }
 
 #[test]
-fn a_bound_dimension_restating_its_parameters_tolerance_or_decimals_is_a_warning() {
+fn a_bound_dimension_restating_its_parameters_tolerance_is_a_warning() {
     let mut ir = bound_document(
         [("length", ValueKind::Quantity(Quantity::LENGTH))],
         [stating(
@@ -475,15 +474,12 @@ fn a_bound_dimension_restating_its_parameters_tolerance_or_decimals_is_a_warning
         )],
     );
     ir.design.parameters[0].tolerance = Some(Tolerance::Deviations(deviations(-0.1, 0.2)));
-    ir.design.parameters[0].decimals = Some(3);
     assert!(warnings(&mut ir).is_empty());
 
     ir.design.parameters[0].tolerance = Some(Tolerance::Deviations(deviations(-0.1, 0.1)));
-    ir.design.parameters[0].decimals = Some(2);
     let found = warnings(&mut ir);
-    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(found.len(), 1, "{found:#?}");
     assert!(found[0].message.contains("(D61)"));
-    assert!(found[1].message.contains("(D60)"));
 }
 
 #[test]

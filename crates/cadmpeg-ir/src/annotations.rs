@@ -18,17 +18,17 @@ use crate::provenance::{AnnotationProvenance, Exactness, StreamName};
 mod key;
 mod named;
 mod sparse;
-pub use key::{AnnotationKey, AnnotationTarget, Qualifier};
-pub(crate) use named::{delta_records, deltas, design_and_process_records, Removed};
+pub use key::{AnnotationKey, AnnotationTarget};
+pub(crate) use named::{delta_records, deltas, design_records, Removed};
 pub use sparse::{PreparedAnnotationDelta, SparseAnnotationTransaction};
 
 /// Document-wide provenance and exactness tables keyed by annotation key.
 ///
 /// The key of a top-level entity is its globally unique entity id. The key
-/// of a record inside the delta of an evaluation or a process state is the
-/// id of that evaluation or process state, one space, and the record's id.
-/// Validation reports a key whose qualifier names no evaluation or process
-/// state with a delta, or whose record that delta does not hold, as it
+/// of a record inside the delta of an evaluation is the evaluation's id, one
+/// space, and the record's id.
+/// Validation reports a key whose qualifier names no evaluation with a
+/// delta, or whose record that delta does not hold, as it
 /// reports a key that names no entity.
 ///
 /// An entity absent from `exactness` is byte-exact.
@@ -677,6 +677,34 @@ impl Annotations {
         self.exactness.retain(|key, _| keep(key.owner()));
     }
 
+    /// The annotations of each entity that `keep` selects, keyed as the
+    /// record of that id in the delta of `qualifier` (§3.2).
+    #[must_use]
+    pub fn in_delta(
+        &self,
+        qualifier: &crate::design::ids::EvaluationId,
+        mut keep: impl FnMut(&str) -> bool,
+    ) -> Self {
+        let mut out = Self::default();
+        let mut moved = |key: &AnnotationKey| match key.target() {
+            AnnotationTarget::Entity(id) if keep(id) => {
+                Some(AnnotationKey::qualified(qualifier.as_str(), id))
+            }
+            _ => None,
+        };
+        for (key, provenance) in &self.provenance {
+            if let Some(key) = moved(key) {
+                out.provenance.insert(key, provenance.clone());
+            }
+        }
+        for (key, note) in &self.exactness {
+            if let Some(key) = moved(key) {
+                out.exactness.insert(key, note.clone());
+            }
+        }
+        out
+    }
+
     /// Replace each id that a key of either table holds by `map` of that id,
     /// calling `map` once per id in increasing order. A collision leaves both
     /// tables unchanged.
@@ -1177,7 +1205,9 @@ mod tests {
             );
             let text = json::to_string(&sidecar).expect("serialize sidecar");
             assert_eq!(
-                crate::source_fidelity::DecodeSidecar::from_json(&text).unwrap(),
+                crate::source_fidelity::DecodeSidecar::read(&text)
+                    .map(|(sidecar, _)| sidecar)
+                    .unwrap(),
                 sidecar
             );
             assert_eq!(text.matches(r#""position":"derived""#).count(), 1);
@@ -1185,7 +1215,8 @@ mod tests {
                 r#""position":"derived""#,
                 r#""position":"derived","position":"unknown""#,
             );
-            let error = crate::source_fidelity::DecodeSidecar::from_json(&duplicate)
+            let error = crate::source_fidelity::DecodeSidecar::read(&duplicate)
+                .map(|(sidecar, _)| sidecar)
                 .expect_err("a repeated field key cannot replace its first value");
             assert!(
                 error.to_string().contains("duplicate key position"),

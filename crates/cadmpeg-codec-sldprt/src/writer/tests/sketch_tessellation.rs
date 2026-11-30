@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
@@ -92,7 +91,7 @@ fn semantic_writer_round_trips_planar_and_spatial_sketch_space() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Sketch Name="Spatial path" Type="3DSketch" id="40"/>
             <Sketch Name="Profile" Type="Sketch" id="41"/>
@@ -209,13 +208,12 @@ fn semantic_writer_applies_line_sketch_edits() {
 fn semantic_writer_applies_compressed_line_sketch_edits() {
     use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+    let image = crate::test_support::container::native_envelope_fixture(
+        &sldprt_with_compressed_nested_sketch_profile(&triangle_body()),
+    );
     let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_compressed_nested_sketch_profile(
-                &triangle_body(),
-            )),
-            &DecodeOptions::default(),
-        )
+        .decode(&mut Cursor::new(&image), &DecodeOptions::default())
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
     let point_ref = decoded.ir().model.sketch_entities[0].endpoint_refs[0].clone();
@@ -242,12 +240,18 @@ fn semantic_writer_applies_compressed_line_sketch_edits() {
     }
 
     let mut written = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut written,
-    )
-    .unwrap();
+    let limits = cadmpeg_core::decode::ResourceLimits {
+        max_input_bytes: cadmpeg_core::decode::u64_from_index(image.len()),
+        ..cadmpeg_core::decode::ResourceLimits::desktop()
+    };
+    SldprtCodec
+        .plan(EncodeInput {
+            limits,
+            ..EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
+        })
+        .unwrap()
+        .write_to(&mut written)
+        .unwrap();
     let scan = crate::test_support::container::scan(&written);
     let lane = scan
         .blocks
@@ -679,7 +683,7 @@ fn semantic_writer_round_trips_all_supported_lanes_together() {
         "Contents/DisplayLists",
         &display_list_payload(),
     ));
-    source.extend(make_block(0x42, "Contents/Keywords", br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel"/><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12.5mm</Dimension></Extrusion></Keywords>"#));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel"/><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12.5mm</Dimension></Extrusion></Keywords>"#));
     source.extend(make_block(0x77, "Contents/CustomData", b"opaque-state"));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -902,8 +906,8 @@ fn semantic_writer_expands_indexed_tessellation() {
         vec![TessellationChannel::new(
             cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
             1,
-            7,
-            2,
+            cadmpeg_ir::codec_name!("sldprt:7"),
+            Some(2),
             vec![10, 11, 12, 13],
         )
         .expect("valid channel")],

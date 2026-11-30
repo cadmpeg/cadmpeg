@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
-#![allow(clippy::unwrap_used)]
-
 use cadmpeg_ir::features::extents::AngularTermination;
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::operation_settings::BooleanOp;
@@ -45,7 +43,7 @@ fn semantic_writer_round_trips_reference_coordinate_system() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><CoordinateSystem Name="Fixture" Type="ReferenceCoordinateSystem" id="28" Origin="1mm,2mm,3mm" XAxis="1,0,0" YAxis="0,1,0" ZAxis="0,0,1"/></Keywords>"#,
     ));
     let source_partition =
@@ -147,7 +145,7 @@ fn semantic_writer_round_trips_equation_driven_curve() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><EquationDrivenCurve Name="Spiral" Type="EquationDrivenCurve" id="29" Parameter="t" XEquation="10*cos(t)" YEquation="10*sin(t)" ZEquation="t" Start="0" End="6.283185307179586" Closed="false"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -224,7 +222,7 @@ fn semantic_writer_round_trips_helix() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Helix Name="Coil" Type="HelixSpiral" id="30" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1" Clockwise="true" Taper="none"><Dimension Name="Radius">4mm</Dimension><Dimension Name="Pitch">-2mm</Dimension><Dimension Name="Revolutions">3.5</Dimension></Helix></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -328,7 +326,7 @@ fn semantic_writer_round_trips_slash_named_helix() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Coil" Type="Helix/Spiral" id="30" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1"><Dimension Name="Radius">4mm</Dimension><Dimension Name="Pitch">2mm</Dimension><Dimension Name="Revolutions">3.5</Dimension></Feature></Keywords>"#,
     ));
     source.extend(make_block(
@@ -401,7 +399,7 @@ fn semantic_writer_round_trips_native_axis_helix() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         r#"<Keywords><Feature Name="Helix/Spiral1" Type="Helix/Spiral" id="30"><Dimension Name="D3">3200</Dimension><Dimension Name="D4">12800</Dimension><Dimension Name="D5">0.25</Dimension><Dimension Name="D7">0°</Dimension></Feature></Keywords>"#
             .as_bytes(),
     ));
@@ -496,7 +494,7 @@ fn semantic_writer_keeps_stored_embedded_helix_geometry_and_names_the_edit() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         r#"<Keywords><Feature Name="Helix/Spiral1" Type="Helix/Spiral" id="30"><Dimension Name="D3">3200</Dimension><Dimension Name="D4">12800</Dimension><Dimension Name="D5">0.25</Dimension><Dimension Name="D7">0°</Dimension></Feature></Keywords>"#
             .as_bytes(),
     ));
@@ -591,7 +589,7 @@ fn semantic_writer_round_trips_wrap() {
         r#"<Keywords><Wrap Name="Mark" Type="Wrap" id="31" Profile="{face}" Face="{face}" Mode="Emboss" Method="Spline"><Dimension Name="Depth">2mm</Dimension></Wrap></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -709,7 +707,7 @@ fn semantic_writer_round_trips_move_copy_body() {
         r#"<Keywords><MoveBody Name="Copy" Type="MoveCopyBody" id="32" Bodies="{body}" Translation="1mm,2mm,3mm" RotationOrigin="4mm,5mm,6mm" RotationAxis="0,0,1" Copies="2" Frame="model"><Dimension Name="Rotation">90deg</Dimension></MoveBody></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -835,7 +833,7 @@ fn semantic_writer_round_trips_offset_surface() {
         r#"<Keywords><OffsetSurface Name="Offset" Type="OffsetSurface" id="33" Faces="{face}" Knit="true"><Dimension Name="Distance">2mm</Dimension></OffsetSurface></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -899,7 +897,7 @@ fn semantic_writer_round_trips_knit_surface() {
         r#"<Keywords><KnitSurface Name="Knit" Type="Knit" id="34" Faces="{face}" MergeEntities="false" CreateSolid="false" CheckGeometry="true"><Dimension Name="GapTolerance">0.01mm</Dimension></KnitSurface></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -976,7 +974,7 @@ fn semantic_writer_round_trips_cut_with_surface() {
         r#"<Keywords><CutWithSurface Name="Cut" Type="SurfaceCut" id="35" Targets="{body}" Tools="{face}" Reverse="false" ConsumeTool="false"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -1051,7 +1049,7 @@ fn semantic_writer_preserves_missing_cut_with_surface_side_flag() {
         r#"<Keywords><CutWithSurface Name="Cut" Type="SurfaceCut" id="35" Targets="{body}" Tools="{face}" ConsumeTool="false"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = EditableDecodeResult::from(
         SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -1122,7 +1120,7 @@ fn filled_surface_round_trip(edited_continuity: FilledSurfaceContinuity) {
         r#"<Keywords><FilledSurface Name="Fill" Type="FillSurface" id="36" Boundary="{edge}" SupportFaces="{face}" Continuity="Tangent" MergeResult="false" Optimize="true"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -1210,7 +1208,7 @@ fn semantic_writer_keeps_stored_filled_surface_weights_and_names_the_edit() {
     let xml = format!(
         r#"<Keywords><FilledSurface Name="Fill" Type="FillSurface" id="36" Boundary="{edge}" SupportFaces="{face}" Continuity="Tangent" MergeResult="false"/></Keywords>"#
     );
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
@@ -1262,7 +1260,7 @@ fn semantic_writer_keeps_stored_filled_surface_constraints_and_names_the_edit() 
     let xml = format!(
         r#"<Keywords><FilledSurface Name="Fill" Type="FillSurface" id="36" Boundary="{edge}" SupportFaces="{face}" Continuity="Contact" MergeResult="false"/></Keywords>"#
     );
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
@@ -1319,7 +1317,7 @@ fn semantic_writer_round_trips_trim_surface() {
         r#"<Keywords><TrimSurface Name="Trim" Type="SurfaceTrim" id="37" Faces="{face}" Tool="{edge}" Keep="Inside" Split="false"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -1394,7 +1392,7 @@ fn semantic_writer_round_trips_extend_surface() {
         r#"<Keywords><ExtendSurface Name="Extend" Type="SurfaceExtend" id="38" Faces="{face}" Method="Natural" CornerMode="Merge"><Dimension Name="Distance">2mm</Dimension></ExtendSurface></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -1469,7 +1467,7 @@ fn semantic_writer_round_trips_all_ruled_surface_modes() {
         r#"<Keywords><RuledSurface Name="Ruled" Type="SurfaceRuled" id="39" Edges="{edge}" SupportFaces="{face}" Mode="Direction" Direction="0,0,1" Trim="true"><Dimension Name="Distance">2mm</Dimension></RuledSurface></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -1580,7 +1578,7 @@ fn semantic_writer_round_trips_projected_curve() {
         r#"<Keywords><ProjectedCurve Name="Projection" Type="ProjectionCurve" id="40" Source="{edge}" TargetFaces="{face}" Direction="0,0,1" Bidirectional="false" Simplify="true"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -1666,7 +1664,7 @@ fn semantic_writer_round_trips_ordered_composite_curve() {
         r#"<Keywords><CompositeCurve Name="Chain" Type="CompositeCurve" id="41" Segments="{first};{second}" Closed="false" Simplify="true"/></Keywords>"#
     );
     let mut source = base_bytes;
-    source.extend(make_block(0x42, "Contents/Keywords", xml.as_bytes()));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -1732,7 +1730,7 @@ fn semantic_writer_round_trips_typed_revolution() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Revolve Name="Turn" Type="Revolve" id="17" AxisOrigin="10mm,20mm,30mm" AxisDirection="0,1,0" Operation="Join"><Dimension Name="Angle">180deg</Dimension></Revolve></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1806,7 +1804,7 @@ fn semantic_writer_retains_partial_native_revolution_construction() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Revolve Name="Unknown turn" Type="Revolve" id="17" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1"/></Keywords>"#,
     ));
 
@@ -1883,7 +1881,7 @@ fn semantic_writer_round_trips_all_revolution_extents() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="TurnProfile" Type="Sketch" id="40"/><Revolve Name="One" Type="Revolve" id="41" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1" EndCondition="OneSided" Operation="Join"><Dimension Name="Angle">90deg</Dimension></Revolve><Revolve Name="Sym" Type="Revolve" id="42" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,1,0" EndCondition="Symmetric" Operation="NewBody"><Dimension Name="Angle">180deg</Dimension></Revolve><Revolve Name="Two" Type="Revolve" id="43" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="1,0,0" EndCondition="TwoSided" Operation="Cut"><Dimension Name="Angle">30deg</Dimension><Dimension Name="Angle2">60deg</Dimension></Revolve></Keywords>"#,
     ));
     let decoded = SldprtCodec

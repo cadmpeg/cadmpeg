@@ -80,6 +80,7 @@ pub struct ShadedTriangle<N = Vector3> {
 /// clamp on a length the type proved is at least three.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{V}Strip"))]
 #[serde(transparent)]
 pub struct Strip<V>(Vec<V>);
 
@@ -126,6 +127,7 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strip<V> {
 /// into triangles is total.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "{V}Strips"))]
 #[serde(transparent)]
 pub struct Strips<V>(Vec<Strip<V>>);
 
@@ -902,10 +904,15 @@ struct TessellationChannelWire {
     addressing: ChannelAddressing,
     /// Byte size of one element of `data`.
     item_size: u32,
-    /// Source channel-kind tag.
-    kind: u32,
-    /// Source per-channel flag word.
-    flags: u32,
+    /// Codec-qualified channel kind, `codec:name`.
+    kind: crate::design::names::CodecName,
+    /// Source flag word. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_channel_flags"
+    )]
+    flags: Option<u32>,
     /// Raw channel payload.
     #[serde(with = "crate::bytes")]
     #[cfg_attr(feature = "schema", schemars(with = "String"))]
@@ -1150,8 +1157,8 @@ pub struct MeshColors {
 pub struct TessellationChannel {
     addressing: ChannelAddressing,
     item_size: u32,
-    kind: u32,
-    flags: u32,
+    kind: crate::design::names::CodecName,
+    flags: Option<u32>,
     data: Vec<u8>,
     /// Element count, computed and bounded at construction. The channel is
     /// immutable once built, so this is the count [`Self::data`] holds.
@@ -1677,8 +1684,8 @@ impl TessellationChannel {
     pub fn new(
         addressing: ChannelAddressing,
         item_size: u32,
-        kind: u32,
-        flags: u32,
+        kind: crate::design::names::CodecName,
+        flags: Option<u32>,
         data: Vec<u8>,
     ) -> Result<Self, TessellationError> {
         let item_size_usize = usize::try_from(item_size)
@@ -1729,15 +1736,15 @@ impl TessellationChannel {
         self.item_size
     }
 
-    /// Source channel-kind tag.
+    /// Codec-qualified channel kind.
     #[must_use]
-    pub const fn kind(&self) -> u32 {
-        self.kind
+    pub fn kind(&self) -> &str {
+        self.kind.as_str()
     }
 
-    /// Source per-channel flag word.
+    /// Source flag word, absent when the source states none.
     #[must_use]
-    pub const fn flags(&self) -> u32 {
+    pub const fn flags(&self) -> Option<u32> {
         self.flags
     }
 
@@ -1865,6 +1872,7 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_source_id, String, "source_id");
 cadmpeg_core::named_optional_field!(deserialize_face, FaceId, "face");
+cadmpeg_core::named_optional_field!(deserialize_channel_flags, u32, "flags");
 cadmpeg_core::named_optional_field!(deserialize_colors, MeshColors, "colors");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 

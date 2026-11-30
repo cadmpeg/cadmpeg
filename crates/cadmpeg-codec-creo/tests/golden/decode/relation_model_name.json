@@ -53,7 +53,8 @@
                     "kind": "text",
                     "value": "rel_model_name()"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -76,8 +77,6 @@
           }
         }
       ],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -146,7 +145,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -158,7 +156,6 @@
           "label": "widget.prt ",
           "occurrences": [],
           "part_number": "widget.prt ",
-          "representations": [],
           "source_name": "widget.prt ",
           "storage": {
             "document": {},
@@ -169,8 +166,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -207,23 +203,9 @@
         ]
       }
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

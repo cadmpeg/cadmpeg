@@ -1,654 +1,20 @@
 //! Sketch record patching in native streams.
 
-use super::SKETCH_POINT_TOLERANCE;
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
-    VertexId,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{Sketch, SketchGeometry, SketchGeometryDefinition};
-use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
-};
+use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::units::FinitePoint2;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Read;
+use std::collections::BTreeMap;
 use std::io::Write;
 
 const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
 
-/// The namespace every identity a written sketch generates is composed under.
-fn sketch_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
-    cadmpeg_ir::identity_namespace!("sldprt", "generated", "sketch")
-}
-
-pub(super) fn sketch_brep(
-    source: &cadmpeg_ir::CadIr,
-    sketch: &Sketch,
-) -> Result<cadmpeg_ir::CadIr, cadmpeg_core::CodecError> {
-    let (origin, normal, u_axis) = sketch
-        .resolved_placement()
-        .map(|(origin, normal, u_axis)| (origin.get(), normal.get(), u_axis.get()))
-        .ok_or_else(|| {
-            cadmpeg_core::CodecError::NotImplemented(format!(
-                "source-less SLDPRT sketch {} requires resolved model-space placement",
-                sketch.id.as_str()
-            ))
-        })?;
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.tolerances = source.tolerances;
-    // The sketch identity is escaped into one key here, once, and every
-    // generated id below is that key with a `:`-separated part appended.
-    let prefix = cadmpeg_ir::ids::IdentityKey::try_new(
-        sketch.id.as_str().replace('%', "%25").replace('#', "%23"),
-    )
-    .map_err(|error| {
-        cadmpeg_core::CodecError::malformed(format_args!(
-            "SLDPRT sketch identity is not identity key text: {error}"
-        ))
-    })?;
-    let body_id = BodyId::compose(
-        &sketch_namespace(),
-        prefix.clone().colon(cadmpeg_ir::identity_key!("body")),
-    );
-    let region_id = RegionId::compose(
-        &sketch_namespace(),
-        prefix.clone().colon(cadmpeg_ir::identity_key!("region")),
-    );
-    let shell_id = ShellId::compose(
-        &sketch_namespace(),
-        prefix.clone().colon(cadmpeg_ir::identity_key!("shell")),
-    );
-    let face_id = FaceId::compose(
-        &sketch_namespace(),
-        prefix.clone().colon(cadmpeg_ir::identity_key!("face")),
-    );
-    let surface_id = SurfaceId::compose(
-        &sketch_namespace(),
-        prefix.clone().colon(cadmpeg_ir::identity_key!("surface")),
-    );
-    let v_axis = normal.cross(u_axis);
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, normal, u_axis)
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        )),
-        source_object: None,
-        native_ref: None,
-    });
-    let ordered_entities = source
-        .model
-        .sketch_entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id)
-        .collect::<Vec<_>>();
-    let entities = ordered_entities
-        .iter()
-        .copied()
-        .map(|entity| (entity.id().clone(), entity))
-        .collect::<HashMap<_, _>>();
-    let referenced = sketch
-        .profiles
-        .iter()
-        .flatten()
-        .map(|entity_use| entity_use.entity.clone())
-        .collect::<HashSet<_>>();
-    if let Some(entity) = ordered_entities.iter().find(|entity| {
-        !referenced.contains(entity.id())
-            && !matches!(
-                *entity.geometry.definition(),
-                SketchGeometryDefinition::Point { .. }
-            )
-    }) {
-        return Err(cadmpeg_core::CodecError::NotImplemented(format!(
-            "source-less SLDPRT sketch writing cannot encode unprofiled curve {}",
-            entity.id()
-        )));
-    }
-    let profiles = sketch.profiles.clone();
-    let mut face_loops = Vec::new();
-    let mut vertex_by_position = HashMap::<(u64, u64), VertexId>::new();
-    let mut vertex_count = 0usize;
-    // A curve that bounds several profiles is one edge, used once by each.
-    let mut written_edges = HashMap::<&cadmpeg_ir::sketches::SketchEntityId, EdgeId>::new();
-    for (profile_index, profile) in profiles.iter().enumerate() {
-        let endpoints = profile
-            .iter()
-            .map(|entity_use| {
-                let entity = entities.get(&entity_use.entity).ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed(format_args!(
-                        "sketch {} references missing entity {}",
-                        sketch.id.as_str(),
-                        entity_use.entity.as_str()
-                    ))
-                })?;
-                let generated = generated_sketch_curve(&entity.geometry, sketch, v_axis)?;
-                Ok(if entity_use.reversed {
-                    (generated.end, generated.start)
-                } else {
-                    (generated.start, generated.end)
-                })
-            })
-            .collect::<Result<Vec<_>, cadmpeg_core::CodecError>>()?;
-        if endpoints.iter().enumerate().any(|(index, (_, end))| {
-            let (next_start, _) = endpoints[(index + 1) % endpoints.len()];
-            !same_sketch_point(*end, next_start)
-        }) {
-            return Err(cadmpeg_core::CodecError::NotImplemented(format!(
-                "source-less SLDPRT sketch profile {profile_index} is not a closed endpoint chain"
-            )));
-        }
-        let loop_id = LoopId::compose(
-            &sketch_namespace(),
-            prefix
-                .clone()
-                .colon(cadmpeg_ir::identity_key!("loop"))
-                .colon(profile_index),
-        );
-        face_loops.push(loop_id.clone());
-        let mut ring: Option<cadmpeg_ir::topology::LoopRing> = None;
-        for (use_index, entity_use) in profile.iter().enumerate() {
-            let entity = entities.get(&entity_use.entity).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(format_args!(
-                    "sketch {} references missing entity {}",
-                    sketch.id.as_str(),
-                    entity_use.entity.as_str()
-                ))
-            })?;
-            let coedge_id = CoedgeId::compose(
-                &sketch_namespace(),
-                prefix
-                    .clone()
-                    .colon(cadmpeg_ir::identity_key!("coedge"))
-                    .colon(profile_index)
-                    .colon(use_index),
-            );
-            let edge_id = if let Some(edge_id) = written_edges.get(&entity_use.entity) {
-                edge_id.clone()
-            } else {
-                let generated = generated_sketch_curve(&entity.geometry, sketch, v_axis)?;
-                // A closed curve's seam vertex is its own: a vertex shared with
-                // another curve states that the two curves meet there.
-                let closed = same_sketch_point(generated.start, generated.end);
-                let start_vertex = sketch_vertex(
-                    &mut ir,
-                    (!closed).then_some(&mut vertex_by_position),
-                    &mut vertex_count,
-                    &prefix,
-                    generated.start,
-                    (origin, u_axis, v_axis),
-                )?;
-                let end_vertex = if closed {
-                    start_vertex.clone()
-                } else {
-                    sketch_vertex(
-                        &mut ir,
-                        Some(&mut vertex_by_position),
-                        &mut vertex_count,
-                        &prefix,
-                        generated.end,
-                        (origin, u_axis, v_axis),
-                    )?
-                };
-                let start_3d = lift_point(generated.start, origin, u_axis, v_axis);
-                let end_3d = lift_point(generated.end, origin, u_axis, v_axis);
-                let delta = Vector3::new(
-                    end_3d.x - start_3d.x,
-                    end_3d.y - start_3d.y,
-                    end_3d.z - start_3d.z,
-                );
-                let length = delta.norm();
-                if length == 0.0
-                    && matches!(
-                        *entity.geometry.definition(),
-                        SketchGeometryDefinition::Line { .. }
-                    )
-                {
-                    return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                        "sketch entity {} has zero length",
-                        entity.id()
-                    )));
-                }
-                let curve_id = CurveId::compose(
-                    &sketch_namespace(),
-                    prefix
-                        .clone()
-                        .colon(cadmpeg_ir::identity_key!("curve"))
-                        .colon(profile_index)
-                        .colon(use_index),
-                );
-                let edge_id = EdgeId::compose(
-                    &sketch_namespace(),
-                    prefix
-                        .clone()
-                        .colon(cadmpeg_ir::identity_key!("edge"))
-                        .colon(profile_index)
-                        .colon(use_index),
-                );
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: generated.curve,
-                    source_object: None,
-                    native_ref: None,
-                });
-                ir.geometry.edges.push(Edge {
-                    id: edge_id.clone(),
-                    carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                        Some(curve_id),
-                        Some(generated.param_range),
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                    ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                        start_vertex,
-                        end_vertex,
-                    )),
-                    tolerance: None,
-                    native_ref: None,
-                });
-                written_edges.insert(&entity_use.entity, edge_id.clone());
-                edge_id
-            };
-            match &mut ring {
-                Some(ring) => ring
-                    .try_push(coedge_id.clone())
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                None => ring = Some(cadmpeg_ir::topology::LoopRing::single(coedge_id.clone())),
-            }
-            ir.geometry.coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: edge_id,
-                radial_next: coedge_id,
-                sense: if entity_use.reversed {
-                    Sense::Reversed
-                } else {
-                    Sense::Forward
-                },
-                use_curve: None,
-                pcurves: Vec::new(),
-                native_ref: None,
-            });
-        }
-        ir.geometry.loops.push(Loop {
-            id: loop_id,
-            face: face_id.clone(),
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring.ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("sketch profile has no coedges")
-            })?),
-            native_ref: None,
-        });
-    }
-    // The coedges of a shared edge are radial partners, in profile order.
-    let mut radial = BTreeMap::<EdgeId, Vec<usize>>::new();
-    for (index, coedge) in ir.geometry.coedges.iter().enumerate() {
-        radial.entry(coedge.edge.clone()).or_default().push(index);
-    }
-    for uses in radial.values().filter(|uses| uses.len() > 1) {
-        for (position, &index) in uses.iter().enumerate() {
-            let next = ir.geometry.coedges[uses[(position + 1) % uses.len()]]
-                .id
-                .clone();
-            ir.geometry.coedges[index].radial_next = next;
-        }
-    }
-    for (ordinal, entity) in ordered_entities.iter().enumerate() {
-        let SketchGeometryDefinition::Point { position } = *entity.geometry.definition() else {
-            continue;
-        };
-        let point_id = PointId::compose(
-            &sketch_namespace(),
-            prefix
-                .clone()
-                .colon(cadmpeg_ir::identity_key!("free-point"))
-                .colon(ordinal),
-        );
-        let vertex_id = VertexId::compose(
-            &sketch_namespace(),
-            prefix
-                .clone()
-                .colon(cadmpeg_ir::identity_key!("free-vertex"))
-                .colon(ordinal),
-        );
-        let finite_position = cadmpeg_ir::features::geometry::FinitePoint3::new(lift_point(
-            position.get(),
-            origin,
-            u_axis,
-            v_axis,
-        ))
-        .ok_or(Point::NON_FINITE_POSITION)
-        .map_err(cadmpeg_core::CodecError::malformed)?;
-        ir.geometry
-            .points
-            .push(Point::new(point_id.clone(), finite_position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
-            tolerance: None,
-            native_ref: None,
-        });
-        let edge_id = EdgeId::compose(
-            &sketch_namespace(),
-            prefix
-                .clone()
-                .colon(cadmpeg_ir::identity_key!("point-edge"))
-                .colon(ordinal),
-        );
-        let loop_id = LoopId::compose(
-            &sketch_namespace(),
-            prefix
-                .clone()
-                .colon(cadmpeg_ir::identity_key!("point-loop"))
-                .colon(ordinal),
-        );
-        let coedge_id = CoedgeId::compose(
-            &sketch_namespace(),
-            prefix
-                .clone()
-                .colon(cadmpeg_ir::identity_key!("point-coedge"))
-                .colon(ordinal),
-        );
-        ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                vertex_id.clone(),
-                vertex_id,
-            )),
-            tolerance: None,
-            native_ref: None,
-        });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_id,
-            radial_next: coedge_id.clone(),
-            sense: Sense::Forward,
-            use_curve: None,
-            pcurves: Vec::new(),
-            native_ref: None,
-        });
-        ir.geometry.loops.push(Loop {
-            id: loop_id.clone(),
-            face: face_id.clone(),
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::single(coedge_id),
-            ),
-            native_ref: None,
-        });
-        face_loops.push(loop_id);
-    }
-    if face_loops.is_empty() {
-        return Err(cadmpeg_core::CodecError::NotImplemented(format!(
-            "source-less SLDPRT sketch {} has no profiles",
-            sketch.id.as_str()
-        )));
-    }
-    ir.geometry.faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: surface_id,
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(face_loops),
-        name: sketch.name.clone(),
-        color: None,
-        tolerance: None,
-        native_ref: None,
-    });
-    ir.geometry
-        .shells
-        .push(Shell::new(shell_id.clone(), region_id.clone()));
-    ir.geometry.regions.push(Region::new(
-        region_id.clone(),
-        body_id.clone(),
-        vec![shell_id],
-    ));
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: sketch.name.clone(),
-        color: None,
-        visible: None,
-        native_ref: None,
-        unstated: None,
-    });
-    ir.finalize();
-    Ok(ir)
-}
-
-struct GeneratedSketchCurve {
-    curve: CurveGeometry,
-    start: Point2,
-    end: Point2,
-    param_range: [f64; 2],
-}
-
-fn generated_sketch_curve(
-    geometry: &SketchGeometry,
-    sketch: &Sketch,
-    v_axis: Vector3,
-) -> Result<GeneratedSketchCurve, cadmpeg_core::CodecError> {
-    let (origin, normal, u_axis) = sketch
-        .resolved_placement()
-        .map(|(origin, normal, u_axis)| (origin.get(), normal.get(), u_axis.get()))
-        .ok_or_else(|| {
-            cadmpeg_core::CodecError::NotImplemented(format!(
-                "source-less SLDPRT sketch {} requires resolved model-space placement",
-                sketch.id.as_str()
-            ))
-        })?;
-    let lift = |point| lift_point(point, origin, u_axis, v_axis);
-    let vector = |u: f64, v: f64| {
-        Vector3::new(
-            u_axis.x * u + v_axis.x * v,
-            u_axis.y * u + v_axis.y * v,
-            u_axis.z * u + v_axis.z * v,
-        )
-    };
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { start, end } => {
-            let origin = lift(start.get());
-            let target = lift(end.get());
-            let delta = Vector3::new(
-                target.x - origin.x,
-                target.y - origin.y,
-                target.z - origin.z,
-            );
-            let length = delta.norm();
-            if length == 0.0 {
-                return Err(cadmpeg_core::CodecError::Malformed(
-                    "source-less SLDPRT sketch contains a zero-length line".into(),
-                ));
-            }
-            Ok(GeneratedSketchCurve {
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Line(cadmpeg_ir::geometry::analytic::LineCurve::try_new(origin, Vector3::new(
-                        delta.x / length,
-                        delta.y / length,
-                        delta.z / length,
-                    )).map_err(cadmpeg_core::CodecError::malformed)?)),
-                start: start.get(),
-                end: end.get(),
-                param_range: [0.0, length],
-            })
-        }
-        SketchGeometryDefinition::Circle { center, radius } => {
-            let point = offset_point(center.get(), Point2::new(radius.get(), 0.0));
-            Ok(GeneratedSketchCurve {
-                curve: CurveGeometry::Solved(
-                    SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                            lift(center.get()), normal, u_axis, radius.get()
-                        ).map_err(cadmpeg_core::CodecError::malformed)?
-                    )
-                ),
-                start: point,
-                end: point,
-                param_range: [0.0, std::f64::consts::TAU],
-            })
-        }
-        SketchGeometryDefinition::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => Ok(GeneratedSketchCurve {
-            curve: CurveGeometry::Solved(
-                SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        lift(center.get()), normal, u_axis, radius.get()
-                    ).map_err(cadmpeg_core::CodecError::malformed)?
-                )
-            ),
-            start: offset_point(center.get(), polar(radius.get(), start_angle.get())),
-            end: offset_point(center.get(), polar(radius.get(), end_angle.get())),
-            param_range: [start_angle.get(), end_angle.get()],
-        }),
-        SketchGeometryDefinition::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds,
-        } => {
-            let major_radius = radii.major();
-            let minor_radius = radii.minor();
-            let point = |parameter: f64| {
-                Point2::new(
-                    center.u + major_angle.get().cos() * major_radius.get() * parameter.cos()
-                        - major_angle.get().sin() * minor_radius.get() * parameter.sin(),
-                    center.v
-                        + major_angle.get().sin() * major_radius.get() * parameter.cos()
-                        + major_angle.get().cos() * minor_radius.get() * parameter.sin(),
-                )
-            };
-            let [start, end] = bounds
-                .as_ref()
-                .map_or([0.0, std::f64::consts::TAU], |[start, end]| {
-                    [start.get(), end.get()]
-                });
-            let full = bounds.is_none();
-            let frame = cadmpeg_ir::units::OrthonormalFrame3::new(
-                normal,
-                vector(major_angle.get().cos(), major_angle.get().sin()),
-            )
-            .ok_or_else(|| cadmpeg_core::CodecError::malformed("EllipseCurve.axis/major_direction must form an orthonormal frame"))?;
-            let center_3d = cadmpeg_ir::features::geometry::FinitePoint3::new(lift(center.get()))
-                .ok_or_else(|| cadmpeg_core::CodecError::malformed("EllipseCurve.center must be finite"))?;
-            Ok(GeneratedSketchCurve {
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(cadmpeg_ir::geometry::analytic::EllipseCurve::new(center_3d, frame, *radii))),
-                start: point(start),
-                end: if full { point(start) } else { point(end) },
-                param_range: [start, end],
-            })
-        }
-        SketchGeometryDefinition::Nurbs { curve } => {
-            if curve.periodic() {
-                return Err(cadmpeg_core::CodecError::NotImplemented(
-                    "source-less SLDPRT sketch writing requires a non-periodic NURBS with at least two poles".into(),
-                ));
-            }
-            let control_points = curve.control_points();
-            let start = control_points[0];
-            let end = control_points[control_points.len() - 1];
-            let knots = curve.knots();
-            Ok(GeneratedSketchCurve {
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.lift(lift).map_err(|error| {
-                    cadmpeg_core::CodecError::malformed(format_args!(
-                        "source-less SLDPRT sketch NURBS lift is invalid: {error}"
-                    ))
-                })?)),
-                start: start.get(),
-                end: end.get(),
-                param_range: [knots[cadmpeg_core::decode::index_from_u32(curve.degree())], knots[control_points.len()]],
-            })
-        }
-        SketchGeometryDefinition::Point { .. }
-        | SketchGeometryDefinition::Text { .. }
-        | SketchGeometryDefinition::ReferenceLine { .. }
-        | SketchGeometryDefinition::Hyperbola { .. }
-        | SketchGeometryDefinition::Parabola { .. }
-        | SketchGeometryDefinition::ExternalReference { .. }
-        | SketchGeometryDefinition::Native { .. } => Err(
-            cadmpeg_core::CodecError::NotImplemented(
-                "source-less SLDPRT sketch writing does not support point or native-only profile entities".into(),
-            ),
-        ),
-    }
-}
-
-/// The vertex at `position`: the one of `shared` there, else a new one, which
-/// joins `shared` when it is given.
-fn sketch_vertex(
-    ir: &mut cadmpeg_ir::CadIr,
-    shared: Option<&mut HashMap<(u64, u64), VertexId>>,
-    count: &mut usize,
-    prefix: &cadmpeg_ir::ids::IdentityKey,
-    position: Point2,
-    (origin, u_axis, v_axis): (Point3, Vector3, Vector3),
-) -> Result<VertexId, cadmpeg_core::CodecError> {
-    if let Some((_, id)) = shared.as_ref().and_then(|vertices| {
-        vertices.iter().find(|((u, v), _)| {
-            same_sketch_point(
-                Point2::new(f64::from_bits(*u), f64::from_bits(*v)),
-                position,
-            )
-        })
-    }) {
-        return Ok(id.clone());
-    }
-    let key = (position.u.to_bits(), position.v.to_bits());
-    let ordinal = *count;
-    *count = ordinal.checked_add(1).ok_or_else(|| {
-        cadmpeg_core::CodecError::malformed("source-less SLDPRT sketch vertex count overflows")
-    })?;
-    let point_id = PointId::compose(
-        &sketch_namespace(),
-        prefix
-            .clone()
-            .colon(cadmpeg_ir::identity_key!("point"))
-            .colon(ordinal),
-    );
-    let vertex_id = VertexId::compose(
-        &sketch_namespace(),
-        prefix
-            .clone()
-            .colon(cadmpeg_ir::identity_key!("vertex"))
-            .colon(ordinal),
-    );
-    let finite_position = cadmpeg_ir::features::geometry::FinitePoint3::new(lift_point(
-        position, origin, u_axis, v_axis,
-    ))
-    .ok_or(Point::NON_FINITE_POSITION)
-    .map_err(cadmpeg_core::CodecError::malformed)?;
-    ir.geometry
-        .points
-        .push(Point::new(point_id.clone(), finite_position, None));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex_id.clone(),
-        point: point_id,
-        tolerance: None,
-        native_ref: None,
-    });
-    if let Some(vertices) = shared {
-        vertices.insert(key, vertex_id.clone());
-    }
-    Ok(vertex_id)
-}
-
-pub(super) fn same_sketch_point(left: Point2, right: Point2) -> bool {
-    (left.u - right.u).abs() <= SKETCH_POINT_TOLERANCE
-        && (left.v - right.v).abs() <= SKETCH_POINT_TOLERANCE
-}
-
 pub(super) fn patch_line_profiles(
     ir: &cadmpeg_ir::CadIr,
     native: &mut crate::native::SldprtNative,
-    limits: cadmpeg_core::decode::ResourceLimits,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    source: Option<&crate::container::ContainerScan<'_>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut requested = BTreeMap::<(String, usize, u32), Point3>::new();
     let mut streams = BTreeMap::<(String, usize), StreamPatches>::new();
@@ -754,7 +120,11 @@ pub(super) fn patch_line_profiles(
             .points
             .push((attr, [point.x * 0.001, point.y * 0.001, point.z * 0.001]));
     }
-    for ((lane_id, stream), patches) in streams {
+    let mut lanes = BTreeMap::<_, Vec<_>>::new();
+    for ((lane, ordinal), patches) in streams {
+        lanes.entry(lane).or_default().push((ordinal, patches));
+    }
+    for (lane_id, patches) in lanes {
         let lane = native
             .feature_input_lanes
             .iter_mut()
@@ -764,16 +134,36 @@ pub(super) fn patch_line_profiles(
                     "SLDPRT sketch lane {lane_id} is missing"
                 ))
             })?;
-        edit_stream(&mut lane.native_payload, stream, limits, |ctx, body| {
-            crate::brep::topology::patch_points(body, &patches.points).map_err(|attr| {
-                cadmpeg_core::CodecError::malformed(format_args!(
-                    "SLDPRT sketch point {attr} is missing"
-                ))
-            })?;
-            patches
-                .curves
-                .iter()
-                .try_for_each(|request| patch_direct_curve_body(ctx, body, request))
+        let ordinal = lane_id
+            .rsplit_once('#')
+            .and_then(|(_, ordinal)| ordinal.parse().ok());
+        let existing = source.and_then(|source| {
+            source.sections().find(|member| {
+                Some(member.ordinal()) == ordinal
+                    && member.payload() == lane.native_payload.as_slice()
+            })
+        });
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        ctx.with_arena(&arena, |ctx| {
+            let extracted;
+            let streams = if let Some(member) = existing {
+                member.ps_streams()
+            } else {
+                ctx.charge_input(
+                    cadmpeg_core::decode::u64_from_index(lane.native_payload.len()),
+                    "SLDPRT sketch lane payload",
+                )?;
+                extracted =
+                    crate::parasolid::extract_streams_with_offsets(&lane.native_payload, ctx)?;
+                &extracted.streams
+            };
+            for (ordinal, patches) in patches.into_iter().rev() {
+                let stream = streams.get(ordinal).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("SLDPRT sketch stream is missing")
+                })?;
+                edit_stream(ctx, &mut lane.native_payload, stream, &patches)?;
+            }
+            Ok::<_, cadmpeg_core::CodecError>(())
         })?;
     }
     Ok(())
@@ -1003,83 +393,83 @@ fn patch_direct_curve_body(
     Ok(())
 }
 
+/// Applies `edit` to the body of stream `stream_ordinal` of `payload`. The
+/// read of `payload` charges `ctx`.
 fn edit_stream(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &mut Vec<u8>,
-    stream_ordinal: usize,
-    limits: cadmpeg_core::decode::ResourceLimits,
-    edit: impl FnOnce(
-        &cadmpeg_core::decode::DecodeContext<'_>,
-        &mut [u8],
-    ) -> Result<(), cadmpeg_core::CodecError>,
+    stream: &crate::parasolid::ExtractedStream,
+    patches: &StreamPatches,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::read_root(
-        &mut std::io::Cursor::new(payload.as_slice()),
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy { limits },
-        cadmpeg_core::decode::DecodeDepth::Full,
-    )?;
-    let stream = crate::parasolid::extract_streams_with_offsets(payload, &ctx)?
-        .streams
-        .into_iter()
-        .nth(stream_ordinal)
-        .ok_or_else(|| {
-            cadmpeg_core::CodecError::Malformed("SLDPRT sketch stream is missing".into())
-        })?;
+    use crate::parasolid::StreamCarrier;
     let body_offset = stream.header.body_offset;
-    if let Some(start) = payload
-        .windows(stream.payload.len())
-        .position(|candidate| candidate == stream.payload.as_slice())
-    {
-        return edit(
-            &ctx,
-            &mut payload[start + body_offset..start + stream.payload.len()],
-        );
-    }
-    let (start, end) = compressed_member(payload, &stream.payload).ok_or_else(|| {
-        cadmpeg_core::CodecError::Malformed(
-            "compressed retained SLDPRT sketch stream is missing".into(),
-        )
-    })?;
-    let mut inflated = stream.payload;
-    edit(&ctx, &mut inflated[body_offset..])?;
+    let edit_body = |body: &mut [u8]| {
+        crate::brep::topology::patch_points(body, &patches.points).map_err(|attr| {
+            cadmpeg_core::CodecError::malformed(format_args!(
+                "SLDPRT sketch point {attr} is missing"
+            ))
+        })?;
+        patches
+            .curves
+            .iter()
+            .try_for_each(|request| patch_direct_curve_body(ctx, body, request))
+    };
+
+    let span = match &stream.carrier {
+        StreamCarrier::Direct => {
+            let start = stream.offset + body_offset;
+            let end = stream.offset + stream.payload.len();
+            let body = payload.get_mut(start..end).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("SLDPRT direct sketch stream leaves its lane")
+            })?;
+            return edit_body(body);
+        }
+        StreamCarrier::Zlib(span) => span.clone(),
+        StreamCarrier::Wrapped { frame, .. } => {
+            frame.start + crate::layout::parasolid_chain_frame_header::LEN..frame.end
+        }
+        StreamCarrier::Unwritable => {
+            return Err(cadmpeg_core::CodecError::NotImplemented(
+                "SLDPRT sketch stream has no independently writable frame".into(),
+            ));
+        }
+    };
+    let mut inflated = stream.payload.clone();
+    edit_body(&mut inflated[body_offset..])?;
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&inflated)?;
-    payload.splice(start..end, encoder.finish()?);
-    Ok(())
-}
+    let compressed = encoder.finish()?;
 
-fn compressed_member(payload: &[u8], target: &[u8]) -> Option<(usize, usize)> {
-    let last = payload.len().checked_sub(1)?;
-    for start in 0..last {
-        if payload[start] != 0x78 || !matches!(payload[start + 1], 0x01 | 0x9c | 0xda) {
-            continue;
-        }
-        // Cap inflation at `target.len() + 1` bytes: this scan only accepts a member
-        // whose inflated body equals `target`, so any stream that expands past the
-        // target length can never match and need not be materialized.
-        let ceiling = target.len().checked_add(1)?;
-        let mut decoder = flate2::read::ZlibDecoder::new(&payload[start..])
-            .take(cadmpeg_core::decode::u64_from_index(ceiling));
-        let mut inflated = Vec::with_capacity(ceiling);
-        let mut chunk = [0_u8; 8192];
-        let mut valid = true;
-        loop {
-            match decoder.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(read) => inflated.extend_from_slice(&chunk[..read]),
-                Err(_) => {
-                    valid = false;
-                    break;
-                }
-            }
-        }
-        if valid && inflated == target {
-            let consumed = cadmpeg_core::decode::index_from_u64(decoder.into_inner().total_in())?;
-            return Some((start, start + consumed));
+    if let StreamCarrier::Wrapped {
+        frame,
+        chain_len_at,
+    } = &stream.carrier
+    {
+        let size = u32::try_from(compressed.len()).map_err(|_| {
+            cadmpeg_core::CodecError::malformed(
+                "SLDPRT sketch compressed member exceeds its size field",
+            )
+        })?;
+        let at = frame.start + crate::layout::parasolid_chain_frame_header::ZLIB_MEMBER_SIZE;
+        payload[at..at + 4].copy_from_slice(&size.to_le_bytes());
+        if let Some(at) = *chain_len_at {
+            let old = cadmpeg_core::decode::View::u32_le_at(payload, at).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("SLDPRT sketch chain length is missing")
+            })?;
+            let length = u64::from(old)
+                .checked_sub(cadmpeg_core::decode::u64_from_index(span.len()))
+                .and_then(|len| len.checked_add(u64::from(size)))
+                .and_then(|len| u32::try_from(len).ok())
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "SLDPRT sketch chain exceeds its length field",
+                    )
+                })?;
+            payload[at..at + 4].copy_from_slice(&length.to_le_bytes());
         }
     }
-    None
+    payload.splice(span, compressed);
+    Ok(())
 }
 
 fn patch_direct_nurbs(

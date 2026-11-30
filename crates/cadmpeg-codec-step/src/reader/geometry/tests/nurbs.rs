@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP geometry, pcurve, NURBS, unit, replica, and trim tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
@@ -344,12 +343,10 @@ fn a_weight_lane_shorter_than_its_pole_lane_is_stated_as_a_loss() {
         "a refused carrier states no curve"
     );
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("B_SPLINE_CURVE #7")
-                && loss.message.contains("pole(s) against")),
+        result.report().losses.iter().any(|loss| loss
+            .message
+            .contains("CURVE #7 has invalid geometry")
+            && loss.message.contains("3 pole(s) against 2 weight(s)")),
         "the refusal names the record and both lane counts: {:#?}",
         result.report().losses
     );

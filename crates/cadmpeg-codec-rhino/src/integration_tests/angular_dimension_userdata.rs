@@ -113,7 +113,10 @@ fn current_v5_angular_dimension_extension_reaches_dimension_semantics() {
 
     assert_eq!(result.ir().model.semantic_annotations.len(), 1);
     let annotation = &result.ir().model.semantic_annotations[0];
-    assert_eq!(annotation.runtime_type, "angular_dimension");
+    assert_eq!(
+        annotation.runtime_type.as_deref(),
+        Some("angular_dimension")
+    );
     assert_eq!(annotation.parameters["first_extension_offset"], "2.5");
     assert_eq!(annotation.parameters["second_extension_offset"], "4");
     assert_eq!(

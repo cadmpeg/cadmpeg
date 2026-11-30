@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edits of decoded parts that the writer writes instead of refusing: what it
 //! cannot carry is kept as stored and named.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
@@ -297,29 +296,20 @@ fn a_rename_beside_decoder_resolved_fillet_edges_is_written() {
     a_rename_keeps_every_other_record(ftc_08(), is_hole);
 }
 
-/// An edited compound-file part with a global parameter, which no feature
-/// record holds, is written into a native envelope without that parameter,
-/// and the history drop names it.
+/// An edited compound-file part with a global parameter is written into a
+/// native envelope without that parameter, and a loss names it.
 #[test]
 fn an_edited_compound_file_part_drops_a_global_parameter() {
     let source = cadmpeg_test_support::compound::compound_fixture();
     let mut decoded = EditableDecodeResult::from(decode(source.clone()));
-    decoded.ir_mut().model.parameters.push(DesignParameter {
-        product_definition: None,
-        id: cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#edited-parameter").unwrap(),
-        owner: None,
-        ordinal: 0,
-        name: "Edited".into(),
-        expression: "1".into(),
-        display: None,
-        value: Some(ParameterValue::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
-        )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        properties: std::collections::BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    });
+    let mut edited = cadmpeg_test_support::design::cube();
+    let _: cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length> =
+        cadmpeg_test_support::design::push_length(&mut edited, "None", "Edited", 1.0);
+    let mut parameter = edited.design.parameters.remove(0);
+    parameter.owner = None;
+    parameter.scope = decoded.ir().model.product_definitions[0].id.clone();
+    let id = parameter.id.clone();
+    decoded.ir_mut().design.parameters.push(parameter);
 
     let (report, output, read_back) = write(&decoded);
 
@@ -328,13 +318,11 @@ fn an_edited_compound_file_part_drops_a_global_parameter() {
         "{:?}",
         report.losses
     );
-    let dropped = messages(&report, SldprtLossCode::WriterFeaturesOmitted);
-    assert_eq!(dropped.len(), 1, "{:?}", report.losses);
-    assert!(
-        dropped[0].contains("parameters [synthetic:test:id#edited-parameter]"),
-        "{}",
-        dropped[0]
-    );
+    let naming = all_messages(&report)
+        .into_iter()
+        .filter(|message| message.contains(id.as_str()))
+        .count();
+    assert_eq!(naming, 1, "{:?}", report.losses);
     written(read_back, &output);
 }
 
@@ -455,7 +443,7 @@ fn a_declined_history_write_charges_each_native_arena_by_id() {
         let message = naming[0];
         assert!(
             message.contains(&format!("of `sldprt` arena `{arena}`"))
-                && message.contains("because the patch declined the document")
+                && message.contains("because a synthesized SolidWorks part holds no record")
                 && ids.iter().all(|id| names(message, id)),
             "{message}"
         );
@@ -1008,7 +996,7 @@ fn a_datum_axis_origin_edit_the_records_do_not_state_is_named() {
         unwritten[0]
     );
     let record = |ir: &CadIr| {
-        crate::native::SldprtNative::load_under(
+        crate::test_support::native::load_under(
             ir.native.namespace("sldprt").unwrap(),
             cadmpeg_core::decode::ResourceLimits::default(),
             ir.tolerances.linear,
@@ -1069,7 +1057,7 @@ fn an_integer_value_bound_to_a_scalar_is_written_exactly() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1168,7 +1156,7 @@ fn a_principal_plane_role_edit_keeps_the_stored_plane_and_is_named() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Vorne" Type="Ebene" id="2"/><Feature Name="Oben" Type="Ebene" id="3"/><Feature Name="Rechts" Type="Ebene" id="4"/><Feature Name="Plane2" Type="Plane" id="39"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1219,7 +1207,7 @@ fn an_edit_writes_each_configuration_lane_to_its_own_stream() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(0x20, "Contents/Config-0", &objects));
@@ -1283,7 +1271,7 @@ fn an_unedited_lane_is_written_as_stored() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss-Extrude1" Type="BossExtrude"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -1304,7 +1292,7 @@ fn an_unedited_lane_is_written_as_stored() {
         Some(&lane),
         &native.feature_histories,
         &[],
-        cadmpeg_core::decode::ResourceLimits::service(),
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
     .unwrap();
@@ -1315,7 +1303,7 @@ fn an_unedited_lane_is_written_as_stored() {
         Some(&decoded_lane),
         &native.feature_histories,
         &[],
-        cadmpeg_core::decode::ResourceLimits::service(),
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
     )
     .unwrap_err();

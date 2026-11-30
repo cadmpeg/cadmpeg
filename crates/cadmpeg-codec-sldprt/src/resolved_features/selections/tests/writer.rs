@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact edge and surface selection write-back rejection tests.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -29,7 +28,7 @@ fn semantic_writer_keeps_stored_compact_edge_selections_and_names_the_edit() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Round" Type="Fillet" id="41" Edges="edge:1"><Dimension Name="Radius">2mm</Dimension></Feature></Keywords>"#,
     ));
     source.extend(make_block(
@@ -122,7 +121,7 @@ fn semantic_writer_keeps_stored_compact_surface_selections_and_names_the_edit() 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="30"/><Extrusion Name="UpTo" Type="BossExtrude" id="31" Profile="30" EndCondition="ToFace" Face="face:12" Operation="Join"/></Keywords>"#,
     ));
     source.extend(make_block(

@@ -403,7 +403,10 @@ fn decode_asm_history(
                 HISTORY_PART,
                 failure.start..bytes.len(),
                 [cadmpeg_core::decode::ArenaClass::Design],
-                failure.error,
+                (
+                    cadmpeg_ir::unknown::part::Cause::Unreadable.of(&failure.error),
+                    failure.error,
+                ),
             )?);
             Ok(None)
         }
@@ -453,11 +456,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             let lost_edge_references =
                 crate::design::decode::sketch::decode_lost_edge_references(scan)?;
             let mut given_up_frames = Vec::new();
-            let mut relation_losses = Vec::new();
             let sketch_relations = crate::design::decode::sketch::decode_sketch_relations(
                 scan,
                 &prereqs.design_record_headers,
-                &mut relation_losses,
                 &mut given_up_frames,
             )?;
             let mut sketch_losses = Vec::new();
@@ -466,11 +467,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &mut sketch_losses,
                 &mut given_up_frames,
             )?;
-            let sketch_texts = crate::design::decode::sketch::decode_sketch_texts(
-                scan,
-                &mut sketch_losses,
-                &mut given_up_frames,
-            )?;
+            let sketch_texts =
+                crate::design::decode::sketch::decode_sketch_texts(scan, &mut given_up_frames)?;
             let mut sketch_curve_identities =
                 crate::design::decode::sketch::decode_sketch_curve_identities(
                     scan,
@@ -496,11 +494,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &mut sketch_relations,
                 &mut sketch_losses,
             )?;
-            let mut body_bounds_losses = Vec::new();
+            crate::design::sketch_project::retain_construction(
+                &sketch_points,
+                &mut sketch_curve_identities,
+                &sketch_relations,
+                &sketch_texts,
+            );
             let mut design_body_bounds = crate::design::decode::body::decode_body_bounds(
                 scan,
                 &prereqs.design_entity_headers,
-                &mut body_bounds_losses,
                 &mut given_up_frames,
             )?;
             crate::design::decode::body::bind_body_bounds(
@@ -511,14 +513,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 persistent_references,
                 lost_edge_references,
                 sketch_relations,
-                relation_losses,
                 sketch_points,
                 sketch_texts,
                 sketch_curve_identities,
                 sketch_surfaces,
                 sketch_geometry_groups,
                 sketch_losses,
-                (design_body_bounds, body_bounds_losses),
+                design_body_bounds,
                 given_up_frames,
             ))
         });
@@ -558,14 +559,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         persistent_references,
         lost_edge_references,
         sketch_relations,
-        relation_losses,
         sketch_points,
         sketch_texts,
         sketch_curve_identities,
         sketch_surfaces,
         sketch_geometry_groups,
         sketch_losses,
-        (pre_body_bounds, body_bounds_losses),
+        pre_body_bounds,
         given_up_frames,
     ) = pre_sketch_res?;
     let mut given_up = crate::design::decode::record::give_up_frames(ctx, scan, given_up_frames)?;
@@ -582,7 +582,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.persistent_references = persistent_references;
     design.lost_edge_references = lost_edge_references;
     design.sketch_relations = sketch_relations;
-    losses.extend(relation_losses);
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
@@ -635,6 +634,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         );
     }
 
+    let foot_origin_placements =
+        crate::design::decode::placement_construction::work_planes::foot_origin_placements(
+            &design.design_sketch_placements,
+            &design.design_parameter_scopes,
+            &design.design_placement_constructions,
+        );
     losses.extend(
         crate::design::decode::placement_construction::work_planes::bind(
             &mut design.design_parameter_scopes,
@@ -744,19 +749,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.sketch_curve_identities,
     )?;
     design.design_body_bounds = pre_body_bounds;
-    losses.extend(body_bounds_losses);
-    let configurations = crate::design::configurations::decode_configurations(
-        ctx,
-        scan,
-        &mut losses,
-        &mut given_up,
-    )?;
+    let configurations =
+        crate::design::configurations::decode_configurations(ctx, scan, &mut given_up)?;
     design.design_configurations = configurations.documents;
     design.configuration_roots_unbound = configurations.unbound_roots;
     design
         .design_sheet_metal_settings
         .clone_from(&prereqs.design_sheet_metal_settings);
-    losses.extend(prereqs.design_sheet_metal_settings_losses.iter().cloned());
     given_up.extend(crate::design::decode::record::give_up_frames(
         ctx,
         scan,
@@ -800,6 +799,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             face_source_groups: &design.design_face_source_groups,
             body_recipe_operands: &design.design_body_recipe_operands,
             placements: &design.design_sketch_placements,
+            foot_origin: Some(&foot_origin_placements),
             placement_constructions: &design.design_placement_constructions,
             body_bindings: &prereqs.design_body_bindings,
             component_naming_spaces: &prereqs.design_component_naming_spaces,
@@ -972,7 +972,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.primary_brep,
     )?;
     losses.extend(bound_outputs.losses);
-    let omitted_copies = bound_outputs.omitted_copies;
     let feature_ids = model
         .features
         .iter()
@@ -1097,28 +1096,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.feature_result_topologies,
         (tool_results, replaced_tools),
     ));
-    for (producer, state_id, slots) in omitted_copies {
-        if crate::history::feature_outputs::combine_consumes_generated_bodies(
-            &model.features,
-            &producer,
-        ) {
-            continue;
-        }
-        let Some(feature) = model.features.iter().find(|feature| feature.id == producer) else {
-            continue;
-        };
-        let (note, result) =
-            crate::history::feature_outputs::omitted_copy_outputs(feature, state_id, &slots);
-        losses.push(note);
-        if let Some(result) = result.filter(|result| {
-            !model
-                .feature_result_topologies
-                .iter()
-                .any(|known| known.output_of == result.output_of)
-        }) {
-            model.feature_result_topologies.push(result);
-        }
-    }
     // After the body selections: a Split names its input-state bodies there.
     let (history_bodies, remaining_work) = crate::history::history_bodies::fill(
         ctx,
@@ -1206,7 +1183,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.sketch_relations,
             &design.sketch_texts,
         )
-        .with_scan(inputs.scan),
+        .with_foot_origin(&foot_origin_placements),
         geometry.tolerances.linear.get(),
     )?;
     model.sketches = planar.sketches;
@@ -1215,7 +1192,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let unprofiled = planar.unprofiled;
     let spatial = crate::design::sketch_project::project_spatial_sketch_design(
         ctx,
-        &design.design_sketch_placements,
+        (&design.design_sketch_placements, &foot_origin_placements),
         &design.sketch_points,
         &design.sketch_curve_identities,
         &design.sketch_surfaces,
@@ -1368,6 +1345,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             parameters: &prereqs.design_parameters,
             placements: &design.design_sketch_placements,
             sketches: &model.sketches,
+            foot_origin: &foot_origin_placements,
         },
         &mut losses,
     )?;
@@ -1488,6 +1466,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &model.sketch_entities,
         ),
     );
+    let mut oriented_starts = crate::history::extrude_start_offset::orient_historical_starts(
+        &mut model.features,
+        &model.sketches,
+        &design.design_parameter_scopes,
+        &scope_histories,
+        &design.asm_histories,
+        geometry.tolerances.angular.get(),
+    );
     losses.extend(crate::history::extrude_target::bind(
         &mut model.features,
         &model.sketches,
@@ -1522,6 +1508,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.features,
         &model.sketches,
         &mut extrude_face_resolution,
+        &mut oriented_starts,
+    );
+    losses.extend(
+        crate::history::extrude_start_offset::unoriented_start_losses(
+            &model.features,
+            &oriented_starts,
+        ),
     );
     crate::design::face_resolve::bind_extrude_target_faces(
         &mut model.features,
@@ -1943,6 +1936,11 @@ fn extend_related_design_records(
     )?;
     crate::design::decode::derived_base::mark_derived_base_owners(
         scan,
+        &mut design.design_parameter_scopes,
+    )?;
+    crate::design::decode::body_consumers::mark_join_consumed_bodies(
+        scan,
+        &prereqs.design_body_bindings,
         &mut design.design_parameter_scopes,
     )?;
     let mut profile_losses =

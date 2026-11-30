@@ -224,7 +224,7 @@ fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
 }
 
 /// The fixture on `XY`.
-fn on_xy() -> CadIr {
+pub(super) fn on_xy() -> CadIr {
     dimensioned(PrincipalEntity::XyPlane, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
 }
 
@@ -372,7 +372,17 @@ fn a_dimension_parameter_is_owned_by_its_sketch() {
         .iter()
         .find(|parameter| parameter.id == hole.id)
         .expect("Hole in the design");
-    assert_eq!(design_hole.display, Some(DimensionDisplay::Diameter));
+    assert_eq!(design_hole.display, None);
+    assert!(decoded.design.sketch_constraints.iter().any(|constraint| {
+        matches!(
+            &constraint.relation,
+            SketchRelation::Radial {
+                measure: RadialMeasure::Diameter,
+                value: Dimension::Parameter(parameter),
+                ..
+            } if parameter == &hole.id
+        )
+    }));
     assert_cadir_carries_parameter_field(&decoded, hole.id.as_str(), "display");
     let tilt = decoded
         .model
@@ -1104,6 +1114,23 @@ fn a_driven_parameter_of_another_quantity_is_named_with_its_dimension() {
 }
 
 #[test]
+fn a_written_driven_parameter_reports_unwritten_tolerance() {
+    let mut ir = on_xy();
+    drive(&mut ir, "gap");
+    let gap = parameter_mut(&mut ir, "gap");
+    gap.tolerance = Some(cadmpeg_ir::design::parameter::Tolerance::Basic);
+    let (report, _) = write(&ir);
+    assert!(loss(
+        &report,
+        &F3dLossCode::WriterParameterToleranceOmitted
+            .kind()
+            .to_string()
+    )
+    .iter()
+    .any(|message| message.contains(parameter_id("gap").as_str())));
+}
+
+#[test]
 fn a_driven_parameter_keeps_its_comment_and_its_rename_is_reported() {
     let mut ir = on_xy();
     drive(&mut ir, "gap");
@@ -1119,7 +1146,7 @@ fn a_driven_parameter_keeps_its_comment_and_its_rename_is_reported() {
         )),
         "{renamed}"
     );
-    assert!(crate::test_support::native_test::f3d_native(&decoded)
+    assert!(crate::test_support::native_fixture::f3d_native(&decoded)
         .design_parameters
         .iter()
         .any(
@@ -1133,7 +1160,7 @@ fn a_claimed_driving_parameter_keeps_its_comment() {
     let mut ir = on_xy();
     parameter_mut(&mut ir, "up").comment = Some("rise".into());
     let (_, decoded) = write(&ir);
-    assert!(crate::test_support::native_test::f3d_native(&decoded)
+    assert!(crate::test_support::native_fixture::f3d_native(&decoded)
         .design_parameters
         .iter()
         .any(|parameter| parameter.name() == "Up" && parameter.comment() == Some("rise")));
@@ -1204,4 +1231,71 @@ fn a_failure_in_one_dimension_drops_that_dimension_alone() {
         .parameters
         .iter()
         .any(|parameter| parameter.name == "Gap" && parameter.owner.is_none()));
+}
+
+#[test]
+fn a_driven_parameter_patch_retains_the_dimension_measurement() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::design::parameter::ParameterValue as DesignValue;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let mut source = on_xy();
+    drive(&mut source, "gap");
+    let (_, _, original_bytes) = write_bytes(&source);
+    let decode = |bytes: Vec<u8>| {
+        crate::F3dCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap()
+    };
+    let original = decode(original_bytes);
+    let mut requested = CadIr::from_json(&original.ir().to_canonical_json().unwrap()).unwrap();
+    let gap = requested
+        .design
+        .parameters
+        .iter_mut()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Gap")
+        })
+        .unwrap();
+    assert!(matches!(gap.definition, ParameterDefinition::Driven));
+    assert_eq!(
+        gap.value,
+        Some(DesignValue::Number(FiniteReal::new(20.0).unwrap()))
+    );
+    gap.value = Some(DesignValue::Number(FiniteReal::new(21.0).unwrap()));
+    let id = gap.id.clone();
+    let (report, bytes) = crate::test_support::configuration_table::written_on(
+        &requested,
+        Some(original.source_fidelity()),
+        &["patched"],
+    );
+    let output = decode(bytes);
+    let gap = output
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == id)
+        .unwrap();
+    assert!(matches!(gap.definition, ParameterDefinition::Driven));
+    assert_eq!(
+        gap.value,
+        Some(DesignValue::Number(FiniteReal::new(20.0).unwrap()))
+    );
+    let native = crate::test_support::native_fixture::f3d_native(output.ir());
+    let record = native
+        .design_parameters
+        .iter()
+        .find(|record| crate::ids::neutral_parameter_id(record) == id)
+        .unwrap();
+    assert_eq!(record.evaluated_value().get(), 2.1);
+    let charges = loss(&report, "export/value.unwritable");
+    assert!(
+        charges.iter().any(|loss| loss.contains(id.as_str())),
+        "{:#?}",
+        report.losses
+    );
 }

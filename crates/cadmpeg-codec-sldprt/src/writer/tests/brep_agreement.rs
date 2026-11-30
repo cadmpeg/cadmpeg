@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edits that shape the solid are written over the stored B-rep and named.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -244,7 +243,7 @@ fn removing_a_feature_that_shapes_the_solid_is_written_and_named() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket"><Configuration Name="Default" SourceIndex="0" Material="Steel" DisplayState="Shaded"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension></Extrusion><Extrusion Name="Cut" Type="CutExtrude" id="9" Scope="Body1"><Dimension Name="Depth">2mm</Dimension></Extrusion></Keywords>"#,
     ));
     let mut decoded = decode(&source);
@@ -770,7 +769,7 @@ fn a_dependency_its_operands_do_not_state_is_written_and_named() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket"><Configuration Name="Default" SourceIndex="0" Material="Steel" DisplayState="Shaded"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension></Extrusion><Extrusion Name="Cut" Type="CutExtrude" id="9" Scope="Body1"><Dimension Name="Depth">2mm</Dimension></Extrusion></Keywords>"#,
     ));
     let mut decoded = decode(&source);
@@ -821,7 +820,7 @@ fn a_rename_beside_a_bound_profile_sketch_reports_no_stale_solid() {
         crate::test_support::history::sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket"><Configuration Name="Default" SourceIndex="0" Material="Steel" DisplayState="Shaded"/><Sketch Name="Sketch1" Type="ProfileFeature"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension></Extrusion></Keywords>"#,
     ));
     let mut decoded = decode(&source);

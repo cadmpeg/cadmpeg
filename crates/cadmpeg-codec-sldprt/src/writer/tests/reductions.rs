@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content from another format that the semantic writer degrades and names
 //! instead of refusing the write.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -290,6 +289,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         id: cadmpeg_ir::features::ParameterId::mint("other:design:parameter#unset").unwrap(),
         scope: cadmpeg_ir::ids::ProductDefinitionId::mint("other:model:definition#part").unwrap(),
         owner: None,
+        position: None,
         name: None,
         kind: cadmpeg_ir::design::units::ValueKind::Boolean,
         unit: None,
@@ -297,7 +297,6 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         value: Some(ParameterValue::Boolean(true)),
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),
@@ -398,44 +397,6 @@ fn pmi_added_to_a_native_part_is_named_on_the_patched_path() {
     );
     let note = loss(&plan.report().losses, "writer.pmi-omitted").unwrap();
     assert!(note.message.contains(id), "{}", note.message);
-}
-
-#[test]
-fn a_native_operation_of_another_format_is_dropped_with_its_dependents_and_named() {
-    use cadmpeg_ir::features::{
-        evaluation::FeatureEvaluation, FeatureDefinition, FeatureOperation,
-    };
-    let mut ir = written_cube();
-    let mut insert = sketch_feature("other:model:feature#insert", 0);
-    insert.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-        FeatureOperation::Native {
-            kind: "Component Insert".into(),
-            parameters: std::collections::BTreeMap::new(),
-        },
-    ));
-    let mut dependent = sketch_feature("other:model:feature#dependent", 1);
-    dependent.dependencies.insert(insert.id.clone());
-    let kept = sketch_feature("other:model:feature#kept", 2);
-    ir.model.features.extend([insert, dependent, kept]);
-    let losses = plan_losses(&ir);
-    let note = losses
-        .iter()
-        .find(|loss| {
-            loss.code.local_code() == "writer.features-omitted"
-                && loss.message.contains("other:model:feature#insert")
-        })
-        .unwrap_or_else(|| panic!("{losses:#?}"));
-    assert!(
-        note.message.contains("other:model:feature#dependent")
-            && note.message.contains("native operation of another format"),
-        "{}",
-        note.message
-    );
-    assert!(
-        !note.message.contains("other:model:feature#kept"),
-        "{}",
-        note.message
-    );
 }
 
 #[test]

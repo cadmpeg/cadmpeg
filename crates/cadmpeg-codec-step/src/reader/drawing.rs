@@ -4,7 +4,6 @@
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::reader::give_up_instance;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -15,6 +14,7 @@ use cadmpeg_ir::drawings::{Drawing, DrawingId, DrawingKind};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::references::{InstanceTarget, ReferenceEntity};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{ReferenceSelection, ReferenceTarget};
 use serde::Serialize;
 
@@ -152,13 +152,11 @@ pub(super) fn decode(
         };
         let parameters = source_parameters(record, name);
         if required_parameter_count(name).is_some_and(|count| parameters.len() < count) {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up(
                 id,
-                StepLossCode::DrawingRecordTooFewParameters.note(format!(
-                    "STEP drawing record #{id} has too few {name} parameters and was retained opaque"
-                )),
-            ));
+                Cause::Unreadable,
+                format!("STEP drawing record #{id} has too few {name} parameters"),
+            );
             continue;
         }
 
@@ -232,10 +230,7 @@ pub(super) fn decode(
     }
     let mut targets = reference_targets(ir);
     let mut drawing_kinds = BTreeMap::new();
-    for (order, candidate) in candidates.iter().enumerate() {
-        if cadmpeg_core::decode::id_from_index(order).is_none() {
-            continue;
-        }
+    for candidate in &candidates {
         let drawing = DrawingId::from(candidate.identity.clone());
         drawing_kinds.insert(drawing.clone(), drawing_kind(candidate.name));
         targets.insert(
@@ -256,7 +251,7 @@ pub(super) fn decode(
     };
 
     let mut drawings = BTreeMap::<u64, Drawing>::new();
-    for (order, candidate) in candidates.into_iter().enumerate() {
+    for candidate in candidates {
         let DrawingCandidate {
             id,
             name,
@@ -284,17 +279,6 @@ pub(super) fn decode(
                 stored_parameters.insert(key, value);
             }
         }
-
-        let Some(order) = cadmpeg_core::decode::id_from_index(order) else {
-            losses.extend(give_up_instance(
-                exchange,
-                id,
-                StepLossCode::DrawingOrderUnstatable.note(format!(
-                    "drawing #{id} position in the stored order exceeds the stated order width"
-                )),
-            ));
-            continue;
-        };
 
         let mut relationships = BTreeMap::new();
         add_reference_fields(
@@ -328,8 +312,7 @@ pub(super) fn decode(
                     DrawingId::from(identity.clone()),
                     identity.clone(),
                     drawing_kind(name),
-                    name.into(),
-                    order,
+                    Some(name.into()),
                     Some(identity.into_string()),
                 )
             },
@@ -1209,7 +1192,7 @@ fn value_text(
 ) -> Result<Option<String>, CodecError> {
     let _depth_guard = ctx.enter_nested("step_drawing_value_text_depth")?;
     let text = match value {
-        Value::UninterpretedLiteral => return Ok(None),
+        Value::UninterpretedLiteral(_) => return Ok(None),
         Value::Reference(id) => {
             format!("#{id}")
         }
