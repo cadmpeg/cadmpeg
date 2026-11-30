@@ -63,7 +63,7 @@ fn an_unreadable_name_entry_leaves_the_other_names() {
         written["design"]["names"],
         json!([entry(faces[1].id.as_str(), "text")])
     );
-    assert_eq!(codes(&result.report), ["decode/record.unreadable"]);
+    assert_eq!(codes(&result.report), ["decode/record.undecoded"]);
 }
 
 /// A process home that states one arena is completed to the empty process.
@@ -91,19 +91,31 @@ fn a_partial_process_is_completed() {
     assert_eq!(written["scope"]["process"], json!(true));
 }
 
+/// A root member the reader does not know is not stated (§3.3).
 #[test]
-fn removed_product_members_are_ignored_and_reported() {
+fn a_removed_root_member_is_ignored_and_reported() {
     let (ir, mut value) = wire();
+    value["future"] = json!({"setups": []});
+    let read = read(value.to_string().as_bytes());
+    assert_eq!(read.document, ir);
+    assert_eq!(codes(&read.report), ["read/member.ignored"]);
+    let written = json::to_value(&read.document).unwrap();
+    assert!(written.get("future").is_none());
+}
+
+#[test]
+fn removed_product_members_give_the_definition_up() {
+    let (_, mut value) = wire();
     let definition = &mut value["model"]["product_definitions"][0];
     definition["general_tolerance"] = json!({"linear": {"kind": "uniform"}});
     definition["generated_from"] = json!({"configuration": {"kind": "named", "value": "base"}});
     definition["representations"] = json!([]);
     definition["active"] = json!(false);
     let read = read(value.to_string().as_bytes());
-    assert_eq!(read.document, ir);
-    assert_eq!(codes(&read.report), vec!["read/member.ignored"; 4]);
+    assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
     let written = json::to_value(&read.document).unwrap();
     let definition = &written["model"]["product_definitions"][0];
+    assert_eq!(definition["unstated"], json!("members"));
     for key in [
         "general_tolerance",
         "generated_from",
@@ -194,12 +206,11 @@ fn removed_view_presentations_are_ignored_with_a_report() {
 }
 
 #[test]
-fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() {
+fn a_member_spelled_in_another_case_is_read_and_an_unknown_root_member_is_left_out() {
     let (ir, mut value) = wire();
     let point = points(&mut value)[0].as_object_mut().unwrap();
     let position = point.remove("position").unwrap();
     point.insert("Position".into(), position);
-    point.insert("extra".into(), json!(1));
     let root = value.as_object_mut().unwrap();
     let fragment = root.remove("fragment").unwrap();
     root.insert("Fragment".into(), fragment);
@@ -211,7 +222,6 @@ fn a_member_spelled_in_another_case_is_read_and_an_unknown_member_is_left_out() 
     assert_eq!(
         codes,
         [
-            "read/member.ignored",
             "read/member.ignored",
             "read/spelling.normalized",
             "read/spelling.normalized",

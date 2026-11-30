@@ -829,7 +829,6 @@ impl Reader<'_, '_> {
                 }
             });
         }
-        let mut ignored = false;
         for _ in 0..MAX_REPAIRS {
             let (outcome, repairs, ceiling, past) = self.attempt(|| read(Source::Value(&value)));
             let error = match outcome {
@@ -868,6 +867,7 @@ impl Reader<'_, '_> {
                 return false;
             }
             let message = error.to_string();
+            let mut undecoded = past;
             let repaired = match repair::refusal(&message) {
                 Some(repair::Refusal::UnknownField { name, expected }) => {
                     match repair::member(&mut value, &name, &expected) {
@@ -899,14 +899,10 @@ impl Reader<'_, '_> {
                             )));
                             true
                         }
-                        Some(repair::MemberRepair::Ignored(name)) => {
-                            ignored = true;
-                            notes.push(ReadLossCode::MemberIgnored.note(format!(
-                                "{path}: member `{name}` is no member of its record and is not stated"
-                            )));
-                            true
+                        None => {
+                            undecoded = true;
+                            false
                         }
-                        None => false,
                     }
                 }
                 Some(repair::Refusal::UnknownVariant { name, expected }) => {
@@ -918,11 +914,14 @@ impl Reader<'_, '_> {
                             );
                             true
                         }
-                        _ => false,
+                        _ => {
+                            undecoded = true;
+                            false
+                        }
                     }
                 }
                 Some(repair::Refusal::MissingField(name))
-                    if !ignored && !repeated && self.collection(&mut value, &name, read) =>
+                    if !repeated && self.collection(&mut value, &name, read) =>
                 {
                     notes.push(ReadLossCode::SpellingNormalized.note(format!(
                         "{path}: the omitted collection `{name}` is read as empty"
@@ -933,7 +932,7 @@ impl Reader<'_, '_> {
             };
             if !repaired {
                 self.report.append(&mut notes);
-                let cause = if past {
+                let cause = if undecoded {
                     Cause::Undecoded
                 } else {
                     Cause::Unreadable
@@ -976,10 +975,14 @@ impl Reader<'_, '_> {
                 let (outcome, _, _, _) = self.attempt(|| read(Source::Value(value)));
                 let message = outcome.err().map(|error| error.to_string());
                 let progressed = message.as_deref().is_none_or(|message| {
+                    let misplaced = matches!(
+                        repair::refusal(message),
+                        Some(repair::Refusal::UnknownField { name: unknown, .. }) if unknown == name
+                    );
                     !(message.contains(&missing)
                         || message.contains("invalid type")
                         || message.contains("invalid length")
-                        || message.contains(&format!("unknown field `{name}`")))
+                        || misplaced)
                 });
                 if progressed {
                     return true;
