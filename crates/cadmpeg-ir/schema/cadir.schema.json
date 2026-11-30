@@ -1872,7 +1872,7 @@
           "$ref": "#/$defs/AppearancePrecedence"
         },
         "source_entity_id": {
-          "description": "Fusion design-entity id, such as `0_985`.",
+          "description": "The source's own identity of the object the appearance is assigned to.\nIt is not the id of a native record.",
           "type": "string"
         },
         "visible": {
@@ -2464,10 +2464,6 @@
         "root": {
           "description": "The root: a body in the tree, or an occurrence or a definition that\nholds the tree.",
           "$ref": "#/$defs/PhysicsTargetInstanceTarget"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this articulation.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -6828,10 +6824,6 @@
         "material": {
           "description": "The contact material.",
           "$ref": "#/$defs/PhysicalMaterialId"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this collider.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -12821,7 +12813,7 @@
           "$ref": "#/$defs/NonBlankString"
         },
         "kind": {
-          "description": "The declared quantity.",
+          "description": "The declared quantity. `None` states that the source does not say it\nor the decoder has not read it: the value is the source's number,\nunconverted, with meaning only to a writer of the same codec.",
           "$ref": "#/$defs/ValueKind"
         },
         "unit": {
@@ -12884,7 +12876,6 @@
       "required": [
         "id",
         "scope",
-        "kind",
         "definition",
         "native_options",
         "source_settings"
@@ -29923,10 +29914,6 @@
           "items": {
             "$ref": "#/$defs/ToolPocket"
           }
-        },
-        "native_ref": {
-          "description": "The source's own reference to its record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -29965,10 +29952,6 @@
           "items": {
             "$ref": "#/$defs/ProcessGeometry"
           }
-        },
-        "native_ref": {
-          "description": "The source's own reference to its record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -30200,10 +30183,6 @@
         "material": {
           "description": "The material of the target.",
           "$ref": "#/$defs/PhysicalMaterialId"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying these properties.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -35516,10 +35495,6 @@
         "body": {
           "description": "The program's statements.",
           "$ref": "#/$defs/ProgramBody"
-        },
-        "native_ref": {
-          "description": "The program's native record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -37444,10 +37419,6 @@
         "restitution": {
           "description": "Coefficient of restitution.",
           "$ref": "#/$defs/NonNegativeReal"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this material.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -37478,10 +37449,6 @@
         "gravity_magnitude": {
           "description": "The magnitude of gravity in millimetres per square second. Absent\nwhen the source states none: gravity is then standard gravity.",
           "$ref": "#/$defs/NonNegativeReal"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this scene.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -46212,10 +46179,6 @@
         "parent": {
           "description": "The group this group nests in.",
           "$ref": "#/$defs/ProcessGroupId"
-        },
-        "native_ref": {
-          "description": "The source's own reference to its record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -46404,10 +46367,6 @@
         "value": {
           "description": "The cache of the definition, in CADIR units.",
           "$ref": "#/$defs/ParameterValue"
-        },
-        "native_ref": {
-          "description": "The source's own reference to its record.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -49046,10 +49005,6 @@
         "content": {
           "description": "What the representation shows. `None` means the document does not\nstate it.",
           "$ref": "#/$defs/RepresentationContent"
-        },
-        "native_ref": {
-          "description": "Format-native object supplying this representation.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -50350,10 +50305,6 @@
         "starts_asleep": {
           "description": "Whether the body starts at rest until a contact or a force wakes it.",
           "type": "boolean"
-        },
-        "native_ref": {
-          "description": "Format-native record supplying this body.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -55330,10 +55281,6 @@
           "additionalProperties": {
             "$ref": "#/$defs/SolverValue"
           }
-        },
-        "native_ref": {
-          "description": "Format-native record supplying these settings.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
