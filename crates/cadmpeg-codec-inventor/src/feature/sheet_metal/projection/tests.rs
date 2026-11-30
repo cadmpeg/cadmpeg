@@ -202,15 +202,21 @@ pub(in crate::feature::sheet_metal) fn label(
 }
 
 pub(in crate::feature::sheet_metal) fn flange() -> Flange {
+    flange_of(400, [100, 200, 300])
+}
+
+/// The flange of the records of a plate, a bend and a corner.
+pub(in crate::feature::sheet_metal) fn flange_of(ordinal: u32, children: [u32; 3]) -> Flange {
     use crate::{
         record_identity::{Located, RecordTypeId},
         test_support::test_fixtures::{content_at, parse},
     };
-    let mut bytes = content_at(401, 29, &[]);
+    let [plate, bend, corner] = children.map(|record| record + 1);
+    let mut bytes = content_at(ordinal + 1, 29, &[]);
     bytes.extend_from_slice(&(-1_i32).to_le_bytes());
     bytes.extend_from_slice(&2_u16.to_le_bytes());
     bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-    for value in [3_u32, 1, 0, 101, 201, 301, 0] {
+    for value in [3_u32, 1, 0, plate, bend, corner, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     Located::new(
@@ -220,7 +226,7 @@ pub(in crate::feature::sheet_metal) fn flange() -> Flange {
         .expect("flange"),
         RecordTypeId::from_bytes(super::super::flange::TYPE),
         IdentityKey::try_new("fixture").expect("token"),
-        400,
+        ordinal,
     )
 }
 
