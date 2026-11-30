@@ -470,7 +470,7 @@ pub(crate) fn project(
         containers.push(group);
         features.extend(members);
     }
-    native_values::project(&mut features, &parameters, &ir.model, &entries, losses);
+    native_values::project(&mut features, &parameters, histories, &entries, losses);
     let roots = containers
         .iter()
         .map(|container| container.id().clone())
