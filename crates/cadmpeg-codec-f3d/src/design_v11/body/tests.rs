@@ -156,6 +156,7 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) parameters: Vec<DesignParameter>,
     pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
     states: Vec<FeatureInputTopology>,
+    legacy: Vec<cadmpeg_ir::features::Feature>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -192,6 +193,43 @@ impl Document {
         self.records
             .design_entity_selection_operands
             .extend(entities);
+        self
+    }
+
+    /// The first feature as the history left it: with `operation` in its
+    /// legacy definition.
+    pub(in crate::design_v11) fn legacy(
+        mut self,
+        operation: cadmpeg_ir::features::FeatureOperation,
+    ) -> Self {
+        self.legacy.push(cadmpeg_ir::features::Feature {
+            product_definition: None,
+            id: self.id(),
+            ordinal: 0,
+            name: None,
+            suppressed: None,
+            dependencies: DistinctMembers::default(),
+            source_properties: BTreeMap::new(),
+            source_tag: None,
+            source_text: None,
+            source_content: cadmpeg_ir::features::FeatureContent::default(),
+            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
+                cadmpeg_ir::features::FeatureDefinition::Operation(operation),
+            ),
+            native_ref: None,
+        });
+        self
+    }
+
+    /// The input state `id` of the first feature, which stores `faces`.
+    pub(in crate::design_v11) fn faces_before(
+        mut self,
+        id: i64,
+        faces: Vec<cadmpeg_ir::features::evaluation::HistoricalFaceGeometry>,
+    ) -> Self {
+        let mut held = state(&self.id(), id, Vec::new());
+        held.face_geometry = faces;
+        self.states.push(held);
         self
     }
 
@@ -239,6 +277,7 @@ impl Document {
     pub(in crate::design_v11) fn stated(&self) -> Stated {
         let mut ir = cadmpeg_ir::CadIr::empty();
         ir.model.feature_input_topologies.clone_from(&self.states);
+        ir.model.features.clone_from(&self.legacy);
         let ids = self
             .records
             .design_parameter_scopes

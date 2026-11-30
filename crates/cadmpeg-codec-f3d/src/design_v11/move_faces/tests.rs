@@ -173,3 +173,54 @@ fn an_unmarked_group_leaves_the_faces_unread() {
     assert!(matches!(moved.faces.picks, Picks::Unread));
     assert!(stated.lost("the moved faces"));
 }
+
+#[test]
+fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() {
+    use cadmpeg_ir::features::evaluation::{HistoricalFaceGeometry, HistoricalFaceSurface};
+    use cadmpeg_ir::features::selections::FaceSelection;
+    let mut rows = IDENTITY;
+    rows[2][3] = 0.1;
+    let table = [GROUP_RECORD, 101, 102, TRANSFORM_RECORD];
+    let document = Document::new([move_scope(rows, &table)]).groups([group(
+        0,
+        GROUP_RECORD,
+        &[101, 102],
+        DesignOperandRole::ROLE_0X10,
+    )]);
+    let feature = document.id();
+    let prefix = crate::ids::feature_input_prefix(&feature, 7);
+    let face = |slot: i64| crate::ids::history_input_face_id(&prefix, slot);
+    let plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let geometry = |slot| HistoricalFaceGeometry {
+        face: face(slot),
+        surface: HistoricalFaceSurface::Plane(plane),
+        reversed: false,
+    };
+    let selection = FaceSelection::historical(
+        crate::ids::history_input_state_id(&prefix),
+        vec![face(3), face(5)],
+        "native".to_owned(),
+    )
+    .unwrap();
+    let stated = document
+        .faces_before(7, vec![geometry(3), geometry(5), geometry(9)])
+        .legacy(cadmpeg_ir::features::FeatureOperation::MoveFace {
+            faces: selection,
+            motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset {
+                distance: cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+            },
+        })
+        .stated();
+    let FeatureOperation::MoveFaces(moved) = stated.operation else {
+        panic!("expected a face move")
+    };
+    let picks = crate::design_v11::body::tests::picks(&moved.faces);
+    assert_eq!(picks.len(), 2);
+    assert!(picks.iter().all(|pick| pick.witness.is_some()));
+    assert!(!stated.lost("the moved faces"));
+}

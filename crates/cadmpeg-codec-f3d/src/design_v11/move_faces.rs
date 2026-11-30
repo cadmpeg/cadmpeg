@@ -75,7 +75,11 @@ pub(super) fn move_faces(
             source.unstated("the references outside the faces and the transform");
         }
     }
-    let faces = source.members(group, "the moved faces");
+    let bound = source.read.bound_move_faces(source.feature);
+    let faces = match bound {
+        Some(picks) => source.selection(picks, "the moved faces"),
+        None => source.members(group, "the moved faces"),
+    };
     let motion = stored
         .filter(|stored| stored.preserves_orientation())
         .and_then(|stored| move_face_motion(stored.transform.as_ref()));

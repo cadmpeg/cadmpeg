@@ -377,6 +377,51 @@ impl<'a> Read<'a> {
             .collect()
     }
 
+    /// The picks of the faces that the history binding selects for the Move
+    /// Face `feature`, each with the geometry that its input state stores.
+    pub(super) fn bound_move_faces(&self, feature: &FeatureId) -> Option<Vec<Picked>> {
+        let held = self
+            .model
+            .features
+            .iter()
+            .find(|held| held.id == *feature)?;
+        let cadmpeg_ir::features::FeatureOperation::MoveFace { faces, .. } =
+            held.evaluation.definition().operation()
+        else {
+            return None;
+        };
+        self.historical_faces(faces)
+    }
+
+    /// The picks of the faces that a historical face selection names, each
+    /// with the geometry that its input state stores for the face. `None`
+    /// where the selection is not historical or the state omits a face.
+    pub(super) fn historical_faces(
+        &self,
+        selection: &cadmpeg_ir::features::selections::FaceSelection,
+    ) -> Option<Vec<Picked>> {
+        let cadmpeg_ir::features::selections::FaceSelection::Historical { state, faces, .. } =
+            selection
+        else {
+            return None;
+        };
+        let state = self.states.get(state)?;
+        faces
+            .as_slice()
+            .iter()
+            .map(|face| {
+                let sample = state
+                    .face_geometry
+                    .iter()
+                    .find(|sample| sample.face == *face)?;
+                Some(Picked {
+                    witness: Some(selections::face_witness(sample)),
+                    ..selections::picked(PickTarget::Native { within: None })
+                })
+            })
+            .collect()
+    }
+
     /// The pick of the construction plane whose scope is `plane`.
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
         let feature = crate::ids::neutral_feature_id(plane);
