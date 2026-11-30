@@ -133,6 +133,7 @@ pub(super) fn project(
         ));
         entities.push(ReadEntity {
             id: entity_id,
+            planar: curve.planar(),
             geometry: ReadGeometry::Curve(curve),
             construction: true,
             native_ref: Some(external_geometry.id.clone()),
