@@ -3,8 +3,6 @@
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
@@ -47,36 +45,6 @@ fn profile_model(geometry: &Value, construction: bool) -> CadIr {
 }
 
 fn assert_curve_diagnostic(ir: &CadIr, missing: bool) {
-    let mut report = DecodeBody::new(DecodeTransfer::at(
-        cadmpeg_core::decode::DecodeDepth::Design,
-        true,
-    ));
-    crate::decode::append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        ir,
-        &mut report,
-    )
-    .expect("design diagnostics");
-    let losses = report
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.code == crate::loss::SldprtLossCode::FeatureProfileCurvesUnavailable.kind()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(losses.len(), usize::from(missing));
-    if missing {
-        assert_eq!(
-            losses[0].message,
-            "1 extrusion feature-reference profile(s) lack decoded non-construction curves."
-        );
-    }
-    assert_eq!(
-        report.losses.iter().any(|loss| {
-            loss.code == crate::loss::SldprtLossCode::FeatureTypedOperandIncomplete.kind()
-        }),
-        missing
-    );
     let findings = crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         ir,

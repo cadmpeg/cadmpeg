@@ -190,6 +190,15 @@ fn an_extrude_without_a_profile_states_an_unread_profile() {
 }
 
 #[test]
+fn an_extrude_whose_record_states_no_operation_leaves_it_unread() {
+    let boss = boss(&[("D1", "10")], None, |objects, record| {
+        objects.operations.remove(record);
+    });
+    assert_eq!(boss.extrude.output.boolean, None);
+    assert!(boss.unread("how the result combines with the bodies"));
+}
+
+#[test]
 fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
     for (start, origin) in [
         (
@@ -423,6 +432,14 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         (BooleanOp::Join, true, &one, &blind, Some(0.0), normal(None)),
         (
             BooleanOp::Join,
+            true,
+            &one,
+            &blind,
+            Some(10.0),
+            normal(Some(Dimension::Literal(true))),
+        ),
+        (
+            BooleanOp::Join,
             false,
             &one,
             &blind,
@@ -432,6 +449,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         (BooleanOp::Join, false, &one, &blind, Some(10.0), None),
     ] {
         let solid = start.map(|start| Solid { start });
+        let joins = op == BooleanOp::Join;
         let boss = boss(dimensions, solid, |objects, record| {
             objects.operations.insert(record.to_owned(), op);
             objects.end_specs.insert(
@@ -448,6 +466,15 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             expected.is_none()
         );
         assert_eq!(boss.extrude.direction, expected, "{start:?}");
+        let flagged = joins && reversal && matches!(termination, Termination::Blind { .. });
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed),
+            flagged && start.is_none()
+        );
+        assert_eq!(
+            boss.noted(SldprtLossCode::FeatureExtrudeReversalContradicted),
+            flagged && start == Some(0.0)
+        );
     }
 }
 
