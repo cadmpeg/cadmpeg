@@ -11,7 +11,7 @@ use crate::design::parameter::{
 };
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
-use crate::drawings::{Drawing, DrawingId, DrawingKind};
+use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
 use crate::features::ParameterId;
 use crate::ids::{CurveId, Identity};
 use crate::ids::{PmiId, ProductDefinitionId};
@@ -723,13 +723,10 @@ fn pmi_id(key: &str) -> PmiId {
     PmiId::mint(format!("test:model:pmi#{key}")).expect("valid identity")
 }
 
-fn drawing(key: &str, kind: DrawingKind) -> Drawing {
+fn drawing(key: &str, definition: DrawingDefinition) -> Drawing {
     Drawing::new(
         DrawingId::mint(format!("test:model:drawing#{key}")).expect("valid identity"),
-        Identity::new(format!("test:model:object#{key}")).expect("valid identity"),
-        kind,
-        None,
-        None,
+        definition,
     )
 }
 
@@ -776,8 +773,8 @@ fn with_dimension(dimension: PmiDimension) -> CadIr {
 
 #[test]
 fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
-    let view = drawing("front", DrawingKind::View);
-    let page = drawing("sheet", DrawingKind::Page);
+    let view = drawing("front", DrawingDefinition::View(Box::default()));
+    let page = drawing("sheet", DrawingDefinition::Sheet(Sheet::default()));
     let view_id = view.id.clone();
     let page_id = page.id.clone();
     let mut located = PmiDimension::new(PmiDimensionKind::DirectedLocation);
@@ -849,7 +846,7 @@ fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
 
 #[test]
 fn a_view_element_names_a_view_and_states_no_instance() {
-    let view = drawing("front", DrawingKind::View);
+    let view = drawing("front", DrawingDefinition::View(Box::default()));
     let view_id = view.id.clone();
     let target = |path| InstanceTarget {
         entity: PmiTarget::ViewElement {
@@ -873,7 +870,7 @@ fn a_view_element_names_a_view_and_states_no_instance() {
     assert_errors(&mut ir, "states a path or a state", 1);
 
     let mut ir = CadIr::empty();
-    let mut view = drawing("front", DrawingKind::View);
+    let mut view = drawing("front", DrawingDefinition::View(Box::default()));
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("datum"),
         vec![InstanceTarget::new(PmiTarget::ViewElement {
@@ -886,14 +883,17 @@ fn a_view_element_names_a_view_and_states_no_instance() {
     ));
     ir.model.drawings.push(view.clone());
     assert_errors(&mut ir, "outside the view's curves", 1);
-    view.curves.push(crate::drawings::DrawingCurve {
+    let DrawingDefinition::View(curves) = &mut view.definition else {
+        panic!("view");
+    };
+    curves.curves.push(crate::drawings::DrawingCurve {
         geometry: crate::drawings::DrawingCurveGeometry::Line {
             start: point(0.0, 0.0),
             end: point(1.0, 0.0),
         },
-        visibility: crate::drawings::CurveVisibility::Visible,
+        visibility: Some(crate::drawings::CurveVisibility::Visible),
         displayed: None,
-        source: crate::drawings::CurveSource::Cosmetic,
+        source: Some(crate::drawings::CurveSource::Cosmetic),
     });
     ir.model.drawings[0] = view;
     assert_errors(&mut ir, "unused", 0);
@@ -1093,10 +1093,10 @@ fn a_placement_states_one_frame() {
         }),
         None,
     ));
-    assert_errors(&mut ir, "no sheet or view", 1);
+    assert_errors(&mut ir, "no sheet, view, group, or clip", 1);
 
     let mut ir = CadIr::empty();
-    let template = drawing("border", DrawingKind::Template);
+    let template = drawing("border", DrawingDefinition::Template(Template::default()));
     let on = template.id.clone();
     ir.model.drawings.push(template);
     ir.model.pmi.push(shown(
@@ -1108,7 +1108,7 @@ fn a_placement_states_one_frame() {
         }),
         None,
     ));
-    assert_errors(&mut ir, "no sheet or view", 1);
+    assert_errors(&mut ir, "no sheet, view, group, or clip", 1);
 
     let mut ir = CadIr::empty();
     ir.model.pmi.push(shown(

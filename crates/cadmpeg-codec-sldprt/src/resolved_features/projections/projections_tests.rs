@@ -13,7 +13,7 @@ use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputName, FeatureInputSurfaceSelection,
 };
 use cadmpeg_ir::features::datums::DatumPlaneReference;
-use cadmpeg_ir::features::edge_treatments::{RadiusSpec, VariableRadius};
+use cadmpeg_ir::features::edge_treatments::RadiusSpec;
 use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, UnresolvedFamily};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -1504,23 +1504,19 @@ fn variable_fillet_radii_join_control_vertices_to_edge_endpoints() {
 
     let groups = variable_fillet_radius_groups(
         "variable",
-        &mut VariableFilletObjects::new(
-            std::slice::from_ref(&history),
-            std::slice::from_ref(&lane),
-        ),
+        &VariableFilletObjects::new(std::slice::from_ref(&history), std::slice::from_ref(&lane)),
         &[&selection],
+        None,
     )
     .expect("vertex join");
     assert!(matches!(
         groups.as_slice(),
-        [super::RadiusSelectionGroup(RadiusSpec::Variable { points }, selections)]
-            if matches!(points.as_slice(), [
-                VariableRadius { parameter: first_parameter, radius: actual_radius },
-                VariableRadius { parameter: second_parameter, radius: actual_radius_2 },
-            ] if first_parameter.get() == 0.0
-            && second_parameter.get() == 1.0
-            && actual_radius.get() == 2.0
-            && actual_radius_2.get() == 3.0) && selections.len() == 1
+        [super::RadiusSelectionGroup { stations, selections }]
+            if matches!(stations.as_slice(), [first, second]
+            if first.position == 0.0
+            && second.position == 1.0
+            && first.radius.get() == 2.0
+            && second.radius.get() == 3.0) && selections.len() == 1
     ));
     lane.edge_selections.push(selection);
     let mut projected = [cadmpeg_ir::features::Feature {
@@ -1701,20 +1697,19 @@ fn variable_fillet_legacy_edge_controls_apply_one_profile_to_endpointless_edges(
 
     let groups = variable_fillet_radius_groups(
         "variable",
-        &mut VariableFilletObjects::new(&[history], &[lane]),
+        &VariableFilletObjects::new(&[history], &[lane]),
         &[&selection],
+        None,
     )
     .expect("legacy edge-control join");
     assert!(matches!(
         groups.as_slice(),
-        [super::RadiusSelectionGroup(RadiusSpec::Variable { points }, selections)]
-            if matches!(points.as_slice(), [
-                VariableRadius { parameter: first_parameter, radius: actual_radius },
-                VariableRadius { parameter: second_parameter, radius: actual_radius_2 },
-            ] if first_parameter.get() == 0.0
-            && second_parameter.get() == 1.0
-            && actual_radius.get() == 2.0
-            && actual_radius_2.get() == 3.0) && selections.len() == 1
+        [super::RadiusSelectionGroup { stations, selections }]
+            if matches!(stations.as_slice(), [first, second]
+            if first.position == 0.0
+            && second.position == 1.0
+            && first.radius.get() == 2.0
+            && second.radius.get() == 3.0) && selections.len() == 1
     ));
 }
 
@@ -1774,30 +1769,47 @@ fn variable_fillet_two_control_roster_rejects_endpoint_collision() {
 
     let groups = variable_fillet_radius_groups(
         "variable",
-        &mut VariableFilletObjects::new(std::slice::from_ref(&history), &[]),
+        &VariableFilletObjects::new(std::slice::from_ref(&history), &[]),
         &[&selection],
+        None,
     )
     .expect("endpoint-less two-control roster");
     assert!(matches!(
         groups.as_slice(),
-        [super::RadiusSelectionGroup(RadiusSpec::Variable { points }, selections)]
-            if matches!(points.as_slice(), [
-                VariableRadius { parameter: first_parameter, radius: actual_radius },
-                VariableRadius { parameter: second_parameter, radius: actual_radius_2 },
-            ] if first_parameter.get() == 0.0
-            && second_parameter.get() == 1.0
-            && actual_radius.get() == 50.0
-            && actual_radius_2.get() == 4.0) && selections.len() == 1
+        [super::RadiusSelectionGroup { stations, selections }]
+            if matches!(stations.as_slice(), [first, second]
+            if first.position == 0.0
+            && second.position == 1.0
+            && first.radius.get() == 50.0
+            && second.radius.get() == 4.0) && selections.len() == 1
     ));
 
     let mut collision = selection;
     collision.references[0][0].instance = Some(0x8083);
     assert!(variable_fillet_radius_groups(
         "variable",
-        &mut VariableFilletObjects::new(&[history], &[]),
-        &[&collision]
+        &VariableFilletObjects::new(&[history], &[]),
+        &[&collision],
+        None,
     )
     .is_none());
+}
+
+#[test]
+fn the_radii_of_a_chain_have_places_only_at_its_two_ends() {
+    let radii = |count: usize| {
+        let radius = cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap();
+        (0..count)
+            .map(|index| (index, format!("D{index}"), radius))
+            .collect()
+    };
+    let places = super::ordered_stations(radii(2))
+        .unwrap()
+        .iter()
+        .map(|station| station.position)
+        .collect::<Vec<_>>();
+    assert_eq!(places, [0.0, 1.0]);
+    assert!(super::ordered_stations(radii(3)).is_none());
 }
 
 #[test]

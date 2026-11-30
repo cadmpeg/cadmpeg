@@ -2156,271 +2156,217 @@
       "declared_measures": [],
       "drawings": [
         {
-          "assets": [
-            "fcstd:native:entry#BoxCorners",
-            "fcstd:native:entry#Dimension.SavedGeometry.0.brp"
-          ],
-          "curves": [],
-          "id": "fcstd:model:drawing#Dimension:entity",
-          "kind": "dimension",
-          "native_ref": "fcstd:native:drawing#Dimension",
-          "object": "fcstd:native:object#Dimension",
-          "parameters": {
-            "Caption": "<String value=\"\"/>",
-            "FormatSpec": "<String value=\"%.2w\"/>",
-            "LockPosition": "<Bool value=\"false\"/>",
-            "MeasureType": "<Integer value=\"1\"/>",
-            "Rotation": "<Float value=\"0.0000000000000000\"/>",
-            "Scale": "<Float value=\"1.0000000000000000\"/>",
-            "X": "<Float value=\"80.0000000000000000\"/>",
-            "Y": "<Float value=\"125.0000000000000000\"/>"
-          },
-          "relationships": {
-            "References2D": [
-              {
-                "native": {
-                  "codec": "fcstd",
-                  "value": {
-                    "kind": "text",
-                    "value": "View.Edge1"
-                  }
-                },
-                "target": {
-                  "kind": "drawing",
-                  "value": {
-                    "drawing": "fcstd:model:drawing#View:entity",
-                    "part": {
-                      "kind": "unread"
-                    }
-                  }
-                }
-              }
-            ]
-          },
-          "rotation": 0.0,
-          "runtime_type": "TechDraw::DrawViewDimension",
-          "scale": 1.0,
-          "scale_from": "sheet",
-          "views": []
-        },
-        {
           "assets": [],
-          "curves": [],
-          "id": "fcstd:model:drawing#Note:entity",
-          "kind": "annotation",
-          "native_ref": "fcstd:native:drawing#Note",
-          "object": "fcstd:native:object#Note",
-          "parameters": {
-            "Caption": "<String value=\"\"/>",
-            "LockPosition": "<Bool value=\"false\"/>",
-            "Rotation": "<Float value=\"0.0000000000000000\"/>",
-            "Scale": "<Float value=\"1.0000000000000000\"/>",
-            "X": "<Float value=\"105.0000000000000000\"/>",
-            "Y": "<Float value=\"148.5000000000000000\"/>"
-          },
-          "position": [
-            105.0,
-            148.5
-          ],
-          "relationships": {
-            "Owner": [
+          "definition": {
+            "items": [
               {
-                "target": {
-                  "kind": "null"
-                }
+                "drawing": "fcstd:model:drawing#View:entity",
+                "position": [
+                  105.0,
+                  148.5
+                ],
+                "rotation": 0.0
               }
-            ]
+            ],
+            "kind": "sheet",
+            "projection": "first",
+            "scale": 1.0,
+            "template": "fcstd:model:drawing#Template:entity"
           },
-          "rotation": 0.0,
-          "runtime_type": "TechDraw::DrawViewAnnotation",
-          "scale": 1.0,
-          "scale_from": "sheet",
-          "views": []
-        },
-        {
-          "assets": [],
-          "curves": [],
           "id": "fcstd:model:drawing#Page:entity",
-          "kind": "page",
-          "native_ref": "fcstd:native:drawing#Page",
-          "object": "fcstd:native:object#Page",
-          "parameters": {
-            "Scale": "<Float value=\"1.0000000000000000\"/>"
+          "name": "Page",
+          "native_options": {
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            }
           },
-          "projection": "first",
-          "relationships": {},
-          "runtime_type": "TechDraw::DrawPage",
-          "scale": 1.0,
-          "template": "fcstd:model:drawing#Template:entity",
-          "views": [
-            "fcstd:model:drawing#View:entity",
-            "fcstd:model:drawing#Dimension:entity",
-            "fcstd:model:drawing#Note:entity",
-            "fcstd:model:drawing#Symbol:entity"
-          ]
-        },
-        {
-          "assets": [],
-          "curves": [],
-          "id": "fcstd:model:drawing#Symbol:entity",
-          "kind": "symbol",
-          "native_ref": "fcstd:native:drawing#Symbol",
-          "object": "fcstd:native:object#Symbol",
-          "parameters": {
-            "Caption": "<String value=\"\"/>",
-            "LockPosition": "<Bool value=\"false\"/>",
-            "Rotation": "<Float value=\"0.0000000000000000\"/>",
-            "Scale": "<Float value=\"1.0000000000000000\"/>",
-            "X": "<Float value=\"105.0000000000000000\"/>",
-            "Y": "<Float value=\"148.5000000000000000\"/>"
-          },
-          "position": [
-            105.0,
-            148.5
-          ],
-          "relationships": {
-            "Owner": [
-              {
-                "target": {
-                  "kind": "null"
-                }
+          "native_ref": "fcstd:native:object#Page",
+          "source_settings": {
+            "fcstd:KeepUpdated": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
               }
-            ]
+            },
+            "fcstd:NextBalloonIndex": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 1
+              }
+            }
           },
-          "rotation": 0.0,
-          "runtime_type": "TechDraw::DrawViewSymbol",
-          "scale": 1.0,
-          "scale_from": "own",
-          "views": []
+          "unstated": "members",
+          "visible": true
         },
         {
           "assets": [
             "fcstd:native:entry#cc0_template.svg"
           ],
-          "curves": [],
-          "id": "fcstd:model:drawing#Template:entity",
-          "kind": "template",
-          "native_ref": "fcstd:native:drawing#Template",
-          "object": "fcstd:native:object#Template",
-          "parameters": {},
-          "relationships": {},
-          "runtime_type": "TechDraw::DrawSVGTemplate",
-          "sheet": {
+          "definition": {
             "fields": [],
-            "height_mm": 297.0,
-            "width_mm": 210.0
+            "geometry": {
+              "curves": [
+                {
+                  "end": [
+                    205.0,
+                    292.0
+                  ],
+                  "kind": "line",
+                  "start": [
+                    5.0,
+                    292.0
+                  ]
+                },
+                {
+                  "end": [
+                    205.0,
+                    5.0
+                  ],
+                  "kind": "line",
+                  "start": [
+                    205.0,
+                    292.0
+                  ]
+                },
+                {
+                  "end": [
+                    5.0,
+                    5.0
+                  ],
+                  "kind": "line",
+                  "start": [
+                    205.0,
+                    5.0
+                  ]
+                },
+                {
+                  "end": [
+                    5.0,
+                    292.0
+                  ],
+                  "kind": "line",
+                  "start": [
+                    5.0,
+                    5.0
+                  ]
+                }
+              ],
+              "texts": [
+                {
+                  "position": [
+                    10.0,
+                    9.0
+                  ],
+                  "text": "cadmpeg CC0"
+                }
+              ]
+            },
+            "kind": "template",
+            "size": {
+              "height": 297.0,
+              "width": 210.0
+            }
           },
-          "template_geometry": {
-            "curves": [
-              {
-                "end": [
-                  205.0,
-                  292.0
-                ],
-                "kind": "line",
-                "start": [
-                  5.0,
-                  292.0
-                ]
-              },
-              {
-                "end": [
-                  205.0,
-                  5.0
-                ],
-                "kind": "line",
-                "start": [
-                  205.0,
-                  292.0
-                ]
-              },
-              {
-                "end": [
-                  5.0,
-                  5.0
-                ],
-                "kind": "line",
-                "start": [
-                  205.0,
-                  5.0
-                ]
-              },
-              {
-                "end": [
-                  5.0,
-                  292.0
-                ],
-                "kind": "line",
-                "start": [
-                  5.0,
-                  5.0
-                ]
-              }
-            ],
-            "texts": [
-              {
-                "position": [
-                  10.0,
-                  9.0
-                ],
-                "text": "cadmpeg CC0"
-              }
-            ]
+          "id": "fcstd:model:drawing#Template:entity",
+          "name": "Template",
+          "native_options": {
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            }
           },
-          "views": []
+          "native_ref": "fcstd:native:object#Template",
+          "source_settings": {
+            "fcstd:Orientation": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:Template": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "__elided_authoring_path_sha256:a5fccab6942217b6880d94e60e8a3d0a8721c21259dc7e6d06a506947c836292"
+              }
+            }
+          },
+          "visible": true
         },
         {
           "assets": [],
-          "curves": [],
-          "direction": [
-            0.0,
-            -1.0,
-            0.0
-          ],
-          "hidden_line": "exact",
-          "id": "fcstd:model:drawing#View:entity",
-          "kind": "view",
-          "native_ref": "fcstd:native:drawing#View",
-          "object": "fcstd:native:object#View",
-          "parameters": {
-            "Caption": "<String value=\"\"/>",
-            "Direction": "<PropertyVector valueX=\"0.0000000000000000\" valueY=\"-1.0000000000000000\" valueZ=\"0.0000000000000000\"/>",
-            "LockPosition": "<Bool value=\"false\"/>",
-            "Rotation": "<Float value=\"0.0000000000000000\"/>",
-            "Scale": "<Float value=\"1.0000000000000000\"/>",
-            "X": "<Float value=\"105.0000000000000000\"/>",
-            "Y": "<Float value=\"148.5000000000000000\"/>"
-          },
-          "position": [
-            105.0,
-            148.5
-          ],
-          "relationships": {
-            "Source": [
+          "definition": {
+            "curves": [],
+            "direction": [
+              0.0,
+              -1.0,
+              0.0
+            ],
+            "edge_classes": {
+              "hidden_hard": false,
+              "hidden_iso": false,
+              "hidden_seam": false,
+              "hidden_smooth": false,
+              "visible_iso": false,
+              "visible_seam": false,
+              "visible_smooth": true
+            },
+            "hidden_line": "exact",
+            "iso_count": 0,
+            "kind": "view",
+            "scale": 1.0,
+            "scale_from": "sheet",
+            "shows": [
               {
-                "native": {
-                  "codec": "fcstd",
-                  "value": {
-                    "kind": "text",
-                    "value": "Model"
-                  }
-                },
-                "target": {
-                  "kind": "unresolved"
+                "entity": {
+                  "feature": "fcstd:design:feature#Model",
+                  "kind": "feature"
                 }
               }
+            ],
+            "x_direction": [
+              1.0,
+              0.0,
+              0.0
             ]
           },
-          "rotation": 0.0,
-          "runtime_type": "TechDraw::DrawViewPart",
-          "scale": 1.0,
-          "scale_from": "sheet",
-          "views": [],
-          "x_direction": [
-            1.0,
-            0.0,
-            0.0
-          ]
+          "id": "fcstd:model:drawing#View:entity",
+          "name": "View",
+          "native_options": {
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            }
+          },
+          "native_ref": "fcstd:native:object#View",
+          "source_settings": {
+            "fcstd:Focus": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 100.0
+              }
+            },
+            "fcstd:LockPosition": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:ScrubCount": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 1
+              }
+            }
+          },
+          "visible": true
         }
       ],
       "mass_properties": [],
@@ -2836,12 +2782,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "drawing.style-not-transferred",
+            "code": "drawing.fact-unstated",
             "kind": "record_not_typed",
             "namespace": "fcstd"
           }
         },
-        "message": "fcstd:native:object#Template: SVG stroke, fill and font appearance remain in the asset; specified text em sizes are millimetres",
+        "message": "drawing fcstd:model:drawing#Page:entity does not state the listed Dimension, Note, Symbol",
         "severity": "warning"
       },
       {
@@ -2853,7 +2799,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "fcstd:native:object#View: projected view edges are runtime geometry; source B-rep and view parameters are retained",
+        "message": "TechDraw::DrawViewPart fcstd:native:object#View: projected edges are not stored curves",
         "severity": "warning"
       },
       {
@@ -2878,6 +2824,18 @@
           }
         },
         "message": "fcstd:native:object#Note: untyped font properties, alignment, colour, line spacing, rich text, captions and dimension presentation remain native",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "drawing.style-not-transferred",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "fcstd:native:object#Template: SVG stroke, fill and font appearance remain in the asset; specified text em sizes are millimetres",
         "severity": "warning"
       }
     ],

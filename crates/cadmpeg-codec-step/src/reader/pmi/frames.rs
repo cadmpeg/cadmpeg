@@ -187,10 +187,10 @@ struct Frame {
 }
 
 /// Places each presentation with a two-dimensional text on the one sheet or
-/// view that lists it.
+/// view that lists it. `corners` are the lower-left corners of the sheets.
 pub(in crate::reader) fn place_on_drawings(
     exchange: &Exchange,
-    geometry: &GeometryData,
+    corners: &BTreeMap<u64, [f64; 2]>,
     flat: &[FlatPlacement],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -204,7 +204,7 @@ pub(in crate::reader) fn place_on_drawings(
         .iter()
         .filter_map(|drawing| Some((step_instance_id(drawing.id.as_str())?, drawing.id.clone())))
         .collect::<BTreeMap<_, _>>();
-    let frames = frames(exchange, geometry, &drawings);
+    let frames = frames(exchange, corners, &drawings);
     for presentation in flat {
         let mut listed = presentation
             .items
@@ -261,7 +261,7 @@ fn is_sheet(record: &RawRecord) -> bool {
 /// and a view by the two-dimensional draughting model its camera images.
 fn frames(
     exchange: &Exchange,
-    geometry: &GeometryData,
+    corners: &BTreeMap<u64, [f64; 2]>,
     drawings: &BTreeMap<u64, DrawingId>,
 ) -> BTreeMap<u64, Vec<Frame>> {
     let mut frames = BTreeMap::<u64, Vec<Frame>>::new();
@@ -274,7 +274,7 @@ fn frames(
             continue;
         };
         let origin = if sheet {
-            sheet_origin(exchange, geometry, id)
+            corners.get(&id).copied()
         } else {
             Some([0.0; 2])
         };
@@ -322,30 +322,4 @@ fn imaged_items(exchange: &Exchange, item: u64) -> Vec<u64> {
         items_of(model)
     });
     mapped.unwrap_or_default()
-}
-
-/// The lower-left corner of a sheet in the coordinates of its items: the
-/// position of the box of its `PRESENTATION_SIZE`, or the origin where it has
-/// none. `None` where the box is turned.
-fn sheet_origin(exchange: &Exchange, geometry: &GeometryData, sheet: u64) -> Option<[f64; 2]> {
-    for (_, size) in exchange.entities("PRESENTATION_SIZE") {
-        if size.parameter(0).and_then(ValueExt::reference) != Some(sheet) {
-            continue;
-        }
-        let placement = size
-            .parameter(1)
-            .and_then(ValueExt::reference)
-            .and_then(|id| exchange.records().get(&id))
-            .and_then(|record| match record.simple_name() {
-                Some(_) => named_parameter(record, "PLANAR_BOX", 3),
-                None => named_parameter(record, "PLANAR_BOX", 0),
-            })
-            .and_then(ValueExt::reference)?;
-        let (transform, _) = flat_placement(exchange, geometry, placement)?;
-        let [cos, sin, _] = column(transform, 0);
-        let [x, y, _] = column(transform, 3);
-        let turned = cos < 0.0 || sin.abs() > AGREEMENT;
-        return (!turned).then_some([x, y]);
-    }
-    Some([0.0; 2])
 }

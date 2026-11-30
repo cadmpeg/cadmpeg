@@ -2960,8 +2960,7 @@ carrier in an occurrence with several carriers has no order, so the text stays
 absent, `pmi.presentation-annotation-text-unordered` reports it, and the
 carriers remain named opaque data. A callout whose occurrences hold several
 texts is one presentation for each text and one for the rest, reported as
-`pmi.callout-text-apart`. A drawing that lists an occurrence of a callout lists
-the presentation. A presentation in one annotation plane lies in that
+`pmi.callout-text-apart`. A presentation in one annotation plane lies in that
 plane, moved along its normal to the text, and the text is a point of it. A
 text or placeholder whose axes are not those of the plane lies in the plane of
 its own placement. The name of an annotation plane has no CADIR field. A plane
@@ -3021,14 +3020,90 @@ with the APLL source identity. The APLL and leader-line records remain named
 opaque records because the neutral model has no fields for `symbol_applied`,
 `associated_surface`, or ordered leader-line semantics.
 
-Drawing structure is a linked object graph. `DRAWING_DEFINITION` identifies the
-drawing, `DRAWING_REVISION` identifies one revision of it, and
-`DRAWING_SHEET_REVISION` identifies a sheet revision with its set of drawing
-items, presentation context, and revision. `DRAWING_SHEET_REVISION_USAGE`
-links a sheet revision to its drawing revision and carries the sheet sequence.
-`PRESENTATION_VIEW` carries a named view, its set of representation items, and
-presentation context. `PRESENTATION_SIZE` links a sheet revision to its
-presentation size.
+Drawing structure is a linked object graph. `DRAWING_DEFINITION(drawing_number,
+drawing_type)` identifies a drawing, and `DRAWING_REVISION(revision_identifier,
+drawing_identifier, intended_scale)` one revision of it.
+`DRAWING_SHEET_REVISION(name, items, context, revision_identifier)` is one
+sheet, and `DRAWING_SHEET_REVISION_USAGE(sheet, drawing_revision, sheet_number)`
+puts it in a drawing revision. `PRESENTATION_VIEW(name, items, context)` is one
+view. In a complex instance `name`, `items`, and `context` of a sheet or a view
+come from the inherited `REPRESENTATION` partial, and the sheet's own partial
+holds `revision_identifier` alone. The aggregates are SETs; their serialization
+order has no drawing meaning, so a list read from one is in identity order.
+
+Each drawing revision transfers as a set with the number and type of its
+definition, its own identifier, its intended scale as text, and its sheets with
+their numbers. A definition with no revision transfers as a set that states
+none. A sheet states its own `revision_identifier`, whatever sets use it.
+
+`PRESENTATION_SIZE(unit, size)` assigns a `PLANAR_BOX` to a sheet revision or to
+one usage of it. Its extents, in the length unit of the sheet's context, are the
+sheet's size where every assignment agrees and the box's axes are the sheet's,
+up to rounding. Its placement is the sheet's lower-left corner, from which
+positions on the sheet are stated. A sheet with no size assigned takes its own
+origin as the corner; one whose assigned size gives no corner states no
+position. A size assigned to a view has no member, and `drawing.fact-unstated`
+names it.
+
+A sheet places a view by a `MAPPED_ITEM` whose `REPRESENTATION_MAP` maps the
+`PRESENTATION_VIEW`. The map's origin and the item's target are
+`AXIS2_PLACEMENT_2D`, the origin in the view's units and the target in the
+sheet's. The view's own origin under the mapping is the position of the view on
+the sheet, and the turn from the origin's x axis to the target's is its
+rotation. A view that the item set names without a mapping has no position. A
+mapping by a `CARTESIAN_TRANSFORMATION_OPERATOR_2D` states no position, and its
+`MAPPED_ITEM` stays opaque.
+
+A view's one `CAMERA_IMAGE(name, usage, box)`, or its `CAMERA_IMAGE_2D_WITH_SCALE`
+or `CAMERA_IMAGE_3D_WITH_SCALE` subtype, states its projection. The
+`CAMERA_USAGE` names the camera and the shape representation it maps. What the
+view shows is the product whose `SHAPE_DEFINITION_REPRESENTATION` uses that
+representation, or one joined to it by `SHAPE_REPRESENTATION_RELATIONSHIP`
+without a transformation. The view's scale is the image box over the view
+window, each in its own context's length unit, where width and height agree. A
+`CAMERA_MODEL_D2` states the scale alone.
+
+A `CAMERA_MODEL_D3` states the direction of view. `projection_point` and
+`view_plane_distance` are in its `view_reference_system`, whose y axis is up.
+The recommended practice puts the projection point at the origin and the plane
+at a positive distance, so the z axis points from the camera to the target: then
+the direction to the viewer is against the z axis and the horizontal axis of the
+view against the x axis. Where the projection point has the greater z, they are
+the z and the x axis. Where the two are equal or either is unread, the view
+states neither. The window's centre lies under the image's centre, so the view's
+origin lies over the model point that the two boxes, the scale, and the view
+plane fix. Where either box is turned against its axes, the view states neither
+the horizontal axis nor that point. A `.CENTRAL.` `VIEW_VOLUME` whose
+projection point lies over the window's centre, with the image's centre at the
+view's origin, is a perspective. Its distance is that from the projection point
+to the view plane, in model space. Any other central projection states no
+perspective, and `drawing.fact-unstated` names the projection point; so it does
+for a parallel one whose projection point is not over the window's centre.
+
+`CAMERA_MODEL_D3_WITH_HLHSR` with `.T.` draws no hidden edge; with `.F.` it
+states nothing. `CAMERA_MODEL_D3_MULTI_CLIPPING` makes the view a section, with
+the plane where it is clipped by exactly one `PLANE`. The clipping keeps the
+half space the plane's axis points to and removes the other, so the section's
+normal is against the axis. Several cameras state no projection. The camera
+records stay opaque beside the facts read from them: the extents of the window
+and of the image, and the front and back planes of the view volume, have no
+neutral member.
+
+An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item is a `CIRCLE`, an
+`ELLIPSE`, a `POLYLINE`, a B-spline curve, or a `TRIMMED_CURVE` of a `LINE`, a
+`CIRCLE`, or an `ELLIPSE` transfers as a curve of the view; so does a
+`TRIMMED_CURVE` whose parameters take in the whole of a B-spline curve. Its
+points are in the view's length unit and divided by the view's scale. An
+ellipse whose second semi-axis is the longer has its major axis a quarter turn
+on. A view with no camera draws at scale one. Any other curve stays opaque.
+
+An item of a sheet or a view that none of these rules reads leaves the record
+marked, and `drawing.fact-unstated` names the item. Its own record transfers or
+stays opaque as elsewhere. A sheet or a view whose item set is no list is a
+native drawing record and stays opaque. `INVISIBILITY` on a sheet or a view
+sets its `visible=false`; it does not change the visibility of what the record
+lists.
+
 `DRAUGHTING_MODEL` carries a presentation model with its set of items and context;
 in a complex instance, these attributes come from its inherited
 `REPRESENTATION` partial.
@@ -3042,42 +3117,11 @@ placeholder occurrence. Complex association instances read these attributes
 from their inherited `ITEM_IDENTIFIED_REPRESENTATION_USAGE` partial.
 `DRAUGHTING_CALLOUT` carries a set of callout contents. CADIR decision: an
 association with a dimension, a tolerance, a datum, a datum target or a datum
-system is a
-semantic link of the presentation of each identified item, one with a
-`DATUM_FEATURE` is a link to the datum it establishes, and one with another
+system is a semantic link of the presentation of each identified item, one with
+a `DATUM_FEATURE` is a link to the datum it establishes, and one with another
 shape aspect or with a product is a set of targets of it. An association with a
 record that states neither leaves the members of the presentation unstated and
-remains a named opaque record. These representation
-aggregates are SETs; their serialization order has no drawing meaning. A
-`PRODUCT` is not a `representation_item`, so a valid drawing representation
-does not select one of several product-definition views from a bare product
-reference. A product-definition shape supplies that view scope through its
-owning product definition when its characterized definition is a
-`PRODUCT_DEFINITION`. The reader transfers this scoped target to the
-corresponding product-definition identity; other typed definition scopes follow
-the generic target rule below.
-Each other drawing relationship target transfers when its source record has
-exactly one neutral, named opaque, or source-native identity. A terminal
-source-typed target with no neutral identity owns
-an identity-only `NativeRecord` in the STEP `drawing_targets` arena; its
-source id and complete source type remain available for the relationship.
-A target whose identity is a drawing record, a PMI annotation, or a semantic
-annotation is a reference to that record; a target kept only as a native record
-keeps its instance name. The drawing records in a sheet revision's `items` set
-are `Drawing.views` in identity order, since the set has no order; its other
-items stay in the relationship.
-`INVISIBILITY` targeting a transferred drawing entity sets its `visible=false`;
-it does not change the visibility of that entity's relationships or contents.
-A representation-context relationship without a neutral context target uses an
-identity-only source-native target in the STEP `drawing_targets` arena. An
-annotation plane transfers through its plane carrier, and a mapped item
-transfers through the items of its mapped representation, when that wrapper has
-no identity of its own and the reachable carrier graph has exactly one neutral
-identity and is acyclic. If a source record has multiple neutral identities and
-the STEP relation has no type-defined scope that selects one, no target is
-selected and the raw source parameter remains stored with
-`drawing.relationship-target-ambiguous`. A typed wrapper whose carrier graph is
-cyclic or yields no neutral identity receives its own source-native identity.
-Target selection does not use identity ordering.
+remains a named opaque record. A draughting model is annotated model space and
+no sheet or view, so neither it nor a callout is a drawing record.
 Unsupported drawing graphics retain their source entity and references without
 becoming geometric carriers.

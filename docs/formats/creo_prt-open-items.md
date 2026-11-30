@@ -1710,6 +1710,19 @@ Creo 5 and later other than Creo 10, the header of a Creo 4 save, and a Creo 4
 one-sided limit tolerance to show the sign of a deviation that is not
 symmetric.
 
+### PP-27. ISO general tolerance tables in a binary model
+
+**Question.** What form do the ISO tables of `iso_tol_tbls_ptr` have in a
+binary `tol_default_ptr` record?
+
+**Known.** `creo_prt.md` §8.11 states the binary record with a null
+`iso_tol_tbls_ptr`, the binary record with no class, and the tables of a legacy
+ASCII record. A binary record with a class stores the complete `p_general`, and
+its cells are scalars of the attribute real lane.
+
+**Need.** The framing of the rows and the cells of `p_general`. Without it a
+binary record with a class states no linear rule.
+
 ## 6. Assembly component table
 
 ### AS-01. Other `ee` frame-slot fills

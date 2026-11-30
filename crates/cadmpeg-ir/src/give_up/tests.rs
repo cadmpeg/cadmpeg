@@ -1697,26 +1697,14 @@ fn cube_with_model_records() -> CadIr {
         }))
         .unwrap(),
     );
-    let drawing = |id: &str, kind: &str, views: &[&str], source: Option<&str>| {
-        let relationships = source.map_or_else(
-            || cadmpeg_core::json!({}),
-            |source| {
-                cadmpeg_core::json!({"Source": [
-                    {"target": {"kind": "drawing", "value": {"drawing": source}}}
-                ]})
-            },
-        );
+    let drawing = |id: &str, definition| {
         cadmpeg_core::serde_erase::json::from_value::<crate::drawings::Drawing>(
             cadmpeg_core::json!({
-                "assets": [],
-                "curves": [],
                 "id": id,
-                "kind": kind,
-                "object": "test:native:body#1",
-                "parameters": {},
-                "relationships": relationships,
-                "runtime_type": kind,
-                "views": views,
+                "definition": definition,
+                "assets": [],
+                "native_options": {},
+                "source_settings": {},
                 "native_ref": "test:native:body#1",
             }),
         )
@@ -1725,15 +1713,24 @@ fn cube_with_model_records() -> CadIr {
     ir.model.drawings.extend([
         drawing(
             "test:model:drawing#page",
-            "page",
-            &["test:model:drawing#view"],
-            None,
+            cadmpeg_core::json!({
+                "kind": "sheet",
+                "items": [{"drawing": "test:model:drawing#view"}]
+            }),
+        ),
+        drawing(
+            "test:model:drawing#parent",
+            cadmpeg_core::json!({"kind": "view", "shows": [], "edge_classes": {}, "curves": []}),
         ),
         drawing(
             "test:model:drawing#view",
-            "view",
-            &[],
-            Some("test:model:drawing#page"),
+            cadmpeg_core::json!({
+                "kind": "view",
+                "shows": [],
+                "edge_classes": {},
+                "curves": [],
+                "derivation": {"kind": "projected", "of": "test:model:drawing#parent"}
+            }),
         ),
     ]);
     ir
@@ -1852,7 +1849,7 @@ fn the_typed_walk_names_what_the_schema_walk_names() {
         "{model:?}"
     );
     assert!(
-        names("drawings", "test:model:drawing#view").contains("test:model:drawing#page"),
+        names("drawings", "test:model:drawing#view").contains("test:model:drawing#parent"),
         "{model:?}"
     );
     assert!(

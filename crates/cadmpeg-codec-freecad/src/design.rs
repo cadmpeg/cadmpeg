@@ -5886,7 +5886,7 @@ fn is_body(kind: &str) -> bool {
 fn is_spreadsheet(kind: &str) -> bool {
     kind == "Spreadsheet::Sheet"
 }
-fn is_design_object(kind: &str) -> bool {
+pub(crate) fn is_design_object(kind: &str) -> bool {
     is_spreadsheet(kind)
         || is_body(kind)
         || is_datum(kind)

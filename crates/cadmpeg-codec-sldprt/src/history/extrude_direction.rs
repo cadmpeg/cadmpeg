@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Finite B-rep witnesses for implicit extrusion travel.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::document::Model;
+use cadmpeg_ir::document::{Model, Topology};
 use cadmpeg_ir::features::extents::{
     ExtrudeDirection, ExtrudeExtent, ExtrudeStart, LinearTermination,
 };
@@ -14,12 +15,16 @@ use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityId, SketchGeometryDefinition};
+use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
 use super::literals::parse_bool;
+use crate::resolved_features::transforms::Frame;
 
 const EPS_CARRIER_DISTANCE: f64 = 1.0e-6;
 const EPS_BOUNDARY_DISTANCE: f64 = 1.0e-4;
@@ -115,44 +120,117 @@ struct Witness {
     solid: Solid,
 }
 
-/// The B-rep witness, where a feature of the model or one of `probes` can
-/// use it.
-fn witness(ir: &CadIr, probes: &[Feature], work: &WorkBudget) -> Option<Witness> {
-    let placed = |profile| {
-        profile_sketch(&ir.model, profile)
-            .is_some_and(|sketch| sketch.resolved_placement().is_some())
-    };
-    let mut usable = false;
-    let mut reversed = false;
-    for feature in ir.model.features.iter().chain(probes) {
-        if reversed_join(feature).is_some_and(placed) {
-            usable = true;
-            reversed = true;
-        } else if candidate(feature).is_some_and(|candidate| placed(candidate.profile))
-            || two_sided(feature).is_some_and(|candidate| placed(candidate.profile))
-        {
-            usable = true;
-        }
-    }
-    if !usable {
-        return None;
-    }
-    evidence(ir, work, reversed)
+/// An extrusion of a planar profile from the plane of that profile, as the
+/// solid tests its travel.
+pub(crate) struct Swept {
+    /// A point on the profile's plane.
+    pub(crate) origin: Point3,
+    /// The profile's normal.
+    pub(crate) normal: Vector3,
+    /// Points of the profile, where its curves give them.
+    pub(crate) points: Option<Vec<Point3>>,
+    /// Whether the extrusion adds material, or cuts it.
+    pub(crate) adds: bool,
+    pub(crate) reach: Reach,
 }
 
-/// The features of `model` that `test` holds for, while `work` lasts.
-fn matching(
-    model: &Model,
+/// How far an extrusion reaches from its profile's plane.
+pub(crate) enum Reach {
+    /// To one side: against the profile normal where it is `reversed`, with
+    /// the depth of a blind extrusion.
+    OneSided { reversed: bool, depth: Option<f64> },
+    /// `first` along the profile normal and `second` against it, over a
+    /// record whose reversal flag the decoder does not apply.
+    TwoSided { first: f64, second: f64 },
+}
+
+impl Swept {
+    /// Whether the whole solid can contradict the travel: the extrusion adds
+    /// material against the profile normal.
+    fn reversed_join(&self) -> bool {
+        self.adds && matches!(self.reach, Reach::OneSided { reversed: true, .. })
+    }
+
+    /// Whether the solid can decide the travel.
+    fn decidable(&self) -> bool {
+        match self.reach {
+            Reach::OneSided { depth, .. } => depth.is_some() || self.reversed_join(),
+            Reach::TwoSided { .. } => self.adds,
+        }
+    }
+}
+
+/// What the solid says of the travel of extrusions, read where one of them
+/// needs it.
+pub(crate) struct Evidence<'a> {
+    geometry: &'a Topology,
+    tessellations: &'a [Tessellation],
+    work: WorkBudget,
+    witness: OnceCell<Option<Witness>>,
+}
+
+impl<'a> Evidence<'a> {
+    pub(crate) fn new(geometry: &'a Topology, tessellations: &'a [Tessellation]) -> Self {
+        Self {
+            geometry,
+            tessellations,
+            work: WorkBudget::new(MAX_WITNESS_WORK),
+            witness: OnceCell::new(),
+        }
+    }
+
+    fn witness(&self, swept: &Swept) -> Option<&Witness> {
+        if !swept.decidable() {
+            return None;
+        }
+        self.witness
+            .get_or_init(|| evidence(self.geometry, self.tessellations, &self.work, true))
+            .as_ref()
+    }
+
+    /// Whether the solid contradicts the travel of `swept`.
+    pub(crate) fn contradicts(&self, swept: &Swept) -> bool {
+        self.witness(swept)
+            .is_some_and(|witness| verdict(swept, witness, &self.work) == Some(false))
+    }
+
+    /// Whether the end caps confirm the reversal of `swept`.
+    pub(crate) fn confirms(&self, swept: &Swept) -> bool {
+        self.witness(swept)
+            .is_some_and(|witness| confirms(swept, &witness.caps, &self.work))
+    }
+}
+
+/// The B-rep witness, where one of `extrusions` can use it.
+fn witness<'a>(
+    ir: &CadIr,
+    extrusions: impl IntoIterator<Item = &'a Swept>,
     work: &WorkBudget,
-    mut test: impl FnMut(&Feature) -> bool,
+) -> Option<Witness> {
+    let mut usable = false;
+    let mut reversed = false;
+    for swept in extrusions {
+        usable |= swept.decidable();
+        reversed |= swept.reversed_join();
+    }
+    usable
+        .then(|| evidence(&ir.geometry, &ir.model.tessellations, work, reversed))
+        .flatten()
+}
+
+/// The extrusions of `swept` that `test` holds for, while `work` lasts.
+fn matching(
+    swept: &[(FeatureId, Swept)],
+    work: &WorkBudget,
+    mut test: impl FnMut(&FeatureId, &Swept) -> bool,
 ) -> HashSet<FeatureId> {
     let mut matched = HashSet::new();
-    for feature in &model.features {
+    for (feature, swept) in swept {
         if !work.charge() {
             break;
         }
-        if test(feature) {
-            matched.insert(feature.id.clone());
+        if test(feature, swept) {
+            matched.insert(feature.clone());
         }
     }
     matched
@@ -199,19 +277,24 @@ pub(crate) fn retain_contradicted_directions(ir: &mut CadIr) -> Retained {
     let mut retained = Retained::default();
     let mut settlement = Settlement::default();
     let probes = active_reversals(ir);
-    if let Some(witness) = witness(ir, &[], &work) {
+    let extrusions = ir.model.features.iter().filter_map(|feature| {
+        let swept = swept(&ir.model, feature, feature.evaluation.definition())?;
+        Some((feature.id.clone(), swept))
+    });
+    let extrusions = extrusions.collect::<Vec<_>>();
+    if let Some(witness) = witness(ir, extrusions.iter().map(|(_, swept)| swept), &work) {
         let held = &mut settlement.held;
-        let contradicted = matching(&ir.model, &work, |feature| {
-            match verdict(&ir.model, feature, &witness, &work) {
+        let contradicted = matching(&extrusions, &work, |feature, swept| {
+            match verdict(swept, &witness, &work) {
                 Some(true) => {
-                    held.insert(feature.id.clone());
+                    held.insert(feature.clone());
                     false
                 }
                 verdict => verdict == Some(false),
             }
         });
-        let confirmed = matching(&ir.model, &work, |feature| {
-            confirms(&ir.model, feature, &witness.caps, &work)
+        let confirmed = matching(&extrusions, &work, |_, swept| {
+            confirms(swept, &witness.caps, &work)
         });
         settlement.held.extend(confirmed.iter().cloned());
         settle_travel(
@@ -258,19 +341,21 @@ struct Settlement {
 }
 
 /// The active solid's verdict on each of `probes`, while `work` lasts.
-fn active_verdicts(ir: &CadIr, probes: &[Feature], work: &WorkBudget) -> HashMap<FeatureId, bool> {
+fn active_verdicts(
+    ir: &CadIr,
+    probes: &[(FeatureId, Swept)],
+    work: &WorkBudget,
+) -> HashMap<FeatureId, bool> {
     let mut verdicts = HashMap::new();
-    if let Some(witness) = (!probes.is_empty())
-        .then(|| witness(ir, probes, work))
-        .flatten()
-    {
-        for probe in probes {
-            if !work.charge() {
-                break;
-            }
-            if let Some(holds) = verdict(&ir.model, probe, &witness, work) {
-                verdicts.insert(probe.id.clone(), holds);
-            }
+    let Some(witness) = witness(ir, probes.iter().map(|(_, swept)| swept), work) else {
+        return verdicts;
+    };
+    for (feature, probe) in probes {
+        if !work.charge() {
+            break;
+        }
+        if let Some(holds) = verdict(probe, &witness, work) {
+            verdicts.insert(feature.clone(), holds);
         }
     }
     verdicts
@@ -345,11 +430,11 @@ fn settle_configuration_states(ir: &mut CadIr, settlement: &Settlement, retained
     );
 }
 
-/// Each model feature that does not travel against the profile normal, with
-/// the definition of its unsuppressed state in the active configuration
-/// where that state does: the probes that test that state against the
-/// active solid, which is the solid of the active configuration.
-fn active_reversals(ir: &CadIr) -> Vec<Feature> {
+/// Each model feature that does not travel against the profile normal, as
+/// its unsuppressed state in the active configuration sweeps it where that
+/// state does: the probes that test that state against the active solid,
+/// which is the solid of the active configuration.
+fn active_reversals(ir: &CadIr) -> Vec<(FeatureId, Swept)> {
     ir.model
         .configurations
         .iter()
@@ -361,9 +446,8 @@ fn active_reversals(ir: &CadIr) -> Vec<Feature> {
             if reversed(feature.evaluation.definition()) {
                 return None;
             }
-            let mut probe = feature.clone();
-            probe.evaluation.set_definition(state.definition.clone());
-            Some(probe)
+            let probe = swept(&ir.model, feature, &state.definition)?;
+            Some((id.clone(), probe))
         })
         .collect()
 }
@@ -489,116 +573,59 @@ fn reverse(definition: &mut FeatureDefinition) {
     }
 }
 
-/// A one-sided blind extrusion from its planar profile's plane.
-struct OneSided<'a> {
-    profile: &'a PlanarProfileRef,
-    /// The depth.
-    length: f64,
-    /// `-1` for a cut, `1` for an extrusion that adds material.
-    operation_sign: f64,
-    /// `-1` for travel against the profile normal, `1` along it.
-    travel: f64,
-}
-
-/// The planar profile of a one-sided extrusion from its profile's plane
-/// that adds material against the profile normal, whatever its
-/// termination: the travel that the whole solid can contradict.
-fn reversed_join(feature: &Feature) -> Option<&PlanarProfileRef> {
+/// The extrusion that `definition` states for `feature`, where the solid can
+/// decide its travel.
+fn swept(model: &Model, feature: &Feature, definition: &FeatureDefinition) -> Option<Swept> {
+    let FeatureOperation::Extrude {
+        profile: ProfileRef::Planar(profile),
+        start: ExtrudeStart::ProfilePlane {},
+        direction,
+        extent,
+        op,
+        ..
+    } = definition.operation()
+    else {
+        return None;
+    };
     if feature.suppressed == Some(true) {
         return None;
     }
-    match feature.evaluation.definition().operation() {
-        FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(profile),
-            start: ExtrudeStart::ProfilePlane {},
-            direction: ExtrudeDirection::ReversedProfileNormal {},
-            extent: ExtrudeExtent::OneSided { .. },
-            op: BooleanOp::Join | BooleanOp::NewBody,
-            ..
-        } => Some(profile),
+    let adds = match op {
+        BooleanOp::NewBody | BooleanOp::Join => true,
+        BooleanOp::Cut => false,
+        _ => return None,
+    };
+    let blind = |termination: &LinearTermination| match termination {
+        LinearTermination::Blind { length } => Some(length.get()),
         _ => None,
-    }
-}
-
-fn candidate(feature: &Feature) -> Option<OneSided<'_>> {
-    if feature.suppressed == Some(true) {
-        return None;
-    }
-    match feature.evaluation.definition().operation() {
-        FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(profile),
-            start: ExtrudeStart::ProfilePlane {},
-            direction,
-            extent: ExtrudeExtent::OneSided { side },
-            op,
-            ..
-        } => {
-            let travel = match direction {
-                ExtrudeDirection::ProfileNormal {} | ExtrudeDirection::Unresolved {} => 1.0,
-                ExtrudeDirection::ReversedProfileNormal {} => -1.0,
-                ExtrudeDirection::Explicit { .. } => return None,
-            };
-            let LinearTermination::Blind { length } = side.termination else {
-                return None;
-            };
-            let operation_sign = match op {
-                BooleanOp::Cut => -1.0,
-                BooleanOp::NewBody | BooleanOp::Join => 1.0,
-                _ => return None,
-            };
-            Some(OneSided {
-                profile,
-                length: length.get(),
-                operation_sign,
-                travel,
-            })
+    };
+    let reach = match (extent, direction) {
+        (_, ExtrudeDirection::Explicit { .. }) => return None,
+        (ExtrudeExtent::OneSided { side }, _) => Reach::OneSided {
+            reversed: matches!(direction, ExtrudeDirection::ReversedProfileNormal {}),
+            depth: blind(&side.termination),
+        },
+        (ExtrudeExtent::TwoSided { first, second }, ExtrudeDirection::ProfileNormal {})
+            if reversal_flag(&feature.source_properties)
+                && reversal_unread(&feature.source_properties) =>
+        {
+            Reach::TwoSided {
+                first: blind(&first.termination)?,
+                second: blind(&second.termination)?,
+            }
         }
-        _ => None,
-    }
-}
-
-/// A two-direction blind extrusion that adds material, from its planar
-/// profile's plane along the profile normal over a record whose reversal
-/// flag the decoder left unread.
-struct TwoSided<'a> {
-    profile: &'a PlanarProfileRef,
-    /// The first direction's depth.
-    first: f64,
-    /// The second direction's depth.
-    second: f64,
-}
-
-fn two_sided(feature: &Feature) -> Option<TwoSided<'_>> {
-    if feature.suppressed == Some(true)
-        || !reversal_flag(&feature.source_properties)
-        || !reversal_unread(&feature.source_properties)
-    {
-        return None;
-    }
-    match feature.evaluation.definition().operation() {
-        FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(profile),
-            start: ExtrudeStart::ProfilePlane {},
-            direction: ExtrudeDirection::ProfileNormal {},
-            extent: ExtrudeExtent::TwoSided { first, second },
-            op: BooleanOp::Join | BooleanOp::NewBody,
-            ..
-        } => {
-            let (
-                LinearTermination::Blind { length: first },
-                LinearTermination::Blind { length: second },
-            ) = (&first.termination, &second.termination)
-            else {
-                return None;
-            };
-            Some(TwoSided {
-                profile,
-                first: first.get(),
-                second: second.get(),
-            })
-        }
-        _ => None,
-    }
+        _ => return None,
+    };
+    let sketch = profile_sketch(model, profile)?;
+    let (origin, normal, _) = sketch.resolved_placement()?;
+    let swept = Swept {
+        origin: origin.get(),
+        normal: normal.get(),
+        points: profile_points(model, profile, sketch),
+        adds,
+        reach,
+    };
+    swept.decidable().then_some(swept)
 }
 
 fn profile_sketch<'a>(model: &'a Model, profile: &'a PlanarProfileRef) -> Option<&'a Sketch> {
@@ -624,10 +651,7 @@ fn profile_points(
     profile: &PlanarProfileRef,
     sketch: &Sketch,
 ) -> Option<Vec<Point3>> {
-    let (origin, normal, u_axis) = sketch.resolved_placement()?;
-    let normal = normal.get();
-    let u_axis = u_axis.get();
-    let v_axis = normal.cross(u_axis);
+    let frame = sketch.resolved_placement()?;
     let entities: HashMap<&SketchEntityId, &SketchEntity> = model
         .sketch_entities
         .iter()
@@ -674,10 +698,106 @@ fn profile_points(
     }
     let mut seen = HashSet::new();
     ids.retain(|id| seen.insert(*id));
+    let curves = ids
+        .into_iter()
+        .map(|id| curve(entities.get(id)?))
+        .collect::<Option<Vec<_>>>()?;
+    points(frame, &curves)
+}
+
+/// The curve of `entity`, where the solid can test it.
+fn curve(entity: &SketchEntity) -> Option<Curve> {
+    Some(match entity.geometry.definition() {
+        SketchGeometryDefinition::Line { start, end } => Curve::Line(start.get(), end.get()),
+        SketchGeometryDefinition::Point { position } => Curve::Point(position.get()),
+        SketchGeometryDefinition::Circle { center, radius } => Curve::circle(*center, *radius),
+        SketchGeometryDefinition::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => Curve::arc(*center, *radius, [*start_angle, *end_angle]),
+        SketchGeometryDefinition::Ellipse {
+            center,
+            radii,
+            major_angle,
+            bounds,
+        } => Curve::ellipse(
+            *center,
+            [radii.major(), radii.minor()],
+            major_angle.get(),
+            *bounds,
+        ),
+        _ => return None,
+    })
+}
+
+/// A curve of a profile, in sketch coordinates.
+pub(crate) enum Curve {
+    Point(Point2),
+    Line(Point2, Point2),
+    Round {
+        center: Point2,
+        radii: [f64; 2],
+        /// The angle of the major axis.
+        major: f64,
+        start: f64,
+        sweep: f64,
+    },
+}
+
+impl Curve {
+    pub(crate) fn circle(center: FinitePoint2, radius: PositiveLength) -> Self {
+        Self::Round {
+            center: center.get(),
+            radii: [radius.get(); 2],
+            major: 0.0,
+            start: 0.0,
+            sweep: std::f64::consts::TAU,
+        }
+    }
+
+    pub(crate) fn arc(center: FinitePoint2, radius: PositiveLength, ends: [Angle; 2]) -> Self {
+        let [start, end] = ends.map(Angle::get);
+        Self::Round {
+            center: center.get(),
+            radii: [radius.get(); 2],
+            major: 0.0,
+            start,
+            sweep: (end - start).rem_euclid(std::f64::consts::TAU),
+        }
+    }
+
+    pub(crate) fn ellipse(
+        center: FinitePoint2,
+        radii: [PositiveLength; 2],
+        major: f64,
+        ends: Option<[Angle; 2]>,
+    ) -> Self {
+        let [start, end] = ends.map_or([0.0, std::f64::consts::TAU], |ends| ends.map(Angle::get));
+        let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
+        Self::Round {
+            center: center.get(),
+            radii: radii.map(PositiveLength::get),
+            major,
+            start,
+            sweep: if sweep == 0.0 && end != start {
+                std::f64::consts::TAU
+            } else {
+                sweep
+            },
+        }
+    }
+}
+
+/// Points of `curves`, a profile on the plane `frame`, in model space.
+pub(crate) fn points((origin, normal, u_axis): Frame, curves: &[Curve]) -> Option<Vec<Point3>> {
+    let normal = normal.get();
+    let u_axis = u_axis.get();
+    let v_axis = normal.cross(u_axis);
     let mut points = Vec::new();
-    for id in ids {
-        let entity = entities.get(id)?;
-        for point in samples(entity)? {
+    for curve in curves {
+        for point in samples(curve) {
             let point = origin
                 .get()
                 .translated(u_axis, point.u)
@@ -691,94 +811,49 @@ fn profile_points(
     (!points.is_empty()).then_some(points)
 }
 
-fn samples(entity: &SketchEntity) -> Option<Vec<Point2>> {
-    let (center, major_radius, minor_radius, angle, start, sweep) =
-        match entity.geometry.definition() {
-            SketchGeometryDefinition::Line { start, end } => {
-                let start = start.get();
-                let end = end.get();
-                return Some(vec![
-                    start,
-                    end,
-                    Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v)),
-                ]);
-            }
-            SketchGeometryDefinition::Point { position } => return Some(vec![position.get()]),
-            SketchGeometryDefinition::Circle { center, radius } => (
-                center.get(),
-                radius.get(),
-                radius.get(),
-                0.0,
-                0.0,
-                std::f64::consts::TAU,
-            ),
-            SketchGeometryDefinition::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => (
-                center.get(),
-                radius.get(),
-                radius.get(),
-                0.0,
-                start_angle.get(),
-                (end_angle.get() - start_angle.get()).rem_euclid(std::f64::consts::TAU),
-            ),
-            SketchGeometryDefinition::Ellipse {
-                center,
-                radii,
-                major_angle,
-                bounds,
-            } => {
-                let [start, end] = bounds.map_or([0.0, std::f64::consts::TAU], |bounds| {
-                    bounds.map(cadmpeg_ir::scalar::Angle::get)
-                });
-                let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
-                (
-                    center.get(),
-                    radii.major().get(),
-                    radii.minor().get(),
-                    major_angle.get(),
-                    start,
-                    if sweep == 0.0 && end != start {
-                        std::f64::consts::TAU
-                    } else {
-                        sweep
-                    },
-                )
-            }
-            _ => return None,
-        };
+fn samples(curve: &Curve) -> Vec<Point2> {
+    let (center, [major_radius, minor_radius], angle, start, sweep) = match *curve {
+        Curve::Point(point) => return vec![point],
+        Curve::Line(start, end) => {
+            return vec![
+                start,
+                end,
+                Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v)),
+            ]
+        }
+        Curve::Round {
+            center,
+            radii,
+            major,
+            start,
+            sweep,
+        } => (center, radii, major, start, sweep),
+    };
     let (axis_sine, axis_cosine) = angle.sin_cos();
-    Some(
-        (0..=CURVE_SAMPLE_INTERVALS)
-            .map(|i| {
-                let (sine, cosine) =
-                    (start + sweep * f64::from(i) / f64::from(CURVE_SAMPLE_INTERVALS)).sin_cos();
-                Point2::new(
-                    center.u + major_radius * cosine * axis_cosine
-                        - minor_radius * sine * axis_sine,
-                    center.v
-                        + major_radius * cosine * axis_sine
-                        + minor_radius * sine * axis_cosine,
-                )
-            })
-            .collect(),
-    )
+    (0..=CURVE_SAMPLE_INTERVALS)
+        .map(|i| {
+            let (sine, cosine) =
+                (start + sweep * f64::from(i) / f64::from(CURVE_SAMPLE_INTERVALS)).sin_cos();
+            Point2::new(
+                center.u + major_radius * cosine * axis_cosine - minor_radius * sine * axis_sine,
+                center.v + major_radius * cosine * axis_sine + minor_radius * sine * axis_cosine,
+            )
+        })
+        .collect()
 }
 
-/// What the B-rep says of `feature`'s decoded travel. It contradicts it
+/// What the B-rep says of the travel of `swept`. It contradicts it
 /// (`Some(false)`) for a reversal that adds material whose whole solid lies
 /// on the profile normal's side of the profile plane, or for a start cap
 /// holding the profile with an end cap only on the opposite side. It holds
 /// it (`Some(true)`) for a reversal whose whole solid lies on the other
-/// side, or for a start cap with an end cap only on the decoded side.
-fn verdict(model: &Model, feature: &Feature, witness: &Witness, work: &WorkBudget) -> Option<bool> {
-    let side = reversed_join(feature)
-        .and_then(|profile| profile_sketch(model, profile))
-        .and_then(Sketch::resolved_placement)
-        .and_then(|(origin, normal, _)| witness.solid.span(origin.get(), normal.get()))
+/// side, or for a start cap with an end cap only on the stated side.
+fn verdict(swept: &Swept, witness: &Witness, work: &WorkBudget) -> Option<bool> {
+    let normal = swept.normal;
+    let side = swept
+        .reversed_join()
+        .then(|| witness.solid.span(swept.origin, normal))
+        .flatten()
         .and_then(|(lowest, highest)| {
             if lowest >= -EPS_SOLID_SIDE && highest > EPS_SOLID_SIDE {
                 Some(false)
@@ -791,16 +866,14 @@ fn verdict(model: &Model, feature: &Feature, witness: &Witness, work: &WorkBudge
     if let Some(holds) = side {
         return work.charge().then_some(holds);
     }
-    let OneSided {
-        profile,
-        length,
-        operation_sign,
-        travel,
-    } = candidate(feature)?;
-    let sketch = profile_sketch(model, profile)?;
-    let (_, normal, _) = sketch.resolved_placement()?;
-    let normal = normal.get();
-    let points = profile_points(model, profile, sketch)?;
+    let Reach::OneSided {
+        reversed,
+        depth: Some(length),
+    } = swept.reach
+    else {
+        return None;
+    };
+    let points = swept.points.as_ref()?;
     let start = witness
         .caps
         .iter()
@@ -809,48 +882,39 @@ fn verdict(model: &Model, feature: &Feature, witness: &Witness, work: &WorkBudge
     if !start {
         return None;
     }
+    let travel = if reversed { -1.0 } else { 1.0 };
+    let operation_sign = if swept.adds { 1.0 } else { -1.0 };
     let end = |travel: f64| {
         end_cap(
             &witness.caps,
-            &points,
+            points,
             normal,
             length * travel,
             travel * operation_sign,
             work,
         )
     };
-    let decoded = end(travel);
+    let stated = end(travel);
     let opposite = end(-travel);
-    (decoded != opposite && work.charge()).then_some(decoded)
+    (stated != opposite && work.charge()).then_some(stated)
 }
 
 /// Whether the end caps confirm the reversal of a two-direction extrusion:
 /// they lie at the first depth against the profile normal and at the
 /// second along it, the pair of the unreversed reading is incomplete, and
 /// the depths differ.
-fn confirms(model: &Model, feature: &Feature, caps: &[Cap], work: &WorkBudget) -> bool {
-    let Some(TwoSided {
-        profile,
-        first,
-        second,
-    }) = two_sided(feature)
+fn confirms(swept: &Swept, caps: &[Cap], work: &WorkBudget) -> bool {
+    let (Reach::TwoSided { first, second }, true, Some(points)) =
+        (&swept.reach, swept.adds, &swept.points)
     else {
         return false;
     };
+    let (first, second) = (*first, *second);
     if (first - second).abs() <= EPS_CARRIER_DISTANCE {
         return false;
     }
-    let Some(sketch) = profile_sketch(model, profile) else {
-        return false;
-    };
-    let Some((_, normal, _)) = sketch.resolved_placement() else {
-        return false;
-    };
-    let Some(points) = profile_points(model, profile, sketch) else {
-        return false;
-    };
-    let normal = normal.get();
-    let end = |offset: f64| end_cap(caps, &points, normal, offset, offset.signum(), work);
+    let normal = swept.normal;
+    let end = |offset: f64| end_cap(caps, points, normal, offset, offset.signum(), work);
     let reversed = end(-first) && end(second);
     let unreversed = end(first) && end(-second);
     reversed && !unreversed && work.charge()
@@ -927,69 +991,63 @@ struct Cap {
     transform: Transform,
 }
 
-/// The planar caps of `ir`'s B-rep in model space, and its solid where
-/// `with_solid`. The solid has its own work budget, so that collecting it
-/// never costs a cap witness.
-fn evidence(ir: &CadIr, work: &WorkBudget, with_solid: bool) -> Option<Witness> {
+/// The planar caps of the B-rep `geometry` in model space, and its solid
+/// where `with_solid`. The solid has its own work budget, so that collecting
+/// it never costs a cap witness.
+fn evidence(
+    geometry: &Topology,
+    tessellations: &[Tessellation],
+    work: &WorkBudget,
+    with_solid: bool,
+) -> Option<Witness> {
     let indexing_work = [
-        ir.geometry.surfaces.len(),
-        ir.geometry.shells.len(),
-        ir.geometry.regions.len(),
-        ir.geometry.bodies.len(),
-        ir.geometry.faces.len(),
-        ir.geometry.loops.len(),
-        ir.geometry.coedges.len(),
-        ir.geometry.edges.len(),
-        ir.geometry.vertices.len(),
-        ir.geometry.points.len(),
-        ir.geometry.curves.len(),
+        geometry.surfaces.len(),
+        geometry.shells.len(),
+        geometry.regions.len(),
+        geometry.bodies.len(),
+        geometry.faces.len(),
+        geometry.loops.len(),
+        geometry.coedges.len(),
+        geometry.edges.len(),
+        geometry.vertices.len(),
+        geometry.points.len(),
+        geometry.curves.len(),
     ]
     .into_iter()
     .try_fold(0_usize, usize::checked_add)?;
     if !work.charge_by(indexing_work) {
         return None;
     }
-    let surfaces: HashMap<_, _> = ir
-        .geometry
+    let surfaces: HashMap<_, _> = geometry
         .surfaces
         .iter()
         .map(|s| (&s.id, &s.geometry))
         .collect();
-    let shells: HashMap<_, _> = ir
-        .geometry
-        .shells
-        .iter()
-        .map(|s| (&s.id, &s.region))
-        .collect();
-    let body_transforms: HashMap<_, _> = ir
-        .geometry
+    let shells: HashMap<_, _> = geometry.shells.iter().map(|s| (&s.id, &s.region)).collect();
+    let body_transforms: HashMap<_, _> = geometry
         .bodies
         .iter()
         .map(|b| (&b.id, b.transform.unwrap_or_else(Transform::identity)))
         .collect();
-    let regions: HashMap<_, _> = ir
-        .geometry
+    let regions: HashMap<_, _> = geometry
         .regions
         .iter()
         .filter_map(|r| Some((&r.id, *body_transforms.get(&r.body)?)))
         .collect();
-    let loops: HashMap<_, _> = ir.geometry.loops.iter().map(|l| (&l.id, l)).collect();
-    let coedges: HashMap<_, _> = ir.geometry.coedges.iter().map(|c| (&c.id, c)).collect();
-    let edges: HashMap<_, _> = ir.geometry.edges.iter().map(|e| (&e.id, e)).collect();
-    let vertices: HashMap<_, _> = ir
-        .geometry
+    let loops: HashMap<_, _> = geometry.loops.iter().map(|l| (&l.id, l)).collect();
+    let coedges: HashMap<_, _> = geometry.coedges.iter().map(|c| (&c.id, c)).collect();
+    let edges: HashMap<_, _> = geometry.edges.iter().map(|e| (&e.id, e)).collect();
+    let vertices: HashMap<_, _> = geometry
         .vertices
         .iter()
         .map(|v| (&v.id, &v.point))
         .collect();
-    let points: HashMap<_, _> = ir
-        .geometry
+    let points: HashMap<_, _> = geometry
         .points
         .iter()
         .map(|p| (&p.id, p.position().get()))
         .collect();
-    let curves: HashMap<_, _> = ir
-        .geometry
+    let curves: HashMap<_, _> = geometry
         .curves
         .iter()
         .map(|c| (&c.id, &c.geometry))
@@ -1001,7 +1059,7 @@ fn evidence(ir: &CadIr, work: &WorkBudget, with_solid: bool) -> Option<Witness> 
         ..Solid::default()
     };
     let mut indices = HashMap::new();
-    for face in &ir.geometry.faces {
+    for face in &geometry.faces {
         let Some(transform) = shells
             .get(&face.shell)
             .and_then(|r| regions.get(r))
@@ -1144,7 +1202,7 @@ fn evidence(ir: &CadIr, work: &WorkBudget, with_solid: bool) -> Option<Witness> 
         indices.insert(&face.id, result.len());
         result.push(cap);
     }
-    for mesh in &ir.model.tessellations {
+    for mesh in tessellations {
         let face_count = mesh
             .of
             .faces()

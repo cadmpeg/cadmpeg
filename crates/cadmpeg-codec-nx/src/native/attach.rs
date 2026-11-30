@@ -30,7 +30,6 @@ use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, BodyId, FeatureResultTopologyId, UnknownId,
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::semantic_annotations::{SemanticAnnotation, SemanticAnnotationKind};
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -2128,30 +2127,6 @@ fn attach_feature_operations(
         let key = parameter.id.clone();
         let owner = parameter.owner.clone();
         parameter_owners.insert(key, owner);
-    }
-    for label in labels.iter().filter(|label| label.value == "TEXT") {
-        let payload_strings = payload_strings_by_operation
-            .get(label.id.as_str())
-            .map_or([].as_slice(), Vec::as_slice);
-        let [text, font_family] = payload_strings else {
-            continue;
-        };
-        let Some(annotation) = text_semantic_annotation(
-            &label.id,
-            &[text.value.as_str(), font_family.value.as_str()],
-        )?
-        else {
-            continue;
-        };
-        annotations.note(
-            &annotation.id,
-            &stream,
-            label.source_offset,
-            Some("TEXT_SEMANTIC_ANNOTATION"),
-        );
-        annotations.exactness(&annotation.id, Exactness::Derived);
-
-        ir.model.semantic_annotations.push(annotation);
     }
     let projection_index = FeatureProjectionIndex::new(ProjectionArenas {
         bodies: &ir.geometry.bodies,
@@ -5647,40 +5622,7 @@ fn preceding_operation_dependency<'a>(
 }
 
 fn projects_neutral_feature(label: &str) -> bool {
-    !matches!(label, "Container" | "TEXT")
-}
-
-fn text_semantic_annotation(
-    native_ref: &str,
-    payload_strings: &[&str],
-) -> Result<Option<SemanticAnnotation>, CodecError> {
-    const FONT_KEY: &str = "font_family";
-    let [text, font_family] = payload_strings else {
-        return Ok(None);
-    };
-    let Some(id) = extended_id(native_ref, &cadmpeg_ir::identity_key!("semantic-text")) else {
-        return Ok(None);
-    };
-    let key = cadmpeg_core::text::NonBlankString::new(FONT_KEY.to_owned())
-        .ok_or_else(|| CodecError::malformed("NX TEXT annotation font key is blank"))?;
-    let mut parameters = BTreeMap::new();
-    parameters.insert(key, (*font_family).to_owned());
-    Ok(Some(SemanticAnnotation {
-        text: vec![(*text).to_owned()],
-        references: BTreeMap::new(),
-        value: None,
-        format: None,
-        position: None,
-        parameters,
-        assets: Vec::new(),
-        ..SemanticAnnotation::new(
-            id,
-            cadmpeg_ir::ids::Identity::try_from(native_ref).map_err(CodecError::malformed)?,
-            SemanticAnnotationKind::Text,
-            Some("TEXT".to_owned()),
-            Some(native_ref.to_owned()),
-        )
-    }))
+    label != "Container"
 }
 
 pub(super) fn parameter_owner_dependencies(

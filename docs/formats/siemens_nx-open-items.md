@@ -790,6 +790,14 @@ A part can hold one partition solid and ten plain-stream sheets; the partition s
 
 **Conflict.** The terminal-lineage statuses can mark plain-stream bodies as terminal, also in parts whose NX-written STEP exports omit those bodies. §7.2 states that historical and tool bodies can own partition streams, so a partition stream does not by itself mark a body as current.
 
+### OM-67. `TEXT` placement and size
+
+**Question.** Which serialized relation states the size of a `TEXT` operation, and whether its text lies on a plane, along a curve, or on faces?
+
+**Known.** `siemens_nx.md` §7.1 "The `TEXT` operation label identifies a text curve." defines the class ancestry, the text and the font family. The decoder states no size and no placement.
+
+**Need.** Identify the placement kind, the plane frame, the curve and face selections, and the text height, length and width scale. The payload grows with the outlines of the characters, so a fixed offset from its end locates none of these fields.
+
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream
