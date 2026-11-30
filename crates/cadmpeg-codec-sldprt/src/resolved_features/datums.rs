@@ -773,3 +773,6 @@ fn root(mut index: usize, aliases: &HashMap<usize, usize>) -> usize {
     }
     index
 }
+
+#[cfg(test)]
+mod tests;

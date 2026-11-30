@@ -65,3 +65,11 @@ pub(crate) fn placed<const N: usize>(
     datums.place(histories, &[]).unwrap();
     datums
 }
+
+/// A plane whose object stores the frame `stored`.
+pub(crate) fn storing(stored: PlaneFrame) -> Plane {
+    Plane {
+        frame: Some(stored),
+        ..Plane::default()
+    }
+}
