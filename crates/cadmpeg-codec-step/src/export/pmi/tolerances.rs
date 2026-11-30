@@ -60,7 +60,10 @@ impl<'a> Writer<'_, 'a> {
             Ok(target) => target,
             Err(why) => return self.charges.not_written(annotation, why),
         };
-        let measure = self.b.emit_pmi_measure(magnitude.get());
+        let measure = match magnitude {
+            Some(magnitude) => self.b.emit_pmi_measure(magnitude.get()).to_string(),
+            None => "$".to_owned(),
+        };
         let name = string(Self::name(annotation));
         let stated = format!("{name},'',{measure},{target}");
         let mut parts = Vec::new();

@@ -255,7 +255,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
         }
         match &annotation.definition {
             PmiDefinition::DatumSystem { references } => {
-                for reference in references.as_slice() {
+                for reference in references {
                     if !matches!(
                         definitions.get(reference.datum.as_str()).copied(),
                         Some(PmiDefinition::Datum { .. })
@@ -306,7 +306,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     }
                 }
                 let invalid_maximum = maximum_upper.is_some_and(|maximum| {
-                    maximum.get() <= magnitude.get().value.get()
+                    magnitude.is_some_and(|magnitude| maximum.get() <= magnitude.get().value.get())
                         || !modifiers.iter().any(|modifier| {
                             matches!(
                                 modifier.as_str(),
@@ -316,7 +316,10 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 });
                 let zone_stated =
                     displacement.is_some() || maximum_upper.is_some() || !zones.is_empty();
-                if (zone_stated && magnitude.get().quantity != crate::pmi::PmiQuantity::Length)
+                if (zone_stated
+                    && magnitude.is_some_and(|magnitude| {
+                        magnitude.get().quantity != crate::pmi::PmiQuantity::Length
+                    }))
                     || invalid_maximum
                 {
                     record_finding(

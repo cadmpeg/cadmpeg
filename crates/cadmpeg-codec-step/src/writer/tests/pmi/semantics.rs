@@ -128,7 +128,7 @@ fn every_datum_target_form_reads_back() {
 #[test]
 fn a_datum_system_reads_back_its_compartments_and_modifiers() {
     let reference = |key: &str, precedence: u32, modifiers: &[&str]| cadmpeg_core::json!({"datum": id(key), "precedence": precedence, "modifiers": modifiers});
-    let common = |key: &str, modifiers: &[&str]| cadmpeg_core::json!({"datum": id(key), "precedence": 2, "common_group": 2, "modifiers": modifiers});
+    let common = |key: &str, modifiers: &[&str]| cadmpeg_core::json!({"datum": id(key), "precedence": 2, "modifiers": modifiers});
     let system = |references: &Value| cadmpeg_core::json!({"kind": "datum_system", "references": references});
     let none = Value::Array(Vec::new());
     let references = cadmpeg_core::json!([
@@ -150,6 +150,17 @@ fn a_datum_system_reads_back_its_compartments_and_modifiers() {
             &cadmpeg_core::json!({"datum_system": id("system")}),
         ),
     ]));
+}
+
+#[test]
+fn a_tolerance_without_a_magnitude_reads_back() {
+    let mut unstated = tolerance("flatness", &["top"], "flatness", &none());
+    if let cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance { magnitude, .. } =
+        &mut unstated.definition
+    {
+        *magnitude = None;
+    }
+    round_trips(&cube(vec![unstated]));
 }
 
 #[test]

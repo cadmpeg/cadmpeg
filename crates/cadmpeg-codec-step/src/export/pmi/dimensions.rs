@@ -29,8 +29,8 @@ enum Ends {
 impl<'a> Writer<'_, 'a> {
     pub(super) fn dimension(&mut self, annotation: &'a PmiAnnotation, dimension: &'a PmiDimension) {
         let kind = &dimension.dimension;
-        let quantity = dimension.quantity().unwrap_or(PmiQuantity::Length);
-        if quantity == PmiQuantity::Area || matches!(kind, PmiDimensionKind::Area { .. }) {
+        let quantity = dimension.quantity();
+        if quantity == Some(PmiQuantity::Area) || matches!(kind, PmiDimensionKind::Area { .. }) {
             let why = "STEP has no entity for the dimension of an area";
             return self.charges.not_written(annotation, why);
         }
@@ -72,7 +72,7 @@ impl<'a> Writer<'_, 'a> {
         };
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
-        self.represent(annotation, dimension, characteristic, quantity);
+        self.represent(annotation, dimension, characteristic);
         self.plus_minus(annotation, dimension, characteristic, quantity);
         if matches!(dimension.tolerance, Some(Tolerance::General)) {
             let definition = self.contexts.of_dimension(annotation, dimension);
@@ -254,10 +254,9 @@ impl<'a> Writer<'_, 'a> {
         annotation: &'a PmiAnnotation,
         dimension: &PmiDimension,
         characteristic: Ref,
-        quantity: PmiQuantity,
     ) {
         let nominal = dimension.literal_nominal();
-        let mut items = self.values(annotation, dimension, nominal, quantity);
+        let mut items = self.values(annotation, dimension, nominal);
         if matches!(dimension.tolerance, Some(Tolerance::Basic)) {
             if nominal.is_some() {
                 items.push(self.note("theoretical"));
@@ -325,7 +324,6 @@ impl<'a> Writer<'_, 'a> {
         annotation: &'a PmiAnnotation,
         dimension: &PmiDimension,
         nominal: Option<PmiValue>,
-        quantity: PmiQuantity,
     ) -> Vec<Ref> {
         let id = annotation.id.as_str();
         let format = self.formats.remove(id);
@@ -368,7 +366,7 @@ impl<'a> Writer<'_, 'a> {
         let limits = match nominal {
             Some(nominal) => limits(annotation, dimension).and_then(|deviations| {
                 let limit = |deviation: cadmpeg_ir::scalar::FiniteReal| {
-                    PmiValue::new(nominal.value.get() + deviation.get(), quantity)
+                    PmiValue::new(nominal.value.get() + deviation.get(), nominal.quantity)
                 };
                 limit(deviations.lower).zip(limit(deviations.upper))
             }),
@@ -415,7 +413,7 @@ impl<'a> Writer<'_, 'a> {
         annotation: &'a PmiAnnotation,
         dimension: &PmiDimension,
         characteristic: Ref,
-        quantity: PmiQuantity,
+        quantity: Option<PmiQuantity>,
     ) {
         let range = match &dimension.tolerance {
             Some(Tolerance::Deviations(deviations)) => {
@@ -423,6 +421,10 @@ impl<'a> Writer<'_, 'a> {
                 if shown && dimension.literal_nominal().is_some() {
                     return;
                 }
+                let Some(quantity) = quantity else {
+                    let what = "the deviations of a dimension whose quantity is not stated";
+                    return self.charges.reduced(annotation, what);
+                };
                 let values = [deviations.lower, deviations.upper];
                 let values = values.map(|value| {
                     self.b

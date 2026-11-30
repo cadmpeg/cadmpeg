@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Nested history bodies of Base and Split features
+//! History bodies of Base and Split features
 //! ([spec §13.10](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#1310-feature-history-states)).
 //!
 //! The body that a Base feature produces and the body that a Split feature
 //! consumes exist only in an earlier history state of the active carrier. The
-//! reader materializes that state, decodes it, and keeps the one body with the
-//! checked key in a nest of its own. The model arenas never hold its records.
+//! reader materializes that state, decodes it, and keeps the state together
+//! with the id that the one body with the checked key has in it.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -17,12 +17,8 @@ use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
-use cadmpeg_ir::history_body::{BodyTopology, HistoryBody, HistoryStateRef};
-use cadmpeg_ir::ids::{BodyId, HistoryBodyId};
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::UnknownRecord;
@@ -33,21 +29,21 @@ use super::history_states::{
 use super::history_views::{with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
 
-/// Cap of nests per part. A nest materializes and decodes a whole history state.
+/// Cap of history bodies per part. Each one materializes and decodes a whole
+/// history state.
 // resource-cap: MAX_HISTORY_BODIES = 4
 pub(crate) const MAX_HISTORY_BODIES: usize = 8;
-/// Cap of records materialized for all nests of a part.
+/// Cap of records materialized for all history bodies of a part.
 // resource-cap: MAX_HISTORY_BODY_WORK = 4
 pub(crate) const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
-/// Scope of every identity in a nest.
-const NEST_SCOPE: &str = "history-body";
-
 /// One body that a history state holds for a feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeldBody {
-    pub(crate) id: HistoryBodyId,
+    pub(crate) id: Identity,
     pub(crate) feature: FeatureId,
     pub(crate) role: Role,
+    /// The body's id in its state.
+    pub(crate) slot: BodyId,
     /// Oldest-first ordinal of the state.
     pub(crate) ordinal: u32,
     /// Identifier that the source assigns to the state.
@@ -84,13 +80,13 @@ struct Want {
 pub(crate) struct Outcome {
     /// Bound Base and Split features.
     pub(crate) requested: usize,
-    /// Nests produced.
+    /// Bodies held.
     pub(crate) built: usize,
     /// States that did not materialize or decode, or bodies absent from them.
     pub(crate) undecoded: usize,
     /// Bodies that are not closed manifold solids, by [`Open::slot`].
     pub(crate) open: [usize; 3],
-    /// Bodies skipped under the nest or work cap.
+    /// Bodies skipped under the body or work cap.
     pub(crate) bounded: usize,
     /// Decoded bodies whose Base or Split feature is not a projected feature.
     pub(crate) unlinked: usize,
@@ -100,31 +96,25 @@ pub(crate) struct Outcome {
 #[derive(Debug, Default)]
 pub(crate) struct StateRecords {
     pub(crate) geometry: Topology,
-    /// Original body slots of the nests admitted from this state.
-    pub(crate) body_slots: BTreeMap<HistoryBodyId, BodyId>,
     pub(crate) unknowns: Vec<UnknownRecord>,
     pub(crate) provenance: Vec<AnnotationRecord>,
 }
 
-/// Nests of a part and their links.
+/// The history bodies of a part.
 #[derive(Debug, Default)]
 pub(crate) struct Built {
-    /// The bodies of the admitted nests, sorted by identity.
+    /// The admitted bodies, sorted by identity.
     pub(crate) held: Vec<HeldBody>,
-    /// The arena nests of the same bodies, sorted by identity.
-    pub(crate) bodies: Vec<HistoryBody>,
-    /// The states of admitted nests, by oldest-first ordinal.
+    /// The states of the admitted bodies, by oldest-first ordinal.
     pub(crate) states: BTreeMap<u32, StateRecords>,
-    /// Identity of the nest of each feature record, by record index.
-    pub(crate) links: HashMap<usize, HistoryBodyId>,
-    /// The nest that each request whose body was given up would have, and
-    /// why the body was given up.
-    pub(crate) unbuilt: Vec<(HistoryBodyId, Unbuilt, String)>,
+    /// The identity that each given-up body would have, and why the body was
+    /// given up.
+    pub(crate) unbuilt: Vec<(Identity, Unbuilt, String)>,
     /// Counts.
     pub(crate) outcome: Outcome,
 }
 
-/// Why a request gives no nest for a body that its state holds.
+/// Why a request gives no history body for a body that its state holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unbuilt {
     /// The carrier or the state did not materialize or decode.
@@ -137,7 +127,7 @@ pub(crate) enum Unbuilt {
     NotClosed(Open),
     /// The feature of the body is not a projected feature.
     Unlinked,
-    /// The request reached the nest cap, a work cap, or a decode resource limit.
+    /// The request reached the body cap, a work cap, or a decode resource limit.
     Bounded,
     /// A decode or admission limit refused this body.
     ResourceBounded(cadmpeg_core::decode::ResourceLimit),
@@ -151,7 +141,7 @@ impl Built {
         records: &[FeatureHistoryState],
     ) -> Result<(), CodecError> {
         self.unbuilt.push((
-            nest_id(want.index)?,
+            history_body_id(want.index)?,
             why,
             records[want.record].feature.clone(),
         ));
@@ -159,21 +149,19 @@ impl Built {
     }
 }
 
-/// Result of the extraction of one body.
-enum Extract {
-    Nest(Box<BodyTopology>),
-    /// The state holds no body with the key.
-    Absent,
-    /// A carrier of the body has no solved form.
-    Unsolved,
-    /// The body is not a closed manifold solid.
-    NotClosed(Open),
+/// What the retention of a body costs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Extent {
+    /// Records that the body reaches, the body included.
+    records: usize,
+    /// Bytes of the names of the body and its faces.
+    name_bytes: usize,
 }
 
 /// Why a body is not a closed manifold solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Open {
-    /// A reference names no record of the nest.
+    /// A reference names no record of the state, or leads to another body.
     Reference,
     /// The body is not a solid body with faces.
     Kind,
@@ -231,7 +219,7 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
     wants
 }
 
-/// Gives up the requests of `wants` past the nest cap.
+/// Gives up the requests of `wants` past the body cap.
 fn bound(
     mut wants: Vec<Want>,
     built: &mut Built,
@@ -349,7 +337,6 @@ pub(crate) fn build(
                         .collect::<Result<Vec<_>, CodecError>>()?;
                     let state = StateRecords {
                         geometry: state.geometry,
-                        body_slots: BTreeMap::new(),
                         unknowns,
                         provenance,
                     };
@@ -362,25 +349,17 @@ pub(crate) fn build(
             } else {
                 (None, refused(Unbuilt::Bounded))
             };
-            let mut body_slots = BTreeMap::new();
+            let mut keep = false;
             for (&index, candidate) in indices.iter().zip(candidates) {
                 let want = &wants[index];
                 handled[index] = true;
                 let why = match candidate {
-                    Ok(Some((body, feature, slot))) => {
-                        if let Err(limit) = admit_nest(ctx, &body) {
+                    Ok(Some((body, extent))) => {
+                        if let Err(limit) = admit(ctx, extent) {
                             Unbuilt::ResourceBounded(limit)
                         } else {
-                            body_slots.insert(body.id.clone(), slot);
-                            built.links.insert(want.record, body.id.clone());
-                            built.held.push(HeldBody {
-                                id: body.id.clone(),
-                                feature,
-                                role: want.role,
-                                ordinal: want.ordinal,
-                                identifier: want.state_id,
-                            });
-                            built.bodies.push(body);
+                            keep = true;
+                            built.held.push(body);
                             built.outcome.built += 1;
                             continue;
                         }
@@ -401,8 +380,7 @@ pub(crate) fn build(
                 }
                 built.give_up(want, why, records)?;
             }
-            if let Some(mut state) = state.filter(|_| !body_slots.is_empty()) {
-                state.body_slots = body_slots;
+            if let Some(state) = state.filter(|_| keep) {
                 built.states.insert(ordinal, state);
             }
             Ok(())
@@ -420,11 +398,10 @@ pub(crate) fn build(
     }
     built.unbuilt.sort_by(|left, right| left.0.cmp(&right.0));
     built.held.sort_by(|left, right| left.id.cmp(&right.id));
-    built.bodies.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(built)
 }
 
-type Candidate = Result<Option<(HistoryBody, FeatureId, BodyId)>, Unbuilt>;
+type Candidate = Result<Option<(HeldBody, Extent)>, Unbuilt>;
 
 fn candidate(
     ctx: &DecodeContext<'_>,
@@ -445,88 +422,41 @@ fn candidate(
     if slots.next().is_some() {
         return Ok(Err(Unbuilt::Ambiguous));
     }
-    Ok(match extract(ctx, &state.geometry, body.body.as_str())? {
-        Extract::Absent => Ok(None),
-        Extract::Unsolved => Err(Unbuilt::Unsolved),
-        Extract::NotClosed(open) => Err(Unbuilt::NotClosed(open)),
-        Extract::Nest(topology) => {
-            let Some(feature) = feature else {
-                return Ok(Err(Unbuilt::Unlinked));
-            };
-            let slot = topology.body.id.clone();
-            let nest = nest(ctx, want, feature.clone(), *topology)?;
-            Ok(Some((nest, feature.clone(), slot)))
-        }
+    Ok(match measure(ctx, &state.geometry, body.body.as_str())? {
+        Ok(Some(extent)) => match feature {
+            Some(feature) => {
+                let held = HeldBody {
+                    id: history_body_id(want.index)?,
+                    feature: feature.clone(),
+                    role: want.role,
+                    slot: body.body.clone(),
+                    ordinal: want.ordinal,
+                    identifier: want.state_id,
+                };
+                Ok(Some((held, extent)))
+            }
+            None => Err(Unbuilt::Unlinked),
+        },
+        Ok(None) => Ok(None),
+        Err(why) => Err(why),
     })
 }
 
-fn admit_nest(
+fn admit(
     ctx: &DecodeContext<'_>,
-    body: &HistoryBody,
+    extent: Extent,
 ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
     ctx.admit_optional(
-        cadmpeg_core::decode::u64_from_index(body.topology.name_bytes()),
-        cadmpeg_core::decode::u64_from_index(body.topology.record_count()),
+        cadmpeg_core::decode::u64_from_index(extent.name_bytes),
+        cadmpeg_core::decode::u64_from_index(extent.records),
         "keep Inventor history body records and names",
     )
 }
 
-/// The identity of the nest of request `ordinal`.
-fn nest_id(ordinal: usize) -> Result<HistoryBodyId, CodecError> {
-    HistoryBodyId::mint(format!("inventor:{NEST_SCOPE}:nest#h{ordinal:04}"))
+/// The identity of the history body of request `ordinal`.
+fn history_body_id(ordinal: usize) -> Result<Identity, CodecError> {
+    Identity::new(format!("inventor:history-body:nest#h{ordinal:04}"))
         .map_err(|error| CodecError::malformed(format_args!("{error}")))
-}
-
-/// The nest in the history-body scope, with the feature link of its role.
-fn nest(
-    ctx: &DecodeContext<'_>,
-    want: &Want,
-    feature: FeatureId,
-    topology: BodyTopology,
-) -> Result<HistoryBody, CodecError> {
-    let prefix = format!("h{:04}-", want.index);
-    let mut map = IdentityMap::new(|id: &str| {
-        let malformed = || CodecError::malformed(format_args!("history body identity {id}"));
-        let (format, rest) = id.split_once(':').ok_or_else(malformed)?;
-        let (_, rest) = rest.split_once(':').ok_or_else(malformed)?;
-        let (kind, key) = rest.split_once('#').ok_or_else(malformed)?;
-        Ok(format!("{format}:{NEST_SCOPE}:{kind}#{prefix}{key}"))
-    });
-    let mut topology = topology.rewrite_identities(ctx, &mut map)?;
-    map.finish()?;
-    sort_by_identity(&mut topology);
-    let (produced_by, consumed_by) = match want.role {
-        Role::Base => (Some(feature), None),
-        Role::Split => (None, Some(feature)),
-    };
-    Ok(HistoryBody {
-        id: nest_id(want.index)?,
-        produced_by,
-        consumed_by,
-        state_of: None,
-        state: HistoryStateRef {
-            ordinal: want.ordinal,
-            identifier: want.state_id,
-        },
-        topology: Box::new(topology),
-    })
-}
-
-fn sort_by_identity(topology: &mut BodyTopology) {
-    fn sort<T: EntitySchema>(records: &mut [T]) {
-        records.sort_by(|left, right| left.identity().cmp(right.identity()));
-    }
-    sort(&mut topology.regions);
-    sort(&mut topology.shells);
-    sort(&mut topology.faces);
-    sort(&mut topology.loops);
-    sort(&mut topology.coedges);
-    sort(&mut topology.edges);
-    sort(&mut topology.vertices);
-    sort(&mut topology.surfaces);
-    sort(&mut topology.curves);
-    sort(&mut topology.pcurves);
-    sort(&mut topology.points);
 }
 
 /// One record of a decoded state, by identity.
@@ -556,7 +486,7 @@ impl Record<'_> {
     ) -> Result<(), CodecError> {
         match self {
             // A carrier names a procedural construction or a source object at
-            // most; the nest keeps its solved geometry only.
+            // most; the body needs its solved geometry only.
             Self::Surface | Self::Curve => Ok(()),
             Self::Body(record) => record.visit_references(ctx, visitor),
             Self::Region(record) => record.visit_references(ctx, visitor),
@@ -656,26 +586,22 @@ fn reach<'a>(
     Ok((seen, missing))
 }
 
-/// Keep the records that `reached` names, in model order.
-fn retain<T: EntitySchema + Clone>(records: &[T], reached: &HashSet<&str>) -> Vec<T> {
-    records
-        .iter()
-        .filter(|record| reached.contains(record.identity()))
-        .cloned()
-        .collect()
-}
-
-/// Whether the nest is a solid body whose every edge joins exactly two
-/// coedges, apart from edges that have no carrier.
-fn closed(topology: &BodyTopology) -> Result<(), Open> {
-    if topology.body.kind != BodyKind::Solid || topology.faces.is_empty() {
+/// Whether the body is a solid body with faces whose every edge joins exactly
+/// two coedges, apart from edges that have no carrier.
+fn closed(
+    body: &cadmpeg_ir::topology::Body,
+    geometry: &Topology,
+    reached: &HashSet<&str>,
+) -> Result<(), Open> {
+    let faces = || in_body(&geometry.faces, reached);
+    if body.kind != BodyKind::Solid || faces().next().is_none() {
         return Err(Open::Kind);
     }
     let mut uses = HashMap::<&str, usize>::new();
-    for coedge in &topology.coedges {
+    for coedge in in_body(&geometry.coedges, reached) {
         *uses.entry(coedge.edge.as_str()).or_default() += 1;
     }
-    let sound = topology.edges.iter().all(|edge| {
+    let sound = in_body(&geometry.edges, reached).all(|edge| {
         let count = uses.get(edge.id.as_str()).copied().unwrap_or(0);
         count == 2 || (count < 2 && matches!(edge.carrier, EdgeCarrier::Free))
     });
@@ -686,112 +612,64 @@ fn closed(topology: &BodyTopology) -> Result<(), Open> {
     }
 }
 
-/// A carrier that a procedural construction produced keeps its solved cache as
-/// its geometry. Returns false when a carrier has no solved geometry: a
-/// procedural carrier without a cache, or a carrier of unknown shape.
-fn solve(topology: &mut BodyTopology) -> bool {
-    for surface in &mut topology.surfaces {
-        surface.source_object = None;
-        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
-            let Some(cache) = cache.take() else {
-                return false;
-            };
-            surface.geometry = SurfaceGeometry::Solved(cache);
-        }
-        if matches!(
-            surface.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-        ) {
-            return false;
-        }
-    }
-    for curve in &mut topology.curves {
-        curve.source_object = None;
-        if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
-            let Some(cache) = cache.take() else {
-                return false;
-            };
-            curve.geometry = CurveGeometry::Solved(cache);
-        }
-        if matches!(
-            curve.geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-        ) {
-            return false;
-        }
-    }
-    true
+/// The records of `records` that the body reaches.
+fn in_body<'a, T: EntitySchema>(
+    records: &'a [T],
+    reached: &'a HashSet<&str>,
+) -> impl Iterator<Item = &'a T> {
+    records
+        .iter()
+        .filter(move |record| reached.contains(record.identity()))
 }
 
-/// Whether a record of the nest refers to an identity outside the nest.
-fn escapes(ctx: &DecodeContext<'_>, topology: &BodyTopology) -> Result<bool, CodecError> {
-    let geometry = topology.to_topology();
-    let mut inside = HashSet::<&str>::new();
-    macro_rules! collect {
-        ($($arena:ident),*) => {$(
-            for record in &geometry.$arena {
-                inside.insert(record.identity());
-            }
-        )*};
-    }
-    collect!(
-        bodies, regions, shells, faces, loops, coedges, edges, vertices, surfaces, curves, pcurves,
-        points
-    );
-    let mut escaped = false;
-    macro_rules! visit {
-        ($($arena:ident),*) => {$(
-            for record in &geometry.$arena {
-                record.visit_references(ctx, &mut |target| {
-                    escaped |= !inside.contains(target);
-                    Ok(())
-                })?;
-            }
-        )*};
-    }
-    visit!(
-        bodies, regions, shells, faces, loops, coedges, edges, vertices, surfaces, curves, pcurves,
-        points
-    );
-    Ok(escaped)
+/// Whether each carrier that the body reaches has solved geometry of a known
+/// shape, of its own or as the cache of the construction that produces it.
+fn solved(geometry: &Topology, reached: &HashSet<&str>) -> bool {
+    in_body(&geometry.surfaces, reached).all(|surface| {
+        surface
+            .geometry
+            .solved()
+            .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+    }) && in_body(&geometry.curves, reached).all(|curve| {
+        curve
+            .geometry
+            .solved()
+            .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
+    })
 }
 
-/// Copy the records of one body of a decoded state into a nest.
-fn extract(
+/// The extent of one body of a decoded state. `Ok(None)` where the state
+/// holds no such body.
+fn measure(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,
     body: &str,
-) -> Result<Extract, CodecError> {
+) -> Result<Result<Option<Extent>, Unbuilt>, CodecError> {
     let (reached, missing) = reach(ctx, geometry, body)?;
     let Some(root) = geometry
         .bodies
         .iter()
         .find(|candidate| candidate.id.as_str() == body)
     else {
-        return Ok(Extract::Absent);
+        return Ok(Ok(None));
     };
-    let mut topology = BodyTopology::new(root.clone());
-    topology.regions = retain(&geometry.regions, &reached);
-    topology.shells = retain(&geometry.shells, &reached);
-    topology.faces = retain(&geometry.faces, &reached);
-    topology.loops = retain(&geometry.loops, &reached);
-    topology.coedges = retain(&geometry.coedges, &reached);
-    topology.edges = retain(&geometry.edges, &reached);
-    topology.vertices = retain(&geometry.vertices, &reached);
-    topology.surfaces = retain(&geometry.surfaces, &reached);
-    topology.curves = retain(&geometry.curves, &reached);
-    topology.pcurves = retain(&geometry.pcurves, &reached);
-    topology.points = retain(&geometry.points, &reached);
-    if !solve(&mut topology) {
-        return Ok(Extract::Unsolved);
+    if !solved(geometry, &reached) {
+        return Ok(Err(Unbuilt::Unsolved));
     }
-    if missing != 0 || escapes(ctx, &topology)? {
-        return Ok(Extract::NotClosed(Open::Reference));
+    if missing != 0 || in_body(&geometry.bodies, &reached).count() != 1 {
+        return Ok(Err(Unbuilt::NotClosed(Open::Reference)));
     }
-    if let Err(open) = closed(&topology) {
-        return Ok(Extract::NotClosed(open));
+    if let Err(open) = closed(root, geometry, &reached) {
+        return Ok(Err(Unbuilt::NotClosed(open)));
     }
-    Ok(Extract::Nest(Box::new(topology)))
+    Ok(Ok(Some(Extent {
+        records: reached.len(),
+        name_bytes: in_body(&geometry.faces, &reached)
+            .filter_map(|face| face.name.as_deref())
+            .chain(root.name.as_deref())
+            .map(str::len)
+            .sum(),
+    })))
 }
 
 #[cfg(test)]

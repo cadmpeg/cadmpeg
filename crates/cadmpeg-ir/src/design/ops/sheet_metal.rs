@@ -155,7 +155,7 @@ pub struct BendTableBlock {
     /// The thickness.
     pub thickness: PositiveLength,
     /// The column of inside radii.
-    pub radii: Vec<PositiveLength>,
+    pub radii: Vec<NonNegativeLength>,
     /// The column of angles.
     pub angles: Vec<Angle>,
     /// A value per angle and radius: `values[i][j]` for `angles[i]` and
@@ -488,13 +488,13 @@ pub enum SheetMetalKind {
             deserialize_with = "deserialize_angle"
         )]
         angle: Option<Dimension<Angle>>,
-        /// The bend radius.
+        /// The bend radius; an inside radius of 0 is a sharp bend.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_radius"
         )]
-        radius: Option<Dimension<PositiveLength>>,
+        radius: Option<Dimension<NonNegativeLength>>,
         /// Which radius `radius` is.
         #[serde(
             default,
@@ -542,7 +542,7 @@ pub enum SheetMetalKind {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_radius"
         )]
-        radius: Option<Dimension<PositiveLength>>,
+        radius: Option<Dimension<NonNegativeLength>>,
         /// How the faces meet the bend.
         #[serde(
             default,
@@ -960,7 +960,7 @@ pub enum ConvertBend {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_radius"
         )]
-        radius: Option<Dimension<PositiveLength>>,
+        radius: Option<Dimension<NonNegativeLength>>,
     },
     /// A cylindrical face of the solid, whose radius r gives the bend's inner
     /// radius: r where the sheet lies `Inside` against a concave face or
@@ -998,7 +998,7 @@ pub struct VertexBend {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_radius"
     )]
-    pub radius: Option<Dimension<PositiveLength>>,
+    pub radius: Option<Dimension<NonNegativeLength>>,
     /// Which radius `radius` is.
     #[serde(
         default,
@@ -1254,13 +1254,13 @@ pub enum BendSet {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BendSpec {
-    /// The radius.
+    /// The radius; an inside radius of 0 is a sharp bend.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_radius"
     )]
-    pub radius: Option<Dimension<PositiveLength>>,
+    pub radius: Option<Dimension<NonNegativeLength>>,
     /// Which radius `radius` is. `None` is not stated, and no writer defaults
     /// it.
     #[serde(
@@ -1714,7 +1714,7 @@ pub enum HemForm {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_gap"
         )]
-        gap: Option<Dimension<PositiveLength>>,
+        gap: Option<Dimension<NonNegativeLength>>,
     },
     /// A fold through 180° to an inner radius of half the gap, returning
     /// parallel to the face at the gap.
