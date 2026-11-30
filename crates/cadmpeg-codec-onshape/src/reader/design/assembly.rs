@@ -93,6 +93,7 @@ pub(in crate::reader) fn project(
                 }
                 restated.push((joint.id.clone(), Restater::Record(feature.to_string()), cut));
                 features.push(Feature {
+                    unstated: None,
                     id: feature,
                     name: None,
                     suppressed: Some(Dimension::Literal(joint.suppressed)),
@@ -190,6 +191,7 @@ pub(in crate::reader) fn project(
         occurrences,
         current: Vec::new(),
         unproduced,
+        unstated: None,
     });
     for (joint, by, cut) in restated {
         ir.model.restated_mut().record(joint.as_str(), by, cut);

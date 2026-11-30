@@ -658,6 +658,7 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        unstated: None,
     };
     let occurrence = |id: &str, definition: &str| Occurrence {
         id: OccurrenceId::mint(id).unwrap(),

@@ -708,13 +708,12 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
             )],
         );
     ir.design.features.push(Feature {
+        unstated: None,
         id: FeatureId::mint(SHARED).unwrap(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -752,4 +751,99 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
     let mut expected = vec![point.as_str(), SHARED, NATIVE];
     expected.sort_unstable();
     assert_eq!(keys, expected);
+}
+
+#[test]
+fn a_cadir_rewrite_names_records_lost_in_the_read_and_omits_its_stubs() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let point = wire["geometry"]["points"][0].as_object_mut().unwrap();
+    point.remove("position");
+    point.insert("future_position".into(), cadmpeg_core::json!([0, 0, 0]));
+    let read = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap();
+    let (mut ir, report, fidelity) = read.without_sidecar();
+    let dropped: Vec<String> = report
+        .iter()
+        .filter_map(crate::unknown::part::charged)
+        .flat_map(|(_, ids)| ids.iter().cloned())
+        .collect();
+    assert!(!dropped.is_empty());
+    ir.tolerances.linear =
+        crate::scalar::PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .unwrap();
+    let loss = plan
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "source.dropped")
+        .unwrap();
+    for id in dropped {
+        assert!(loss.message.contains(&id), "{id}: {}", loss.message);
+    }
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let written = CadIr::from_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(written.native_unknowns("cadir").unwrap().is_empty());
+    assert!(crate::codec::write::loss::carried_source_losses(
+        Some(&fidelity),
+        &WritePath::VerbatimReplay
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_cadir_rewrite_drops_stubs_from_repeated_records() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let points = wire["geometry"]["points"].as_array_mut().unwrap();
+    let mut duplicate = points[0].clone();
+    duplicate["native_ref"] = cadmpeg_core::json!("different");
+    points.insert(1, duplicate);
+    let (ir, _, fidelity) = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap()
+    .without_sidecar();
+    assert_eq!(ir.native_unknowns("cadir").unwrap().len(), 2);
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .unwrap();
+    assert!(plan
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "source.dropped"));
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let written = CadIr::from_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(written.native_unknowns("cadir").unwrap().is_empty());
+}
+
+#[test]
+fn a_cadir_rewrite_names_a_given_up_record_without_an_id_by_its_path() {
+    let mut wire = json::to_value(unit_cube().unwrap()).unwrap();
+    let point = wire["geometry"]["points"][0].as_object_mut().unwrap();
+    point.remove("id");
+    point.insert("future_member".into(), cadmpeg_core::json!(true));
+    let (ir, _, fidelity) = CadIr::read(
+        wire.to_string().as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .unwrap()
+    .without_sidecar();
+    let plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .unwrap();
+    let loss = plan
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "source.dropped")
+        .unwrap();
+    assert!(loss.message.contains("geometry.points"), "{}", loss.message);
 }

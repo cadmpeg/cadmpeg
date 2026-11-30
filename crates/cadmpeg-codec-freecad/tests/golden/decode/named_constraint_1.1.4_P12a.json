@@ -1426,7 +1426,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#Sketch",
-          "name": "Sketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#Sketch",
           "owner": "fcstd:design:feature#Sketch",
@@ -3639,7 +3638,6 @@
           "attachments": 11,
           "byte_coverage": 1,
           "carrier_census": 4,
-          "design_census": 4,
           "document": 1,
           "drawings": 0,
           "element_maps": 4,
@@ -3664,7 +3662,6 @@
           "applications": "a992ef6111de43652d913649900a8b86a2510a3ef321979d9926d3f30d5f2b0b",
           "byte_coverage": "d16be732e2bc6f389a92d90b0fd6c09e2e12e492edab27d9b66f4655635e1418",
           "carrier_census": "40b842fa017f509a88a02d3128a97d06d9abd372a0f525974976e455bd21dcb4",
-          "design_census": "125de2677df6cc2756bdd7666bc11814da1e3972a91852045e79e36601b159d5",
           "document": "1804e710054cd1b35ceacb34af36f2fedeb204103c92dc5f087f1da68a916648",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "1ef58a302c2e7282a85d476afab3ebe5f294df86b5205050080e4b5a46084fbb",

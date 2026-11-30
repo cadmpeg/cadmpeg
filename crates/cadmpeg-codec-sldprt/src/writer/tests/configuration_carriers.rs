@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::parameters::{DesignConfiguration, ParameterValue};
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    ConfigurationId, Feature, FeatureDefinition, FeatureId, FeatureOperation,
-};
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -22,7 +16,6 @@ use crate::test_support::appearance::sldprt_with_body_and_material;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::history::resolved_features_payload;
 use crate::test_support::history::sldprt_with_body_and_history;
 use crate::test_support::history::sldprt_with_body_and_resolved_features;
 use crate::test_support::ir::translate_model_x;
@@ -59,45 +52,33 @@ fn unnamed_cube() -> cadmpeg_ir::CadIr {
     ir
 }
 
+/// A part with two configurations, each with its own partition, the second
+/// active.
+fn two_configuration_part() -> Vec<u8> {
+    let mut source = outer_header();
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Configuration Name="Config 0" SourceIndex="0"/><Configuration Name="Config 1" SourceIndex="1"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks><swModel swConfigurationName="Config 1"/></swSolidWorks>"#,
+    ));
+    for index in 0..2 {
+        source.extend(make_block(
+            0x20,
+            &format!("Contents/Config-{index}-Partition"),
+            &parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body()),
+        ));
+    }
+    source
+}
+
 #[test]
 fn geometry_edit_replaces_each_generated_configuration_partition() {
-    use std::collections::BTreeMap;
-
-    let mut ir = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
-        .into_parts()
-        .0;
-    ir.source = None;
-    ir.native = cadmpeg_ir::Native::default();
-    strip_names(&mut ir.geometry);
-    let body = ir.geometry.bodies[0].id.clone();
-    ir.model.configurations = (0..2)
-        .map(|index| DesignConfiguration {
-            id: ConfigurationId::mint(format!("synthetic:probe:configuration#{index}")).unwrap(),
-            ordinal: index,
-            active: index == 1,
-            source_index: Some(index),
-            name: Some(format!("Config {index}")),
-            material: None,
-            properties: BTreeMap::new(),
-            bodies: Some(DistinctMembers::try_from(vec![body.clone()]).unwrap()),
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
-            native_ref: None,
-        })
-        .collect();
-    let mut source = Vec::new();
-    crate::test_support::plan_fixture_with_native_envelope(
-        EncodeInput::new(&ir, None),
-        TargetRequest::Unnamed,
-    )
-    .and_then(|plan| plan.write_to(&mut source))
-    .unwrap();
+    let source = two_configuration_part();
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -170,213 +151,11 @@ fn retained_utf16_document_envelope_uses_the_shared_recognizer_and_patcher() {
 }
 
 #[test]
-fn encoder_writes_authored_with_retained_native_envelope_datum_features() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-
-    let mut ir = unnamed_cube();
-    let definitions = [
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        }),
-        FeatureDefinition::Operation(FeatureOperation::datum_axis(
-            FinitePoint3::new(Point3::new(4.0, 5.0, 6.0)).unwrap(),
-            cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0))
-                .unwrap(),
-        )),
-        FeatureDefinition::Operation(FeatureOperation::DatumPoint {
-            position: FinitePoint3::new(Point3::new(7.0, 8.0, 9.0)).unwrap(),
-            construction: None,
-        }),
-    ];
-    for (ordinal, definition) in definitions.into_iter().enumerate() {
-        ir.model.features.push(Feature {
-            product_definition: None,
-            id: FeatureId::mint(format!("synthetic:test:feature#datum-{ordinal}"))
-                .expect("identity grammar"),
-            ordinal: cadmpeg_core::decode::u64_from_index(ordinal),
-            name: Some(format!("Datum {ordinal}")),
-            suppressed: Some(false),
-            dependencies: DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(definition),
-            native_ref: None,
-        });
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_with_native_envelope(
-        EncodeInput::new(&ir, None),
-        TargetRequest::Unnamed,
-    )
-    .and_then(|plan| plan.write_to(&mut encoded))
-    .unwrap();
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    assert!(matches!(
-        decoded.ir().model.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane { .. })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumAxis { .. })
-    ));
-    assert!(matches!(
-        decoded.ir().model.features[2].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPoint { .. })
-    ));
-}
-
-#[test]
-fn encoder_writes_authored_with_retained_native_envelope_neutral_configurations() {
-    use std::collections::BTreeMap;
-
-    let mut ir = unnamed_cube();
-    ir.model.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("sldprt:model:configuration#generated:z")
-            .expect("identity grammar"),
-        ordinal: 0,
-        active: true,
-        source_index: None,
-        name: Some("Metric".to_string()),
-        material: Some("Steel".into()),
-        properties: BTreeMap::from([(cadmpeg_core::nonblank_literal!("Finish"), "Ground".into())]),
-        bodies: Some(DistinctMembers::try_from(vec![ir.geometry.bodies[0].id.clone()]).unwrap()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: None,
-    });
-    ir.model.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("sldprt:model:configuration#generated:a")
-            .expect("identity grammar"),
-        ordinal: 1,
-        active: false,
-        source_index: None,
-        name: Some("Empty".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(DistinctMembers::default()),
-        parameter_values: BTreeMap::new(),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: None,
-    });
-    ir.finalize();
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_with_native_envelope(
-        EncodeInput::new(&ir, None),
-        TargetRequest::Unnamed,
-    )
-    .and_then(|plan| plan.write_to(&mut encoded))
-    .unwrap();
-    let scan = crate::test_support::container::scan(&encoded);
-    assert!(scan
-        .blocks
-        .iter()
-        .any(|block| { block.section.name() == Some("Contents/Config-0-Partition") }));
-    assert!(scan
-        .blocks
-        .iter()
-        .any(|block| { block.section.name() == Some("Contents/Config-1-Partition") }));
-    let empty = scan
-        .blocks
-        .iter()
-        .find(|block| block.section.name() == Some("Contents/Config-1-Partition"))
-        .unwrap();
-    assert_eq!(empty.ps_streams.len(), 2);
-    assert_eq!(empty.ps_streams[0].header.description, "partition body");
-    assert_eq!(empty.ps_streams[1].header.description, "deltas body");
-    assert!(empty
-        .ps_streams
-        .iter()
-        .all(|stream| stream.header.body_offset == stream.payload.len()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(
-        decoded
-            .ir()
-            .model
-            .configurations
-            .iter()
-            .filter_map(|configuration| configuration.name.as_deref())
-            .collect::<Vec<_>>(),
-        vec!["Metric", "Empty"]
-    );
-    assert_eq!(
-        sldprt_native(decoded.ir()).feature_histories[0]
-            .configurations
-            .iter()
-            .map(|configuration| configuration.ordinal)
-            .collect::<Vec<_>>(),
-        vec![0, 1]
-    );
-    assert_eq!(decoded.ir().model.configurations[0].source_index, Some(0));
-    assert_eq!(decoded.ir().model.configurations[1].source_index, Some(1));
-    assert!(sldprt_native(decoded.ir()).feature_histories[0]
-        .configurations
-        .iter()
-        .all(|configuration| !configuration.properties.contains_key("SourceIndex")));
-    let configuration = &decoded.ir().model.configurations[0];
-    assert_eq!(configuration.name.as_deref(), Some("Metric"));
-    assert_eq!(configuration.material.as_deref(), Some("Steel"));
-    assert_eq!(configuration.properties["Finish"], "Ground");
-    assert!(configuration.active);
-    assert_eq!(
-        configuration.bodies.as_deref(),
-        Some(
-            decoded
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>()
-                .as_slice()
-        )
-    );
-    assert!(decoded.ir().model.configurations[1]
-        .bodies
-        .as_deref()
-        .is_some_and(<[_]>::is_empty));
-
-    let (mut inactive, _, fidelity) = decoded.into_parts();
-    inactive
-        .model
-        .configurations
-        .iter_mut()
-        .for_each(|configuration| configuration.active = false);
-    let report = SldprtCodec
-        .plan(EncodeInput::new(&inactive, Some(&fidelity)))
-        .unwrap()
-        .report()
-        .clone();
-    let assumed = report
-        .losses
-        .iter()
-        .find(|loss| loss.code.local_code() == "writer.active-configuration-assumed")
-        .unwrap();
-    assert!(assumed
-        .message
-        .contains(inactive.model.configurations[0].id.as_str()));
-}
-
-#[test]
 fn semantic_writer_round_trips_active_configuration() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Manufacturing &amp; QA"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -385,24 +164,26 @@ fn semantic_writer_round_trips_active_configuration() {
         br#"<?xml version="1.0"?><swSolidWorks swVersion="34000"><swModel swName="Part" swConfigurationName="Default"/></swSolidWorks>"#,
     ));
     let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
+                &source,
+            )),
+            &DecodeOptions::default(),
+        )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
     assert!(decoded.ir().model.configurations[0].active);
     assert!(!decoded.ir().model.configurations[1].active);
 
-    decoded.ir_mut().model.configurations[0].active = false;
-    decoded.ir_mut().model.configurations[1].active = true;
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+    let configuration = decoded.ir().model.configurations[1].id.clone();
+    let scope = decoded.ir().design.scopes[0].definition.clone();
+    decoded
+        .ir_mut()
+        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
+        .unwrap()
+        .set_active_configuration(&scope, &configuration)
         .unwrap();
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     assert!(!regenerated.ir().model.configurations[0].active);
     assert!(regenerated.ir().model.configurations[1].active);
     assert_eq!(
@@ -412,450 +193,65 @@ fn semantic_writer_round_trips_active_configuration() {
 }
 
 #[test]
-fn encoder_partitions_authored_with_retained_native_envelope_bodies_by_configuration() {
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::tessellation::Tessellation;
-    use cadmpeg_ir::transform::Transform;
-    use std::collections::BTreeMap;
-
-    let mut body = Vec::new();
-    body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(2, 501, 0x0017, &[701, 0, 0, 0, 0, 0]));
-    body.extend(owned_triangle(0, 700, 0.0));
-    body.extend(owned_triangle(200, 701, 10.0));
-    let mut ir = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
-        .into_parts()
-        .0;
-    ir.source = None;
-    ir.native = cadmpeg_ir::Native::default();
-    strip_names(&mut ir.geometry);
-    let body_ids = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect::<Vec<_>>();
-    for (index, body) in ir.geometry.bodies.iter_mut().enumerate() {
-        body.transform = Some(
-            Transform::affine([
-                [
-                    1.0,
-                    0.0,
-                    0.0,
-                    (cadmpeg_core::convert::f64_from_index(index).expect("index is exact") + 1.0)
-                        * 10.0,
-                ],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ])
-            .expect("affine transform"),
-        );
-    }
-    ir.model.tessellations = body_ids
-        .iter()
-        .enumerate()
-        .map(|(index, body)| {
-            Tessellation::new(
-                cadmpeg_ir::tessellation::TessellationId::mint(format!(
-                    "synthetic:test:tessellation#{index}"
-                ))
-                .expect("valid identity"),
-                cadmpeg_ir::tessellation::TessellationMesh::from_strip_lanes(
-                    vec![
-                        Point3::new(0.0, 0.0, 0.0),
-                        Point3::new(1.0, 0.0, 0.0),
-                        Point3::new(0.0, 1.0, 0.0),
-                    ],
-                    Some(vec![Vector3::new(0.0, 0.0, 1.0); 3]),
-                    &[3],
-                )
-                .expect("strip lanes line up"),
-                Vec::new(),
-            )
-            .expect("valid tessellation")
-            .with_of(cadmpeg_ir::tessellation::Meshed::Body {
-                body: body.clone(),
-                faces: Vec::new(),
-            })
-        })
-        .collect();
-    ir.model.configurations = body_ids
-        .iter()
-        .enumerate()
-        .map(|(index, body)| DesignConfiguration {
-            id: ConfigurationId::mint(format!("synthetic:test:configuration#config-{index}"))
-                .expect("identity grammar"),
-            ordinal: u32::try_from(index).expect("index fits u32"),
-            active: false,
-            source_index: None,
-            name: format!("Config {index}").into(),
-            material: None,
-            properties: BTreeMap::new(),
-            bodies: Some(DistinctMembers::try_from(vec![body.clone()]).unwrap()),
-            parameter_values: BTreeMap::new(),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
-            native_ref: None,
-        })
-        .collect();
-    ir.model.configurations[1].active = true;
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_with_native_envelope(
-        EncodeInput::new(&ir, None),
-        TargetRequest::Unnamed,
-    )
-    .and_then(|plan| plan.write_to(&mut encoded))
-    .unwrap();
-    let scan = crate::test_support::container::scan(&encoded);
-    assert!(scan
-        .blocks
-        .iter()
-        .any(|block| { block.section.name() == Some("Contents/Config-0-Partition") }));
-    assert!(scan
-        .blocks
-        .iter()
-        .any(|block| { block.section.name() == Some("Contents/Config-1-Partition") }));
-    assert_eq!(container::active_configuration_index(&scan), Some(1));
-    assert_eq!(
-        container::select_active_parasolid_site(&scan)
-            .unwrap()
-            .name(),
-        "Contents/Config-1-Partition"
-    );
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
-    assert_eq!(
-        decoded.ir().model.configurations[0]
-            .bodies
-            .as_deref()
-            .map_or(0, <[_]>::len),
-        1
-    );
-    assert_eq!(
-        decoded.ir().model.configurations[1]
-            .bodies
-            .as_deref()
-            .map_or(0, <[_]>::len),
-        1
-    );
-    assert!(decoded.ir().model.configurations[1].active);
-    assert_ne!(
-        decoded.ir().model.configurations[0].bodies,
-        decoded.ir().model.configurations[1].bodies
-    );
-    let mesh_x = decoded
-        .ir()
-        .model
-        .tessellations
-        .iter()
-        .flat_map(|mesh| mesh.vertices().into_iter().map(|point| point.x))
-        .collect::<Vec<_>>();
-    assert!(mesh_x.iter().any(|value| (*value - 10.0).abs() < 1.0e-6));
-    assert!(mesh_x.iter().any(|value| (*value - 20.0).abs() < 1.0e-6));
-}
-
-#[test]
-fn semantic_writer_remaps_partition_without_remapping_resolved_features() {
-    let mut source = outer_header();
-    source.extend(make_block(
-        0x42,
-        "Contents/Keywords",
-        br#"<Keywords><Configuration Name="Default"/></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x43,
-        "Contents/SolidWorks",
-        br#"<?xml version="1.0"?><swSolidWorks><swModel swConfigurationName="Default"/></swSolidWorks>"#,
-    ));
-    source.extend(make_block(
-        0x20,
-        "Contents/Config-3-Partition",
-        &parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body()),
-    ));
-    source.extend(make_block(
-        0x45,
-        "Contents/Config-3-ResolvedFeatures",
-        &resolved_features_payload(&[0]),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    assert_eq!(decoded.ir().model.configurations[0].source_index, Some(3));
-    assert!(decoded.ir().model.configurations[0].active);
-
-    decoded.ir_mut().model.configurations[0].source_index = Some(5);
-    let mut written = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut written,
-    )
-    .unwrap();
-    let scan = crate::test_support::container::scan(&written);
-    assert!(scan
-        .blocks
-        .iter()
-        .any(|block| { block.section.name() == Some("Contents/Config-5-Partition") }));
-    assert!(scan
-        .blocks
-        .iter()
-        .any(|block| { block.section.name() == Some("Contents/Config-3-ResolvedFeatures") }));
-    assert_eq!(container::active_configuration_index(&scan), Some(5));
-    assert_eq!(
-        container::select_active_parasolid_site(&scan)
-            .unwrap()
-            .name(),
-        "Contents/Config-5-Partition"
-    );
-    let stale = scan
-        .blocks
-        .iter()
-        .filter_map(|block| block.section.name())
-        .filter(|section| {
-            *section == "Contents/Config-3-Partition"
-                || *section == "Contents/Config-5-ResolvedFeatures"
-        })
-        .collect::<Vec<_>>();
-    assert!(stale.is_empty(), "stale sections: {stale:?}");
-    assert!(!scan.blocks.iter().any(|block| {
-        block.section.name().is_some_and(|section| {
-            section == "Contents/Config-3-Partition"
-                || section == "Contents/Config-5-ResolvedFeatures"
-        })
-    }));
-    let round_trip = SldprtCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(
-        round_trip.ir().model.configurations[0].source_index,
-        Some(5)
-    );
-}
-
-#[test]
-fn semantic_writer_allocates_partition_index_without_remapping_resolved_features() {
-    let mut source = outer_header();
-    source.extend(make_block(
-        0x42,
-        "Contents/Keywords",
-        br#"<Keywords><Configuration Name="Default"/></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x43,
-        "Contents/SolidWorks",
-        br#"<?xml version="1.0"?><swSolidWorks><swModel swConfigurationName="Default"/></swSolidWorks>"#,
-    ));
-    source.extend(make_block(
-        0x20,
-        "Contents/Config-3-Partition",
-        &parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body()),
-    ));
-    source.extend(make_block(
-        0x45,
-        "Contents/Config-3-ResolvedFeatures",
-        &resolved_features_payload(&[0]),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    decoded.ir_mut().model.configurations[0].source_index = None;
-
-    let mut written = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut written,
-    )
-    .unwrap();
-    let scan = crate::test_support::container::scan(&written);
-    assert!(scan
-        .blocks
-        .iter()
-        .any(|block| block.section.name() == Some("Contents/Config-0-Partition")));
-    assert!(scan
-        .blocks
-        .iter()
-        .any(|block| { block.section.name() == Some("Contents/Config-3-ResolvedFeatures") }));
-    assert!(!scan.blocks.iter().any(|block| {
-        matches!(
-            block.section.name(),
-            Some(
-                "Contents/ResolvedFeatures"
-                    | "Contents/Config-3-Partition"
-                    | "Contents/Config-0-ResolvedFeatures"
-            )
-        )
-    }));
-    let round_trip = SldprtCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(
-        round_trip.ir().model.configurations[0].source_index,
-        Some(0)
-    );
-}
-
-#[test]
-fn semantic_writer_reassigns_a_repeated_configuration_source_index() {
+fn the_first_configuration_is_assumed_active_where_none_is() {
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
+            &mut Cursor::new(two_configuration_part()),
             &DecodeOptions::default(),
         )
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    let mut duplicate = decoded.ir().model.configurations[0].clone();
-    duplicate.id =
-        cadmpeg_ir::features::ConfigurationId::mint(format!("{}-duplicate", duplicate.id))
-            .expect("identity grammar");
-    duplicate.ordinal += 1;
-    duplicate
-        .name
-        .as_mut()
-        .expect("resolved configuration name")
-        .push_str(" Duplicate");
-    duplicate.native_ref = None;
-    decoded.ir_mut().model.configurations.push(duplicate);
-
-    let report = SldprtCodec
-        .plan(EncodeInput::new(
-            decoded.ir(),
-            Some(decoded.source_fidelity()),
-        ))
-        .unwrap()
-        .report()
-        .clone();
-    assert!(report.losses.iter().any(|loss| {
-        loss.code.local_code() == "writer.configuration-identity-assigned"
-            && loss.message.contains("-duplicate source index 0 repeats")
-    }));
+    let mut ir = decoded.ir().clone();
+    ir.model.configurations[1].active = false;
+    let assumed = crate::writer::reduce::active_configuration(&mut ir).unwrap();
+    let first = &ir.model.configurations[0];
+    assert!(assumed.message.contains(first.id.as_str()));
+    assert!(first.active);
 }
 
 #[test]
-fn semantic_writer_names_empty_and_repeated_configuration_names() {
+fn a_repeated_or_absent_configuration_source_index_is_assigned() {
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
+            &mut Cursor::new(two_configuration_part()),
             &DecodeOptions::default(),
         )
         .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    decoded.ir_mut().model.configurations[0]
-        .name
-        .as_mut()
-        .expect("resolved configuration name")
-        .clear();
-    let assigned = |decoded: &EditableDecodeResult| {
-        SldprtCodec
-            .plan(EncodeInput::new(
-                decoded.ir(),
-                Some(decoded.source_fidelity()),
-            ))
+    let mut configurations = decoded.ir().model.configurations.clone();
+    configurations[1].source_index = Some(0);
+    let expected = format!("{} source index 0 repeats", configurations[1].id.as_str());
+    let assigned = crate::writer::assign_configuration_indices(&mut configurations).unwrap();
+    assert!(
+        assigned.iter().any(|entry| entry.contains(&expected)),
+        "{assigned:?}"
+    );
+
+    let mut configurations = decoded.ir().model.configurations.clone();
+    let vacated = configurations
+        .iter()
+        .position(|configuration| configuration.bodies.as_deref().is_some())
+        .unwrap();
+    let index = configurations[vacated].source_index.take();
+    crate::writer::assign_configuration_indices(&mut configurations).unwrap();
+    assert_eq!(configurations[vacated].source_index, index);
+}
+
+#[test]
+fn empty_and_repeated_configuration_names_are_replaced() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(two_configuration_part()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let assigned = |name: &str| {
+        let mut configurations = decoded.ir().model.configurations.clone();
+        configurations[0].name = Some(name.to_owned());
+        crate::writer::assign_configuration_indices(&mut configurations)
             .unwrap()
-            .report()
-            .losses
-            .iter()
-            .find(|loss| loss.code.local_code() == "writer.configuration-identity-assigned")
-            .map(|loss| loss.message.clone())
-            .unwrap()
+            .join("; ")
     };
-    assert!(assigned(&decoded).contains(r#"name "" written as "Configuration 1""#));
-
-    decoded.ir_mut().model.configurations[0].name = Some("Default".to_string());
-    let mut duplicate = decoded.ir().model.configurations[0].clone();
-    duplicate.id =
-        cadmpeg_ir::features::ConfigurationId::mint(format!("{}-duplicate", duplicate.id))
-            .expect("identity grammar");
-    duplicate.ordinal += 1;
-    duplicate.source_index = None;
-    duplicate.native_ref = None;
-    duplicate.active = false;
-    decoded.ir_mut().model.configurations.push(duplicate);
-    assert!(assigned(&decoded).contains(r#"name "Default" written as "Default (2)""#));
-}
-
-#[test]
-fn encoder_writes_authored_with_retained_native_envelope_neutral_parameters() {
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::ParameterId;
-    use std::collections::BTreeMap;
-
-    let mut ir = unnamed_cube();
-    let feature_id =
-        FeatureId::mint("sldprt:model:feature#generated:equation").expect("identity grammar");
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal: 0,
-        name: Some("Equation".into()),
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::from([(
-            cadmpeg_core::nonblank_literal!("EquationSet"),
-            "Global".into(),
-        )]),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Native {
-                kind: "EquationDriven".into(),
-                parameters: BTreeMap::from([(
-                    cadmpeg_core::nonblank_literal!("Pitch"),
-                    "D1@Sketch1 * 2".into(),
-                )]),
-            },
-        )),
-        native_ref: None,
-    });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
-        id: ParameterId::mint("sldprt:model:parameter#generated:equation:0")
-            .expect("identity grammar"),
-        owner: Some(feature_id),
-        ordinal: 0,
-        name: "Pitch".into(),
-        expression: "D1@Sketch1 * 2".into(),
-        display: None,
-        value: None,
-        dependencies: DistinctMembers::default(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    });
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_with_native_envelope(
-        EncodeInput::new(&ir, None),
-        TargetRequest::Unnamed,
-    )
-    .and_then(|plan| plan.write_to(&mut encoded))
-    .unwrap();
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(decoded.ir().model.parameters.len(), 1);
-    assert_eq!(
-        decoded.ir().model.parameters[0].expression,
-        "D1@Sketch1 * 2"
-    );
-    assert_eq!(
-        decoded.ir().model.features[0]
-            .source_properties
-            .get("EquationSet")
-            .map(String::as_str),
-        Some("Global")
-    );
+    assert!(assigned("").contains(r#"name "" written as "Configuration 1""#));
+    assert!(assigned("Config 1").contains(r#"name "Config 1" written as "Config 1 (2)""#));
 }
 
 #[test]
@@ -1679,7 +1075,7 @@ fn semantic_writer_preserves_idless_feature_tree_nodes() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Root" Type="Folder" id="1"><Folder Name="Group"><Sketch Name="Profile" Type="Sketch" id="2"/></Folder></Feature></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -1714,18 +1110,9 @@ fn semantic_writer_preserves_idless_feature_tree_nodes() {
             .feature_parent(&decoded.ir().model.features[2].id),
         Some(&decoded.ir().model.features[1].id)
     );
-    decoded.ir_mut().model.features[2].name = Some("Edited Profile".into());
+    decoded.ir_mut().design.features[2].name = Some("Edited Profile".into());
 
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let native = &sldprt_native(regenerated.ir()).feature_histories[0].features;
     assert_eq!(native.len(), 3);
     assert_eq!(native[0].xml_tag, "Feature");
@@ -1743,99 +1130,23 @@ fn semantic_writer_preserves_idless_feature_tree_nodes() {
 }
 
 #[test]
-fn semantic_writer_applies_neutral_configuration_edits() {
+fn semantic_writer_applies_design_parameter_edits() {
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(sldprt_with_body_and_history(&triangle_body())),
+                &sldprt_with_body_and_history(&triangle_body()),
             )),
             &DecodeOptions::default(),
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let configuration = &mut ir_edit.model.configurations[0];
-        configuration.name = Some("Machined".to_string());
-        configuration.material = Some("Aluminum".into());
-        configuration
-            .properties
-            .insert(cadmpeg_core::nonblank_literal!("Finish"), "Anodized".into());
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let native = sldprt_native(regenerated.ir());
-    let configuration = &native.feature_histories[0].configurations[0];
-    assert_eq!(configuration.name, "Machined");
-    assert_eq!(configuration.material.as_deref(), Some("Aluminum"));
-    assert_eq!(configuration.properties["Finish"], "Anodized");
-    assert_eq!(
-        regenerated.ir().model.configurations[0].name.as_deref(),
-        Some("Machined")
+    crate::test_support::set_dimension(
+        &mut decoded.ir_mut(),
+        "Depth",
+        20.0,
+        cadmpeg_ir::design::units::UnitSymbol::Mm,
     );
-}
-
-#[test]
-fn semantic_writer_patch_declines_conflicting_configuration_edits() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    decoded.ir_mut().model.configurations[0].name = Some("Neutral".to_string());
-    update_sldprt_native(&mut decoded.ir_mut(), |native| {
-        native.feature_histories[0].configurations[0].name = "Native".to_string();
-    });
-
-    let error =
-        crate::test_support::plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
-    assert!(error.contains("conflicting neutral and native SLDPRT configuration edits"));
-}
-
-#[test]
-fn semantic_writer_applies_neutral_parameter_edits() {
-    use cadmpeg_ir::scalar::Length;
-
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let parameter = ir_edit
-            .model
-            .parameters
-            .iter_mut()
-            .find(|parameter| parameter.name == "Depth")
-            .unwrap();
-        parameter.expression = "20mm".into();
-        parameter.value = Some(ParameterValue::Length(Length::new(20.0).unwrap()));
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     assert_eq!(
         sldprt_native(regenerated.ir()).feature_histories[0].features[0].parameters["Depth"],
         "20mm"
@@ -1855,37 +1166,31 @@ fn semantic_writer_applies_neutral_parameter_edits() {
 
 #[test]
 fn semantic_writer_preserves_dimension_attributes() {
-    use cadmpeg_ir::scalar::Length;
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth" Driven="true" EquationId="D1@Boss">12mm</Dimension></Extrusion></Keywords>"#,
     ));
     let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
+                &source,
+            )),
+            &DecodeOptions::default(),
+        )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let parameter = &mut ir_edit.model.parameters[0];
-        assert_eq!(parameter.properties["Driven"], "true");
-        assert_eq!(parameter.properties["EquationId"], "D1@Boss");
-        parameter.expression = "20mm".into();
-        parameter.value = Some(ParameterValue::Length(Length::new(20.0).unwrap()));
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let parameter = &decoded.ir().model.parameters[0];
+    assert_eq!(parameter.properties["Driven"], "true");
+    assert_eq!(parameter.properties["EquationId"], "D1@Boss");
+    crate::test_support::set_dimension(
+        &mut decoded.ir_mut(),
+        "Depth",
+        20.0,
+        cadmpeg_ir::design::units::UnitSymbol::Mm,
+    );
+    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let feature = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
     assert_eq!(feature.parameters["Depth"], "20mm");
     assert_eq!(feature.dimension_properties["Depth"]["Driven"], "true");
@@ -1893,53 +1198,6 @@ fn semantic_writer_preserves_dimension_attributes() {
         feature.dimension_properties["Depth"]["EquationId"],
         "D1@Boss"
     );
-}
-
-#[test]
-fn semantic_writer_preserves_evaluated_equation_values() {
-    use cadmpeg_ir::scalar::Length;
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "Contents/Keywords",
-        br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth" Value="24mm" EquationId="D1@Boss">Width * 2</Dimension></Extrusion></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    {
-        let mut ir_edit = decoded.ir_mut();
-        let parameter = &mut ir_edit.model.parameters[0];
-        assert_eq!(parameter.expression, "Width * 2");
-        assert_eq!(
-            parameter.value,
-            Some(ParameterValue::Length(Length::new(24.0).unwrap()))
-        );
-        assert_eq!(parameter.properties["Value"], "24mm");
-        parameter.expression = "Width * 3".into();
-        parameter.value = Some(ParameterValue::Length(Length::new(36.0).unwrap()));
-    }
-
-    let mut encoded = Vec::new();
-    crate::test_support::write_history_over_stale_solid(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    let parameter = &regenerated.ir().model.parameters[0];
-    assert_eq!(parameter.expression, "Width * 3");
-    assert_eq!(
-        parameter.value,
-        Some(ParameterValue::Length(Length::new(36.0).unwrap()))
-    );
-    assert_eq!(parameter.properties["Value"], "36mm");
-    assert_eq!(parameter.properties["EquationId"], "D1@Boss");
 }
 
 #[test]

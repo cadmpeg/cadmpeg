@@ -46,9 +46,7 @@ pub(super) fn decoded_rollback(decoded: &CadIr) -> (Option<Rollback>, Vec<Member
 pub(super) fn with_fillet(ir: &mut CadIr) -> FeatureId {
     let fillet = feature(
         "fillet",
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet,
-        },
+        FeatureOperation::unresolved(OperationFamily::Fillet),
     );
     let id = fillet.id.clone();
     ir.design.features.push(fillet);
@@ -930,7 +928,8 @@ fn built_extrudes(decoded: &CadIr) -> Vec<FeatureId> {
                 feature.definition.operation,
                 FeatureOperation::Extrude(_)
                     | FeatureOperation::Unresolved {
-                        family: OperationFamily::Extrude
+                        family: OperationFamily::Extrude,
+                        ..
                     }
             )
             .then(|| id.clone())
@@ -1141,7 +1140,7 @@ fn a_patched_write_keeps_the_stored_states_and_charges_no_evaluation() {
 fn an_extrude_that_changes_an_earlier_body_stays_in_the_base_feature() {
     let (ir, second) = with_a_second_extrude(Boolean::Apply {
         op: BooleanOp::Join,
-        targets: None,
+        targets: Some(cadmpeg_ir::design::options::Targets::All),
     });
     let (report, decoded, _) = write_bytes_as(&ir, MissingStateForm::GeometryTrue);
     assert_eq!(
@@ -1171,7 +1170,7 @@ fn an_extrude_that_changes_an_earlier_body_stays_in_the_base_feature() {
 fn joined_after_the_cube(held: bool) -> (CadIr, FeatureId) {
     let (mut ir, second) = with_a_second_extrude(Boolean::Apply {
         op: BooleanOp::Join,
-        targets: None,
+        targets: Some(cadmpeg_ir::design::options::Targets::All),
     });
     if held {
         let cube = cube_evaluation(&ir);

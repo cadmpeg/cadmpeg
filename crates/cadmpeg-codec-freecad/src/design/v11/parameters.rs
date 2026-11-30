@@ -62,9 +62,9 @@ enum List {
 }
 
 /// Each parameter of `parameters` that one of `features` or a Body owns, in
-/// the scope of `definition`. `parameters` holds the model's parameters and
-/// the minted parameters of features that have no model record.
-/// `containers` maps a Body's feature to its container.
+/// the scope of `definition`. `parameters` holds the parameters read from the
+/// document and the parameters joint records mint. `containers` maps a Body's
+/// feature to its container.
 pub(super) fn project(
     parameters: [&[LegacyParameter]; 2],
     definition: &ProductDefinitionId,
@@ -124,10 +124,6 @@ pub(super) fn project(
             == Some(SHEET)
     };
     let catalog = Catalog::new(&by_id, objects, properties);
-    let minted = minted
-        .iter()
-        .map(|parameter| &parameter.id)
-        .collect::<BTreeSet<_>>();
     let mut lists = BTreeMap::<&FeatureId, BTreeSet<List>>::new();
     let listed = by_id
         .values()
@@ -174,7 +170,6 @@ pub(super) fn project(
             catalog: &catalog,
             values: &values,
             assumed: &assumed,
-            minted: &minted,
         };
         let (kind, value, parameter_definition) = if sheet {
             let (kind, value, expression) =
@@ -774,9 +769,6 @@ struct Context<'c, 'a> {
     /// The formula cells whose kind takes a plain number of unstated value
     /// as an `int`.
     assumed: &'c BTreeSet<&'a ParameterId>,
-    /// The parameters that have no model record, and so no stored
-    /// dependencies: their references, and each reference to them, bind.
-    minted: &'c BTreeSet<&'a ParameterId>,
 }
 
 /// The list `parameter`'s ordinal places it in: a sketch's constraint list,
@@ -997,10 +989,10 @@ fn kind_and_value(value: Option<&LegacyValue>) -> (ValueKind, Option<ParameterVa
     }
 }
 
-/// The parameter's expression. A stored value is a one-literal expression in
-/// the property's unit; a bound property holds the expression `FreeCAD` binds
-/// to it. A parameter whose expression text is empty is stated with its
-/// stored value and charged a loss.
+/// The parameter's expression. A text that is one finite number is a literal
+/// in the property's unit. Any other text is the expression `FreeCAD` binds,
+/// and each path it resolves to a parameter is a reference. A parameter whose
+/// expression text is empty is stated with its stored value and charged a loss.
 fn expression(
     parameter: &LegacyParameter,
     context: &Context<'_, '_>,
@@ -1012,10 +1004,8 @@ fn expression(
     if text.trim().is_empty() {
         return empty_expression(parameter, carrier, losses);
     }
-    if parameter.dependencies.is_empty() {
-        if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
-            return Expression::Neutral(Neutral(literal));
-        }
+    if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
+        return Expression::Neutral(Neutral(literal));
     }
     let Ok(node) = formula::parse(text) else {
         return source(text, Vec::new());
@@ -1060,6 +1050,7 @@ fn empty_expression(
         || Expression::Source {
             dialect: ExpressionDialect::FreeCad,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         },
         |literal| Expression::Neutral(Neutral(literal)),
     )
@@ -1159,9 +1150,9 @@ fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
 
 /// A `FreeCAD` formula of the kind `stated` as a neutral tree where every
 /// construct translates and its quantity is `kind`, or any quantity where
-/// `kind` is `None`, and as the source's tokens with each reference to a
-/// parameter it depends on otherwise. A reference to a property that is no
-/// parameter stays the source's text, with a loss.
+/// `kind` is `None`, and as the source's tokens with each path that resolves
+/// to a parameter otherwise. A reference to a property that is no parameter
+/// stays the source's text, with a loss.
 fn translated(
     parameter: &LegacyParameter,
     text: &str,
@@ -1189,17 +1180,13 @@ fn translated(
     for reference in node.references() {
         match reference {
             Reference::Path(path) => match context.catalog.resolve(owner, path) {
-                Target::Parameter(id, _)
-                    if context.minted.contains(&parameter.id)
-                        || context.minted.contains(id)
-                        || parameter.dependencies.contains(id) =>
-                {
+                Target::Parameter(id, _) => {
                     bind(&mut spans, &path.span, id);
                 }
                 Target::Property(_) | Target::Outside => {
                     dropped.push(&text[path.span.clone()]);
                 }
-                Target::Parameter(..) | Target::Unresolved => {}
+                Target::Unresolved => {}
             },
             Reference::Range(range) => {
                 let addresses = range
@@ -1351,6 +1338,7 @@ fn source(text: &str, mut tokens: Vec<ExpressionToken<ParameterRef>>) -> Express
     Expression::Source {
         dialect: ExpressionDialect::FreeCad,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 

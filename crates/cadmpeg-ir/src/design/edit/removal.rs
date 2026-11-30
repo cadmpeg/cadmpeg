@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::history::{currents, Graph, History, Node, Step};
+use super::history::{currents, Graph, History, Node, Order, Step};
 use super::members::shift_for_remove;
 use super::states::{compose, ids, reached, remove};
 use super::wire::{clear_resolved, names_deleted, positions, re_anchor, retarget, rewrite, Target};
@@ -211,8 +211,18 @@ impl CadIr {
             .and_then(<[Step]>::last)
             .cloned()
             .ok_or_else(|| EditError::NotAMember(member.clone()))?;
+        let unstated = history.members_under(member).into_iter().find_map(|under| {
+            let Member::Container(container) = under else {
+                return None;
+            };
+            let (order, _) = history.members(container.as_str())?;
+            (*order == Order::Unstated).then_some(container)
+        });
+        if let Some(container) = unstated {
+            return Err(EditError::Unstated(container.as_str().to_owned()));
+        }
         let removal = self.removal(&history, member);
-        let stale = if step.ordered {
+        let stale = if step.order == Order::Ordered {
             self.features_after_edit(&history, member)?
         } else {
             Graph::new(&self.design, &history)?
@@ -224,7 +234,7 @@ impl CadIr {
                 .features
         };
         self.mark_states_stale(&history, &stale);
-        let before = if step.ordered {
+        let before = if step.order == Order::Ordered {
             let (_, members) = history
                 .members(&step.container)
                 .ok_or_else(|| EditError::NotAMember(member.clone()))?;
@@ -297,7 +307,7 @@ impl CadIr {
                 rewrite(&mut self.design, |json| Ok(re_anchor(json, &from)))?;
             }
         }
-        let stored: BTreeSet<String> = if step.ordered {
+        let stored: BTreeSet<String> = if step.order == Order::Ordered {
             BTreeSet::new()
         } else {
             self.design
@@ -637,6 +647,9 @@ impl CadIr {
             }
             Container::Unordered { members, .. } => {
                 members.remove(member);
+            }
+            Container::Unstated { id, .. } => {
+                return Err(EditError::Unstated(id.as_str().to_owned()));
             }
         }
         Ok(())

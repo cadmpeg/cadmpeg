@@ -158,7 +158,7 @@ fn span(
                 return Err("the symmetric source angle");
             };
             Span::Symmetric {
-                amount: angle(value.get(), "AlongAngle", parameters, legacy)?,
+                amount: Some(angle(value.get(), "AlongAngle", parameters, legacy)?),
                 measure: None,
             }
         }

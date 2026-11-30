@@ -74,6 +74,7 @@ fn scope(key: u32, active: Option<u32>) -> DesignScope {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     }
 }
 
@@ -81,7 +82,7 @@ fn configuration_of(key: u32, scope: u32) -> DesignConfiguration {
     DesignConfiguration {
         id: configuration(key),
         scope: definition(scope),
-        name: format!("c{key}"),
+        name: cadmpeg_core::text::NonBlankString::new(format!("c{key}")),
         position: None,
         parent: None,
         comment: None,
@@ -89,6 +90,7 @@ fn configuration_of(key: u32, scope: u32) -> DesignConfiguration {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -695,7 +697,7 @@ fn colour_from_a_display_arrangement_precedes_the_occurrence_binding() {
     bound.precedence = Some(AppearancePrecedence::Outer);
     document.model.appearance_bindings.push(bound);
     let mut display = arrangement(1, 1, Overrides::default());
-    display.kind = ArrangementKind::Display;
+    display.kind = Some(ArrangementKind::Display);
     display.appearances.push(ArrangementAppearance {
         path: path(&[1]),
         appearance: Some(InstanceAppearance {
@@ -746,7 +748,7 @@ fn colour_arrangement_paths_start_at_the_scope_definition() {
         .appearances
         .push(appearance(1, Some(color(0.2))));
     let mut display = arrangement(1, 1, Overrides::default());
-    display.kind = ArrangementKind::Display;
+    display.kind = Some(ArrangementKind::Display);
     display.appearances.push(ArrangementAppearance {
         path: path(&[2]),
         appearance: Some(InstanceAppearance {
@@ -874,25 +876,24 @@ fn visibility_is_every_stated_gate_combined_with_and() {
     assert!(!shown(&document));
     document.model.appearance_bindings.clear();
 
-    let layer = |items| PresentationLayer {
+    let layer = |items: [InstanceTarget<PresentationItem>; 1]| PresentationLayer {
         id: id("layer", 1),
         name: "l".into(),
         parent: None,
         description: None,
         visible: Some(false),
-        items,
+        items: items.into(),
         native_ref: None,
     };
     document.model.presentation_layers =
-        vec![layer(vec![InstanceTarget::new(PresentationItem::Body {
+        vec![layer([InstanceTarget::new(PresentationItem::Body {
             body,
         })])];
     assert!(!shown(&document));
-    document.model.presentation_layers = vec![layer(vec![InstanceTarget::new(
-        PresentationItem::Occurrence {
+    document.model.presentation_layers =
+        vec![layer([InstanceTarget::new(PresentationItem::Occurrence {
             occurrence: occurrence(1),
-        },
-    )])];
+        })])];
     assert!(!shown(&document));
     document.model.presentation_layers[0].visible = Some(true);
     assert!(shown(&document));
@@ -903,23 +904,26 @@ fn visibility_is_every_stated_gate_combined_with_and() {
 fn a_hidden_parent_layer_hides_its_sublayers_items() {
     let mut document = cube();
     let body = document.geometry.bodies[0].id.clone();
-    let layer = |key: u32, parent: Option<u32>, visible, items| PresentationLayer {
+    let layer = |key: u32,
+                 parent: Option<u32>,
+                 visible,
+                 items: &[InstanceTarget<PresentationItem>]| PresentationLayer {
         id: id("layer", key),
         name: format!("l{key}"),
         parent: parent.map(|key| id("layer", key)),
         description: None,
         visible,
-        items,
+        items: items.iter().cloned().collect(),
         native_ref: None,
     };
     document.model.presentation_layers = vec![
-        layer(1, None, Some(false), Vec::new()),
-        layer(2, Some(1), None, Vec::new()),
+        layer(1, None, Some(false), &[]),
+        layer(2, Some(1), None, &[]),
         layer(
             3,
             Some(2),
             Some(true),
-            vec![InstanceTarget::new(PresentationItem::Body {
+            &[InstanceTarget::new(PresentationItem::Body {
                 body: body.clone(),
             })],
         ),
@@ -949,19 +953,19 @@ fn a_layer_occurrence_gate_respects_the_parent_instance_path() {
         parent: None,
         description: None,
         visible: Some(false),
-        items: vec![InstanceTarget {
+        items: std::collections::BTreeSet::from([InstanceTarget {
             entity: PresentationItem::Occurrence {
                 occurrence: occurrence(2),
             },
             path: Some(path(&[4])),
             state: None,
-        }],
+        }]),
         native_ref: None,
     });
     assert!(document.effective_visibility(&target).unwrap());
-    document.model.presentation_layers[0].items[0].path = Some(path(&[1]));
+    document.model.presentation_layers[0].each_item_mut(|item| item.path = Some(path(&[1])));
     assert!(!document.effective_visibility(&target).unwrap());
-    document.model.presentation_layers[0].items[0].path = None;
+    document.model.presentation_layers[0].each_item_mut(|item| item.path = None);
     assert!(!document.effective_visibility(&target).unwrap());
 }
 
@@ -1099,9 +1103,11 @@ fn a_point_cloud_visibility_and_its_layer_are_display_gates() {
         parent: None,
         description: None,
         visible: Some(false),
-        items: vec![InstanceTarget::new(PresentationItem::PointCloud {
-            point_cloud: document.model.point_clouds[0].id.clone(),
-        })],
+        items: std::collections::BTreeSet::from([InstanceTarget::new(
+            PresentationItem::PointCloud {
+                point_cloud: document.model.point_clouds[0].id.clone(),
+            },
+        )]),
         native_ref: None,
     });
     assert!(!document.effective_visibility(&target).unwrap());
@@ -1192,14 +1198,15 @@ fn arrangement(key: u32, scope: u32, overrides: Overrides) -> Arrangement {
     Arrangement {
         id: id("arrangement", key),
         scope: definition(scope),
-        name: NonBlankString::new(format!("a{key}")).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(format!("a{key}")),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides,
         appearances: Vec::new(),
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 
@@ -1377,16 +1384,18 @@ fn display_statements_follow_the_instance_selected_state() {
         parent: None,
         description: None,
         visible: Some(false),
-        items: vec![InstanceTarget {
+        items: std::collections::BTreeSet::from([InstanceTarget {
             entity: PresentationItem::Body { body: body.clone() },
             path: Some(path(&[1])),
             state: Some(state),
-        }],
+        }]),
         native_ref: None,
     });
     assert!(!document.effective_visibility(&target).unwrap());
-    document.model.presentation_layers[0].items[0].path = None;
-    document.model.presentation_layers[0].items[0].state = None;
+    document.model.presentation_layers[0].each_item_mut(|item| {
+        item.path = None;
+        item.state = None;
+    });
     assert!(document.effective_visibility(&target).unwrap());
     document.model.presentation_layers.clear();
     let mut current = binding(2, InstanceTarget::new(target.entity.clone()), 1);

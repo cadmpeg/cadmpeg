@@ -860,7 +860,7 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
     let stale = run_check();
     assert_eq!(
         report_codes(&stale["decode_report"]),
-        ["read/member.ignored"]
+        ["read/member.ignored", "sidecar.stale"]
     );
     assert_eq!(report_codes(&stale["check_report"]).len(), 2);
     let sidecar_loss: cadmpeg_ir::report::loss::LossNote =
@@ -922,7 +922,7 @@ fn a_measure_refusal_keeps_the_read_and_stale_sidecar_reports() {
     assert_eq!(report["refusal"]["code"], "strict_measure_rejected");
     assert_eq!(
         report_codes(&report["decode_report"]),
-        ["read/member.ignored"]
+        ["read/member.ignored", "sidecar.stale"]
     );
     assert!(report["sidecar_stale"].is_object());
 }

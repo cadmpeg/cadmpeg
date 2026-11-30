@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation as DesignOperation, OperationFamily};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{FeatureContent, FeatureDefinition, SketchFeatureBinding};
@@ -96,6 +98,7 @@ fn project_ir(ir: &mut CadIr) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let (definition, _) = super::super::root_definition(ir).unwrap();
     super::super::project(ir, definition, &mut losses).unwrap();
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "nx");
     losses
 }
 
@@ -135,7 +138,16 @@ fn the_feature_that_holds_a_sketch_states_it_with_its_native_points() {
         panic!("one design sketch");
     };
     assert_eq!(sketch.owner.as_str(), "nx:feature-history:feature#a");
-    assert_eq!(sketch.name.as_deref(), Some("SKETCH_000"));
+    assert_eq!(ir.design.features[0].name.as_deref(), Some("SKETCH"));
+    assert_eq!(sketch.name, None);
+    assert_eq!(
+        sketch
+            .source_settings
+            .get(&cadmpeg_ir::codec_name!("nx:sketch_name")),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("SKETCH_000")
+        )))
+    );
     assert_eq!(
         sketch.native_ref.as_deref(),
         Some("nx:feature-history:sketch-record#1")
@@ -270,9 +282,7 @@ fn a_later_feature_naming_a_held_sketch_keeps_its_family() {
             ),
             (
                 "nx:feature-history:feature#b",
-                &DesignOperation::Unresolved {
-                    family: OperationFamily::Sketch
-                }
+                &DesignOperation::unresolved(OperationFamily::Sketch)
             ),
         ]
     );

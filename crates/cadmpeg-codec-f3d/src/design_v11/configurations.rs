@@ -107,7 +107,7 @@ pub(crate) fn project(
         out.records.push(DesignConfiguration {
             id: row.id.clone(),
             scope: scope.clone(),
-            name: row.name.clone().unwrap_or_default(),
+            name: row.name.clone().and_then(NonBlankString::new),
             position: Some(row.ordinal),
             parent: None,
             comment: None,
@@ -115,6 +115,7 @@ pub(crate) fn project(
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: row.native_ref.clone(),
+            unstated: None,
         });
     }
     for (code, count, what, named) in [
@@ -564,7 +565,7 @@ pub(crate) fn restate(
             ordinal: 0,
             active: false,
             source_index: None,
-            name: Some(record.name.clone()),
+            name: record.name.as_ref().map(|name| name.as_str().to_owned()),
             material: None,
             properties: BTreeMap::new(),
             parameter_overrides: BTreeMap::new(),
@@ -619,7 +620,7 @@ fn states_row(record: &DesignConfiguration, row: &LegacyConfiguration, input: &S
         && record.comment.is_none()
         && record.materials.is_empty()
         && record.active_arrangements.is_empty()
-        && row.name.as_deref().unwrap_or_default() == record.name
+        && row.name.clone().and_then(NonBlankString::new) == record.name
         && projected(
             row,
             input.scope,
@@ -726,8 +727,8 @@ fn overlay(
     let chain = chain(record, input.records);
     let resolved = resolved(&chain);
     let path = |field: &str| format!("design.configurations[{}].{field}", record.id);
-    if stored.name.as_deref().unwrap_or_default() != record.name {
-        row.name = Some(record.name.clone());
+    if stored.name.clone().and_then(NonBlankString::new) != record.name {
+        row.name = record.name.as_ref().map(|name| name.as_str().to_owned());
     }
     if input.moved.contains(input.scope) {
         row.active = input.active.contains(&record.id);
@@ -1163,14 +1164,26 @@ fn written_part_number(
     Ok(Some(match part_number {
         PartNumber::Text(text) => PartNumber::Text(text.clone()),
         PartNumber::ConfigurationName if at == 0 => PartNumber::ConfigurationName,
-        PartNumber::ConfigurationName => PartNumber::Text(holder.name.clone()),
+        PartNumber::ConfigurationName => PartNumber::Text(
+            holder
+                .name
+                .as_ref()
+                .map(|name| name.as_str().to_owned())
+                .ok_or("the configuration states no name")?,
+        ),
         PartNumber::ParentConfigurationName => {
             let parent = holder
                 .parent
                 .as_ref()
                 .and_then(|parent| input.records.get(parent))
                 .ok_or("the configuration that states the rule has no parent")?;
-            PartNumber::Text(parent.name.clone())
+            PartNumber::Text(
+                parent
+                    .name
+                    .as_ref()
+                    .map(|name| name.as_str().to_owned())
+                    .ok_or("the parent configuration states no name")?,
+            )
         }
         PartNumber::DocumentName => {
             let own = resolved(&chain[at..]);
@@ -1234,7 +1247,8 @@ pub(crate) fn spelled(
         Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens,
-        } => tokens
+            unplaced,
+        } if unplaced.is_empty() => tokens
             .iter()
             .map(|token| match token {
                 ExpressionToken::Text(text) => Some(text.clone()),

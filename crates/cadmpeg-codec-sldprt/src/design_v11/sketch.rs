@@ -437,6 +437,7 @@ fn outside(
         };
         restate(&id, record, context, holder, out)?;
         owners.push(Feature {
+            unstated: None,
             name: source
                 .and_then(|feature| feature.name.clone())
                 .or_else(|| record.name.clone()),
@@ -476,6 +477,7 @@ fn outside(
             });
         spatial(&id, record, context, &Anchor::Current, out);
         owners.push(Feature {
+            unstated: None,
             name: source
                 .and_then(|feature| feature.name.clone())
                 .or_else(|| record.name.clone()),
@@ -569,6 +571,7 @@ fn timeline_sketch<'a>(
     let legacy = match &feature.definition.operation {
         FeatureOperation::Unresolved {
             family: OperationFamily::SpatialSketch,
+            ..
         } => {
             return source(model, &feature.id)
                 .and_then(owned_spatial_sketch)
@@ -577,6 +580,7 @@ fn timeline_sketch<'a>(
         }
         FeatureOperation::Unresolved {
             family: OperationFamily::Sketch,
+            ..
         } => {
             let Some(legacy) = source(model, &feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");

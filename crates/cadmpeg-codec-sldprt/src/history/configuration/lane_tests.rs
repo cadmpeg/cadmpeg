@@ -13,11 +13,7 @@ use crate::history::configuration::unresolved_configuration_lanes;
 use crate::history::tests::design_configuration;
 use crate::history::tests::feature;
 use crate::history::tests::feature_input_lane;
-use crate::history::tests::native_configuration;
-use crate::history::tests::native_with_configuration_lanes;
 use crate::history::tests::with_configuration_id;
-use crate::history::write::configurations::sync_neutral_configurations;
-use crate::records::Configuration;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -27,13 +23,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;
-
-fn native_with_configuration_id(mut configuration: Configuration, id: u32) -> Configuration {
-    configuration
-        .properties
-        .insert(cadmpeg_core::nonblank_literal!("id"), id.to_string());
-    configuration
-}
 
 #[test]
 fn configuration_lane_loss_uses_stored_ids_not_partition_indices() {
@@ -112,153 +101,6 @@ fn resolved_empty_configuration_body_membership_has_no_surface_carriers() {
         .push(design_configuration("empty", 0, Some(0), None));
 
     assert!(configuration_surface_carriers(&ir, 0).is_empty());
-}
-
-#[test]
-fn changing_shadowed_ordinal_does_not_steal_stored_id_lane() {
-    let native_configurations = vec![
-        native_with_configuration_id(native_configuration("explicit-native", 0, Some(7)), 1),
-        native_configuration("fallback-native", 1, None),
-    ];
-    let mut native = native_with_configuration_lanes(
-        native_configurations,
-        vec![feature_input_lane("explicit-lane", Some("1"))],
-    )
-    .into();
-    let configurations = [
-        with_configuration_id(
-            design_configuration("explicit", 0, Some(8), Some("explicit-native")),
-            1,
-        ),
-        design_configuration("fallback", 2, None, Some("fallback-native")),
-    ];
-
-    sync_neutral_configurations(&configurations, &mut native);
-
-    assert_eq!(
-        native.expect("required invariant").feature_input_lanes[0]
-            .configuration
-            .as_deref(),
-        Some("1")
-    );
-}
-
-#[test]
-fn configuration_lane_index_swaps_are_simultaneous() {
-    let mut native = native_with_configuration_lanes(
-        vec![
-            native_with_configuration_id(native_configuration("first-native", 0, None), 1),
-            native_with_configuration_id(native_configuration("second-native", 1, None), 2),
-        ],
-        vec![
-            feature_input_lane("first-lane", Some("1")),
-            feature_input_lane("second-lane", Some("2")),
-        ],
-    )
-    .into();
-    let configurations = [
-        with_configuration_id(
-            design_configuration("first", 0, None, Some("first-native")),
-            2,
-        ),
-        with_configuration_id(
-            design_configuration("second", 1, None, Some("second-native")),
-            1,
-        ),
-    ];
-
-    sync_neutral_configurations(&configurations, &mut native);
-
-    assert_eq!(
-        native
-            .expect("required invariant")
-            .feature_input_lanes
-            .into_iter()
-            .map(|lane| lane.configuration)
-            .collect::<Vec<_>>(),
-        [Some("2".into()), Some("1".into())]
-    );
-}
-
-#[test]
-fn deleting_configuration_removes_its_uniquely_owned_lane() {
-    let mut native = native_with_configuration_lanes(
-        vec![
-            native_with_configuration_id(native_configuration("kept-native", 0, Some(9)), 1),
-            native_with_configuration_id(native_configuration("deleted-native", 1, Some(10)), 2),
-        ],
-        vec![
-            feature_input_lane("kept-lane", Some("1")),
-            feature_input_lane("deleted-lane", Some("2")),
-        ],
-    )
-    .into();
-
-    sync_neutral_configurations(
-        &[with_configuration_id(
-            design_configuration("kept", 0, Some(11), Some("kept-native")),
-            1,
-        )],
-        &mut native,
-    );
-
-    let native = native.expect("required invariant");
-    assert_eq!(native.feature_input_lanes.len(), 1);
-    assert_eq!(native.feature_input_lanes[0].id, "kept-lane");
-
-    let mut native = native_with_configuration_lanes(
-        vec![native_with_configuration_id(
-            native_configuration("deleted-native", 0, Some(1)),
-            1,
-        )],
-        vec![
-            feature_input_lane("global-lane", None),
-            feature_input_lane("deleted-lane", Some("1")),
-        ],
-    )
-    .into();
-    sync_neutral_configurations(&[], &mut native);
-    let native = native.expect("required invariant");
-    assert!(native.feature_histories[0].configurations.is_empty());
-    assert_eq!(native.feature_input_lanes.len(), 1);
-    assert_eq!(native.feature_input_lanes[0].id, "global-lane");
-}
-
-#[test]
-fn configuration_lane_follows_stored_id_or_ordinal_changes() {
-    for (previous_ordinal, previous_id, previous_lane, ordinal, id, expected) in [
-        (2, Some(7), "7", 3, None, "3"),
-        (2, None, "2", 4, None, "4"),
-    ] {
-        let native_configuration =
-            native_configuration("native-configuration", previous_ordinal, Some(19));
-        let native_configuration = previous_id.map_or(native_configuration.clone(), |id| {
-            native_with_configuration_id(native_configuration, id)
-        });
-        let mut native = native_with_configuration_lanes(
-            vec![native_configuration],
-            vec![feature_input_lane("lane", Some(previous_lane))],
-        )
-        .into();
-        let mut configuration = design_configuration(
-            "configuration",
-            ordinal,
-            Some(23),
-            Some("native-configuration"),
-        );
-        if let Some(id) = id {
-            configuration = with_configuration_id(configuration, id);
-        }
-        configuration.active = true;
-        sync_neutral_configurations(&[configuration], &mut native);
-
-        assert_eq!(
-            native.expect("required invariant").feature_input_lanes[0]
-                .configuration
-                .as_deref(),
-            Some(expected)
-        );
-    }
 }
 
 #[test]

@@ -8,7 +8,8 @@ use cadmpeg_ir::design::ops::{
     shared::{Limit, LinearLayout, PatternLayout, Spacing, Span},
     sheet_metal::{NormalSide, SheetMetalKind},
 };
-use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::selection::{Picks, Selection};
 use cadmpeg_ir::features as old;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
@@ -76,7 +77,10 @@ fn extrude_keeps_direction_sides_and_output() {
         value.output.boolean,
         Some(Boolean::Apply {
             op: cadmpeg_ir::design::options::BooleanOp::Cut,
-            targets: None
+            targets: Some(Targets::Selected(Selection {
+                picks: Picks::Unread,
+                ..
+            }))
         })
     ));
     let Some(Span::Between { start, end }) = value.span else {
@@ -115,7 +119,7 @@ fn symmetric_extrude_keeps_total_travel() {
     assert_eq!(
         value.span,
         Some(Span::Symmetric {
-            amount: Dimension::Literal(length(6.0)),
+            amount: Some(Dimension::Literal(length(6.0))),
             measure: Some(SymmetricMeasure::Total)
         })
     );
@@ -238,8 +242,8 @@ fn unequal_two_distance_chamfer_with_a_support_state_names_its_reference_face() 
     assert_eq!(
         value.sets[0].size,
         Some(dressup_ops::ChamferSize::Distances {
-            first: Dimension::Literal(positive(2.0)),
-            second: Dimension::Literal(positive(4.0)),
+            first: Some(Dimension::Literal(positive(2.0))),
+            second: Some(Dimension::Literal(positive(4.0))),
         })
     );
     // The first distance lies on the support face, which the reference names;
@@ -263,7 +267,7 @@ fn shell_keeps_empty_removed_faces_and_unknown_side() {
     assert_eq!(
         value.thickness,
         Some(cadmpeg_ir::design::options::Thickness::OneSide {
-            value: Dimension::Literal(positive(2.0)),
+            value: Some(Dimension::Literal(positive(2.0))),
             side: None
         })
     );
@@ -367,15 +371,15 @@ fn rectangular_pattern_keeps_grid_counts_spacing_and_omissions() {
     assert_eq!(
         first.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(4),
-            pitch: Dimension::Literal(length(3.0))
+            count: Some(Dimension::Literal(4)),
+            pitch: Some(Dimension::Literal(length(3.0)))
         }
     );
     assert_eq!(
         second.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(2),
-            pitch: Dimension::Literal(length(5.0))
+            count: Some(Dimension::Literal(2)),
+            pitch: Some(Dimension::Literal(length(5.0)))
         }
     );
     assert!(
@@ -420,7 +424,7 @@ fn body_operations_keep_tools_motion_and_healing() {
     assert_eq!(
         value.mode,
         Some(body_ops::TransformMode::Copy {
-            count: Dimension::Literal(2),
+            count: Some(Dimension::Literal(2)),
             divisions: None
         })
     );
@@ -597,7 +601,7 @@ fn shell_and_sheet_metal_wall_bind_their_thickness() {
         panic!("shell")
     };
     assert!(
-        matches!(shell.thickness, Some(cadmpeg_ir::design::options::Thickness::OneSide { value: Dimension::Parameter(ref p), .. }) if p == &id)
+        matches!(shell.thickness, Some(cadmpeg_ir::design::options::Thickness::OneSide { value: Some(Dimension::Parameter(ref p)), .. }) if p == &id)
     );
     let mut wall = typed(
         &legacy(
@@ -763,7 +767,8 @@ fn attached_plate_and_bend_keep_native_attachment_and_controls() {
         assert!(matches!(
             ir.design.features[0].definition.operation,
             FeatureOperation::Unresolved {
-                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal
+                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                ..
             }
         ));
     }
@@ -963,7 +968,7 @@ fn face_motions_keep_signed_translation_and_rotation() {
     else {
         panic!("translate");
     };
-    assert_eq!(*distance, Dimension::Literal(length(-3.0)));
+    assert_eq!(*distance, Some(Dimension::Literal(length(-3.0))));
     let FeatureOperation::MoveFaces(value) = project_value(
         "move_face",
         json!({"faces":native_selection(),"motion":{"kind":"rotate","axis_origin":[1.0,2.0,3.0],"axis_dir":[0.0,0.0,-2.0],"angle":-0.4}}),
@@ -980,7 +985,9 @@ fn face_motions_keep_signed_translation_and_rotation() {
     );
     assert_eq!(
         *angle,
-        Dimension::Literal(cadmpeg_ir::scalar::Angle::new(-0.4).expect("angle"))
+        Some(Dimension::Literal(
+            cadmpeg_ir::scalar::Angle::new(-0.4).expect("angle")
+        ))
     );
 }
 
@@ -999,7 +1006,7 @@ fn thicken_forward_and_reverse_sides_stay_distinct() {
         assert_eq!(
             value.thickness,
             Some(cadmpeg_ir::design::options::Thickness::OneSide {
-                value: Dimension::Literal(positive(2.0)),
+                value: Some(Dimension::Literal(positive(2.0))),
                 side: Some(expected)
             })
         );
@@ -1054,7 +1061,8 @@ fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude
+            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
+            ..
         }
     ));
 }
@@ -1104,7 +1112,8 @@ fn unsupported_symmetric_indices_stay_native() {
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Pattern
+            family: cadmpeg_ir::design::feature::OperationFamily::Pattern,
+            ..
         }
     ));
 }
@@ -1299,7 +1308,7 @@ fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
         assert_eq!(
             *thickness,
             Some(cadmpeg_ir::design::options::Thickness::OneSide {
-                value: Dimension::Literal(positive(2.0)),
+                value: Some(Dimension::Literal(positive(2.0))),
                 side: Some(cadmpeg_ir::design::options::WallSide::Right)
             })
         );

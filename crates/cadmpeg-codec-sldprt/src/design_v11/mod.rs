@@ -24,10 +24,12 @@ mod extrude;
 mod names;
 mod native_values;
 mod operation;
+mod ops;
 mod order;
 pub(crate) mod parameters;
 mod pattern;
-mod profile_check;
+pub(crate) mod profile_check;
+mod read;
 mod revolve;
 mod sketch;
 pub(crate) mod states;
@@ -211,8 +213,7 @@ pub(crate) fn project(
     losses.extend(entries.outside(&ir.model.parameters));
     let typed = typed::project(
         &ir.model,
-        histories,
-        lanes,
+        &read::Read::new(histories, lanes),
         &mut timeline,
         &entries,
         &typed::Scope {
@@ -490,6 +491,7 @@ pub(crate) fn project(
         occurrences: BTreeMap::new(),
         current,
         unproduced,
+        unstated: None,
     });
     ir.design.containers.extend(containers);
     ir.design.features.extend(features);

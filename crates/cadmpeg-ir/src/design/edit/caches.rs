@@ -53,12 +53,15 @@ enum Attempt {
 fn references(expression: &Expression) -> Result<Vec<ParameterRef>, EditError> {
     Ok(match expression {
         Expression::Neutral(Neutral(node)) => print(node).map_err(super::malformed)?.refs,
-        Expression::Source { tokens, .. } => tokens
+        Expression::Source {
+            dialect: _,
+            tokens,
+            unplaced,
+        } => tokens
             .iter()
-            .filter_map(|token| match token {
-                ExpressionToken::Reference(reference) => Some(reference.clone()),
-                ExpressionToken::Text(_) => None,
-            })
+            .filter_map(ExpressionToken::reference)
+            .chain(unplaced)
+            .cloned()
             .collect(),
     })
 }
@@ -219,7 +222,7 @@ impl CadIr {
         let record = self.design_parameter(parameter).ok()?;
         let prototype = &record.scope;
         let configuration = match self.occurrence_configuration(scope, occurrence).ok()? {
-            None => self.active_configuration_of(prototype).cloned(),
+            None => self.active_configuration_of(prototype).ok()?.cloned(),
             Some(ConfigurationRef::Local(configuration)) => {
                 self.design.configurations.iter().find(|candidate| {
                     candidate.id == configuration && &candidate.scope == prototype
@@ -248,7 +251,7 @@ impl CadIr {
         {
             if !in_force[..own]
                 .iter()
-                .any(|held| held.kind == arrangement.kind)
+                .any(|held| held.replaces(arrangement))
             {
                 in_force.push(arrangement);
             }
@@ -361,6 +364,7 @@ impl CadIr {
             .find(|candidate| &candidate.id == feature)
             .ok_or_else(|| EditError::UnknownFeature(feature.clone()))?;
         record.definition = definition;
+        record.unstated = None;
         self.after_edit([Node::Feature(feature.clone())])
     }
 

@@ -98,6 +98,7 @@ pub(in crate::design_v11) fn project_from(
         &mut losses,
     )
     .unwrap();
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     losses
 }
 
@@ -340,7 +341,8 @@ fn a_sketch_under_the_annotations_node_is_a_group_member_that_owns_its_dimension
             .definition
             .operation,
         FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Extrude
+            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
+            ..
         }
     ));
 }

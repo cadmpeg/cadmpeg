@@ -106,7 +106,7 @@ pub(super) fn project(
                         }
                         Span::Symmetric { amount, .. } => {
                             if let Some(id) = binding(4) {
-                                *amount = Dimension::Parameter(id);
+                                *amount = Some(Dimension::Parameter(id));
                             }
                         }
                     }
@@ -173,17 +173,19 @@ fn bind_operands(
         (Some("shell"), FeatureOperation::Shell(shell)) => {
             if let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness {
                 if let Some(id) = binding(3) {
-                    *value = Dimension::Parameter(id);
+                    *value = Some(Dimension::Parameter(id));
                 }
             }
         }
         (Some("thicken"), FeatureOperation::Thicken(thicken)) => {
-            if let Some(Thickness::OneSide { value, .. } | Thickness::Symmetric(value)) =
-                &mut thicken.thickness
-            {
-                if let Some(id) = binding(6) {
+            match (&mut thicken.thickness, binding(6)) {
+                (Some(Thickness::OneSide { value, .. }), Some(id)) => {
+                    *value = Some(Dimension::Parameter(id));
+                }
+                (Some(Thickness::Symmetric(value)), Some(id)) => {
                     *value = Dimension::Parameter(id);
                 }
+                _ => {}
             }
         }
         (Some("sheet_metal_face"), FeatureOperation::SheetMetal(sheet)) => {

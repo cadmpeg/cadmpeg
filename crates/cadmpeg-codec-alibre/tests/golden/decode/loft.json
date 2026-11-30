@@ -1017,7 +1017,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#165",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#199",
           "plane": {
@@ -1085,7 +1084,6 @@
         },
         {
           "id": "alibre:step:sketch#166",
-          "name": "S2",
           "native_options": {},
           "owner": "alibre:step:feature#201",
           "plane": {
@@ -2211,7 +2209,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0004941761660728137,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2385,7 +2382,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.002493735575215311,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2605,7 +2601,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0024937355752144104,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2849,7 +2844,6 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "cache_fit_tolerance": 0.0024937355752159556,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -7112,7 +7106,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "b9870a26594ce69d64f2cc3b14d717f3c7dd1f9926d7bbcae8b35d361732870e",
+    "content_digest": "d5719d70d07405b0c856ee3afefde1ccb3573a4f5841a5b7ee5aba89355a8bc6",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

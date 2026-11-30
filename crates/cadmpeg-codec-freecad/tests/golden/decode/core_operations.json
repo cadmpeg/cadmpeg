@@ -7449,7 +7449,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7462,7 +7464,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7475,7 +7479,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -7488,7 +7494,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8067,7 +8075,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "pattern"
+                "family": "pattern",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8361,7 +8371,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "sweep"
+                "family": "sweep",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -8484,7 +8496,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "shell"
+                "family": "shell",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -9083,7 +9097,8 @@
                     "kind": "text",
                     "value": "4"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9120,7 +9135,8 @@
                     "kind": "text",
                     "value": "1"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9231,7 +9247,8 @@
                     "kind": "text",
                     "value": "4"
                   }
-                ]
+                ],
+                "unplaced": []
               }
             }
           },
@@ -9960,7 +9977,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#HoleProfile",
-          "name": "HoleProfile",
           "native_options": {},
           "native_ref": "fcstd:native:object#HoleProfile",
           "owner": "fcstd:design:feature#HoleProfile",
@@ -10002,7 +10018,6 @@
         },
         {
           "id": "fcstd:design:sketch#RevolutionProfile",
-          "name": "RevolutionProfile",
           "native_options": {},
           "native_ref": "fcstd:native:object#RevolutionProfile",
           "owner": "fcstd:design:feature#RevolutionProfile",
@@ -36859,7 +36874,6 @@
           "attachments": 56,
           "byte_coverage": 1,
           "carrier_census": 34,
-          "design_census": 32,
           "document": 1,
           "drawings": 0,
           "element_maps": 16,
@@ -36884,7 +36898,6 @@
           "applications": "fb94bff1868617f751ae0964f60f2d0764555cb246304c235efc70b8c102bcd6",
           "byte_coverage": "c7a6814089bcb6b9978e34d79241f652ded937c4727ae653e992a27b63ae4cea",
           "carrier_census": "466b31dca1f5b06255772124a515911fff621a125581541b1fc9df9758528a3c",
-          "design_census": "6d0ba291976f86be386f5fa506b5334286138ac256822d9231dbaa948bfd260e",
           "document": "4957b9e1a0b0a6f69e08efc28381f177685047658ba846d3d129c54a33b7d8c6",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "502e289819b5af7a86231d4e380c9dfc07008dab23a86e69461a0f3f796c2364",

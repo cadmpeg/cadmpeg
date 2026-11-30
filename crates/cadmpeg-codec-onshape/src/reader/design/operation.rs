@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design operation of one Part Studio feature (§6).
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::serde_erase::json;
@@ -9,10 +8,7 @@ use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, InputReference, InputRole,
     PlaneValue, Relation, ScalarDimension, Subject,
 };
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    Expression, Measure, MeasureKind, MeasureTarget, MulOp, Neutral, Node, UnaryOp,
-};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -20,22 +16,20 @@ use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::shared::{Law, Limit, Span};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, Revolve, ScalingLaw,
-    SpineLimits, Sweep, SweepControls, SweepOrientation, SweepSection, Twist,
+    SpineLimits, Sweep, SweepControls, SweepOrientation, SweepSection,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LimitOffset, NativeOptions, SolidOutput, SymmetricMeasure,
     Targets,
 };
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterOwner};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::features as v10;
 use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef};
 use cadmpeg_ir::features::revolve::RevolutionAxis;
 use cadmpeg_ir::features::{FeatureDefinition, ParameterId};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
@@ -70,8 +64,6 @@ pub(super) struct Context<'c, 'a> {
     pub(super) arrangements: &'c cadmpeg_ir::design::regions::Arrangements,
     pub(super) topology: &'c crate::reader::topology::Inputs<'a>,
     pub(super) model: &'c cadmpeg_ir::document::Model,
-    pub(super) scope: &'c cadmpeg_ir::ids::ProductDefinitionId,
-    pub(super) derived_parameters: &'c RefCell<Vec<DesignParameter>>,
 }
 
 impl Context<'_, '_> {
@@ -160,7 +152,7 @@ pub(super) fn thin(
     }
     match &mut extrude.output.boolean {
         Some(Boolean::Apply { targets: scope, .. }) => {
-            *scope = targets(source, "defaultScope", "booleanScope")?;
+            *scope = Some(targets(source, "defaultScope", "booleanScope")?);
         }
         Some(Boolean::NewBody) => source.usage.account(&["defaultScope", "booleanScope"]),
         _ => {}
@@ -298,16 +290,13 @@ fn native(kind: &str) -> FeatureOperation {
 /// where Onshape's type has no family.
 fn family_operation(kind: Option<&str>) -> FeatureOperation {
     match kind.and_then(family) {
-        Some(family) => FeatureOperation::Unresolved { family },
+        Some(family) => FeatureOperation::unresolved(family),
         None => native(kind.unwrap_or("feature")),
     }
 }
 
 fn unresolved(kind: Option<&str>, family: Option<OperationFamily>, reason: &str) -> Fallback {
-    let operation = family.map_or_else(
-        || family_operation(kind),
-        |family| FeatureOperation::Unresolved { family },
-    );
+    let operation = family.map_or_else(|| family_operation(kind), FeatureOperation::unresolved);
     let code = if matches!(operation, FeatureOperation::Unresolved { .. }) {
         OnshapeLossCode::DesignOperationUnresolved
     } else {
@@ -333,7 +322,7 @@ fn boolean(source: &Source<'_>) -> SourceMapping<Boolean> {
     };
     Ok(Boolean::Apply {
         op,
-        targets: targets(source, "defaultScope", "booleanScope")?,
+        targets: Some(targets(source, "defaultScope", "booleanScope")?),
     })
 }
 
@@ -341,19 +330,19 @@ fn targets(
     source: &Source<'_>,
     default: &'static str,
     key: &'static str,
-) -> SourceMapping<Option<Targets>> {
+) -> SourceMapping<Targets> {
     if source.flag(default)? || features::parameter(source.record, default).is_err() {
         source.usage.account(&[key]);
-        return Ok(Some(Targets::All));
+        return Ok(Targets::All);
     }
     let Ok(parameter) = features::parameter(source.record, key) else {
-        return Ok(None);
+        return Ok(Targets::unread(Anchor::Input));
     };
     let ids = picks::ids(source, key)?;
     if ids.is_empty() && crate::reader::query::has_unresolved_ids(parameter) {
-        return Ok(None);
+        return Ok(Targets::unread(Anchor::Input));
     }
-    Ok(Some(Targets::Selected(picks::named_ids(ids)?)))
+    Ok(Targets::Selected(picks::named_ids(ids)?))
 }
 
 fn source_profile(
@@ -564,7 +553,7 @@ fn extrude(
     }
     let span = match end {
         Limit::Amount(amount) if symmetric => Span::Symmetric {
-            amount,
+            amount: Some(amount),
             measure: Some(SymmetricMeasure::Total),
         },
         end => Span::Between {
@@ -633,7 +622,11 @@ fn extrude(
             }
             Some("ADD") => Boolean::Apply {
                 op: BooleanOp::Join,
-                targets: targets(source, "defaultSurfaceScope", "booleanSurfaceScope")?,
+                targets: Some(targets(
+                    source,
+                    "defaultSurfaceScope",
+                    "booleanSurfaceScope",
+                )?),
             },
             _ => return Err("surfaceOperationType does not name a supported operation".into()),
         }
@@ -817,7 +810,7 @@ fn revolve(
                 .usage
                 .account(&["hasStartBound", "startBound", "angleBack"]);
             Span::Symmetric {
-                amount,
+                amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
             }
         }
@@ -1041,14 +1034,14 @@ fn sweep(
         .flag("hasScale")?
         .then(|| {
             Ok::<_, String>(ScalingLaw::Law(Law::Linear {
-                start: Dimension::Literal(FiniteReal::ONE),
-                end: signed(
+                start: Some(Dimension::Literal(FiniteReal::ONE)),
+                end: Some(signed(
                     source,
                     "scaleFactor",
                     context.owned(feature, &["ScaleFactor"]),
                     || source.quantity_value("scaleFactor", FiniteReal::new),
                     false,
-                )?,
+                )?),
             }))
         })
         .transpose()?;
@@ -1060,20 +1053,19 @@ fn sweep(
         body: Some(BodyForm::Solid),
         boolean: Some(boolean(source)?),
     };
-    let twist = if can_twist && source.flag("hasTwist")? {
-        Some(sweep_twist(feature, source, context, &path)?)
-    } else {
+    // `ccw` is not shown to be a right-hand twist about the path, so the
+    // typed member stays absent and the twist parameters stay unread.
+    if !(can_twist && source.flag("hasTwist")?) {
         source
             .usage
             .account(&["hasTwist", "twistType", "angle", "turns", "pitch", "ccw"]);
-        None
-    };
+    }
     Ok(FeatureOperation::Sweep(Box::new(Sweep {
         section,
         path,
         controls: SweepControls {
             orientation,
-            twist,
+            twist: None,
             scaling,
         },
         guides: Vec::new(),
@@ -1088,121 +1080,6 @@ fn sweep(
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
-}
-
-fn sweep_twist(
-    feature: &v10::Feature,
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-    path: &cadmpeg_ir::design::selection::OrderedSelection,
-) -> SourceMapping<Twist> {
-    let reverse = !source.flag("ccw")?;
-    let angle = |value: f64| Angle::new(if reverse { -value } else { value });
-    let kind = source.tag("twistType").unwrap_or("TURNS");
-    for (key, active_kind) in [("angle", "ANGLE"), ("turns", "TURNS"), ("pitch", "PITCH")] {
-        if kind != active_kind {
-            source.usage.account(&[key]);
-        }
-    }
-    let revolutions = match kind {
-        "ANGLE" => {
-            return Ok(Twist::Angle(signed(
-                source,
-                "angle",
-                context.owned(feature, &["TwistAngle"]),
-                || source.quantity_value("angle", angle),
-                reverse,
-            )?))
-        }
-        "TURNS" => match context.owned(feature, &["TwistTurns"]) {
-            Some(id) => {
-                source.usage.account(&["turns"]);
-                parameter_node(id)
-            }
-            None => {
-                return Ok(Twist::Angle(Dimension::Literal(
-                    source.quantity("turns", |turns| angle(turns * std::f64::consts::TAU))?,
-                )))
-            }
-        },
-        "PITCH" => {
-            let pitch = match context.owned(feature, &["TwistPitch"]) {
-                Some(id) => {
-                    source.usage.account(&["pitch"]);
-                    parameter_node(id)
-                }
-                None => number_node(
-                    source.quantity("pitch", NonNegativeReal::new)?,
-                    UnitSymbol::Mm,
-                )?,
-            };
-            let length = Node::Measure(Box::new(Measure {
-                kind: MeasureKind::Length,
-                of: MeasureTarget::Selection(path.clone()),
-                cached: None,
-            }));
-            Node::mul(length, MulOp::Divide, pitch)
-        }
-        _ => {
-            return Err(format!(
-                "twistType {kind} is outside the sweep twist definition"
-            ))
-        }
-    };
-    let turn = number_node(
-        NonNegativeReal::new(std::f64::consts::TAU).ok_or("the full turn is not finite")?,
-        UnitSymbol::Rad,
-    )?;
-    let total = Node::mul(revolutions, MulOp::Multiply, turn);
-    let total = if reverse {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(total),
-        }
-    } else {
-        total
-    };
-    let native = crate::reader::text(source.record, "featureId")?;
-    let id = ParameterId::mint(crate::reader::id(
-        "parameter",
-        &format!("{native}/total-twist"),
-    ))
-    .map_err(|error| error.to_string())?;
-    context
-        .derived_parameters
-        .borrow_mut()
-        .push(DesignParameter {
-            id: id.clone(),
-            scope: context.scope.clone(),
-            owner: Some(ParameterOwner::Feature(feature.id.clone())),
-            position: None,
-            name: Some(cadmpeg_core::nonblank_const!("Total twist")),
-            kind: ValueKind::Quantity(Quantity::ANGLE),
-            unit: None,
-            definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(total))),
-            value: None,
-            display: None,
-            tolerance: None,
-            comment: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
-    Ok(Twist::Angle(Dimension::Parameter(id)))
-}
-
-fn parameter_node(id: ParameterId) -> Node<ParameterRef> {
-    Node::Reference(ParameterRef {
-        target: RefTarget::Parameter(id),
-        through: None,
-    })
-}
-
-fn number_node(value: NonNegativeReal, symbol: UnitSymbol) -> SourceMapping<Node<ParameterRef>> {
-    Ok(Node::Number {
-        value,
-        unit: super::parameters::unit(symbol).ok_or("the literal unit power is invalid")?,
-    })
 }
 
 fn combine(

@@ -117,23 +117,23 @@ impl Walk for ChamferSize {
             Self::Vertex(f0) => f0.walk(into),
             Self::Distance(f0) => f0.walk(into),
             Self::Distances { first, second } => {
-                first.walk(into)?;
-                second.walk(into)?;
+                into.operand(first.as_ref(), "ChamferSize::Distances.first")?;
+                into.operand(second.as_ref(), "ChamferSize::Distances.second")?;
                 Ok(())
             }
             Self::DistanceAngle { distance, angle } => {
-                distance.walk(into)?;
-                angle.walk(into)?;
+                into.operand(distance.as_ref(), "ChamferSize::DistanceAngle.distance")?;
+                into.operand(angle.as_ref(), "ChamferSize::DistanceAngle.angle")?;
                 Ok(())
             }
             Self::WidthAngle { width, angle } => {
-                width.walk(into)?;
-                angle.walk(into)?;
+                into.operand(width.as_ref(), "ChamferSize::WidthAngle.width")?;
+                into.operand(angle.as_ref(), "ChamferSize::WidthAngle.angle")?;
                 Ok(())
             }
             Self::HeightAngle { height, angle } => {
-                height.walk(into)?;
-                angle.walk(into)?;
+                into.operand(height.as_ref(), "ChamferSize::HeightAngle.height")?;
+                into.operand(angle.as_ref(), "ChamferSize::HeightAngle.angle")?;
                 Ok(())
             }
             Self::Native(_) => Ok(()),
@@ -159,10 +159,12 @@ impl Walk for ConicShape {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::Rho { rho } => rho.walk(into),
-            Self::BoundaryAndCenter { center } => center.walk(into),
+            Self::BoundaryAndCenter { center } => {
+                into.operand(center.as_ref(), "ConicShape::BoundaryAndCenter.center")
+            }
             Self::CenterAndRho { center, rho } => {
-                center.walk(into)?;
-                rho.walk(into)?;
+                into.operand(center.as_ref(), "ConicShape::CenterAndRho.center")?;
+                into.operand(rho.as_ref(), "ConicShape::CenterAndRho.rho")?;
                 Ok(())
             }
             Self::ShoulderRadius(f0) => f0.walk(into),
@@ -207,10 +209,11 @@ impl Walk for DecalPlacement {
             frame,
             width,
             height,
-            mirrored: _,
+            mirrored,
         } = self;
-        width.walk(into)?;
-        height.walk(into)?;
+        into.operand(mirrored.as_ref(), "DecalPlacement.mirrored")?;
+        into.operand(width.as_ref(), "DecalPlacement.width")?;
+        into.operand(height.as_ref(), "DecalPlacement.height")?;
         frame.walk(into)?;
         Ok(())
     }
@@ -266,8 +269,8 @@ impl Walk for DraftAngle {
             Self::Variable(f0) => f0.walk(into),
             Self::One(f0) => f0.walk(into),
             Self::Two { first, second } => {
-                first.walk(into)?;
-                second.walk(into)?;
+                into.operand(first.as_ref(), "DraftAngle::Two.first")?;
+                into.operand(second.as_ref(), "DraftAngle::Two.second")?;
                 Ok(())
             }
             Self::Symmetric(f0) => f0.walk(into),
@@ -293,7 +296,7 @@ impl Walk for DraftSet {
 impl Walk for EdgeSetback {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { edge, distance } = self;
-        distance.walk(into)?;
+        into.operand(distance.as_ref(), "EdgeSetback.distance")?;
         edge.walk(into)?;
         Ok(())
     }
@@ -344,7 +347,7 @@ impl Walk for FaceSide {
 impl Walk for FaceThickness {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { faces, thickness } = self;
-        thickness.walk(into)?;
+        into.operand(thickness.as_ref(), "FaceThickness.thickness")?;
         faces.walk(into)?;
         Ok(())
     }
@@ -442,8 +445,8 @@ impl Walk for FilletSize {
             Self::Radius(f0) => f0.walk(into),
             Self::Chord(f0) => f0.walk(into),
             Self::Offsets { first, second } => {
-                first.walk(into)?;
-                second.walk(into)?;
+                into.operand(first.as_ref(), "FilletSize::Offsets.first")?;
+                into.operand(second.as_ref(), "FilletSize::Offsets.second")?;
                 Ok(())
             }
             Self::Held | Self::ByProfile | Self::Native(_) => Ok(()),
@@ -539,7 +542,7 @@ impl Walk for HoleShape {
                 direction,
             } => {
                 bore.walk(into)?;
-                length.walk(into)?;
+                into.operand(length.as_ref(), "HoleShape::Slot.length")?;
                 direction.walk(into)
             }
             Self::Bore(f0) => f0.walk(into),
@@ -678,7 +681,7 @@ impl Walk for StationAt {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::Parameter { along, fraction } => {
-                fraction.walk(into)?;
+                into.operand(fraction.as_ref(), "StationAt::Parameter.fraction")?;
                 along.walk(into)
             }
             Self::Point(f0) => f0.walk(into),
@@ -801,7 +804,9 @@ impl Walk for TransitionKind {
             }
             Self::CornerSphere { radius, lengths } => {
                 radius.walk(into)?;
-                lengths.walk(into)?;
+                lengths.iter().try_for_each(|entry| {
+                    into.operand(entry.as_ref(), "TransitionKind::CornerSphere.lengths")
+                })?;
                 Ok(())
             }
             Self::Continue | Self::Intersect | Self::Stop | Self::Blend | Self::Native(_) => Ok(()),
@@ -812,7 +817,7 @@ impl Walk for TransitionKind {
 impl<Q: Bound> Walk for ValueStation<Q> {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         let Self { at, value } = self;
-        value.walk(into)?;
+        into.operand(value.as_ref(), "ValueStation.value")?;
         at.walk(into)?;
         Ok(())
     }

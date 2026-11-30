@@ -139,7 +139,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -163,7 +165,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -807,7 +811,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#Sketch",
-          "name": "Sketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#Sketch",
           "owner": "fcstd:design:feature#Sketch",
@@ -1648,7 +1651,6 @@
           "attachments": 11,
           "byte_coverage": 1,
           "carrier_census": 5,
-          "design_census": 5,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -1673,7 +1675,6 @@
           "applications": "b1785ceab0c4413eec448409df7695ecee6f19f9b17fd6ff15bae3c6967cc4e9",
           "byte_coverage": "6946a75ba149502c3a844fd43adc5221ca4f7711b7a435c5c48c73ced717a24e",
           "carrier_census": "52660a91e17247447dc7ff167e390045be5d3094abed40796b8275bd04411d04",
-          "design_census": "e5a9b1074936cd586b63e45224fe620ef194ddb7a3a8db694413fa8fab5ae09d",
           "document": "c70dab4b3c40c1371b022a8873177f877ea47a272f21ebf80efa7b7ea0a4bc26",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",

@@ -1336,6 +1336,7 @@ fn read(
         expression: Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens,
+            unplaced: Vec::new(),
         },
         value,
         display,
@@ -1385,6 +1386,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
     let unread = || Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
         tokens: Vec::new(),
+        unplaced: Vec::new(),
     };
     let (kind, expression, value) = match typed {
         Some((kind, value)) => {
@@ -1596,6 +1598,7 @@ fn link_bare_references(
             Expression::Source {
                 dialect: ExpressionDialect::SolidWorks,
                 tokens: vec![ExpressionToken::Text(entry.text.to_owned())],
+                unplaced: Vec::new(),
             }
         };
     }

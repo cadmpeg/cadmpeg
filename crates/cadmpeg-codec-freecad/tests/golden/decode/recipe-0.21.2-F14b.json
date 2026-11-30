@@ -145,7 +145,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -752,7 +754,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#Sketch",
-          "name": "Sketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#Sketch",
           "owner": "fcstd:design:feature#Sketch",
@@ -2068,7 +2069,6 @@
           "attachments": 10,
           "byte_coverage": 1,
           "carrier_census": 4,
-          "design_census": 4,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -2093,7 +2093,6 @@
           "applications": "ee9583d4482577d5687793eda35658f89578e5fe43b60e58a7946dfb9d4dd79a",
           "byte_coverage": "6f8615325eb1e914b29dd43edcd5b03b98774dafecd131f84b9933c81e6cd28d",
           "carrier_census": "17379f92e48b45c07be5e33a0c36f55f957c09e395e0804b2f34f3db15df77a6",
-          "design_census": "e49b2895c2273c0a0002abc2744f00b00fcc55cfcc68bbf172b0362e753e35f4",
           "document": "8ae2ef5717a8d274402952609b5de35965b5e0a01ee2477485238bb270f198f3",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",

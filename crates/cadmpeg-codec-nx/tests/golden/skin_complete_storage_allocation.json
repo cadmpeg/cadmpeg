@@ -27,7 +27,9 @@
               "operation": {
                 "kind": "unresolved",
                 "value": {
-                  "family": "loft"
+                  "family": "loft",
+                  "native_options": {},
+                  "source_settings": {}
                 }
               }
             },

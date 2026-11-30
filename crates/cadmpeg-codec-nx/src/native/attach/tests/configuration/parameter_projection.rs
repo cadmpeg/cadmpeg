@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::native::attach::expressions::attach_block_dimension_parameter_consumers;
+use crate::native::attach::expressions::attach_block_dimension_parameters;
 use crate::native::attach::expressions::attach_expression_parameters;
 use crate::native::attach::expressions::expression_parameter_id;
 use crate::native::attach::parameter_owner_dependencies;
 
 #[test]
-fn nx_block_dimension_parameters_name_the_block_as_consumer() {
+fn nx_block_dimension_parameters_name_the_dimension_set() {
     let expression = |key: u32| crate::native::om::ParameterFormula {
         id: format!("nx:test:expression#{key}"),
         owner: None,
@@ -64,7 +64,7 @@ fn nx_block_dimension_parameters_name_the_block_as_consumer() {
             })
             .collect::<Vec<_>>()
     );
-    attach_block_dimension_parameter_consumers(&mut ir, &[dimensions], &mut annotations)
+    attach_block_dimension_parameters(&mut ir, &[dimensions], &mut annotations)
         .expect("valid exactness fields");
     assert_eq!(ir.model.parameters.len(), 3);
     for (ordinal, parameter) in ir.model.parameters.iter().enumerate() {
@@ -72,10 +72,10 @@ fn nx_block_dimension_parameters_name_the_block_as_consumer() {
             parameter.properties[format!("block_dimension.{ordinal}").as_str()],
             "dimensions"
         );
-        assert_eq!(
-            parameter.properties["consumer.0"],
-            "nx:feature-history:feature#1-4"
-        );
+        assert!(parameter
+            .properties
+            .keys()
+            .all(|key| !key.as_str().starts_with("consumer.")));
     }
 }
 

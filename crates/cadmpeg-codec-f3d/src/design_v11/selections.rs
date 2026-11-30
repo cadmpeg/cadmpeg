@@ -5,7 +5,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
-    Picks, Selection, SketchRegion,
+    Picks, Selection, SketchRegion, Witness,
 };
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
@@ -183,7 +183,15 @@ fn historical_edges<'a, O: MemberOrder>(
         }
         let sample = samples.get(edge).copied().flatten()?;
         let mut pick = picked(PickTarget::Native { within: None });
-        pick.witness = Some(cadmpeg_ir::design::selection::Witness::edge_sample(sample));
+        pick.witness = Some(Witness {
+            point: Some(sample.interior),
+            direction: sample.tangent,
+            endpoints: sample
+                .start
+                .zip(sample.end)
+                .map(|(start, end)| [start, end]),
+            ..Witness::default()
+        });
         picks.push(pick);
     }
     for text in unresolved {

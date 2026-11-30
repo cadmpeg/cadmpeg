@@ -106,15 +106,17 @@ impl LoadedDocument {
     /// Creates a document from a CADIR read without a matching sidecar: a
     /// neutral document, or a read one where the read retained the text of
     /// a part it gave up.
-    pub(crate) fn read(read: CadirRead, input_bytes: u64) -> Self {
-        let (document, report, fidelity) = read.without_sidecar();
+    pub(crate) fn read(read: CadirRead, input_bytes: u64, stale_sidecar: Option<LossNote>) -> Self {
+        let (document, mut report, fidelity) = read.without_sidecar();
         let mut loaded = Self::neutral(document, input_bytes);
-        if !fidelity.retained_records().is_empty() {
+        if !fidelity.retained_records().is_empty() || fidelity.has_cadir_read_losses() {
             loaded.origin = LoadOrigin::Read {
                 report: DecodeReport::of_cadir_read(report.clone(), loaded.ir.scope().depth()),
                 fidelity: Box::new(fidelity),
             };
         }
+        report.extend(stale_sidecar.iter().cloned());
+        loaded.stale_sidecar = stale_sidecar;
         loaded.with_read_report(report)
     }
 
@@ -151,13 +153,6 @@ impl LoadedDocument {
             stale_sidecar: None,
             read_report: None,
         }
-    }
-
-    /// Records that the load ignored the decode sidecar beside the document.
-    #[must_use]
-    pub(crate) fn with_stale_sidecar(mut self, loss: LossNote) -> Self {
-        self.stale_sidecar = Some(loss);
-        self
     }
 
     /// Records the report of the CADIR read that loaded the document.

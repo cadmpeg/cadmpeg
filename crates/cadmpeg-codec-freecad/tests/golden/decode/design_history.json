@@ -4528,7 +4528,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#PadSketch",
-          "name": "PadSketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#PadSketch",
           "owner": "fcstd:design:feature#PadSketch",
@@ -4570,7 +4569,6 @@
         },
         {
           "id": "fcstd:design:sketch#PocketSketch",
-          "name": "PocketSketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#PocketSketch",
           "owner": "fcstd:design:feature#PocketSketch",
@@ -7247,7 +7245,6 @@
           "attachments": 14,
           "byte_coverage": 1,
           "carrier_census": 8,
-          "design_census": 6,
           "document": 1,
           "drawings": 0,
           "element_maps": 8,
@@ -7272,7 +7269,6 @@
           "applications": "61ad8f0b03b7c94878e74ea5f94f42b6bd0b0853e201d611d49f97eab1189718",
           "byte_coverage": "bfb59019c012f2c3b0ab538a414ed8f3c6d31ef384ba8b99481a0964cb5e0622",
           "carrier_census": "42823b39d48a9e8941eee1a6d5efff8da58b9ce877dd00abe51ec30f6aefcfab",
-          "design_census": "a33f668ce2660cb48ec955dcbe00e1b619ddaa8ff9dc8fa8db295008ca070bf5",
           "document": "751286a3a41a6337cc143e81f1d8cdab53ab7bc7b6064b7916ecfb42b676e4a7",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "b4a1fc2e9279e7171c10de38c545a99fe31e77739dbdf87b6a4e695eab3ef93f",

@@ -175,7 +175,9 @@ pub(in crate::validate) enum Namer {
 pub(in crate::validate) fn members(container: &Container) -> Vec<&Member> {
     match container {
         Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } => members.iter().collect(),
+        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+            members.iter().collect()
+        }
     }
 }
 
@@ -426,16 +428,16 @@ impl<'a> DesignRecords<'a> {
         self.containers.get(id).copied()
     }
 
-    /// Whether `position` is `After(Container(c))` for an ordered container
-    /// `c` whose rollback is unstated, the one spelling of the state at it
-    /// (§5.3).
+    /// Whether `position` is `After(Container(c))` for a container `c` that
+    /// states no rollback and may be ordered, the one spelling of the state
+    /// at it (§5.3).
     pub(in crate::validate) fn at_unstated_rollback(&self, position: PositionKey<'_>) -> bool {
         matches!(
             position,
             PositionKey::After(MemberKey::Container(id))
                 if matches!(
                     self.containers.get(id),
-                    Some(Container::Ordered { rollback: None, .. })
+                    Some(Container::Ordered { rollback: None, .. } | Container::Unstated { .. })
                 )
         )
     }
@@ -466,11 +468,21 @@ impl<'a> DesignRecords<'a> {
     }
 
     /// The configuration and its ancestors through `parent`, nearest first,
-    /// stopping before a configuration already listed.
+    /// stopping before a configuration already listed; none for the base of
+    /// `scope`. `None` where the chain is not known (§5.1, §5.11): one of the
+    /// configurations is marked, or the base is read of a marked scope, whose
+    /// active configuration may not be stated.
     pub(in crate::validate) fn configuration_chain(
         &self,
+        scope: Option<&str>,
         configuration: Option<&str>,
-    ) -> Vec<&'a DesignConfiguration> {
+    ) -> Option<Vec<&'a DesignConfiguration>> {
+        let marked = scope
+            .and_then(|scope| self.scopes.get(scope))
+            .is_some_and(|scope| scope.unstated.is_some());
+        if configuration.is_none() && marked {
+            return None;
+        }
         let mut chain = Vec::new();
         let mut seen = BTreeSet::new();
         let mut next = configuration;
@@ -481,10 +493,13 @@ impl<'a> DesignRecords<'a> {
             if !seen.insert(configuration.id.as_str()) {
                 break;
             }
+            if configuration.unstated.is_some() {
+                return None;
+            }
             chain.push(configuration);
             next = configuration.parent.as_ref().map(ConfigurationId::as_str);
         }
-        chain
+        Some(chain)
     }
 
     /// The definition an occurrence places.
@@ -501,38 +516,49 @@ impl<'a> DesignRecords<'a> {
 
     /// The overrides of `feature` that apply in `configuration` under
     /// `arrangement`, nearest first: the arrangement's, then those of the
-    /// configuration and its parents (§5.1, §5.10, §5.11).
+    /// configuration and its parents (§5.1, §5.10, §5.11). `None` where they
+    /// are not known.
     pub(in crate::validate) fn feature_overrides<'f>(
         &'f self,
         feature: &FeatureId,
         configuration: Option<&str>,
         arrangement: Option<&'f Arrangement>,
-    ) -> Vec<&'f FeatureStateOverride> {
-        arrangement
-            .map(|arrangement| &arrangement.overrides)
-            .into_iter()
-            .chain(
-                self.configuration_chain(configuration)
-                    .into_iter()
-                    .map(|configuration| &configuration.overrides),
-            )
-            .filter_map(|overrides| overrides.features.get(feature))
-            .collect()
+    ) -> Option<Vec<&'f FeatureStateOverride>> {
+        if arrangement.is_some_and(|arrangement| arrangement.unstated.is_some()) {
+            return None;
+        }
+        let scope = self.scope_of(MemberKey::Feature(feature.as_str()));
+        let chain = self.configuration_chain(scope, configuration)?;
+        Some(
+            arrangement
+                .map(|arrangement| &arrangement.overrides)
+                .into_iter()
+                .chain(
+                    chain
+                        .into_iter()
+                        .map(|configuration| &configuration.overrides),
+                )
+                .filter_map(|overrides| overrides.features.get(feature))
+                .collect(),
+        )
     }
 
     /// The definition of `feature` that applies in `configuration` under
     /// `arrangement`: the nearest definition override, else the feature's
-    /// own.
+    /// own. `None` where the overrides are not known.
     pub(in crate::validate) fn definition_in<'f>(
         &'f self,
         feature: &'f Feature,
         configuration: Option<&str>,
         arrangement: Option<&'f Arrangement>,
-    ) -> &'f FeatureDefinition {
-        self.feature_overrides(&feature.id, configuration, arrangement)
-            .into_iter()
-            .find_map(|stated| stated.definition.as_ref())
-            .unwrap_or(&feature.definition)
+    ) -> Option<&'f FeatureDefinition> {
+        let overrides = self.feature_overrides(&feature.id, configuration, arrangement)?;
+        Some(
+            overrides
+                .into_iter()
+                .find_map(|stated| stated.definition.as_ref())
+                .unwrap_or(&feature.definition),
+        )
     }
 
     /// Every feature definition the design states, with the record that
@@ -659,6 +685,22 @@ impl<'a> DesignRecords<'a> {
         let spanned = Rc::new(spanned);
         self.spanned.borrow_mut().insert(scope, Rc::clone(&spanned));
         spanned
+    }
+
+    /// Whether the document lets the scope span `definition` (§5.1): it spans
+    /// it, or spans a marked definition, which may place it.
+    pub(in crate::validate) fn may_span(&self, scope: &str, definition: &str) -> bool {
+        let spanned = self.spanned_definitions(scope);
+        spanned.contains(definition) || self.spans_marked(&spanned)
+    }
+
+    /// Whether `spanned` holds a marked definition, which may own a body or
+    /// an occurrence that the document does not state.
+    pub(in crate::validate) fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
+        spanned
+            .iter()
+            .filter_map(|definition| self.definitions.get(definition))
+            .any(|definition| definition.unstated.is_some())
     }
 
     /// The occurrences whose owner some state restates, whose membership the

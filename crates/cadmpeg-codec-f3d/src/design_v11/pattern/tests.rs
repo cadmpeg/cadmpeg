@@ -216,7 +216,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     assert!(matches!(
         first.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(3),
+            count: Some(Dimension::Literal(3)),
             ..
         }
     ));
@@ -227,15 +227,15 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     assert_eq!(
         first.run.spacing,
         Spacing::Span {
-            count: Dimension::Parameter(parameters[0].id.clone()),
-            span: Dimension::Parameter(parameters[2].id.clone())
+            count: Some(Dimension::Parameter(parameters[0].id.clone())),
+            span: Some(Dimension::Parameter(parameters[2].id.clone()))
         }
     );
     assert_eq!(
         second.unwrap().run.spacing,
         Spacing::Span {
-            count: Dimension::Parameter(parameters[1].id.clone()),
-            span: Dimension::Negated(parameters[3].id.clone())
+            count: Some(Dimension::Parameter(parameters[1].id.clone())),
+            span: Some(Dimension::Negated(parameters[3].id.clone()))
         }
     );
 }
@@ -309,13 +309,12 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         &mut Vec::new(),
     );
     let feature = Feature {
+        unstated: None,
         id: feature_id,
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Pattern,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Pattern),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -350,8 +349,8 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     assert_eq!(
         first.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(3),
-            span: Dimension::Literal(Length::new(15.0).unwrap())
+            count: Some(Dimension::Literal(3)),
+            span: Some(Dimension::Literal(Length::new(15.0).unwrap()))
         }
     );
     let second = second.unwrap();
@@ -362,8 +361,8 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     assert_eq!(
         second.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(2),
-            span: Dimension::Literal(Length::new(10.0).unwrap())
+            count: Some(Dimension::Literal(2)),
+            span: Some(Dimension::Literal(Length::new(10.0).unwrap()))
         }
     );
     assert_eq!(first.direction.inputs.len(), 1);
@@ -379,7 +378,7 @@ fn an_inactive_u_direction_keeps_its_run_before_v() {
     assert!(matches!(
         first.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(1),
+            count: Some(Dimension::Literal(1)),
             ..
         }
     ));
@@ -391,8 +390,8 @@ fn an_inactive_u_direction_keeps_its_run_before_v() {
     assert_eq!(
         second.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(3),
-            pitch: Dimension::Literal(Length::new(20.0).unwrap())
+            count: Some(Dimension::Literal(3)),
+            pitch: Some(Dimension::Literal(Length::new(20.0).unwrap()))
         }
     );
 }
@@ -413,8 +412,8 @@ fn a_symmetric_extent_keeps_the_total_count_and_per_side_span() {
     assert_eq!(
         first.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(3),
-            span: Dimension::Literal(Length::new(20.0).unwrap())
+            count: Some(Dimension::Literal(3)),
+            span: Some(Dimension::Literal(Length::new(20.0).unwrap()))
         }
     );
     assert_eq!(
@@ -462,8 +461,8 @@ fn an_unread_distribution_keeps_the_known_run_and_charges_a_pinned_loss() {
     assert_eq!(
         first.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(3),
-            span: Dimension::Literal(Length::new(10.0).unwrap()),
+            count: Some(Dimension::Literal(3)),
+            span: Some(Dimension::Literal(Length::new(10.0).unwrap())),
         }
     );
     assert!(losses
@@ -487,8 +486,8 @@ fn an_unread_inactive_direction_charges_a_pinned_loss_and_keeps_both_runs() {
     assert_eq!(
         second.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(1),
-            span: Dimension::Literal(Length::new(0.0).unwrap()),
+            count: Some(Dimension::Literal(1)),
+            span: Some(Dimension::Literal(Length::new(0.0).unwrap())),
         }
     );
     assert_eq!(losses.len(), 1);
@@ -567,7 +566,7 @@ fn a_direction_two_only_pattern_projects_from_the_two_run_definition() {
     assert!(matches!(
         first.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(1),
+            count: Some(Dimension::Literal(1)),
             ..
         }
     ));
@@ -579,7 +578,7 @@ fn a_direction_two_only_pattern_projects_from_the_two_run_definition() {
     assert!(matches!(
         second.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(3),
+            count: Some(Dimension::Literal(3)),
             ..
         }
     ));

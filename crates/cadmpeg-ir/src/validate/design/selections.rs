@@ -177,19 +177,26 @@ fn check_anchor<'a>(
 }
 
 /// Whether a position names existing members, and `Start` and
-/// `After(Container(c))` an ordered container.
+/// `After(Container(c))` a container that is ordered or does not state
+/// whether it is.
 fn position_resolves(index: &DesignIndex<'_>, position: &Position) -> bool {
     match position {
         Position::Start(container) => matches!(
             index.records.containers.get(container.as_str()),
-            Some(crate::design::container::Container::Ordered { .. })
+            Some(
+                crate::design::container::Container::Ordered { .. }
+                    | crate::design::container::Container::Unstated { .. }
+            )
         ),
         Position::After(Member::Feature(feature)) => {
             index.place(MemberKey::Feature(feature.as_str())).is_some()
         }
         Position::After(Member::Container(container)) => matches!(
             index.records.containers.get(container.as_str()),
-            Some(crate::design::container::Container::Ordered { .. })
+            Some(
+                crate::design::container::Container::Ordered { .. }
+                    | crate::design::container::Container::Unstated { .. }
+            )
         ),
     }
 }
@@ -385,7 +392,7 @@ fn check_pick<'a>(
         }
     }
     check_datum_part(index, pick, at, findings);
-    check_principal(index, site, pick, findings);
+    check_container_target(index, site, pick, findings);
     match &pick.context {
         Some(PickContext::Occurrence(path)) => check_path(
             &index.records,
@@ -633,6 +640,7 @@ fn target_kind(target: &PickTarget) -> &'static str {
         PickTarget::Principal { .. } => "principal container",
         PickTarget::Feature(_) => "feature",
         PickTarget::FeatureResult(_) => "result's feature",
+        PickTarget::ContainerResult(_) => "result's container",
         PickTarget::TemplateInput { .. } => "template instance",
         PickTarget::Component => "component",
     }
@@ -668,7 +676,13 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
             Some(NativeOwner::Feature(feature)) => {
                 index.records.features.contains_key(feature.as_str())
             }
+            Some(NativeOwner::Container(container)) => {
+                index.records.containers.contains_key(container.as_str())
+            }
         },
+        PickTarget::ContainerResult(container) => {
+            index.records.containers.contains_key(container.as_str())
+        }
         PickTarget::Principal { container, .. } => container
             .as_ref()
             .is_none_or(|container| index.records.containers.contains_key(container.as_str())),
@@ -760,8 +774,9 @@ fn stateless_everywhere(index: &DesignIndex<'_>, feature: &str) -> bool {
     {
         Some(configurations) => configurations.iter().all(|configuration| {
             super::evaluations::is_stateless(records, record, Some(configuration.id.as_str()))
+                == Some(true)
         }),
-        None => super::evaluations::is_stateless(records, record, None),
+        None => super::evaluations::is_stateless(records, record, None) == Some(true),
     }
 }
 
@@ -798,32 +813,36 @@ fn check_datum_part(index: &DesignIndex<'_>, pick: &Picked, at: &str, findings: 
     }
 }
 
-/// `Principal.container` names an ordered container of the scope that spans
-/// the definition the pick resolves in (§5.1, §5.2).
-fn check_principal<'a>(
+/// `Principal.container` and `ContainerResult` name an ordered container of
+/// the scope that spans the definition the pick resolves in (§5.1, §5.2).
+fn check_container_target<'a>(
     index: &DesignIndex<'a>,
     site: Site<'a>,
     pick: &'a Picked,
     findings: &mut Vec<Finding>,
 ) {
-    let PickTarget::Principal {
+    let (PickTarget::Principal {
         container: Some(container),
         ..
-    } = &pick.target
+    }
+    | PickTarget::ContainerResult(container)) = &pick.target
     else {
         return;
     };
     let Some(record) = index.records.containers.get(container.as_str()) else {
         return;
     };
-    let ordered = matches!(record, crate::design::container::Container::Ordered { .. });
+    let ordered = !matches!(
+        record,
+        crate::design::container::Container::Unordered { .. }
+    );
     let definition = resolving_definition(index, site.owner, pick);
     let scope = index.scope_of(MemberKey::Container(container.as_str()));
     let elsewhere = matches!((definition, scope), (Some(definition), Some(scope))
         if definition != scope.as_str()
-            && !index.records.spanned_definitions(scope.as_str()).contains(definition));
+            && !index.records.may_span(scope.as_str(), definition));
     if !ordered || elsewhere {
-        super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a Principal pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
+        super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
         );
     }
 }

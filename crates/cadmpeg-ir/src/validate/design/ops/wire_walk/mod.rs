@@ -208,6 +208,7 @@ impl WireWalk for PickTarget {
             | Self::Principal { .. }
             | Self::Feature(_)
             | Self::FeatureResult(_)
+            | Self::ContainerResult(_)
             | Self::TemplateInput { .. }
             | Self::Component => {}
         }
@@ -383,6 +384,7 @@ impl WireWalk for Arrangement {
             id,
             configuration: _,
             appearances: _,
+            unstated: _,
         } = self;
         let owner = id.as_str();
         overrides.walk_wire(owner, out);
@@ -441,7 +443,8 @@ impl WireWalk for Container {
                 members: _,
                 kind: _,
                 id: _,
-            } => {}
+            }
+            | Self::Unstated { members: _, id: _ } => {}
         }
     }
 }
@@ -524,6 +527,7 @@ impl WireWalk for DesignConfiguration {
             id,
             comment: _,
             active_arrangements: _,
+            unstated: _,
         } = self;
         let owner = id.as_str();
         overrides.walk_wire(owner, out);
@@ -568,6 +572,7 @@ impl WireWalk for DesignScope {
             current: _,
             active_configuration: _,
             active_arrangements: _,
+            unstated: _,
         } = self;
         occurrences.walk_wire(owner, out);
     }
@@ -624,6 +629,7 @@ impl WireWalk for Feature {
             id,
             definition,
             component: _,
+            unstated: _,
         } = self;
         let owner = id.as_str();
         placement.walk_wire(owner, out);
@@ -801,8 +807,12 @@ impl WireWalk for FeatureOperation {
             } => {
                 origin.walk_wire(owner, out);
             }
-            Self::Unresolved { family: _ } => {}
-            Self::Native {
+            Self::Unresolved {
+                source_settings,
+                native_options,
+                family: _,
+            }
+            | Self::Native {
                 source_settings,
                 native_options,
                 kind: _,
@@ -865,19 +875,22 @@ impl WireWalk for MaterialOverride {
 
 impl WireWalk for NativeOption {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Bool(_) => {}
-            Self::Integer(_) => {}
-            Self::Real(_) => {}
-            Self::Length(_) => {}
-            Self::Angle(_) => {}
-            Self::Text(_) => {}
-            Self::Blank(_) => {}
-            Self::Selection(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::OrderedSelection(v0) => {
-                v0.walk_wire(owner, out);
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Selection(v0) => v0.walk_wire(owner, out),
+                Self::OrderedSelection(v0) => v0.walk_wire(owner, out),
+                Self::List(values) => pending.extend(values.iter().rev()),
+                Self::Bool(_)
+                | Self::Integer(_)
+                | Self::Real(_)
+                | Self::Length(_)
+                | Self::Angle(_)
+                | Self::Text(_)
+                | Self::Blank(_)
+                | Self::Point(_)
+                | Self::Vector(_)
+                | Self::Frame(_) => {}
             }
         }
     }
