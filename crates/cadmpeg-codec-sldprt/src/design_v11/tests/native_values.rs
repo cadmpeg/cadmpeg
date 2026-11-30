@@ -3,8 +3,8 @@
 
 use super::*;
 
-/// The loss names each feature that keeps a kind with values or content of its
-/// own, and no other record.
+/// The loss names each feature that keeps a kind with values or children of its
+/// own, and no other record: a cell of a table holds its text alone.
 #[test]
 fn a_native_kind_with_values_of_its_own_is_named() {
     let source = with_history(
@@ -12,6 +12,7 @@ fn a_native_kind_with_values_of_its_own_is_named() {
         br#"<Keywords Name="Part">
             <Feature Name="Odd" Type="CustomOperation" id="11" Mode="custom"/>
             <Feature Name="Bare" Type="Localized" id="12"/>
+            <Cell Name="Text" id="13">TOLERANCES</Cell>
         </Keywords>"#,
         &[],
     );
@@ -29,4 +30,5 @@ fn a_native_kind_with_values_of_its_own_is_named() {
     let message = &note.unwrap().message;
     assert!(message.contains(id("Odd")), "{message}");
     assert!(!message.contains(id("Bare")), "{message}");
+    assert!(!message.contains(id("Text")), "{message}");
 }

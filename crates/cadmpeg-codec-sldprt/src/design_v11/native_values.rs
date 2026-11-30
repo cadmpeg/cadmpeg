@@ -16,7 +16,7 @@ use super::parameters::Entries;
 use super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
-use crate::records::FeatureHistory;
+use crate::records::{FeatureContent, FeatureHistory};
 
 pub(super) fn project(
     features: &mut [Feature],
@@ -96,7 +96,11 @@ pub(super) fn project(
         }
         if classify(record).is_none()
             && record.input_class.as_deref() != Some(super::operation::BASE_BODY_CLASS)
-            && !(record.content.is_empty() && native_options.is_empty())
+            && (!native_options.is_empty()
+                || record
+                    .content
+                    .iter()
+                    .any(|content| !matches!(content, FeatureContent::Text(_))))
         {
             retained.push(named(&feature.id, feature.name.as_deref()));
         }
