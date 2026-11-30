@@ -119,6 +119,7 @@ fn with_design_and_topology(feature: &str, region: &str) -> CadIr {
         occurrences: std::collections::BTreeMap::new(),
         current: Vec::new(),
         unproduced: std::collections::BTreeSet::new(),
+        unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
         id: timeline.try_into().unwrap(),

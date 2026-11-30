@@ -392,6 +392,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
                     occurrences: BTreeMap::new(),
                     current: Vec::new(),
                     unproduced: std::collections::BTreeSet::new(),
+                    unstated: None,
                 });
                 Err(CodecError::malformed("design record has no frame"))
             },

@@ -147,6 +147,10 @@ pub enum EditError {
         /// What differs.
         reason: String,
     },
+    /// The document does not state the record in full, and the edit or the
+    /// value needs what it leaves out (§5.1, §5.2, §5.11): the record.
+    #[error("the document does not state {0} in full")]
+    Unstated(String),
     /// A configuration is its own ancestor through its parents.
     #[error("configuration {0} is its own ancestor")]
     ConfigurationCycle(ConfigurationId),
@@ -367,7 +371,8 @@ impl Editor<'_> {
     /// else, [`EditError::DuplicateId`] where the document already holds one
     /// of their ids, [`EditError::UnknownContainer`] for a container the
     /// design does not hold, [`EditError::IndexOutOfRange`] for an index past
-    /// the end of an ordered container, and [`EditError::Invalid`] where the
+    /// the end of an ordered container, [`EditError::Unstated`] for a
+    /// container that states no order, and [`EditError::Invalid`] where the
     /// edit adds an Error finding.
     pub fn insert_member(
         &mut self,
@@ -407,8 +412,10 @@ impl Editor<'_> {
     ///
     /// Returns [`EditError::NotAMember`] for a member in no container,
     /// [`EditError::Referenced`] with the referring records where a record
-    /// the removal keeps names a record it deletes by id, and
-    /// [`EditError::Invalid`] where the edit adds an Error finding.
+    /// the removal keeps names a record it deletes by id,
+    /// [`EditError::Unstated`] where a container that states no order holds
+    /// the member or is deleted, and [`EditError::Invalid`] where the edit
+    /// adds an Error finding.
     pub fn remove_member(&mut self, member: &Member) -> Result<(), EditError> {
         self.apply(|document| document.remove_member(member))
     }
@@ -442,8 +449,8 @@ impl Editor<'_> {
     ///
     /// Returns [`EditError::UnknownScope`] for a definition with no scope,
     /// [`EditError::UnknownConfiguration`] for a configuration that is not
-    /// one of the scope's, and [`EditError::Invalid`] where the edit adds an
-    /// Error finding.
+    /// one of the scope's, [`EditError::Unstated`] for a marked scope, and
+    /// [`EditError::Invalid`] where the edit adds an Error finding.
     pub fn set_active_configuration(
         &mut self,
         scope: &ProductDefinitionId,
@@ -456,7 +463,9 @@ impl Editor<'_> {
 fn container_members(container: &Container) -> Vec<&Member> {
     match container {
         Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } => members.iter().collect(),
+        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+            members.iter().collect()
+        }
     }
 }
 

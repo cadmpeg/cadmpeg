@@ -336,6 +336,7 @@ pub(crate) fn project(
         occurrences: joints.grounded,
         current,
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     restate_tree_nodes(ir, nodes);
     restate_features(ctx, ir)

@@ -139,6 +139,7 @@ fn document(
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
     ir

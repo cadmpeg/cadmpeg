@@ -362,7 +362,7 @@ fn rollbacks(current: u8) -> Vec<(u32, Option<Rollback>)> {
             Container::Ordered { id, rollback, .. } => {
                 Some((entity(id.as_str()), rollback.clone()))
             }
-            Container::Unordered { .. } => None,
+            Container::Unordered { .. } | Container::Unstated { .. } => None,
         })
         .collect()
 }

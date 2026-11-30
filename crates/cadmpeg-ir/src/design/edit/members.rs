@@ -206,6 +206,9 @@ impl CadIr {
             Container::Unordered { members, .. } => {
                 members.insert(member.clone());
             }
+            Container::Unstated { .. } => {
+                return Err(EditError::Unstated(container.as_str().to_owned()));
+            }
         }
         let design = &mut self.design;
         design.containers.extend(records.containers);
