@@ -85,6 +85,15 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "NurbsSurface",
         None,
     ),
+    // `OffsetAsm` writes the keys `OffsetAsmWire` reads. The wire is the
+    // field type of `OffsetSurfaceConstructionWire`; the public record
+    // derives `Serialize` and not `Deserialize`.
+    (
+        "crates/cadmpeg-ir/src/geometry/surface_payloads.rs",
+        "OffsetAsmWire",
+        "OffsetAsm",
+        None,
+    ),
     (
         "crates/cadmpeg-ir/src/features/sweeps.rs",
         "SweepCircularRegionWire",
