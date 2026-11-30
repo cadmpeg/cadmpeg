@@ -6,10 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition as IrFeatureDefinition, FeatureId as IrFeatureId,
-    FeatureOperation as IrFeatureOperation, FeatureSourceContent, ParameterId,
-};
+use cadmpeg_ir::features::{FeatureId as IrFeatureId, FeatureSourceContent, ParameterId};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
@@ -18,6 +15,8 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
+use crate::decode::feature_record::{ArenaCopy, FeatureRecord};
+use crate::decode::operation::{Helix, HelixAxis, Operation};
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 
 use super::coverage::source_section;
@@ -126,10 +125,10 @@ fn curve_expression_helix_definition(
     ))
 }
 
-fn curve_expression_helix_feature_definition(
+fn curve_expression_helix_operation(
     helix: &crate::curve::CurveExpressionHelix,
     procedural: &ProceduralCurveDefinition,
-) -> Option<IrFeatureDefinition> {
+) -> Option<Operation> {
     let ProceduralCurveDefinition::Helix(helix_payload) = procedural else {
         return None;
     };
@@ -137,17 +136,16 @@ fn curve_expression_helix_feature_definition(
     let axis = helix_payload.axis();
 
     let axial_pitch = pitch.x * axis.x + pitch.y * axis.y + pitch.z * axis.z;
-    let pitch = cadmpeg_ir::scalar::NonZeroLength::new(axial_pitch)?;
-    Some(IrFeatureDefinition::Operation(IrFeatureOperation::Helix {
-        axis_origin: *helix_payload.center(),
-        axis_direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(axis.get())?,
-        radius: helix.radius,
-        shape: cadmpeg_ir::features::sweeps::HelixShape::Cylindrical { pitch },
+    Some(Operation::Helix(Helix {
+        axis: HelixAxis::Placed {
+            origin: *helix_payload.center(),
+            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(axis.get())?,
+            radius: helix.radius,
+            pitch: cadmpeg_ir::scalar::NonZeroLength::new(axial_pitch)?,
+        },
         revolutions: helix.revolutions,
         start_angle: helix.start_angle,
         clockwise: helix.clockwise,
-        segment_turns: None,
-        construction_style: None,
     }))
 }
 
@@ -402,26 +400,6 @@ fn curve_expression_unresolved_names(
     [external, ambiguous, cyclic]
 }
 
-fn native_curve_expression_definition(
-    entity_id: u32,
-    assignment_count: usize,
-) -> Result<IrFeatureDefinition, CodecError> {
-    let mut parameters = BTreeMap::new();
-    let kind = "CurveFromEquation".to_owned().into();
-    let entity_value = format!("{entity_id}");
-    let assignment_value = format!("{assignment_count}");
-    let entity_key = cadmpeg_core::text::NonBlankString::new("entity_id".to_owned())
-        .ok_or_else(|| CodecError::malformed("native entity key is blank"))?;
-    parameters.insert(entity_key, entity_value);
-    let assignment_key = cadmpeg_core::text::NonBlankString::new("assignment_count".to_owned())
-        .ok_or_else(|| CodecError::malformed("native assignment key is blank"))?;
-    parameters.insert(assignment_key, assignment_value);
-    Ok(IrFeatureDefinition::Operation(IrFeatureOperation::Native {
-        kind,
-        parameters,
-    }))
-}
-
 fn curve_expression_feature_labels(entity_id: u32) -> (String, String) {
     (
         format!("Curve Equation {entity_id}"),
@@ -611,13 +589,10 @@ pub(super) fn transfer_curve_expression_features(
         let placed_helix = helix
             .as_ref()
             .and_then(|helix| curve_expression_helix_definition(record, helix));
-        let neutral_helix =
-            helix
-                .as_ref()
-                .zip(placed_helix.as_ref())
-                .and_then(|(helix, procedural)| {
-                    curve_expression_helix_feature_definition(helix, procedural)
-                });
+        let neutral_helix = helix
+            .as_ref()
+            .zip(placed_helix.as_ref())
+            .and_then(|(helix, procedural)| curve_expression_helix_operation(helix, procedural));
         if let Some(procedural_definition) = placed_helix {
             let curve_id = crate::identity::compose_checked::<CurveId>(
                 &crate::identity::DEPDB_CURVE_EXPRESSION_CURVE,
@@ -661,30 +636,30 @@ pub(super) fn transfer_curve_expression_features(
                 ProceduralCurve::new(procedural_id, procedural_definition),
             )?;
         }
-        let axis_definition = if let Some(definition) = neutral_helix {
-            Some(definition)
+        let axis_operation = if let Some(operation) = neutral_helix {
+            Some(operation)
         } else if let Some(helix) = helix {
             let axis_id = curve_expression_record_id(record);
             (|| {
-                Some(IrFeatureDefinition::Operation(
-                    IrFeatureOperation::HelixNativeAxis {
-                        axis_native_ref: cadmpeg_core::text::NonBlankString::new(axis_id)?,
-                        axial_rise: Length::new(helix.height.get())?,
+                Some(Operation::Helix(Helix {
+                    axis: HelixAxis::Native {
+                        record: cadmpeg_core::text::NonBlankString::new(axis_id)?,
+                        radius: helix.radius,
+                        rise: Length::new(helix.height.get())?,
                         pitch: Length::new(helix.height.get() / helix.revolutions.get())?,
-                        revolutions: helix.revolutions,
-                        start_angle: helix.start_angle,
-                        clockwise: helix.clockwise,
                     },
-                ))
+                    revolutions: helix.revolutions,
+                    start_angle: helix.start_angle,
+                    clockwise: helix.clockwise,
+                }))
             })()
         } else {
             None
         };
-        let definition = if let Some(definition) = axis_definition {
-            definition
-        } else {
-            native_curve_expression_definition(record.entity_id, record.assignments.len())?
-        };
+        let operation = axis_operation.unwrap_or(Operation::CurveEquation {
+            entity_id: record.entity_id,
+            assignments: record.assignments.len(),
+        });
         annotate(
             annotations,
             &feature_id,
@@ -694,30 +669,22 @@ pub(super) fn transfer_curve_expression_features(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model features")?;
-        let (name, source_tag) = curve_expression_feature_labels(record.entity_id);
-        source_carriers.admit_feature(
-            ctx,
-            ir,
-            Feature {
-                product_definition: None,
-                id: feature_id,
+        let (label, source_tag) = curve_expression_feature_labels(record.entity_id);
+        source_carriers.admit_feature(FeatureRecord {
+            native_ref: Some(curve_expression_record_id(record)),
+            copy: ArenaCopy {
+                label: Some(label),
                 ordinal,
-                name: Some(name),
-                suppressed: Some(false),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
                 source_tag: Some(source_tag),
                 source_text: Some(curve_expression_source_text(&record.lines)),
                 source_content: cadmpeg_ir::features::FeatureContent::try_from(source_content)
                     .map_err(cadmpeg_core::CodecError::from)?,
-
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    definition,
-                ),
-                native_ref: Some(curve_expression_record_id(record)),
+                ..ArenaCopy::default()
             },
-        )?;
+            ..FeatureRecord::new(feature_id, operation)
+        })?;
     }
+    source_carriers.fill_feature_arena(ir)?;
     Ok(transferred_parameter_count)
 }
 

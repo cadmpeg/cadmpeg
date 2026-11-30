@@ -29,6 +29,8 @@ use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
 use crate::container::ContainerScan;
 use crate::coverage::SketchSegmentFamily;
+use crate::decode::feature_record::{ArenaCopy, FeatureRecord};
+use crate::decode::operation::Operation;
 use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame, SectionGeometry};
 use crate::decode::sketch_transfer::constraints::{
@@ -59,10 +61,6 @@ use crate::decode::sketch_transfer::profiles::{
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::Feature;
-use cadmpeg_ir::features::{
-    FeatureDefinition as IrFeatureDefinition, FeatureOperation as IrFeatureOperation,
-};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::sketches::SketchId;
@@ -880,28 +878,14 @@ pub(in super::super) fn transfer_sketches(
                 Exactness::Derived,
             )?;
             ctx.charge_entities(1, "admit Creo model features")?;
-            let feature = Feature {
-                id: feature_id,
-                ordinal: cadmpeg_core::decode::u64_from_index(ir.model.features.len()),
-                name: None,
-                suppressed: Some(false),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: Some("section".to_owned()),
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    IrFeatureDefinition::Operation(IrFeatureOperation::Sketch {
-                        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(
-                            sketch_id.clone(),
-                        )),
-                    }),
-                ),
+            source_carriers.admit_feature(FeatureRecord {
                 native_ref: Some(sketch_native_ref(&sketch_id)),
-                product_definition: None,
-            };
-            source_carriers.admit_feature(ctx, ir, feature)?;
+                copy: ArenaCopy {
+                    source_tag: Some("section".to_owned()),
+                    ..ArenaCopy::default()
+                },
+                ..FeatureRecord::new(feature_id, Operation::Sketch(Some(sketch_id.clone())))
+            })?;
         }
     }
     Ok(coverage)
