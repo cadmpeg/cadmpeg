@@ -28,7 +28,7 @@ use crate::document::{CadIr, Design, Model, Process};
 use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
 use crate::physics::solver::SolverValue;
-use crate::pmi::{PmiDefinition, PmiTarget};
+use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::process::state::ProcessBase;
 use crate::references::{InstanceTarget, ReferenceTarget};
@@ -216,8 +216,9 @@ pub(crate) fn each_target_entity_mut(
     }
 }
 
-/// The instance targets a PMI definition holds: a datum target's basis and
-/// the boundaries and end of each tolerance-zone projection.
+/// The instance targets a PMI definition holds: a datum target's basis, the
+/// steps of a curve-length path, and the boundaries and end of each
+/// tolerance-zone projection.
 fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarget>> {
     match definition {
         PmiDefinition::DatumTarget { basis, .. } => basis.iter().collect(),
@@ -226,10 +227,13 @@ fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarg
             .flat_map(|zone| &zone.projections)
             .flat_map(|projection| projection.boundaries.iter().chain([&projection.end]))
             .collect(),
+        PmiDefinition::Dimension(dimension) => match &dimension.dimension {
+            PmiDimensionKind::CurveLength { path } => path.iter().collect(),
+            _ => Vec::new(),
+        },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Dimension(_)
-        | PmiDefinition::Presentation { .. } => Vec::new(),
+        | PmiDefinition::Presentation(_) => Vec::new(),
     }
 }
 
@@ -247,10 +251,13 @@ fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTa
                     .chain([&mut projection.end])
             })
             .collect(),
+        PmiDefinition::Dimension(dimension) => match &mut dimension.dimension {
+            PmiDimensionKind::CurveLength { path } => path.iter_mut().collect(),
+            _ => Vec::new(),
+        },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Dimension(_)
-        | PmiDefinition::Presentation { .. } => Vec::new(),
+        | PmiDefinition::Presentation(_) => Vec::new(),
     }
 }
 

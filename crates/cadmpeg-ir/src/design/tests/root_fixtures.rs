@@ -736,9 +736,9 @@ pub(super) fn limit_sides() -> Vec<LimitSide> {
 
 fn fit(zone: FitZone) -> LimitsAndFits {
     LimitsAndFits {
-        form_variance: "H".to_owned(),
+        form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
         zone,
-        grade: "7".to_owned(),
+        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
         source: Some(FitStandard::Iso286),
     }
 }
