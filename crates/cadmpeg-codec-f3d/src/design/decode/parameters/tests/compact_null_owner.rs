@@ -172,7 +172,7 @@ fn compact_document_trailer_requires_a_document_source_kind() {
     assert!(parse_design_parameter_record(&frame).is_none());
 
     let mut frame = compact_document_parameter_record(b"280", "User Parameter");
-    frame[trailer + 4] = 0;
+    frame[trailer + 4] = 2;
     assert!(parse_design_parameter_record(&frame).is_none());
 }
 
