@@ -438,7 +438,7 @@ pub(super) fn native_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Option<PlanarProfileRef> {
+) -> Option<super::maps::ProfileRead> {
     let slots = source.properties.references();
     if slots.get(23)? != slots.get(1)? {
         return None;
@@ -494,9 +494,8 @@ pub(super) fn native_profile(
     ) {
         return None;
     }
-    Some(PlanarProfileRef::Native(
-        super::slot_property(source, 1, index)?.id(),
-    ))
+    let text = super::slot_property(source, 1, index)?.id();
+    Some(super::maps::ProfileRead::Native(text))
 }
 
 pub(super) fn native_direction_controls(
@@ -670,12 +669,18 @@ pub(super) fn matches(
         return false;
     }
     if output == Output::Surface {
-        return super::surface_extrusion_profile(source, label, index)
-            .is_some_and(|expected| *profile == ProfileRef::Planar(expected));
+        return super::surface_extrusion_profile(source, label, index).is_some_and(|expected| {
+            expected
+                .arena_planar()
+                .is_some_and(|planar| *profile == ProfileRef::Planar(planar))
+        });
     }
     if matches!(profile, ProfileRef::Planar(PlanarProfileRef::Native(_))) {
-        return native_profile(source, label, index)
-            .is_some_and(|expected| *profile == ProfileRef::Planar(expected));
+        return native_profile(source, label, index).is_some_and(|expected| {
+            expected
+                .arena_planar()
+                .is_some_and(|planar| *profile == ProfileRef::Planar(planar))
+        });
     }
     source.properties.references().get(23) == source.properties.references().get(1)
 }

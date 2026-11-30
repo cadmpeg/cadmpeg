@@ -123,6 +123,7 @@ impl<'a> ValidationIndex<'a> {
             && self
                 .profiles
                 .whole_sketch(token, raw.identity.record_ordinal, sketch)
+                .and_then(|read| read.arena_planar())
                 .as_ref()
                 == Some(profile)
     }
