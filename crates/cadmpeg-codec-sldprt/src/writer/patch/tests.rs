@@ -536,6 +536,29 @@ fn a_size_edited_to_an_expression_stays_the_operand_of_its_feature() {
             if section.size == Some(FilletSize::Radius(Dimension::Parameter(radius.clone())))));
 }
 
+/// A partial turn whose sense no record stores leaves the span of the revolve
+/// unread, which does not refuse the edit that makes it.
+#[test]
+fn a_full_revolve_made_partial_is_written() {
+    let source = part(
+        r#"<Keywords><Revolve Name="Turn" Type="Revolve" id="7"><Dimension Name="D1">360°</Dimension></Revolve></Keywords>"#,
+    );
+    let mut ir = source.ir().clone();
+    let angle = parameter(&ir, "Turn", "D1").id.clone();
+    set(&mut ir, &angle, 172.0, UnitSymbol::Deg);
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert_eq!(dropped(&report), Vec::<&str>::new());
+    let written = decode(bytes);
+    let read = number(parameter(written.ir(), "Turn", "D1"));
+    assert!((read - 172f64.to_radians()).abs() < 1e-9, "{read}");
+    let turn = feature(written.ir(), "Turn");
+    let FeatureOperation::Revolve(revolve) = &turn.definition.operation else {
+        panic!("the feature stays a revolve");
+    };
+    assert_eq!(revolve.span, None);
+    assert_eq!(turn.unstated, Some(Unstated::Members));
+}
+
 /// A record that states its value in a unit takes the literal of the edit.
 #[test]
 fn an_edited_value_is_stated_in_the_unit_of_the_edit() {

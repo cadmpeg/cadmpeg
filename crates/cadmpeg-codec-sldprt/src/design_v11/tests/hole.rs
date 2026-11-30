@@ -74,6 +74,19 @@ fn hole(
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("expected hole")
     };
+    let inferred = |path: &str| typed.inferred.contains(&(feature.id.clone(), path));
+    assert_eq!(
+        inferred("definition.operation.value.extent"),
+        hole.extent == Some(Limit::ThroughAll)
+    );
+    let bottom = match &hole.shape {
+        HoleShape::Bore(bore) => bore.bottom.as_ref(),
+        _ => None,
+    };
+    assert_eq!(
+        inferred("definition.operation.value.shape.bottom.value.depth_to"),
+        matches!(bottom, Some(HoleBottom::DrillPoint { .. }))
+    );
     let owner = &timeline_feature(&timeline, "Sketch2").id;
     let parameter = |name: &str| entries.owned(owner, name).unwrap().clone();
     check(hole, &parameter, [sketch("Sketch1"), sketch("Sketch2")]);

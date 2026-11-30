@@ -945,7 +945,7 @@ pub(crate) fn project_compact_edge_selections_with_ids(
                 let fillet_objects = fillet_objects
                     .get_or_insert_with(|| VariableFilletObjects::new(histories, lanes));
                 if let Some(radius_groups) =
-                    variable_fillet_radius_groups(native_ref, fillet_objects, edge_selections)
+                    variable_fillet_radius_groups(native_ref, fillet_objects, edge_selections, None)
                 {
                     let unresolved_edges = matches!(existing_edges, EdgeSelection::Unresolved);
                     if unresolved_edges || radius_groups.len() == 1 {
@@ -1167,12 +1167,12 @@ pub(crate) struct RadiusSelectionGroup<'a> {
 /// Variable fillet records and their histories' lane objects, indexed once
 /// for every fillet a projection pass resolves.
 pub(crate) struct VariableFilletObjects<'a> {
-    histories: &'a [crate::records::FeatureHistory],
     lanes: &'a [FeatureInputLane],
     /// The first history holding each record id, and the first variable
     /// fillet with that id in it.
     fillets: HashMap<&'a str, (usize, &'a crate::records::Feature)>,
-    /// Each history's named objects in every lane, built on first use.
+    /// The named objects, in every lane, of each history that holds a
+    /// variable fillet.
     lane_objects: HashMap<usize, Vec<LaneObjects<'a>>>,
 }
 
@@ -1181,6 +1181,24 @@ pub(crate) struct VariableFilletObjects<'a> {
 struct LaneObjects<'a> {
     starts: Vec<(u64, &'a crate::records::Feature)>,
     first: HashMap<&'a str, usize>,
+}
+
+impl<'a> LaneObjects<'a> {
+    fn new(features: &'a [crate::records::Feature], lane: &FeatureInputLane) -> Self {
+        let names = FeatureObjectNames::new(&lane.names);
+        let mut starts = Vec::new();
+        for candidate in features {
+            if let Some(name) = names.of(candidate) {
+                starts.push((name.offset, candidate));
+            }
+        }
+        starts.sort_unstable_by_key(|(left, _)| *left);
+        let mut first = HashMap::new();
+        for (index, (_, candidate)) in starts.iter().enumerate() {
+            first.entry(candidate.id.as_str()).or_insert(index);
+        }
+        Self { starts, first }
+    }
 }
 
 impl<'a> VariableFilletObjects<'a> {
@@ -1200,11 +1218,19 @@ impl<'a> VariableFilletObjects<'a> {
                 }
             }
         }
+        let mut lane_objects = HashMap::new();
+        for (index, _) in fillets.values() {
+            lane_objects.entry(*index).or_insert_with(|| {
+                let features = histories.get(*index).map(|history| &history.features[..]);
+                let features = features.unwrap_or_default();
+                let objects = lanes.iter().map(|lane| LaneObjects::new(features, lane));
+                objects.collect()
+            });
+        }
         Self {
-            histories,
             lanes,
             fillets,
-            lane_objects: HashMap::new(),
+            lane_objects,
         }
     }
 
@@ -1214,39 +1240,11 @@ impl<'a> VariableFilletObjects<'a> {
 
     /// Each lane that names `feature_ref` among the history's objects, with
     /// the end of its object: the next object's start, else the payload end.
-    fn object_ends(
-        &mut self,
-        history: usize,
-        feature_ref: &str,
-    ) -> Vec<(&'a FeatureInputLane, usize)> {
-        let lanes = self.lanes;
-        let features = self
-            .histories
-            .get(history)
-            .map_or(&[][..], |history| history.features.as_slice());
-        let lane_objects = self.lane_objects.entry(history).or_insert_with(|| {
-            lanes
-                .iter()
-                .map(|lane| {
-                    let names = FeatureObjectNames::new(&lane.names);
-                    let mut starts = Vec::new();
-                    for candidate in features {
-                        if let Some(name) = names.of(candidate) {
-                            starts.push((name.offset, candidate));
-                        }
-                    }
-                    starts.sort_unstable_by_key(|(left, _)| *left);
-                    let mut first = HashMap::new();
-                    for (index, (_, candidate)) in starts.iter().enumerate() {
-                        first.entry(candidate.id.as_str()).or_insert(index);
-                    }
-                    LaneObjects { starts, first }
-                })
-                .collect()
-        });
-        lanes
+    fn object_ends(&self, history: usize, feature_ref: &str) -> Vec<(&'a FeatureInputLane, usize)> {
+        let objects = self.lane_objects.get(&history).into_iter().flatten();
+        self.lanes
             .iter()
-            .zip(lane_objects.iter())
+            .zip(objects)
             .filter_map(|(lane, objects)| {
                 let index = *objects.first.get(feature_ref)?;
                 let end = objects
@@ -1262,8 +1260,9 @@ impl<'a> VariableFilletObjects<'a> {
 
 pub(crate) fn variable_fillet_radius_groups<'a>(
     feature_ref: &str,
-    objects: &mut VariableFilletObjects<'_>,
+    objects: &VariableFilletObjects<'_>,
     selections: &[&'a FeatureInputEdgeSelection],
+    only: Option<&FeatureInputLane>,
 ) -> Option<Vec<RadiusSelectionGroup<'a>>> {
     let (history, feature) = objects.fillet(feature_ref)?;
     let mut parameter_names = HashSet::new();
@@ -1329,6 +1328,9 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     let mut non_vertex_control_names = HashSet::<String>::new();
     let mut non_vertex_control_references = Vec::new();
     for (lane, object_end) in objects.object_ends(history, feature_ref) {
+        if only.is_some_and(|only| only.id != lane.id) {
+            continue;
+        }
         let Some(controls) = variable_fillet_control_references(feature, lane, object_end) else {
             continue;
         };

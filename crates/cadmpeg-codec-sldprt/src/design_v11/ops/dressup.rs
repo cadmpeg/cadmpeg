@@ -108,8 +108,6 @@ fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
         .map(FilletSize::Radius);
     if radius.is_none() {
         reader.unread("the radius of a fillet");
-    } else if dimensions.len() > 1 {
-        reader.unread("the other dimensions of a fillet");
     }
     radius
 }

@@ -8,7 +8,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::{BooleanOp, NativeOption, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BodyForm, BooleanOp, NativeOption, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Topology};
@@ -440,4 +440,19 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
         );
         assert_eq!(boss.extrude.direction, expected, "{start:?}");
     }
+}
+
+/// The wall of a thin extrude whose record has no class, and the offset of a
+/// start that its lane does not state.
+#[test]
+fn a_dimension_that_no_operand_holds_leaves_an_extrude_marked() {
+    let free = "a dimension that no operand holds";
+    let thin = boss(&[("D1", "10"), ("D5", "2")], None, |_, _| {});
+    assert!(thin.unread(free));
+    assert_eq!(thin.extrude.output.body, None);
+    let offset = boss(&[("D1", "10"), ("D19", "8")], None, |_, _| {});
+    assert!(offset.unread(free));
+    assert_eq!(offset.extrude.output.body, Some(BodyForm::Solid));
+    let held = boss(&[("D1", "10")], None, |_, _| {});
+    assert!(!held.unread(free));
 }

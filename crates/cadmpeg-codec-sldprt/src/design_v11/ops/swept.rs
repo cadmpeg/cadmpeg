@@ -88,17 +88,22 @@ impl Reader<'_> {
     /// the result of a class that `adds` material and states no operation.
     fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
         match op {
-            Some(BooleanOp::Join) if !self.body => Some(Boolean::NewBody),
+            Some(BooleanOp::Join) if !self.body => Some(self.first_body()),
             Some(op) => Some(Boolean::Apply {
                 op: op.clone(),
                 targets: Some(Targets::unread(Anchor::Input)),
             }),
-            None if adds && !self.body => Some(Boolean::NewBody),
+            None if adds && !self.body => Some(self.first_body()),
             None => {
                 self.unread("how the result combines with the bodies");
                 None
             }
         }
+    }
+
+    fn first_body(&mut self) -> Boolean {
+        self.inferred("definition.operation.value.output.boolean");
+        Boolean::NewBody
     }
 
     /// The pick of the profile `sketch`, whose regions are checked against

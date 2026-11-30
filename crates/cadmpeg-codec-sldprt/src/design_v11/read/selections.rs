@@ -16,7 +16,7 @@ use crate::resolved_features::component_paths::{
 use crate::resolved_features::hops::selection_hops;
 use crate::resolved_features::names::payload_classes;
 use crate::resolved_features::projections::{
-    operand_selections, variable_fillet_radius_groups, RadiusStation, VariableFilletObjects,
+    operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
 use crate::resolved_features::terminations::compact_surface_selection_value;
 
@@ -152,8 +152,7 @@ impl Read<'_> {
         let lane = self.lane(|lane| lane.edge_selections.iter().any(|vector| owns(&vector)))?;
         let owned = lane.edge_selections.iter().filter(owns).collect::<Vec<_>>();
         let operands = operand_selections(&owned);
-        let mut objects = VariableFilletObjects::new(self.histories, std::slice::from_ref(lane));
-        let radii = variable_fillet_radius_groups(&record.id, &mut objects, &operands)
+        let radii = variable_fillet_radius_groups(&record.id, &self.fillets, &operands, Some(lane))
             .into_iter()
             .flatten()
             .map(|group| {
