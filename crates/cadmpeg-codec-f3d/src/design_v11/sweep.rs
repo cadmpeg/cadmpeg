@@ -8,30 +8,18 @@ use cadmpeg_ir::design::ops::swept::{
     SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, NativeOption, NativeOptions, SolidOutput, Thickness, ThinWall, WallSide,
+    BodyForm, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
-use cadmpeg_ir::design::selection::OrderedSelection;
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
-use super::body::{Source, MM_PER_CM};
-use super::swept;
-use crate::records::feature::extrude::DesignExtrudeOperation;
+use super::body::{output, Source, MM_PER_CM};
 use crate::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape,
 };
 use crate::records::feature::scope::DesignSweepScope;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-
-fn boolean(operation: DesignExtrudeOperation) -> BooleanOp {
-    match operation {
-        DesignExtrudeOperation::Join => BooleanOp::Join,
-        DesignExtrudeOperation::Cut => BooleanOp::Cut,
-        DesignExtrudeOperation::Intersect => BooleanOp::Intersect,
-        DesignExtrudeOperation::NewBody => BooleanOp::NewBody,
-    }
-}
 
 /// The path and the guide rail of the scope, in the order of its reference
 /// table.
@@ -92,12 +80,7 @@ pub(super) fn sweep(
         ),
         _ => return None,
     };
-    let body = source.read.form(source.feature).or_else(|| {
-        (construction.operation != DesignExtrudeOperation::NewBody).then_some(BodyForm::Solid)
-    });
-    if body.is_none() {
-        source.unstated("the body form");
-    }
+    let body = source.form(construction.operation);
     let [path, rail] = paths(source);
     let guide = source.group(DesignOperandRole::FACES);
     // A guide surface form holds the profile selection beside the sketch
@@ -165,10 +148,7 @@ pub(super) fn sweep(
             end: None,
         },
         transition: None,
-        output: SolidOutput {
-            body,
-            ..swept::output(boolean(construction.operation), None)
-        },
+        output: output(construction.operation, body, Targets::unread(Anchor::Input)),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
@@ -246,10 +226,11 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
             end: None,
         },
         transition: None,
-        output: SolidOutput {
-            body: Some(wall.unwrap_or(BodyForm::Solid)),
-            ..swept::output(boolean(stored.operation), None)
-        },
+        output: output(
+            stored.operation,
+            Some(wall.unwrap_or(BodyForm::Solid)),
+            Targets::unread(Anchor::Input),
+        ),
         native_options,
         source_settings: NativeOptions::new(),
     }))

@@ -134,7 +134,6 @@ fn rollback_of(
                 records: &[],
                 tail_flags: &flags,
             },
-            &BTreeSet::new(),
             &mut losses,
         )
     })
@@ -304,67 +303,6 @@ fn the_root_scope_is_the_root_component_where_its_record_stands_for_the_root() {
         super::scope_definition(&stated, ""),
         Some(crate::tree::file_root_id())
     );
-}
-
-#[test]
-fn a_base_feature_whose_bodies_are_current_is_stored_geometry() {
-    let body = BodyId::mint("f3d:brep:entity#1").unwrap();
-    let base = |bodies: Vec<BodyId>| {
-        legacy(
-            "base:10",
-            0,
-            Some(false),
-            LegacyOperation::BaseFeature {
-                bodies: cadmpeg_ir::features::selections::BodySelection::Bodies(
-                    bodies.into_iter().collect(),
-                ),
-            },
-        )
-    };
-    let project = |feature: LegacyFeature, current: &[&str]| {
-        let current = current.iter().copied().collect::<BTreeSet<_>>();
-        let timelines = [timeline(STREAM, 0, &[10])];
-        crate::test_support::with_decode_context(|ctx| {
-            super::timeline::project(
-                ctx,
-                &[feature],
-                &timelines,
-                &[],
-                &super::timeline::ScopeInputs {
-                    records: &[],
-                    tail_flags: &super::timeline::TailFlags::new(),
-                },
-                &current,
-                &mut Vec::new(),
-            )
-        })
-        .unwrap()
-        .remove("")
-        .unwrap()
-        .features
-        .remove(0)
-        .definition
-        .operation
-    };
-    assert_eq!(
-        project(base(vec![body.clone()]), &[body.as_str()]),
-        FeatureOperation::Stored {
-            bodies: Some(vec![body.clone()]),
-            tessellations: Vec::new(),
-            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }
-    );
-    for (bodies, current) in [
-        (vec![body.clone()], &[][..]),
-        (Vec::new(), &[body.as_str()][..]),
-    ] {
-        assert!(matches!(
-            project(base(bodies), current),
-            FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:base_feature"
-        ));
-    }
 }
 
 pub(super) fn parameter(

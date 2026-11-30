@@ -303,8 +303,18 @@ pub(crate) fn write_semantic_with_records(
     let mut normalized = ir.clone();
     normalized.model.configurations = configurations_without_synthesized_snapshot(&normalized);
     sort_arenas(&mut normalized);
-    let mut content_losses =
-        reduce::unwritable_content(&mut normalized, !retained_records.is_empty(), digests)?;
+    let histories = native
+        .as_ref()
+        .or_else(|| source.and_then(|source| source.native.as_ref()))
+        .map_or(&[][..], |native| &native.feature_histories);
+    let mut content_losses = reduce::unwritable_content(
+        &mut normalized,
+        reduce::HeldPmi {
+            retained: !retained_records.is_empty(),
+            digests,
+            histories,
+        },
+    )?;
     content_losses.extend(reduce::unwritable_carriers(&mut normalized, false)?);
     if crate::writer_transform::places_bodies(&normalized) {
         // A body whose placement cannot be baked into its geometry is left
@@ -955,10 +965,10 @@ fn native_skeleton_losses(
 /// `retained_brep` states that the retained Parasolid partition was replayed
 /// because `brep_local_sha256` still matches. Only that partition carries
 /// pcurves and procedural constructions: the generated and patched partitions
-/// do not encode them. `pmi` is `Reported`: the retained `PMISemanticDataDB`
-/// block carries the PMI its baseline digests, `WriterPmiOmitted` names PMI
-/// with no such block or baseline, and `export:edit.dropped` names PMI that
-/// differs from its baseline. Design
+/// do not encode them. `pmi` is `Reported`: the retained SWIFT block carries
+/// the PMI its baseline digests and the Keywords history its notes,
+/// `WriterPmiOmitted` names PMI that neither holds, and `export:edit.dropped`
+/// names PMI that differs from what they hold. Design
 /// records reach the output through the native history lanes, synchronized
 /// from the neutral arenas declared `Written`; the other document arenas are
 /// not read.
@@ -1441,8 +1451,15 @@ pub(crate) fn linear_tolerance_local_sha256(ir: &CadIr) -> Result<String, CodecE
     Ok(cadmpeg_ir::hash::sha256_hex(&bytes))
 }
 
+/// The digest of the PMI that the SWIFT block supplies.
 pub(crate) fn pmi_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
-    let bytes = json::to_vec(&ir.model.pmi)
+    let supplied = ir
+        .model
+        .pmi
+        .iter()
+        .filter(|pmi| crate::swift::supplies(pmi))
+        .collect::<Vec<_>>();
+    let bytes = json::to_vec(&supplied)
         .map_err(|error| CodecError::malformed(format_args!("cannot hash SLDPRT PMI: {error}")))?;
     Ok(cadmpeg_ir::hash::sha256_hex(&bytes))
 }
@@ -5335,6 +5352,14 @@ mod nurbs_write_tests {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::source_fidelity::CodecDigests;
 
+    fn held(retained: bool, digests: &CodecDigests) -> super::reduce::HeldPmi<'_> {
+        super::reduce::HeldPmi {
+            retained,
+            digests,
+            histories: &[],
+        }
+    }
+
     #[test]
     fn pmi_without_its_baseline_is_dropped_and_named_and_an_edit_of_it_is_named() {
         let mut ir = CadIr::empty();
@@ -5360,9 +5385,11 @@ mod nurbs_write_tests {
             cadmpeg_core::nonblank_const!(PMI_LOCAL_DIGEST_ATTRIBUTE),
             Sha256Digest::try_from(hash).expect("SHA-256 digest"),
         )]);
-        assert!(super::reduce::unwritable_content(&mut ir, true, &digests)
-            .expect("PMI digest")
-            .is_empty());
+        assert!(
+            super::reduce::unwritable_content(&mut ir, held(true, &digests))
+                .expect("PMI digest")
+                .is_empty()
+        );
         assert_eq!(ir.model.pmi.len(), 1);
 
         let cadmpeg_ir::PmiDefinition::Datum { identification } =
@@ -5372,7 +5399,7 @@ mod nurbs_write_tests {
         };
         *identification = cadmpeg_core::text::NonBlankString::new("B");
         let losses =
-            super::reduce::unwritable_content(&mut ir, true, &digests).expect("PMI digest");
+            super::reduce::unwritable_content(&mut ir, held(true, &digests)).expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "edit.dropped");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
@@ -5380,14 +5407,14 @@ mod nurbs_write_tests {
 
         // Without the retained SWIFT block, no PMI is written.
         let mut unretained = ir.clone();
-        let losses = super::reduce::unwritable_content(&mut unretained, false, &digests)
+        let losses = super::reduce::unwritable_content(&mut unretained, held(false, &digests))
             .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "writer.pmi-omitted");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
         assert!(unretained.model.pmi.is_empty());
 
-        let losses = super::reduce::unwritable_content(&mut ir, true, &CodecDigests::new())
+        let losses = super::reduce::unwritable_content(&mut ir, held(true, &CodecDigests::new()))
             .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "writer.pmi-omitted");

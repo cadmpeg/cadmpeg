@@ -10,25 +10,33 @@ pub(crate) mod body;
 pub(crate) mod components;
 pub(crate) mod configurations;
 pub(crate) mod constraints;
+pub(crate) mod datum;
 pub(crate) mod decode;
 pub(crate) mod dimensions;
 pub(crate) mod edge_resolve;
+pub(crate) mod extrude_travel;
+pub(crate) mod extrusions;
 pub(crate) mod face_resolve;
 pub(crate) mod feature_project;
 pub(crate) mod geometry;
 pub(crate) mod owners;
+pub(crate) mod patch;
 pub(crate) mod position;
 pub(crate) mod presentation;
+pub(crate) mod primitive;
 pub(crate) mod profile_select;
 mod relation_kinds;
+pub(crate) mod revolutions;
 pub(crate) mod sketch_names;
 pub(crate) mod sketch_project;
 pub(crate) mod sketch_text_extrude;
+pub(crate) mod swept_selections;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 mod text;
+pub(crate) mod treatment_sets;
 
 use crate::records::recipes::ConstructionRecipeKind;
 
