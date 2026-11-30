@@ -15,6 +15,7 @@
 //! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#alibre-design-adprt)).
 //! <!-- /generated: capability alibre -->
 
+mod autograph;
 mod container;
 mod coverage;
 mod decode;
@@ -25,6 +26,7 @@ pub mod fuzz;
 mod history;
 mod loss;
 mod part21;
+mod selections;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;
 use cadmpeg_core::decode::{DecodeContext, View};

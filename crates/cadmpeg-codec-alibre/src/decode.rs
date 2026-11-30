@@ -16,7 +16,8 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::DecodeParts;
 
-use crate::container::{AlibreContainer, SAB_STREAM, STEP_STREAM};
+use crate::autograph::Autograph;
+use crate::container::{AlibreContainer, AUTOGRAPH_STREAM, SAB_STREAM, STEP_STREAM};
 use crate::dialect::registry_ids::FORMAT;
 use crate::dialect::{classify, kernel_stream, Classification, KernelStream};
 use crate::history::History;
@@ -90,6 +91,10 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             }
             Err(error) => return Err(error),
         };
+    let autograph = container
+        .stream(ctx, AUTOGRAPH_STREAM)
+        .ok()
+        .and_then(|stream| Autograph::parse(stream));
     let mut decoded = from_kernel(
         ctx,
         classification,
@@ -97,7 +102,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         brep,
         losses,
         digest,
-        history.as_ref(),
+        history.as_ref().map(|history| (history, autograph)),
     )?;
     for part in withheld {
         let note = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
@@ -193,7 +198,7 @@ fn from_kernel(
     brep: AsmBrep,
     mut losses: Vec<LossNote>,
     digest: Sha256Digest,
-    history: Option<&History>,
+    history: Option<(&History, Option<Autograph>)>,
 ) -> Result<Decoded, CodecError> {
     let header = &kernel.header.metadata;
     losses.extend(classification.kernel_loss());
@@ -333,8 +338,8 @@ fn from_kernel(
         root.clone(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )?;
-    if let Some(history) = history {
-        match crate::design::project(ctx, &mut ir, history, &root, &mut body.losses) {
+    if let Some((history, autograph)) = history {
+        match crate::design::project(ctx, &mut ir, history, autograph, &root, &mut body.losses) {
             Ok(()) => {}
             Err(CodecError::Malformed(reason)) => {
                 let message =

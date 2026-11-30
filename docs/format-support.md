@@ -627,7 +627,7 @@ The codec detects a part from the streams `SAB_DATA` and `STEP_DATA`, frames the
 These gaps remain:
 
 - The side faces of a lofted solid keep the solved B-spline cache as carrier, and its `intcurve` edges have no typed 3D curve, and its coedges carry no pcurve (ALB-01, `alibre/geometry.procedural-surface-untyped`, `alibre/geometry.pcurve-undecoded`). The cap faces rest on `plane` carriers.
-- Feature families without a decoded record, the loft settings, the selection of edges and faces by topology signature, and the logicals of the operation entities stay unread (ALB-02, ALB-06, ALB-07, ALB-08, `alibre/history.operation-unmapped`, `alibre/history.edge-selection-unresolved`, `alibre/history.face-selection-unresolved`).
+- Feature families without a decoded record, the loft settings, a topology signature that no face record resolves, and the logicals of the operation entities stay unread (ALB-02, ALB-06, ALB-07, ALB-08, `alibre/history.operation-unmapped`, `alibre/history.edge-selection-unresolved`, `alibre/history.face-selection-unresolved`).
 - Every stream other than `SAB_DATA` and `STEP_DATA` does not transfer (ALB-03, `alibre/source.streams-undecoded`).
 - Assemblies are not claimed (ALB-04). A sheet-metal part (`.AD_SMP`) decodes as a part, and its sheet-metal settings transfer as one sheet-metal rule; the relief type code stays a native option (`alibre/history.sheet-metal-settings-unmapped`).
 
