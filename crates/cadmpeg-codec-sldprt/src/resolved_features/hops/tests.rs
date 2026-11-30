@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::edge_hops;
+use crate::records::FeatureInputLane;
+use crate::test_support::hops::Class::{Declared, Tag};
+use crate::test_support::hops::{EdgeLane, Hop};
+
+const SIDE: &str = "moFromSktEntSurfIdRep_c";
+const END: &str = "moEndFaceSurfIdRep_c";
+const FILLET: &str = "moFilletSurfIdRep_c";
+
+/// The hops of each vector of `lane`, in stream order.
+fn hops(
+    lane: &FeatureInputLane,
+    declared: &[&str],
+    faces: &[&[u32]],
+) -> Vec<Option<Vec<Vec<u32>>>> {
+    let mut read = edge_hops(lane, declared.iter().copied(), faces.iter().copied());
+    lane.edge_selections
+        .iter()
+        .map(|vector| read.remove(&vector.offset))
+        .collect()
+}
+
+fn lane(vectors: &[&[Option<Hop<'_>>]]) -> FeatureInputLane {
+    let mut lane = EdgeLane::new();
+    for hops in vectors {
+        lane.vector("record", None, &[1], hops);
+    }
+    lane.lane()
+}
+
+#[test]
+fn a_hop_is_the_list_of_the_face_it_names() {
+    let lane = lane(&[&[
+        Some((Declared(SIDE), [9, 100], &[4])),
+        Some((Declared(END), [9, 100], &[1, 0])),
+    ]]);
+    assert_eq!(
+        hops(&lane, &[], &[]),
+        [Some(vec![
+            vec![74, 9, 100, 0, 4],
+            vec![40, 9, 100, 0, 1, 0]
+        ])]
+    );
+}
+
+#[test]
+fn a_tag_names_the_one_class_the_declaration_order_gives_it() {
+    let vectors: [&[Option<Hop<'_>>]; 2] = [
+        &[
+            Some((Declared(SIDE), [9, 100], &[4])),
+            Some((Declared(END), [9, 100], &[1, 0])),
+        ],
+        &[
+            Some((Tag(0x150), [9, 100], &[0, 0])),
+            Some((Tag(0x140), [9, 100], &[2])),
+        ],
+    ];
+    assert_eq!(
+        hops(&lane(&vectors), &[], &[])[1],
+        Some(vec![vec![40, 9, 100, 0, 0, 0], vec![74, 9, 100, 0, 2]])
+    );
+    // A class that `Config-N` declares precedes both, so one of the tags can
+    // name it.
+    assert_eq!(hops(&lane(&vectors), &[FILLET], &[])[1], None);
+}
+
+#[test]
+fn a_face_with_the_words_of_a_hop_names_its_class() {
+    let lane = lane(&[&[
+        Some((Tag(0x140), [9, 100], &[2])),
+        Some((Tag(0x150), [9, 100], &[0, 0])),
+    ]]);
+    let declared = [SIDE, FILLET, END];
+    assert_eq!(hops(&lane, &declared, &[]), [None]);
+    let side: &[u32] = &[74, 9, 100, 0, 2];
+    let end: &[u32] = &[40, 9, 100, 0, 0, 0];
+    assert_eq!(
+        hops(&lane, &declared, &[side, end]),
+        [Some(vec![side.to_vec(), end.to_vec()])]
+    );
+    // The first tag names the class before that of the second, so the join
+    // of the second leaves it two classes.
+    assert_eq!(hops(&lane, &declared, &[end]), [None]);
+    // A face of another time stamp names no class.
+    assert_eq!(hops(&lane, &declared, &[&[74, 9, 101, 0, 2], end]), [None]);
+}
+
+#[test]
+fn faces_that_give_a_tag_two_classes_name_none() {
+    let lane = lane(&[&[Some((Tag(0x140), [9, 100], &[2]))]]);
+    assert_eq!(
+        hops(
+            &lane,
+            &[SIDE, FILLET],
+            &[&[74, 9, 100, 0, 2], &[72, 9, 100, 0, 2]]
+        ),
+        [None]
+    );
+}
+
+#[test]
+fn a_class_declared_after_the_first_use_of_a_tag_is_not_its_class() {
+    let mut lane = EdgeLane::new();
+    lane.vector("record", None, &[1], &[Some((Tag(0x140), [9, 100], &[2]))])
+        .declare(FILLET);
+    assert_eq!(
+        hops(&lane.lane(), &[SIDE], &[]),
+        [Some(vec![vec![74, 9, 100, 0, 2]])]
+    );
+}
+
+#[test]
+fn a_vector_with_a_null_or_a_wrapping_hop_is_not_read() {
+    let side = Some((Declared(SIDE), [9, 100], &[4][..]));
+    let wrapping = Some((Declared("moMirPatternSurfIdRep_c"), [9, 100], &[][..]));
+    assert_eq!(hops(&lane(&[&[side, None]]), &[], &[]), [None]);
+    assert_eq!(hops(&lane(&[&[wrapping, side]]), &[], &[]), [None]);
+}
+
+#[test]
+fn a_vector_that_its_hops_do_not_fill_is_not_read() {
+    let lane = lane(&[&[
+        Some((Declared(SIDE), [9, 100], &[4, 1])),
+        Some((Declared(END), [9, 100], &[1, 0])),
+    ]]);
+    assert_eq!(hops(&lane, &[], &[]), [None]);
+}

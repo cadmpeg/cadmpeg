@@ -24,11 +24,13 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use crate::annotations::Removed;
+use crate::design::edit::listed::ListedBodies;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
 use crate::source_fidelity::SourceFidelity;
@@ -76,6 +78,17 @@ impl Arena {
             Self::Home {
                 home: "design",
                 field: "scopes",
+            }
+        )
+    }
+
+    /// Whether this is the arena of the design's stored states.
+    fn is_evaluations(&self) -> bool {
+        matches!(
+            self,
+            Self::Home {
+                home: "design",
+                field: "evaluations",
             }
         )
     }
@@ -903,6 +916,7 @@ pub(crate) fn drop_records_needing(
         &cascade.unreached,
         &mut released,
     )?;
+    release_listed(ir, &mut cascade.listed, &BTreeSet::new(), &mut released);
     Ok(released)
 }
 
@@ -940,6 +954,9 @@ struct Cascade {
     references: References,
     lazy: Lazy,
     unreached: BTreeSet<String>,
+    /// The listed bodies that the definitions that list them hold, or `None`
+    /// where no representation lists a body.
+    listed: Option<ListedBodies>,
 }
 
 /// What a batch of removals reads of the document once a record needs it.
@@ -979,6 +996,7 @@ impl Cascade {
             references: ir.references_from(named),
             lazy: Lazy::default(),
             unreached: unreached(ctx, ir)?,
+            listed: ir.lists_bodies().then(|| ir.held_listed_bodies()),
         })
     }
 }
@@ -999,6 +1017,7 @@ fn unstate(
         references,
         lazy,
         unreached,
+        ..
     } = cascade;
     references.release(&seed.arena, &seed.id, left_out);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
@@ -1074,6 +1093,7 @@ fn remove(
         references,
         lazy,
         unreached,
+        listed,
     } = cascade;
     let parents = parents(ir, &seed.arena, &seed.id);
     let owned = owned(ir, &seed.arena, &seed.id);
@@ -1111,7 +1131,69 @@ fn remove(
     if geometric || !released.dropped.is_empty() || !released.states.is_empty() {
         drop_orphans(ctx, ir, references, lazy, unreached, &mut released)?;
     }
+    if seed.arena.is_evaluations() || !released.dropped.is_empty() || !released.states.is_empty() {
+        release_listed(ir, listed, &BTreeSet::new(), &mut released);
+    }
     Ok(Some(released))
+}
+
+/// Takes `content` from each representation that lists a body which its
+/// definition held by `listed`, or which a given-up stored state named, and
+/// holds no longer (§8.1), marks the definition, and records it in `released`.
+/// A listed id that the document does not hold for another reason stays.
+fn release_listed(
+    ir: &mut CadIr,
+    listed: &mut Option<ListedBodies>,
+    named: &BTreeSet<String>,
+    released: &mut Released,
+) {
+    let Some(held) = listed else {
+        return;
+    };
+    let now = ir.held_listed_bodies();
+    for definition in &mut ir.model.product_definitions {
+        let id = &definition.id;
+        let mut lost = false;
+        for representation in definition.representations.iter_mut().flatten() {
+            let Some(RepresentationContent::Listed(content)) = &representation.content else {
+                continue;
+            };
+            let gone = content.bodies.iter().any(|body| {
+                let entry = (id.clone(), body.clone());
+                !now.contains(&entry) && (held.contains(&entry) || named.contains(body.as_str()))
+            });
+            if gone {
+                representation.content = None;
+                lost = true;
+            }
+        }
+        if lost {
+            definition.unstated = Some(crate::topology::Unstated::Members);
+            released.marked.insert(definition.id.as_str().to_owned());
+        }
+    }
+    *held = now;
+}
+
+/// A record a read gave up before it reached the document.
+pub(crate) struct GivenUp {
+    /// Its id.
+    pub(crate) id: String,
+    /// Each text it held.
+    pub(crate) named: BTreeSet<String>,
+    /// Whether it was a stored state of the design, which holds bodies.
+    pub(crate) state: bool,
+}
+
+impl GivenUp {
+    /// The given-up record `id`, of whose text nothing is known.
+    pub(crate) const fn unnamed(id: String) -> Self {
+        Self {
+            id,
+            named: BTreeSet::new(),
+            state: false,
+        }
+    }
 }
 
 /// Releases each id of `ids`, records a read gave up before they reached
@@ -1119,7 +1201,7 @@ fn remove(
 /// one, transitively, marks each record that holds one, and drops each
 /// carrier left with no user (§3.3). An id a record of `ir` holds names that
 /// record, so nothing needs the given-up one, and it releases nothing. Each
-/// id comes with the ids the given-up record named: a carrier, edge, or
+/// record comes with the ids it named: a carrier, edge, or
 /// vertex among them goes where nothing else reaches it, and only where one
 /// does, or the release drops a record, is `ir` walked for them again.
 /// `references`, empty, states which fields of a record name an id.
@@ -1134,30 +1216,36 @@ fn remove(
 pub(crate) fn release_lost(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    given_up: &[(String, BTreeSet<String>)],
+    given_up: &[GivenUp],
     references: References,
     released: &mut Vec<(String, Released)>,
 ) -> Result<(), CodecError> {
-    let lost: BTreeSet<String> = given_up.iter().map(|(id, _)| id.clone()).collect();
+    let lost: BTreeSet<String> = given_up.iter().map(|record| record.id.clone()).collect();
     close_open_rings(ir, &lost);
     let mut cascade = Cascade::filling(ctx, ir, references, &lost)?;
     let Cascade {
         references,
         lazy,
         unreached,
+        listed,
     } = &mut cascade;
-    for (id, named) in given_up {
+    for GivenUp { id, named, state } in given_up {
         let held = references.holds(id);
         let gone = std::iter::once(id.clone()).filter(|_| !held).collect();
-        let named = named.iter().filter(|id| unreached.remove(*id)).count();
+        let carriers = named.iter().filter(|id| unreached.remove(*id)).count();
         let mut release_of = Released::new(id.clone());
         let outcome = release(ctx, ir, references, lazy, gone, Vec::new(), &mut release_of)
             .and_then(|_| {
-                if release_of.dropped.is_empty() && release_of.states.is_empty() && named == 0 {
+                if release_of.dropped.is_empty() && release_of.states.is_empty() && carriers == 0 {
                     return Ok(());
                 }
                 drop_orphans(ctx, ir, references, lazy, unreached, &mut release_of)
             });
+        if *state {
+            release_listed(ir, listed, named, &mut release_of);
+        } else if !release_of.dropped.is_empty() || !release_of.states.is_empty() {
+            release_listed(ir, listed, &BTreeSet::new(), &mut release_of);
+        }
         if !held {
             release_of.dropped.insert(id.clone());
         }

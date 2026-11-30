@@ -3178,6 +3178,30 @@ pub(crate) mod identity_reference_header {
     pub(crate) const ZERO_TAIL_VALUE: u16 = 0x0000;
 }
 
+/// Byte offsets for the `identity_hop_body` record.
+///
+/// Spec §2.3. Record length 14 B.
+///
+/// ```text
+/// Head of an identity-representation object whose `moFR_c` object is tagged and refers to a document already written.
+/// ```
+pub(crate) mod identity_hop_body {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 14;
+    /// Offset of `zero` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const ZERO: usize = 0;
+    /// Stated value of `zero` (`u16`). Spec §2.3.
+    pub(crate) const ZERO_VALUE: u16 = 0x0000;
+    /// Offset of `record_tag` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const RECORD_TAG: usize = 2;
+    /// Offset of `document` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const DOCUMENT: usize = 4;
+    /// Offset of `producer` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const PRODUCER: usize = 6;
+    /// Offset of `timestamp` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const TIMESTAMP: usize = 10;
+}
+
 /// Byte offsets for the `three_int_identity_own` record.
 ///
 /// Spec §2.3. Record length 12 B.

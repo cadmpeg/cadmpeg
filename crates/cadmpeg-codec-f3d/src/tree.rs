@@ -616,6 +616,7 @@ pub(crate) fn own_once(
                     transform: None,
                     suppressed: None,
                     visible: None,
+                    representation: None,
                 });
                 position
             }

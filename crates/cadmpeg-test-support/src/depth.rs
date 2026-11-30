@@ -581,6 +581,7 @@ mod tests {
                 },
                 placement: None,
                 component: None,
+                driven_by: None,
                 unstated: None,
                 native_ref: Some("test:native:object#Box".to_owned()),
             });

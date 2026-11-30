@@ -5,6 +5,33 @@ use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 
+fn thicken_losses(feature: &Feature) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    crate::feature::thicken_operand_losses(crate::test_support::records::read(
+        std::slice::from_ref(feature),
+    ))
+}
+
+/// Join the faces of features whose records are built from their operations.
+fn project(
+    ctx: &DecodeContext<'_>,
+    features: &mut [Feature],
+    inventory: &crate::feature::FeatureInventory,
+) -> Result<Vec<FeatureInputTopology>, CodecError> {
+    let mut operations = crate::test_support::records::records(features);
+    super::project(ctx, features, &mut operations, inventory)
+}
+
+fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    super::native_losses(&crate::test_support::records::records(features))
+}
+
+fn assumption_losses(
+    features: &[Feature],
+    inventory: &crate::feature::FeatureInventory,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    super::assumption_losses(&crate::test_support::records::records(features), inventory)
+}
+
 const SELECTOR_SOURCE: u32 = 9;
 const SELECTOR_KEY: u32 = 7;
 
@@ -857,18 +884,19 @@ fn an_empty_face_item_selects_no_face_and_an_all_empty_collection_stays_native()
 }
 
 #[test]
-fn only_face_motion_features_take_the_face_join() {
+fn a_feature_without_a_record_takes_no_face_join() {
     let ctx = context();
-    for tag in [None, Some("thicken")] {
-        let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-        feature.source_tag = tag.map(str::to_owned);
-        assert!(
-            project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-                .expect("project")
-                .is_empty()
-        );
-        assert!(native_losses(std::slice::from_ref(&feature)).is_empty());
-    }
+    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let mut operations = Operations::new();
+    assert!(super::project(
+        &ctx,
+        std::slice::from_mut(&mut feature),
+        &mut operations,
+        &inventory
+    )
+    .expect("project")
+    .is_empty());
+    assert!(super::native_losses(&operations).is_empty());
 }
 
 /// Replaces the Move Face operation of a fixture by `definition` under `tag`.
@@ -914,14 +942,6 @@ fn shell_removed_faces_join_like_a_face_collection_and_keep_no_partial_selection
             .is_empty()
     );
     assert!(matches!(faces(&feature), FaceSelection::Native(_)));
-    // A shell without the Shell source tag takes no join.
-    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-    retarget(&mut feature, "other", shell(inventory.properties[0].id()));
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
 }
 
 fn thread(native: String, diameter: Option<f64>) -> FeatureOperation {
@@ -1261,12 +1281,8 @@ fn offset_thicken_fixture(ctx: &DecodeContext<'_>) -> (crate::feature::FeatureIn
 fn a_thicken_face_offset_joins_the_faces_of_every_wrapper_and_keeps_no_partial_selection() {
     let ctx = context();
     let (inventory, mut feature) = offset_thicken_fixture(&ctx);
-    let sources = std::collections::HashSet::from([inventory.features[0].id()]);
     feature.native_ref = Some(inventory.features[0].id());
-    assert_eq!(
-        crate::feature::thicken_operand_losses(std::slice::from_ref(&feature), &sources).len(),
-        1
-    );
+    assert_eq!(thicken_losses(&feature).len(), 1);
     let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
     assert_eq!(states.len(), 1);
     let FaceSelection::Historical {
@@ -1296,9 +1312,7 @@ fn a_thicken_face_offset_joins_the_faces_of_every_wrapper_and_keeps_no_partial_s
     assert!(check(&inventory, &feature, &states));
     // The joined selection no longer counts as a native Thicken operand, and
     // it states the input-revision assumption like every joined face.
-    assert!(
-        crate::feature::thicken_operand_losses(std::slice::from_ref(&feature), &sources).is_empty()
-    );
+    assert!(thicken_losses(&feature).is_empty());
     assert_eq!(
         assumption_losses(std::slice::from_ref(&feature), &inventory).len(),
         1
@@ -1324,31 +1338,6 @@ fn a_thicken_face_offset_joins_the_faces_of_every_wrapper_and_keeps_no_partial_s
             .is_empty()
     );
     assert!(matches!(faces(&feature), FaceSelection::Native(_)));
-}
-
-#[test]
-fn a_thicken_tagged_translation_takes_no_face_join() {
-    let ctx = context();
-    let (inventory, mut feature) = thicken_fixture(&ctx);
-    retarget(
-        &mut feature,
-        "thicken",
-        FeatureOperation::MoveFace {
-            faces: FaceSelection::Native(inventory.properties[0].id()),
-            motion: FaceMotion::Translate {
-                direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                    cadmpeg_ir::units::UnitVector3::X_AXIS,
-                ),
-                distance: cadmpeg_ir::scalar::Length::new(2.0).expect("length"),
-            },
-        },
-    );
-    assert!(selection(&feature).is_none());
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
 }
 
 fn cone(index: usize, sine: f64, radius: f64) -> Record {

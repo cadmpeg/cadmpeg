@@ -1,98 +1,64 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Values of NX operations that remain native in the design layer.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! The expressions an NX operation consumes.
+//!
+//! A parameter use states no operand role. Where no operand of the design
+//! operation states the parameter, it is an option of the operation under the
+//! use's own name.
 
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::ops::sketch::Sketch;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::FeatureOperation as LegacyOperation;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::operation::Stated;
 use crate::loss::NxLossCode;
+use crate::native::operation::Operation;
 
-pub(super) fn project(
-    features: &mut [Feature],
+/// States each use of `operation` that no operand states as an option of the
+/// design operation, or of the sketch that a sketch operation owns. A use that
+/// has no option form charges a loss.
+pub(super) fn bind(
+    operation: &Operation,
+    stated: &mut Stated,
+    sketch: Option<&mut Sketch>,
     parameters: &[DesignParameter],
-    uses: &[crate::native::StatedParameterUse],
-    model: &Model,
     losses: &mut Vec<LossNote>,
 ) {
-    let projected = parameters
-        .iter()
-        .map(|parameter| (&parameter.id, parameter))
-        .collect::<BTreeMap<_, _>>();
-    let mut legacy = BTreeMap::new();
-    for feature in &model.features {
-        legacy
-            .entry(&feature.id)
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(feature));
-    }
-    for feature in features {
-        let feature_id = feature.id.clone();
-        let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
-        else {
+    let mut options = match sketch {
+        Some(sketch) => Some(&mut sketch.native_options),
+        None => native_options(&mut stated.operation),
+    };
+    for parameter_use in &operation.uses {
+        if stated.bound.contains(&parameter_use.id) {
             continue;
-        };
-        let mut bound = BTreeSet::new();
-        for parameter_use in uses
-            .iter()
-            .filter(|parameter_use| parameter_use.consumer == feature_id.as_str())
-        {
-            let Some(id) = crate::native::expression_parameter_id(&parameter_use.expression) else {
-                continue;
-            };
-            let Some(parameter) = projected.get(&id).copied() else {
-                continue;
-            };
-            let Some(option) = binding(parameter) else {
-                continue;
-            };
-            let Some(key) = consumer_key(&parameter_use.id) else {
-                continue;
-            };
-            if let Some(name) = parameter.name.as_ref() {
-                bound.insert(name.as_str());
-            }
-            native_options.insert(key, option);
         }
-        let Some(Some(source)) = legacy.get(&feature_id) else {
-            continue;
-        };
-        let operation = source.evaluation.definition().operation();
-        if let LegacyOperation::Native { parameters, .. } = operation {
-            for name in parameters.keys() {
-                if bound.contains(name.as_str()) {
-                    continue;
-                }
-                losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {feature_id}: native parameter {name} is not stated in the design operation."
-                )));
+        let option = crate::native::expression_parameter_id(&parameter_use.expression)
+            .and_then(|id| parameters.iter().find(|parameter| parameter.id == id))
+            .and_then(option);
+        match (key(&parameter_use.id), option, options.as_deref_mut()) {
+            (Some(key), Some(option), Some(options)) => {
+                options.insert(key, option);
             }
-        } else if !matches!(
-            operation,
-            LegacyOperation::TreeNode { .. } | LegacyOperation::StoredGeometry { .. }
-        ) {
-            losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
-                "feature {feature_id}: the native design operation does not state its operands."
-            )));
+            _ => losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(
+                "feature {}: parameter use {} of expression {} is not stated in the design operation.",
+                operation.id, parameter_use.id, parameter_use.expression
+            ))),
         }
     }
 }
 
 /// `nx:` plus the use id. The id already starts with the codec, so the name
 /// passed to [`CodecName`] is the id without that prefix.
-fn consumer_key(id: &str) -> Option<CodecName> {
+fn key(id: &str) -> Option<CodecName> {
     let name = id.strip_prefix("nx:").unwrap_or(id);
     CodecName::new(&cadmpeg_ir::codec_id!("nx"), name)
 }
 
-fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
+fn option(parameter: &DesignParameter) -> Option<NativeOption> {
     let id = parameter.id.clone();
     Some(match &parameter.kind {
         ValueKind::Quantity(Quantity::LENGTH) => NativeOption::Length(Dimension::Parameter(id)),
@@ -102,5 +68,36 @@ fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
         ValueKind::Boolean => NativeOption::Bool(Dimension::Parameter(id)),
         ValueKind::Text => NativeOption::Text(Dimension::Parameter(id)),
         ValueKind::Quantity(_) | ValueKind::Native(_) => return None,
+    })
+}
+
+/// The options of an operation the decoder states, where its form holds any.
+fn native_options(operation: &mut FeatureOperation) -> Option<&mut NativeOptions> {
+    Some(match operation {
+        FeatureOperation::Datum(value) => &mut value.native_options,
+        FeatureOperation::Extrude(value) => &mut value.native_options,
+        FeatureOperation::Rib(value) => &mut value.native_options,
+        FeatureOperation::Primitive(value) => &mut value.native_options,
+        FeatureOperation::Fillet(value) => &mut value.native_options,
+        FeatureOperation::Chamfer(value) => &mut value.native_options,
+        FeatureOperation::Shell(value) => &mut value.native_options,
+        FeatureOperation::Draft(value) => &mut value.native_options,
+        FeatureOperation::Thicken(value) => &mut value.native_options,
+        FeatureOperation::Offset(value) => &mut value.native_options,
+        FeatureOperation::Hole(value) => &mut value.native_options,
+        FeatureOperation::Thread(value) => &mut value.native_options,
+        FeatureOperation::Pattern(value) => &mut value.native_options,
+        FeatureOperation::Combine(value) => &mut value.native_options,
+        FeatureOperation::Split(value) => &mut value.native_options,
+        FeatureOperation::DeleteBodies(value) => &mut value.native_options,
+        FeatureOperation::Extract(value) => &mut value.native_options,
+        FeatureOperation::DeleteFaces(value) => &mut value.native_options,
+        FeatureOperation::Patch(value) => &mut value.native_options,
+        FeatureOperation::Knit(value) => &mut value.native_options,
+        FeatureOperation::Extend(value) => &mut value.native_options,
+        FeatureOperation::Curve(value) => &mut value.native_options,
+        FeatureOperation::Unresolved { native_options, .. }
+        | FeatureOperation::Native { native_options, .. } => native_options,
+        _ => return None,
     })
 }

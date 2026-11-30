@@ -238,8 +238,13 @@ pub struct SweepSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Leading native sweep enum.
     pub primary_kind: i64,
     /// Cache contract: the revision-gated form, or the legacy solved-cache
-    /// tolerance this construction states instead.
-    pub cache: CacheContract<SweepRevisionForm<R>>,
+    /// tolerance this construction states instead. Absent: it states neither.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    pub cache: Option<CacheContract<SweepRevisionForm<R>>>,
     /// Structurally selected sweep layout.
     pub layout: SweepSurfaceLayout<R, V, P>,
     /// Six ordered solved-surface discontinuity arrays.
@@ -251,3 +256,4 @@ pub struct SweepSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
 cadmpeg_core::named_optional_field!(deserialize_profile_frame<P, V>, (P, V), "profile_frame");
 cadmpeg_core::named_optional_field!(deserialize_auxiliary_curve, CurveId, "auxiliary_curve");
 cadmpeg_core::named_optional_field!(deserialize_legacy_flag, bool, "legacy_flag");
+cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

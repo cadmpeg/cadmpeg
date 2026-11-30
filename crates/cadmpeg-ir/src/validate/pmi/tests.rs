@@ -45,6 +45,7 @@ fn design_parameter(key: &str, kind: ValueKind) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -459,7 +460,7 @@ fn basic_and_single_limit_need_a_stated_nominal() {
 }
 
 #[test]
-fn decimals_need_a_stated_length_or_angle_nominal() {
+fn decimals_are_a_length_or_angle_key() {
     let mut ir = document([
         stating(
             PmiDimensionKind::Size,
@@ -473,23 +474,44 @@ fn decimals_need_a_stated_length_or_angle_nominal() {
             None,
             Some(1),
         ),
+        stating(PmiDimensionKind::Size, None, None, Some(2)),
+        stating(PmiDimensionKind::Angular, None, None, Some(1)),
+        stating(
+            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("offset")),
+            Some(literal(10.0, PmiQuantity::Length)),
+            None,
+            Some(2),
+        ),
         stating(PmiDimensionKind::Size, None, None, None),
     ]);
     assert_errors(&mut ir, "", 0);
 
     let mut ir = document([
-        stating(PmiDimensionKind::Size, None, None, Some(2)),
         stating(
             PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("ratio")),
             Some(literal(0.5, PmiQuantity::Ratio)),
             None,
             Some(2),
         ),
+        stating(
+            PmiDimensionKind::Area {
+                holes_excluded: None,
+            },
+            None,
+            None,
+            Some(2),
+        ),
+        stating(
+            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("note")),
+            None,
+            None,
+            Some(2),
+        ),
     ]);
     assert_errors(
         &mut ir,
-        "states `decimals` and no nominal with a length or angle quantity",
-        2,
+        "states `decimals` for a quantity that is no length or angle",
+        3,
     );
 }
 
@@ -501,6 +523,137 @@ fn warnings(ir: &mut CadIr) -> Vec<Finding> {
         .into_iter()
         .filter(|finding| finding.check == Check::Pmi && finding.severity == Severity::Warning)
         .collect()
+}
+
+#[test]
+fn a_bound_dimension_restating_its_parameters_decimals_is_a_warning() {
+    let mut ir = bound_document(
+        [("length", ValueKind::Quantity(Quantity::LENGTH))],
+        [stating(
+            PmiDimensionKind::Size,
+            Some(Dimension::Parameter(parameter_id("length"))),
+            None,
+            Some(2),
+        )],
+    );
+    ir.design.parameters[0].decimals = Some(3);
+    assert!(warnings(&mut ir).is_empty());
+    ir.design.parameters[0].decimals = Some(2);
+    let found = warnings(&mut ir);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].message.contains("(D60)"), "{found:#?}");
+}
+
+fn part_rule(ir: &mut CadIr, general: crate::products::GeneralTolerance) {
+    let part = crate::validate::design::fixture::id::<ProductDefinitionId>("definition", "part");
+    ir.model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part)
+        .expect("part")
+        .general_tolerance = Some(general);
+}
+
+fn uniform_linear() -> crate::products::GeneralTolerance {
+    crate::products::GeneralTolerance {
+        linear: Some(crate::products::LinearGeneral::Uniform(deviations(
+            -0.1, 0.1,
+        ))),
+        angular: None,
+    }
+}
+
+#[test]
+fn a_general_dimension_takes_its_contexts_rule() {
+    let mut ir = crate::validate::design::fixture::document();
+    let face = ir.geometry.faces[0].id.clone();
+    let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
+    dimension.tolerance = Some(Tolerance::General);
+    ir.model.pmi.push(PmiAnnotation::new(
+        pmi_id("general"),
+        vec![InstanceTarget::new(PmiTarget::Face { face: face.clone() })],
+        PmiDefinition::Dimension(dimension),
+    ));
+    assert_errors(
+        &mut ir,
+        "states no general tolerance rule for its quantity",
+        1,
+    );
+
+    part_rule(&mut ir, uniform_linear());
+    assert_errors(&mut ir, "", 0);
+
+    part_rule(
+        &mut ir,
+        crate::products::GeneralTolerance {
+            linear: Some(crate::products::LinearGeneral::Iso2768(
+                crate::products::LinearGeneralClass::Fine,
+            )),
+            angular: None,
+        },
+    );
+    assert_errors(&mut ir, "states no entry for it", 1);
+    let PmiDefinition::Dimension(dimension) = &mut ir.model.pmi[0].definition else {
+        panic!("dimension");
+    };
+    dimension.nominal = Some(Dimension::Literal(
+        PmiValue::new(10.0, PmiQuantity::Length).expect("finite length"),
+    ));
+    assert_errors(&mut ir, "", 0);
+
+    ir.model.pmi[0].targets.push(unresolved("aspect"));
+    assert_errors(&mut ir, "targets name no context definition", 1);
+
+    ir.model.pmi[0].targets.pop();
+    let other = crate::validate::design::fixture::id::<ProductDefinitionId>("definition", "other");
+    ir.model
+        .product_definitions
+        .push(crate::products::ProductDefinition::new(
+            other.clone(),
+            crate::products::Storage::Embedded,
+        ));
+    ir.model.pmi[0]
+        .targets
+        .push(InstanceTarget::new(PmiTarget::Product { product: other }));
+    assert_errors(&mut ir, "targets name more than one context definition", 1);
+}
+
+#[test]
+fn a_general_dimension_on_a_feature_uses_the_scope_owner() {
+    let mut ir = crate::validate::design::fixture::document();
+    let mut dimension = PmiDimension::new(PmiDimensionKind::Size);
+    dimension.tolerance = Some(Tolerance::General);
+    ir.model.pmi.push(PmiAnnotation::new(
+        pmi_id("feature"),
+        vec![InstanceTarget::new(PmiTarget::Feature {
+            feature: crate::validate::design::fixture::feature("fillet"),
+        })],
+        PmiDefinition::Dimension(dimension),
+    ));
+    assert_errors(
+        &mut ir,
+        "states no general tolerance rule for its quantity",
+        1,
+    );
+    part_rule(&mut ir, uniform_linear());
+    assert_errors(&mut ir, "", 0);
+}
+
+#[test]
+fn a_curve_length_path_is_part_of_the_context() {
+    let mut ir = crate::validate::design::fixture::document();
+    let face = ir.geometry.faces[0].id.clone();
+    let mut dimension = PmiDimension::new(PmiDimensionKind::CurveLength {
+        path: vec![InstanceTarget::new(PmiTarget::Face { face })],
+    });
+    dimension.tolerance = Some(Tolerance::General);
+    ir.model.pmi.push(PmiAnnotation::new(
+        pmi_id("length"),
+        Vec::new(),
+        PmiDefinition::Dimension(dimension),
+    ));
+    part_rule(&mut ir, uniform_linear());
+    assert_errors(&mut ir, "", 0);
 }
 
 #[test]
@@ -812,6 +965,16 @@ fn first_side_divides_only_a_kind_that_has_sides_and_stays_in_range() {
 
     ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
     assert_errors(&mut ir, "unused", 0);
+}
+
+#[test]
+fn a_marked_annotation_with_a_dangling_target_keeps_the_finding() {
+    let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Size));
+    ir.model.pmi[0].targets = vec![InstanceTarget::new(PmiTarget::Face {
+        face: crate::ids::FaceId::mint("test:model:face#missing").expect("valid identity"),
+    })];
+    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_errors(&mut ir, "unresolved PMI target", 1);
 }
 
 #[test]

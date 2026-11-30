@@ -3,28 +3,23 @@
 
 use std::collections::BTreeMap;
 
+use crate::feature::maps::BodyOperand;
+use crate::feature::operation::{PatternLaw, Seed};
 use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::{
     body as new,
-    shared::{
-        CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides,
-        Spacing,
-    },
+    shared::{LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides, Spacing},
 };
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed, PatternTransform};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::{selections, swept, Projected};
 
-pub(super) fn plane(
-    origin: FinitePoint3,
-    normal: FeatureDirection3,
-) -> Projected<Construction<kinds::Plane>> {
+fn plane(origin: FinitePoint3, normal: FeatureDirection3) -> Projected<Construction<kinds::Plane>> {
     let normal = swept::direction(normal)?
         .resolved
         .ok_or("the mirror normal is absent")?;
@@ -72,46 +67,44 @@ fn run(
     })
 }
 
-pub(super) fn project(seeds: &[PatternSeed], pattern: &PatternKind) -> Projected<new::Pattern> {
-    let seeds = if seeds
-        .iter()
-        .all(|seed| matches!(seed, PatternSeed::Feature(_)))
-    {
+pub(in crate::design_v11::operations) fn from_record(
+    seeds: &[Seed],
+    law: &PatternLaw,
+) -> Projected<new::Pattern> {
+    let seeds = if seeds.iter().all(|seed| matches!(seed, Seed::Feature(_))) {
         new::PatternSeeds::Features {
             features: selections::selection(
                 seeds
                     .iter()
                     .map(|seed| match seed {
-                        PatternSeed::Feature(id) => Ok(selections::picked(
+                        Seed::Feature(id) => Ok(selections::picked(
                             cadmpeg_ir::design::selection::PickTarget::FeatureResult(id.clone()),
                         )),
-                        _ => Err("the pattern mixes seed kinds"),
+                        Seed::Bodies(_) => Err("the pattern mixes seed kinds"),
                     })
                     .collect::<Projected<_>>()?,
             )?,
             method: None,
         }
-    } else if let [PatternSeed::Bodies(bodies)] = seeds {
+    } else if let [Seed::Bodies(bodies)] = seeds {
         new::PatternSeeds::Bodies {
-            bodies: selections::set(selections::bodies(bodies)?)?,
+            bodies: selections::set(selections::state_body(Some(bodies))?)?,
             join: None,
         }
-    } else if let [PatternSeed::Faces(faces)] = seeds {
-        new::PatternSeeds::Faces(selections::face(faces)?)
     } else {
         return Err("the pattern mixes seed kinds or has untyped seeds");
     };
     let mut overrides = Vec::new();
-    let layout = match pattern.definition() {
-        PatternTransform::Linear {
+    let layout = match law {
+        PatternLaw::Linear {
             direction,
             spacing,
             count,
             second,
-            omitted_instances,
+            omitted,
             symmetric,
         } => {
-            for index in omitted_instances {
+            for index in omitted {
                 overrides.push(new::InstanceOverride {
                     index: InstanceIndex(
                         index
@@ -144,41 +137,47 @@ pub(super) fn project(seeds: &[PatternSeed], pattern: &PatternKind) -> Projected
                 seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
             })
         }
-        PatternTransform::Circular {
-            axis_origin,
-            axis_dir,
-            angle,
-            count,
-        } => PatternLayout::Circular(CircularLayout {
-            axis: swept::axis(*axis_origin, *axis_dir)?,
-            angular: PatternRun {
-                spacing: Spacing::Span {
-                    count: Some(Dimension::Literal(*count)),
-                    span: Some(Dimension::Literal(
-                        cadmpeg_ir::scalar::Angle::new(angle.get())
-                            .ok_or("the pattern angle is invalid")?,
-                    )),
-                },
-                sides: Some(RunSides::One),
-                seed: None,
-                increments: Vec::new(),
-            },
-            radial: None,
-            orientation: None,
-        }),
-        PatternTransform::Mirror {
-            plane_origin,
-            plane_normal,
-        } => PatternLayout::Mirror(MirrorLayout {
-            plane: plane(*plane_origin, *plane_normal)?,
+        PatternLaw::Mirror { origin, normal } => PatternLayout::Mirror(MirrorLayout {
+            plane: plane(*origin, *normal)?,
             stitch_tolerance: None,
         }),
-        _ => return Err("the pattern layout requires additional v11 operands"),
     };
     Ok(new::Pattern {
         seeds,
         layout,
         instances: new::PatternInstances::Implicit(overrides),
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+    })
+}
+
+/// Bodies mirrored across a plane. The record does not say whether the source
+/// stays, so the pattern states no join. `named` is the plane's own record,
+/// where it has one.
+pub(in crate::design_v11::operations) fn mirrored_bodies(
+    source: &BodyOperand,
+    origin: FinitePoint3,
+    normal: UnitVector3,
+    named: Option<&str>,
+) -> Projected<new::Pattern> {
+    let mut plane = plane(origin, FeatureDirection3::from(normal))?;
+    if let Some(named) = named {
+        plane
+            .inputs
+            .push(swept::reference(selections::selection(vec![
+                selections::named(named, None)?,
+            ])?));
+    }
+    Ok(new::Pattern {
+        seeds: new::PatternSeeds::Bodies {
+            bodies: selections::set(selections::state_body(Some(source))?)?,
+            join: None,
+        },
+        layout: PatternLayout::Mirror(MirrorLayout {
+            plane,
+            stitch_tolerance: None,
+        }),
+        instances: new::PatternInstances::Implicit(Vec::new()),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })

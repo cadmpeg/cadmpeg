@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part 10, Assembly operations (§6.7): own-occurrence bases, the order of
-//! placements, spans, couplings, and participant operands.
+//! placements, spans, couplings, participant operands, and the definitions
+//! a driven feature belongs to.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,10 +9,12 @@ use super::{
     assert_no_finding_containing, combine, empty_construction, entity, feature, hole, in_context,
     joint, named, own_occurrences, participant, pick, split_by_tools, unread, with,
 };
-use crate::design::container::{Container, UnorderedKind};
-use crate::design::feature::{FeatureOperation, OperationFamily};
+use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
 use crate::design::names::NameKind;
-use crate::design::ops::assembly::{Place, PlaceSet, PlacementBase};
+use crate::design::ops::assembly::{
+    AssemblyContext, ContextEffect, Place, PlaceSet, PlacementBase,
+};
 use crate::design::ops::body::{Kept, NewComponent, SplitMode};
 use crate::design::ops::dressup::StageHole;
 use crate::design::ops::shared::{Coupling, JointConnector, JointKind};
@@ -253,6 +256,52 @@ fn a_piece_pick_of_an_assembly_split_is_of_a_participant() {
     const FRAGMENT: &str = "a piece pick targets an entity of no participant";
     assert_no_finding_containing(&pieces("a"), FRAGMENT);
     assert_finding(&pieces("b"), FRAGMENT);
+}
+
+/// The fixture's extrude driven by the cut of a second scope, `assembly`,
+/// whose `Definitions` participant is `a`, an occurrence of `prototype`.
+fn driven(prototype: &str) -> CadIr {
+    let mut ir = fixture::document();
+    add_definition(&mut ir, "assembly");
+    if prototype != "part" {
+        add_definition(&mut ir, prototype);
+    }
+    add_occurrence(&mut ir, "a", prototype, "assembly");
+    let mut cut = fixture::unresolved("cut", OperationFamily::Extrude);
+    cut.definition.assembly = Some(AssemblyContext {
+        participants: BTreeMap::from([(
+            Some(ContextEffect::Definitions),
+            named(vec![participant("a")]),
+        )]),
+    });
+    ir.design.features.push(cut);
+    ir.design.containers.push(Container::Ordered {
+        id: id("container", "assembly"),
+        kind: OrderedKind::Timeline,
+        members: vec![Member::Feature(feature("cut"))],
+        folders: Vec::new(),
+        rollback: Some(Rollback::End),
+        placement: None,
+    });
+    ir.design.scopes.push(DesignScope {
+        definition: id("definition", "assembly"),
+        roots: vec![id("container", "assembly")],
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    });
+    ir.design.features[0].driven_by = Some(Driver::Feature(feature("cut")));
+    ir
+}
+
+#[test]
+fn a_driven_feature_belongs_to_a_definition_its_driver_changes() {
+    const FRAGMENT: &str = "whose Definitions participants resolve in no definition";
+    assert_no_finding_containing(&driven("part"), FRAGMENT);
+    assert_finding(&driven("other"), FRAGMENT);
 }
 
 #[test]

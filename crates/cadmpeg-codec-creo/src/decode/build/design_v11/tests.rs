@@ -51,16 +51,21 @@ fn part(bodies: &[&str]) -> (CadIr, ProductDefinitionId) {
     (ir, definition)
 }
 
+fn feature_carriers(records: Vec<FeatureRecord>) -> SourceUnitCarriers {
+    let mut carriers = SourceUnitCarriers::default();
+    for record in records {
+        carriers.admit_feature(record).expect("feature");
+    }
+    carriers
+}
+
 /// The design of a model with `records`, `sections`, and one body, and the
 /// losses of its projection.
 fn project_model(
     records: Vec<FeatureRecord>,
     sections: Vec<crate::decode::section::Section>,
 ) -> (CadIr, Vec<LossNote>) {
-    let mut carriers = SourceUnitCarriers::default();
-    for record in records {
-        carriers.admit_feature(record).expect("feature");
-    }
+    let carriers = &mut feature_carriers(records);
     let (mut ir, definition) = part(&["1"]);
     for section in sections {
         carriers.admit_section(&mut ir, section).expect("section");
@@ -70,7 +75,7 @@ fn project_model(
         project(
             ctx,
             &crate::test_support::empty_container_scan(),
-            &carriers,
+            carriers,
             &mut ir,
             &definition,
             &mut losses,
@@ -532,4 +537,89 @@ fn fixture_decodes_state_a_scope_that_passes_the_design_checks() {
             }
         }
     }
+}
+
+#[test]
+fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
+    use crate::decode::operation::{Effect, Extrude, Profile, Revolve, Travel};
+    let extrude = |effect| {
+        Operation::Extrude(Extrude {
+            profile: Profile::Unread,
+            travel: Travel::Unread,
+            extent: None,
+            effect,
+            solid: None,
+        })
+    };
+    let revolve = Operation::Revolve(Revolve {
+        profile: Profile::Unread,
+        axis: None,
+        angle: None,
+        effect: Effect::Join,
+        solid: None,
+    });
+    let records = vec![
+        record(1, extrude(Effect::NewBody)),
+        record(2, revolve),
+        record(3, extrude(Effect::Cut)),
+        record(4, extrude(Effect::Unread)),
+    ];
+    let carriers = feature_carriers(records.clone());
+    let (ir, _) = project_model(records, Vec::new());
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.operations = (1..=4)
+        .map(|feature_id| crate::feature::operations::FeatureOperation {
+            feature_id,
+            kind: crate::feature::operations::OperationKind::Native,
+            name: crate::feature::operations::OperationName::Derived,
+            recipe: crate::feature::operations::RecipeResolution::None,
+            display_state_conflict: false,
+            depdb: None,
+            offset: 0,
+        })
+        .collect();
+    let marks = |scan: &ContainerScan| {
+        let mut annotations = AnnotationBuilder::new();
+        mark_inferred(scan, &carriers, &ir, &mut annotations).expect("marks");
+        let annotations = annotations.build();
+        let unresolved =
+            cadmpeg_ir::validate::validate_neutral_with_annotations(&ir, &annotations, Vec::new())
+                .expect("validation")
+                .findings
+                .into_iter()
+                .filter(|finding| finding.check == Check::Annotations)
+                .map(|finding| finding.message)
+                .collect::<Vec<_>>();
+        assert!(unresolved.is_empty(), "{unresolved:?}");
+        annotations
+            .exactness()
+            .iter()
+            .flat_map(|(key, note)| {
+                note.fields()
+                    .iter()
+                    .map(|(field, mark)| (key.to_string(), field.as_str().to_owned(), *mark))
+            })
+            .collect::<Vec<_>>()
+    };
+    let boolean = |key: u32| {
+        (
+            feature_id(key).to_string(),
+            "definition.operation.value.output.boolean".to_owned(),
+            Exactness::Inferred,
+        )
+    };
+    assert_eq!(marks(&scan), [boolean(1), boolean(2)]);
+    scan.features.operations.pop();
+    assert_eq!(
+        marks(&scan),
+        [
+            boolean(1),
+            boolean(2),
+            (
+                "creo:model:timeline#root".to_owned(),
+                "value.members".to_owned(),
+                Exactness::Inferred,
+            ),
+        ]
+    );
 }

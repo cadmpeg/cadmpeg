@@ -543,7 +543,10 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::Dependencies,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component | FeatureField::Unstated => &[],
+        FeatureField::Placement
+        | FeatureField::Component
+        | FeatureField::DrivenBy
+        | FeatureField::Unstated => &[],
     }
 }
 
@@ -563,6 +566,7 @@ fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
         ParameterField::NativeRef => &[ModelParameterField::NativeRef],
         ParameterField::Scope
         | ParameterField::Tolerance
+        | ParameterField::Decimals
         | ParameterField::Comment
         | ParameterField::NativeOptions
         | ParameterField::SourceSettings => &[],

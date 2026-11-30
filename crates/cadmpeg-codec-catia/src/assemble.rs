@@ -164,7 +164,7 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
                     .map(|surface| Carrier::Surface(surface.as_str()))
             })
             .collect(),
-        ProceduralCurveDefinition::SurfaceCurve { family } => {
+        ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
             let reads = family
                 .context()
                 .sides()
@@ -1480,10 +1480,9 @@ mod route_tests {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surface_id,
                     2.0,
-                    Some(1),
-                    Some(1),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 1,
+                        v_sense: 1,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },
@@ -1508,11 +1507,8 @@ mod route_tests {
         ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
             *definition = ProceduralSurfaceDefinition::Exact(
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges: [[0.0, 1.0], [0.0, 1.0]],
-                        extension: 0,
-                        cache: None,
-                    },
+                    Some([[0.0, 1.0], [0.0, 1.0]]),
+                    None,
                 )
                 .expect("finite ordered exact-spline fixture ranges"),
             );
@@ -1549,10 +1545,9 @@ mod route_tests {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         surface_id(index + 1),
                         2.0,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },

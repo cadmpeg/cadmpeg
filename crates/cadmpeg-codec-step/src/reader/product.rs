@@ -307,6 +307,7 @@ pub(super) fn decode(
                 part_number: product_id.clone(),
                 title: None,
                 bom_properties: BTreeMap::new(),
+                generated_from: None,
                 bodies,
                 native_ref: Some(
                     definition.map_or_else(|| format!("#{step_id}"), |id| format!("#{id}")),
@@ -314,8 +315,12 @@ pub(super) fn decode(
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
+                representations: None,
+                default_representation: None,
                 units: None,
+                general_tolerance: None,
                 unstated: None,
+                active: None,
             });
 
             let grouped = product_definition_ids_by_source.entry(step_id).or_default();

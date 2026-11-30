@@ -187,7 +187,7 @@ impl DecodedProceduralSurface {
                             None,
                             Some(parameter_interval),
                             transposed,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                     })
                     .map_err(reject_payload)?,
@@ -202,10 +202,7 @@ impl DecodedProceduralSurface {
                 let second = commit_child(1, "second", second)?;
                 ProceduralSurfaceDefinition::Sum(
                     cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction::try_new(
-                        first,
-                        second,
-                        basepoint,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        first, second, basepoint, None,
                     )
                     .map_err(reject_payload)?,
                 )

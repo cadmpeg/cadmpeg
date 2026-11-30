@@ -5,12 +5,10 @@ use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::Length;
 
+use super::operation::{operands::FaceRead, Operation};
 use super::{
     parse_enumeration, property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
@@ -132,7 +130,7 @@ pub(crate) fn operation<'a>(
     parameter: impl Fn(PmDcReference) -> Option<(&'a crate::design::PmDcParameter, &'a ParameterValue)>,
     dimension: impl Fn(PmDcReference) -> Option<&'a super::revolve::Dimension>,
     record_type_at: impl Fn(u32) -> Option<&'a str>,
-) -> Result<FeatureOperation, NativeReason> {
+) -> Result<Operation, NativeReason> {
     if source.properties.references().len() != 18 {
         return Err(NativeReason::Slots);
     }
@@ -227,16 +225,15 @@ pub(crate) fn operation<'a>(
         .map_err(|_| NativeReason::Slot(6))?;
     if offset {
         let distance = offset_distance(source, property, parameter, dimension)?;
-        return Ok(FeatureOperation::MoveFace {
-            faces: FaceSelection::Native(selections.id()),
-            motion: FaceMotion::Offset { distance },
+        return Ok(Operation::OffsetFaces {
+            faces: FaceRead::Native(selections.id()),
+            distance,
         });
     }
-    Ok(FeatureOperation::thicken(
-        FaceSelection::Native(selections.id()),
-        Some(thickness),
-        None,
-    ))
+    Ok(Operation::Thicken {
+        faces: FaceRead::Native(selections.id()),
+        thickness,
+    })
 }
 
 fn offset_distance<'a>(
