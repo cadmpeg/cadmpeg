@@ -6,6 +6,7 @@
 //! 2.5 mm radius and 20 mm height). The expected boxes are the placements that
 //! the builder recorded from the Alibre solver, in millimetres.
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::products::{
     JointConnector, JointOperands, OperandContainer, PairedJointKind, PlaneSense,
@@ -152,11 +153,14 @@ fn pairs(result: &DecodeResult) -> Vec<Pair<'_>> {
         .model
         .assembly_joints
         .iter()
-        .filter_map(|joint| match joint.operands() {
-            JointOperands::Pair {
+        .filter_map(|joint| {
+            let JointOperands::Pair {
                 kind, connectors, ..
-            } => Some((kind, &**connectors)),
-            _ => None,
+            } = joint.operands()
+            else {
+                return None;
+            };
+            Some((kind, &**connectors))
         })
         .collect()
 }
@@ -274,8 +278,8 @@ fn a_distance_constraint_on_faces_states_the_signed_separation() {
 #[test]
 fn an_angle_constraint_on_faces_is_the_angle_between_their_outward_normals() {
     for (bytes, name, angle) in [
-        (M04A, "M04a", 0.523_598_775_598_299),
-        (M04B, "M04b", 1.047_197_551_196_6),
+        (M04A, "M04a", std::f64::consts::FRAC_PI_6),
+        (M04B, "M04b", std::f64::consts::FRAC_PI_3),
     ] {
         let result = single(bytes, name);
         let [(kind, connectors)] = pairs(&result)[..] else {
@@ -427,7 +431,7 @@ fn a_second_configuration_is_a_design_configuration_of_the_root() {
         .design
         .configurations
         .iter()
-        .map(|configuration| configuration.name.as_ref().map(|name| name.as_str()))
+        .map(|configuration| configuration.name.as_ref().map(NonBlankString::as_str))
         .collect::<Vec<_>>();
     assert_eq!(names, [Some("Config<1>"), Some("Alt")]);
     let positions = ir

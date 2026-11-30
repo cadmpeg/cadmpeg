@@ -670,11 +670,17 @@ fn a_configuration_states_the_occurrences_that_differ_from_the_active_one() {
     let configurations = &ir.design.configurations;
     assert_eq!(configurations.len(), 2);
     assert_eq!(
-        configurations[0].name.as_ref().map(|name| name.as_str()),
+        configurations[0]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("Config<1>")
     );
     assert_eq!(
-        configurations[1].name.as_ref().map(|name| name.as_str()),
+        configurations[1]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("Config<2>")
     );
     assert_eq!(configurations[0].position, Some(0));
