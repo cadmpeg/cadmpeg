@@ -34,11 +34,13 @@ impl Patcher<'_> {
             return Err("no stored end spec states the reversal".into());
         }
         let configurations = &self.written.model.configurations;
-        let lane_configurations =
-            configuration_lane_assignments(configurations, &self.native.feature_input_lanes)
-                .into_iter()
-                .map(|(configuration, lane)| (lane, &configurations[configuration]))
-                .collect::<HashMap<_, _>>();
+        let lane_configurations = configuration_lane_assignments(
+            crate::arenas::configurations::slots(configurations),
+            &self.native.feature_input_lanes,
+        )
+        .into_iter()
+        .map(|(configuration, lane)| (lane, &configurations[configuration]))
+        .collect::<HashMap<_, _>>();
         let mut elsewhere = BTreeMap::new();
         let mut payloads = BTreeMap::new();
         for anchor in &anchors {

@@ -56,7 +56,11 @@ fn front_offset_pair(distance: f64) {
                 distance: actual,
             }) if feature == &features[0].id && actual.get() == distance
         ));
-        let frames = lane_sketch_plane_frames(&features, &histories, &lane);
+        let frames = lane_sketch_plane_frames(
+            &crate::test_support::design_read::nodes(&features),
+            &histories,
+            &lane,
+        );
         let front = frames.get(&2).expect("Front sketch frame").as_tuple();
         let offset = frames.get(&7).expect("offset sketch frame").as_tuple();
         assert_eq!(front.0, Point3::new(0.0, 0.0, 0.0));
@@ -132,7 +136,11 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
             references: Vec::new(),
             sketch_entities: Vec::new(),
         };
-        let frames = lane_sketch_plane_frames(&features, &histories, &lane);
+        let frames = lane_sketch_plane_frames(
+            &crate::test_support::design_read::nodes(&features),
+            &histories,
+            &lane,
+        );
         let result = frames
             .get(&7)
             .expect("resolved support offset frame")

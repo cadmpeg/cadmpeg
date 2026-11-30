@@ -222,7 +222,10 @@ impl Patcher<'_> {
             .iter_mut()
             .find(|stated| stated.id == configuration.id)
         {
-            stated.parameter_values.insert(parameter.id.clone(), value);
+            stated.parameter_values.insert(
+                parameter.id.clone(),
+                crate::arenas::parameters::value(&value),
+            );
         }
         Ok(())
     }
@@ -239,7 +242,7 @@ impl Patcher<'_> {
             .parameters
             .iter()
             .find(|candidate| candidate.id == *parameter)
-            .filter(|parameter| !is_reference_relation_parameter(parameter))?;
+            .filter(|parameter| !is_reference_relation_parameter(&parameter.properties))?;
         let owner = parameter.owner.as_ref()?;
         let record = model
             .features
@@ -247,10 +250,12 @@ impl Patcher<'_> {
             .find(|feature| feature.id == *owner)?
             .native_ref
             .as_deref()?;
-        let (_, lane_index) =
-            configuration_lane_assignments(&model.configurations, &self.native.feature_input_lanes)
-                .into_iter()
-                .find(|(index, _)| model.configurations[*index].id == *configuration)?;
+        let (_, lane_index) = configuration_lane_assignments(
+            crate::arenas::configurations::slots(&model.configurations),
+            &self.native.feature_input_lanes,
+        )
+        .into_iter()
+        .find(|(index, _)| model.configurations[*index].id == *configuration)?;
         let lane = &self.native.feature_input_lanes[lane_index];
         let names = lane
             .names
