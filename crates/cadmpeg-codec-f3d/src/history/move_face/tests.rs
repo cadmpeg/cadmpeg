@@ -4,7 +4,8 @@ use super::{
     shared_surface_selection,
 };
 use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalPlane, AsmHistoricalTopology,
+    AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalPlane,
+    AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::serde_erase::json;
@@ -608,4 +609,105 @@ fn a_member_recipe_selection_takes_precedence_over_the_shared_surface_reading() 
         super::group_selection(None, None, shared),
         Some(vec![40, 41])
     );
+}
+
+fn torus_rows(
+    surface: i64,
+    center: Point3,
+    minor: f64,
+) -> (AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius) {
+    (
+        AsmHistoricalSurfaceAxis {
+            surface,
+            origin: center,
+            direction: NORMAL_Z,
+        },
+        AsmHistoricalSurfaceRadius {
+            surface,
+            radius: minor,
+        },
+    )
+}
+
+/// Faces 10 and 40: a plane at z = 0 and a torus centred at z = 0.
+fn blend_input() -> AsmHistoricalTopology {
+    let (axis, radius) = torus_rows(400, Point3::new(1.0, 2.0, 0.0), 0.5);
+    AsmHistoricalTopology {
+        faces: vec![10, 40],
+        face_surfaces: vec![binding(10, 100), binding(40, 400)],
+        surface_planes: vec![plane(100, 0.0)],
+        surface_axes: vec![axis],
+        surface_radii: vec![radius],
+        ..AsmHistoricalTopology::default()
+    }
+}
+
+/// The blend input with the plane at z = 2 and the torus centre at `center_z`.
+fn blend_output(center_z: f64, minor: f64) -> AsmHistoricalTopology {
+    let (axis, radius) = torus_rows(410, Point3::new(1.0, 2.0, center_z), minor);
+    AsmHistoricalTopology {
+        face_surfaces: vec![binding(10, 110), binding(40, 410)],
+        surface_planes: vec![plane(110, 2.0)],
+        surface_axes: vec![axis],
+        surface_radii: vec![radius],
+        ..blend_input()
+    }
+}
+
+fn select_blend(
+    members: &[u32],
+    motion: &FaceMotion,
+    output: &AsmHistoricalTopology,
+) -> Option<Vec<i64>> {
+    let updated: BTreeSet<i64> = [10, 40].into_iter().collect();
+    moved_face_selection(members, motion, &updated, &blend_input(), output)
+}
+
+#[test]
+fn a_torus_row_that_follows_a_translation_moves_but_is_no_member() {
+    let motion = translate(0.0, 0.0, 2.0);
+    let output = blend_output(2.0, 0.5);
+    assert_eq!(select_blend(&[1], &motion, &output), Some(vec![10]));
+    assert_eq!(select_blend(&[1, 2], &motion, &output), Some(vec![10, 40]));
+}
+
+#[test]
+fn a_torus_row_that_follows_a_complete_motion_is_no_member() {
+    let motion = complete_motion([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 2.]]);
+    assert_eq!(
+        select_blend(&[1], &motion, &blend_output(2.0, 0.5)),
+        Some(vec![10])
+    );
+}
+
+#[test]
+fn a_torus_row_that_stays_or_changes_radius_does_not_follow() {
+    let motion = translate(0.0, 0.0, 2.0);
+    assert_eq!(
+        select_blend(&[1], &motion, &blend_output(0.0, 0.5)),
+        Some(vec![10])
+    );
+    assert_eq!(
+        select_blend(&[1], &motion, &blend_output(2.0, 0.75)),
+        Some(vec![10])
+    );
+    assert_eq!(
+        select_blend(&[1, 2], &motion, &blend_output(2.0, 0.75)),
+        None
+    );
+}
+
+#[test]
+fn a_torus_row_states_no_selection_for_an_offset() {
+    assert_eq!(
+        select_blend(&[1], &offset(2.0), &blend_output(2.0, 0.5)),
+        None
+    );
+}
+
+#[test]
+fn a_surface_with_an_axis_but_no_radius_row_has_no_carrier() {
+    let mut output = blend_output(2.0, 0.5);
+    output.surface_radii.clear();
+    assert_eq!(select_blend(&[1], &translate(0.0, 0.0, 2.0), &output), None);
 }

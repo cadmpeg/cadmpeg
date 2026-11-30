@@ -84,6 +84,33 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                 && (shift - direction.scale(distance.get())).norm()
                     <= FACE_MOTION_POSITION_TOLERANCE
         }
+        (
+            FaceMotion::Translate {
+                direction,
+                distance,
+            },
+            Carrier::Torus(before),
+            Carrier::Torus(after),
+        ) => {
+            let shift = after.center.vector_from(before.center);
+            same_direction(before.axis, after.axis) == Some(true)
+                && close(after.minor_radius - before.minor_radius)
+                && (shift - direction.scale(distance.get())).norm()
+                    <= FACE_MOTION_POSITION_TOLERANCE
+        }
+        (FaceMotion::Transform { transform }, Carrier::Torus(before), Carrier::Torus(after)) => {
+            let (Some(center), Some(axis)) = (
+                transform.apply_point(before.center),
+                transform.apply_vector(before.axis),
+            ) else {
+                return false;
+            };
+            (after.center.vector_from(before.center).norm() > FACE_MOTION_POSITION_TOLERANCE
+                || same_direction(before.axis, after.axis) == Some(false))
+                && center.get().vector_from(after.center).norm() <= FACE_MOTION_POSITION_TOLERANCE
+                && same_direction(axis.get(), after.axis) == Some(true)
+                && close(after.minor_radius - before.minor_radius)
+        }
         (FaceMotion::Offset { distance }, Carrier::Plane(before), Carrier::Plane(after)) => {
             let Some(normal) = before.normal.unit() else {
                 return false;
@@ -108,9 +135,9 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
 }
 
 /// Faces of the input state that the motion moves, sorted: the updated faces
-/// whose plane or cylinder row follows the motion. `None` when an updated face
-/// has no plane or cylinder row in either state, the motion is a rotation, or
-/// its distance is zero. The list is empty when no updated row follows the
+/// whose plane, cylinder or torus row follows the motion. `None` when an updated
+/// face has no such row in either state, the motion is an offset and a row is
+/// a torus, the motion is a rotation, or its distance is zero. The list is empty when no updated row follows the
 /// motion.
 fn moved_faces(
     motion: &FaceMotion,
@@ -118,6 +145,18 @@ fn moved_faces(
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
+    moved_faces_and_blends(motion, updated, input, output).map(|(moved, _)| moved)
+}
+
+/// The moved faces of `moved_faces`, and those of them that lie on a torus.
+/// A torus face that follows the motion is carried by the selected face that
+/// it blends into, so it is not a member of the group.
+fn moved_faces_and_blends(
+    motion: &FaceMotion,
+    updated: &BTreeSet<i64>,
+    input: &AsmHistoricalTopology,
+    output: &AsmHistoricalTopology,
+) -> Option<(Vec<i64>, Vec<i64>)> {
     match motion {
         FaceMotion::Offset { distance } | FaceMotion::Translate { distance, .. } => {
             if distance.get().abs() <= FACE_MOTION_POSITION_TOLERANCE {
@@ -130,16 +169,24 @@ fn moved_faces(
     let input_rows = StateRows::new(input);
     let output_rows = StateRows::new(output);
     let mut moved = Vec::new();
+    let mut blends = Vec::new();
     for &face in updated {
-        if row_follows(
-            input_rows.carrier(face)?,
-            output_rows.carrier(face)?,
-            motion,
-        ) {
+        let (before, after) = (
+            input_rows.moving_carrier(face)?,
+            output_rows.moving_carrier(face)?,
+        );
+        let torus = matches!(before, Carrier::Torus(_)) || matches!(after, Carrier::Torus(_));
+        if torus && matches!(motion, FaceMotion::Offset { .. }) {
+            return None;
+        }
+        if row_follows(before, after, motion) {
             moved.push(face);
+            if torus {
+                blends.push(face);
+            }
         }
     }
-    Some(moved)
+    Some((moved, blends))
 }
 
 /// Faces of the input state that a `MoveFace` or `OffsetFaces` feature selects,
@@ -156,9 +203,16 @@ fn moved_face_selection(
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
-    let moved = moved_faces(motion, updated, input, output)?;
+    let (moved, blends) = moved_faces_and_blends(motion, updated, input, output)?;
     let distinct_members = members.iter().collect::<HashSet<_>>().len();
-    (!moved.is_empty() && moved.len() == distinct_members).then_some(moved)
+    if !moved.is_empty() && moved.len() == distinct_members {
+        return Some(moved);
+    }
+    let carried = moved
+        .into_iter()
+        .filter(|face| !blends.contains(face))
+        .collect::<Vec<_>>();
+    (!carried.is_empty() && carried.len() == distinct_members).then_some(carried)
 }
 
 /// Faces of the input state that a one-member group selects when the motion

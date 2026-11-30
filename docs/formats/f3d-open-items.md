@@ -1648,9 +1648,9 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** Which face does a `MoveFace` or `OffsetFaces` bounded-face member select when the `DeleteFace` bounded-face rule resolves no unique face for its recipe?
 
-**Known.** A member selects the face that its bounded-face recipe resolves in the input state (`f3d.md`, "The members of a `MoveFace` or `OffsetFaces` group also state the selection"). The rule resolves nothing for a member with a node whose structure matches no recipe-structure form, a positive program header that differs from the node count, or node ordinals beyond the prefix operands. A `MoveFace` with two distinct members whose transitions update three faces keeps its group native when one updated face has a torus surface, and no member resolves one face: the history rows state planes and cylinders only, so the moved-face reading gives no selection, and the members' persistent-reference candidates name all three updated faces.
+**Known.** A member selects the face that its bounded-face recipe resolves in the input state (`f3d.md`, "The members of a `MoveFace` or `OffsetFaces` group also state the selection"). The rule resolves nothing for a member with a node whose structure matches no recipe-structure form, a positive program header that differs from the node count, or node ordinals beyond the prefix operands.
 
-**Need.** The grammar of these node forms, and the torus row that states a tangent face's motion.
+**Need.** The grammar of these node forms.
 
 **Conflict.** None.
 
