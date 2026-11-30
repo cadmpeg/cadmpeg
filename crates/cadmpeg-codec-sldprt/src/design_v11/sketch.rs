@@ -59,13 +59,10 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
-use cadmpeg_ir::design::projection::fields::{Field, ModelSketchConstraintField};
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
@@ -85,9 +82,7 @@ use relations::{native_name, native_options, Relations};
 
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::nodes::Node;
-use crate::design_read::relations::{
-    SketchConstraint as Read, SketchConstraintDefinitionInput as Kind,
-};
+use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::{spatial_sketches, DesignRead};
 use crate::resolved_features::transforms::Frame;
@@ -108,8 +103,8 @@ pub(super) struct Sketches {
     pub(super) records: Vec<Sketch>,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
-    /// The coincidences of one point, each restated by that point.
-    coincidences: Vec<Coincidence>,
+    /// The coincidences of one point, each with that point.
+    pub(super) coincidences: Vec<(SketchConstraintId, SketchEntityId)>,
     /// The `Driven` parameters minted for reference dimensions.
     pub(super) driven: Vec<DesignParameter>,
     /// The tree parameters a reference dimension binds.
@@ -156,42 +151,6 @@ pub(super) struct Sketches {
 pub(super) struct Stored {
     pub(super) frame: Option<Frame>,
     pub(super) loops: Vec<Vec<profile_check::LoopUse>>,
-}
-
-impl Sketches {
-    pub(super) fn restate_coincidences(&self, model: &mut Model) {
-        for coincidence in &self.coincidences {
-            model.restated_mut().record(
-                coincidence.constraint.as_str(),
-                Restater::Record(coincidence.point.as_str().to_owned()),
-                coincidence.cut.iter().copied(),
-            );
-        }
-    }
-}
-
-struct Coincidence {
-    constraint: SketchConstraintId,
-    point: SketchEntityId,
-    cut: Vec<&'static str>,
-}
-
-impl Coincidence {
-    fn restated_at(constraint: &Read, point: &SketchEntityId) -> Self {
-        use ModelSketchConstraintField as Key;
-        let cut = [
-            (Key::Driving, constraint.driving.is_some()),
-            (Key::NativeRef, constraint.native_ref.is_some()),
-        ]
-        .into_iter()
-        .filter_map(|(field, stated)| stated.then_some(field.key()))
-        .collect();
-        Self {
-            constraint: constraint.id.clone(),
-            point: point.clone(),
-            cut,
-        }
-    }
 }
 
 /// A circle built from a dimension record that the design does not keep as
@@ -731,7 +690,7 @@ fn restate(
         {
             if a == b {
                 if matches!(constraint.definition.kind(), Kind::CoincidentLoci { .. }) {
-                    coincidences.push(Coincidence::restated_at(constraint, a));
+                    coincidences.push((constraint.id.clone(), a.clone()));
                 }
                 out.single_point.push(constraint.id.clone());
                 continue;

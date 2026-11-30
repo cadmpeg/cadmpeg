@@ -601,8 +601,11 @@ fn base_moved(feature: &Feature) -> Feature {
 /// positions follow their ordinals keep the ordinals.
 #[test]
 fn a_configuration_is_restated_without_what_its_record_does_not_state() {
+    use super::super::Restating;
+    use crate::arenas::restated::fill;
     use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
     use cadmpeg_ir::design::projection::restated::Restater;
+    use cadmpeg_ir::design::scope::DesignScope;
     use cadmpeg_ir::features::parameters::{
         ConfigurationEvaluation, ConfigurationFeatureState, DesignConfiguration as Model,
     };
@@ -669,17 +672,18 @@ fn a_configuration_is_restated_without_what_its_record_does_not_state() {
             &[("PartNo", "2")],
         ),
     ];
-    let configurations = super::super::configurations::Configurations {
-        records: vec![design("default"), design("short")],
-        active: Some(id("default")),
-    };
-    super::super::configurations::restate(
-        &mut ir,
-        &configurations,
-        &[],
-        &[],
-        &std::collections::HashSet::new(),
-    );
+    ir.design.configurations = vec![design("default"), design("short")];
+    ir.design.scopes = vec![DesignScope {
+        definition: cadmpeg_ir::ids::ProductDefinitionId::mint(ROOT).unwrap(),
+        roots: Vec::new(),
+        active_configuration: Some(id("default")),
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    }];
+    fill(&mut ir, &Restating::default());
     let default = ir.model.restated().get(id("default").as_str()).unwrap();
     let active = Restater::Record(id("default").as_str().to_owned());
     assert_eq!(
@@ -715,13 +719,7 @@ fn a_configuration_is_restated_without_what_its_record_does_not_state() {
         }),
     )]);
     *ir.model.restated_mut() = cadmpeg_ir::design::projection::restated::Restatements::default();
-    super::super::configurations::restate(
-        &mut ir,
-        &configurations,
-        &[],
-        &[],
-        &std::collections::HashSet::new(),
-    );
+    fill(&mut ir, &Restating::default());
     let short = ir.model.restated().get(id("short").as_str()).unwrap();
     assert_eq!(
         short.cut_by(|restater| restater == &by).map(Vec::from_iter),
@@ -732,18 +730,11 @@ fn a_configuration_is_restated_without_what_its_record_does_not_state() {
         ])
     );
 
-    let mut configurations = configurations;
-    for (record, position) in configurations.records.iter_mut().zip(0..) {
+    for (record, position) in ir.design.configurations.iter_mut().zip(0..) {
         record.position = Some(position);
     }
     *ir.model.restated_mut() = cadmpeg_ir::design::projection::restated::Restatements::default();
-    super::super::configurations::restate(
-        &mut ir,
-        &configurations,
-        &[],
-        &[],
-        &std::collections::HashSet::new(),
-    );
+    fill(&mut ir, &Restating::default());
     let default = ir.model.restated().get(id("default").as_str()).unwrap();
     assert_eq!(
         default.cut_by(|restater| restater == &active),

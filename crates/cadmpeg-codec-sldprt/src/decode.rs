@@ -4964,6 +4964,7 @@ fn build_ir(
         crate::design_v11::Projection::default()
     };
     drop(stored_marks);
+    crate::arenas::restated::fill(&mut ir, &projection.restating);
 
     if solid {
         match scan {

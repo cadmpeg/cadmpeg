@@ -7,8 +7,38 @@ use cadmpeg_ir::features::{
     Feature, FeatureDefinition, FeatureOperation as Operation, SketchFeatureBinding,
 };
 
+use crate::classification::TreeNodeRole;
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::resolved_features::transforms::PRINCIPAL_COMPONENTS;
+
+pub(crate) fn tree_node_role(role: TreeNodeRole) -> FeatureTreeNodeRole {
+    match role {
+        TreeNodeRole::Annotations => FeatureTreeNodeRole::Annotations,
+        TreeNodeRole::AmbientLight => FeatureTreeNodeRole::AmbientLight,
+        TreeNodeRole::Comments => FeatureTreeNodeRole::Comments,
+        TreeNodeRole::DesignBinder => FeatureTreeNodeRole::DesignBinder,
+        TreeNodeRole::Details => FeatureTreeNodeRole::Details,
+        TreeNodeRole::DirectionalLight => FeatureTreeNodeRole::DirectionalLight,
+        TreeNodeRole::Equations => FeatureTreeNodeRole::Equations,
+        TreeNodeRole::ExplodedViews => FeatureTreeNodeRole::ExplodedViews,
+        TreeNodeRole::Favorites => FeatureTreeNodeRole::Favorites,
+        TreeNodeRole::FeatureFolder => FeatureTreeNodeRole::FeatureFolder,
+        TreeNodeRole::History => FeatureTreeNodeRole::History,
+        TreeNodeRole::LightsAndCameras => FeatureTreeNodeRole::LightsAndCameras,
+        TreeNodeRole::Markups => FeatureTreeNodeRole::Markups,
+        TreeNodeRole::Materials => FeatureTreeNodeRole::Materials,
+        TreeNodeRole::ModelOrigin => FeatureTreeNodeRole::ModelOrigin,
+        TreeNodeRole::Notes => FeatureTreeNodeRole::Notes,
+        TreeNodeRole::PointLight => FeatureTreeNodeRole::PointLight,
+        TreeNodeRole::SelectionSets => FeatureTreeNodeRole::SelectionSets,
+        TreeNodeRole::Sensors => FeatureTreeNodeRole::Sensors,
+        TreeNodeRole::SheetMetal => FeatureTreeNodeRole::SheetMetal,
+        TreeNodeRole::SolidBodies => FeatureTreeNodeRole::SolidBodies,
+        TreeNodeRole::SpotLight => FeatureTreeNodeRole::SpotLight,
+        TreeNodeRole::SurfaceBodies => FeatureTreeNodeRole::SurfaceBodies,
+        TreeNodeRole::Tables => FeatureTreeNodeRole::Tables,
+    }
+}
 
 /// Binds the features of `features` to the sketches of their `nodes`.
 pub(crate) fn bind(features: &mut [Feature], nodes: &[Node]) {

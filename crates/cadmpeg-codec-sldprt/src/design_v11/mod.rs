@@ -47,16 +47,15 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::NameTable;
-use cadmpeg_ir::design::projection::restated::{restate_tree_nodes, Restater};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ConfigurationId;
+use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -144,10 +143,23 @@ pub(crate) struct Projection {
     /// The annotations of the records of the deltas of the states between
     /// features.
     pub(crate) annotations: Annotations,
+    pub(crate) restating: Restating,
 }
 
-/// Project the design of a part document into `ir.design`, beside its v10
-/// records, and state the part's root definition. Each configuration that is
+/// What the design states under other identities than the decoder's records
+/// of it have, and what it leaves out.
+#[derive(Default)]
+pub(crate) struct Restating {
+    /// The record of each folder of the timeline, with the features it lists.
+    pub(crate) folders: Vec<(FeatureId, Vec<FeatureId>)>,
+    /// The coincidences of one point, each with that point.
+    pub(crate) coincidences: Vec<(SketchConstraintId, SketchEntityId)>,
+    /// The configurations with a parameter value that no override states.
+    pub(crate) parameter_cuts: HashSet<ConfigurationId>,
+}
+
+/// Project the design of a part document into `ir.design`, and state the
+/// part's root definition. Each configuration that is
 /// not active has its stored state as an evaluation of its own. A rollback
 /// reading that does not fix the position, a configuration whose state cannot
 /// be stated, a sketch, extrude or revolve that cannot be typed, a parameter
@@ -462,8 +474,6 @@ pub(crate) fn project(
                 feature.definition.operation = resolved.operation;
             }
         }
-        // The timeline restates each folder node as a `Folder` (§5.2).
-        let folders = timeline.folder_nodes(&Restater::Record(id.as_str().to_owned()));
         let container = Container::Ordered {
             id,
             kind: OrderedKind::Timeline,
@@ -472,7 +482,6 @@ pub(crate) fn project(
             rollback,
             placement: None,
         };
-        restate_tree_nodes(ir, folders);
         (
             vec![container],
             current,
@@ -508,13 +517,6 @@ pub(crate) fn project(
             states::between::Between::default(),
         )
     };
-    configurations::restate(
-        ir,
-        &configurations,
-        &states.evaluations,
-        &bodies,
-        &parameter_cuts,
-    );
     let mut features = timeline.features;
     if let Some((group, members)) = group {
         containers.push(group);
@@ -559,7 +561,6 @@ pub(crate) fn project(
     });
     ir.design.containers.extend(containers);
     ir.design.features.extend(features);
-    sketches.restate_coincidences(&mut ir.model);
     ir.design.sketches.extend(sketches.records);
     ir.design.sketch_entities.extend(sketches.entities);
     ir.design.sketch_constraints.extend(sketches.constraints);
@@ -579,9 +580,15 @@ pub(crate) fn project(
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;
     }
+    let folders = timeline.folder_records.into_iter();
     Ok(Projection {
         added,
         retired: states.retired,
+        restating: Restating {
+            folders: folders.zip(timeline.folder_children).collect(),
+            coincidences: sketches.coincidences,
+            parameter_cuts,
+        },
         annotations: annotations.build(),
     })
 }

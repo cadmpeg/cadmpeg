@@ -754,7 +754,7 @@ fn project_definition(
     }
     if let Some(role) = feature_tree_node_role(feature, history_features) {
         return Ok(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role,
+            role: crate::arenas::nodes::tree_node_role(role),
             children: cadmpeg_ir::features::tree::TreeChildren::default(),
         }));
     }

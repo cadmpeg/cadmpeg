@@ -5,4 +5,5 @@
 pub(crate) mod configurations;
 pub(crate) mod nodes;
 pub(crate) mod parameters;
+pub(crate) mod restated;
 pub(crate) mod sketches;
