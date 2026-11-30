@@ -819,7 +819,7 @@ pub(in super::super) fn build_ir(
             || !ir.geometry.curves.is_empty()
             || !ir.geometry.surfaces.is_empty()
             || !ir.model.tessellations.is_empty()
-            || !ir.model.sketches.is_empty()
+            || !source_carriers.sections().is_empty()
             || ir
                 .model
                 .occurrences
