@@ -143,7 +143,6 @@
           "appearance": "iges:appearance:standard#2",
           "channels": {},
           "id": "iges:model:appearance-binding#body-D11",
-          "object_type": "Body",
           "target": {
             "entity": {
               "kind": "body",
@@ -155,7 +154,6 @@
           "appearance": "iges:appearance:color#D13",
           "channels": {},
           "id": "iges:model:appearance-binding#face-D9",
-          "object_type": "Face",
           "target": {
             "entity": {
               "kind": "face",

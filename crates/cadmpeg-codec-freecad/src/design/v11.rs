@@ -73,7 +73,8 @@ pub(crate) struct Assembly<'a> {
 pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
     pub(crate) entries: &'a [crate::native::EntryRecord],
-    /// Parameters and sheets read from `graph` before dependency ordering.
+    /// Parameters and sheets read from the document's properties, before
+    /// dependency ordering of the parameter arena.
     pub(crate) read: &'a crate::design::FileParameters,
 }
 
@@ -101,7 +102,7 @@ pub(crate) fn project(
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
     let history = History::of(&ir.model.features, &source);
-    let sheets = sheets(&document.read.spreadsheets, &history);
+    let sheets = sheets(&document.read.sheets, &history);
     let mut features = history
         .features
         .values()
@@ -232,7 +233,7 @@ pub(crate) fn project(
     let sketches = sketches::project(
         &sketches::Scope {
             ctx,
-            ir,
+            parameters: &document.read.parameters,
             stored: stored_sketches,
             source: &source,
             objects,
@@ -851,23 +852,14 @@ impl<'a> History<'a> {
 /// The sheet record of each spreadsheet feature of `history`, by its
 /// feature (§5.12). `spreadsheets` is the sheets read from the document.
 fn sheets<'a>(
-    spreadsheets: &[cadmpeg_ir::spreadsheets::Spreadsheet],
+    spreadsheets: &'a [crate::design::stored::StoredSheet],
     history: &History<'a>,
 ) -> BTreeMap<&'a FeatureId, Spreadsheet> {
     spreadsheets
         .iter()
-        .filter_map(|sheet| {
-            let (feature, _) = history.features.get_key_value(&sheet.feature)?;
-            let record = Spreadsheet::new(
-                sheet.id.clone(),
-                sheet.cells().to_vec(),
-                sheet.column_widths().to_vec(),
-                sheet.row_heights().to_vec(),
-                sheet.merged_ranges().to_vec(),
-                sheet.native_ref.clone(),
-            )
-            .ok()?;
-            Some((*feature, record))
+        .filter_map(|stored| {
+            let (feature, _) = history.features.get_key_value(&stored.feature)?;
+            Some((*feature, stored.sheet.clone()))
         })
         .collect()
 }

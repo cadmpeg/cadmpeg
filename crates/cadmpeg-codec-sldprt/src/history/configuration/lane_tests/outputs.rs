@@ -67,7 +67,11 @@ fn document(memberships: &[Option<Vec<BodyId>>]) -> (cadmpeg_ir::CadIr, Vec<Feat
         ],
     }];
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = project_features(&histories).unwrap();
+    ir.model.features = project_features(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     push_body_with_face(&mut ir, 1);
     push_body_with_face(&mut ir, 2);
     for (index, membership) in memberships.iter().enumerate() {

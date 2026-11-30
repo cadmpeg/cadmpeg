@@ -24,7 +24,7 @@ use cadmpeg_ir::design::ops::swept::{
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, SolidOutput,
-    SymmetricMeasure,
+    SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
@@ -60,21 +60,27 @@ fn face_maker_loops(maker: &cadmpeg_ir::features::sweeps::FaceMaker) -> Option<L
     }
 }
 
-fn boolean(op: cadmpeg_ir::features::operation_settings::BooleanOp) -> Option<Boolean> {
+/// The targets of a feature: the Body's own for its member, anchored `Input`,
+/// and unread outside a Body.
+fn targets(anchor: &Anchor) -> Option<Targets> {
+    (*anchor != Anchor::Input).then(|| Targets::unread(anchor.clone()))
+}
+
+fn boolean(
+    op: cadmpeg_ir::features::operation_settings::BooleanOp,
+    anchor: &Anchor,
+) -> Option<Boolean> {
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: targets(anchor),
+    };
     match op {
         cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Some(Boolean::NewBody),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Join => Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: None,
-        }),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: None,
-        }),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => Some(Boolean::Apply {
-            op: BooleanOp::Intersect,
-            targets: None,
-        }),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Join => Some(apply(BooleanOp::Join)),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => Some(apply(BooleanOp::Cut)),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => {
+            Some(apply(BooleanOp::Intersect))
+        }
         cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => None,
     }
 }
@@ -360,7 +366,7 @@ pub(super) fn project(
         } => value,
     };
     if let OldOperation::Primitive { solid, op, .. } = value {
-        return primitive(feature, solid, *op, parameters, source);
+        return primitive(feature, solid, *op, parameters, source, ordered);
     }
     if matches!(value, OldOperation::Loft { .. }) {
         return loft(feature, value, parameters, sketches, ordered, losses);
@@ -454,7 +460,7 @@ pub(super) fn project(
             .iter()
             .filter_map(|name| source.property(target, name))
             .collect::<Vec<_>>();
-        crate::design::sketch_frame(&frame).map(|(_, normal, _)| normal)
+        crate::design::sketch_frame(&frame).map(|frame| frame.normal)
     });
     let (profile, partial) = profile(old_profile, sketches, &anchor);
     if partial {
@@ -620,7 +626,7 @@ pub(super) fn project(
             })
         }
     });
-    let boolean = boolean(*op);
+    let boolean = boolean(*op, &anchor);
     for operand in dropped {
         losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
             "{}: {operand} has no complete design projection",
@@ -830,7 +836,7 @@ fn revolve(
             feature.id
         )));
     }
-    let boolean = boolean(op);
+    let boolean = boolean(op, &anchor);
     FeatureOperation::Revolve(Box::new(Revolve {
         profile,
         loops,
@@ -1243,6 +1249,7 @@ fn primitive(
     op: cadmpeg_ir::features::operation_settings::BooleanOp,
     parameters: &[DesignParameter],
     source: &super::Source<'_>,
+    ordered: bool,
 ) -> Option<FeatureOperation> {
     use cadmpeg_ir::design::ops::shared::RadialDimension;
     use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
@@ -1382,7 +1389,14 @@ fn primitive(
             ],
         },
     };
-    let boolean = boolean(op);
+    let boolean = boolean(
+        op,
+        &if ordered {
+            Anchor::Input
+        } else {
+            Anchor::Current
+        },
+    );
     let placement = feature
         .native_ref
         .as_deref()
@@ -1453,7 +1467,7 @@ fn loft(
             spine_point: None,
         });
     }
-    let boolean = boolean(*op);
+    let boolean = boolean(*op, &anchor);
     let mut source_settings = BTreeMap::new();
     source_settings.insert(
         cadmpeg_ir::codec_name!("fcstd:Linearize"),

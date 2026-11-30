@@ -79,6 +79,8 @@ pub(crate) mod component_paths;
 
 pub(crate) mod curves;
 
+pub(crate) mod datums;
+
 pub(crate) mod dimensions;
 
 pub(crate) mod extrusion_start;

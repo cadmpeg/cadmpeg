@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-tree emission, dimension parameters, and expression coverage.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition as IrFeatureDefinition, FeatureId as IrFeatureId,
-    FeatureOperation as IrFeatureOperation, UnresolvedFamily,
-};
+use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
@@ -17,29 +14,29 @@ use crate::feature::schema::SchemaClass;
 use super::super::curve_expressions::transfer_curve_expression_features;
 use super::super::feature_history::axes::geometry_generator_features;
 use super::super::feature_history::dependencies::{
-    feature_dependencies, reconcile_feature_links, surface_prototype_feature_dependencies,
+    reconcile_feature_links, surface_prototype_feature_dependencies,
 };
 use super::super::feature_history::dimensions::transfer_feature_dimensions;
 use super::super::feature_history::draft::{
-    datum_plane_feature_definition, schema_feature_definition, unbounded_feature_plane_definition,
+    datum_plane_operation, schema_operation, unbounded_feature_plane_operation,
 };
 use super::super::feature_history::knit::emit_feature_result_topologies;
 use super::super::feature_history::link::link_feature_sketch_history;
-use super::super::feature_history::named::{
-    named_feature_definition_with, named_or_referenced_feature_definition,
-    retain_native_feature_parameters,
-};
+use super::super::feature_history::named::{named_operation_with, named_or_referenced_operation};
 use super::super::feature_history::outputs::{
     feature_parameters, feature_reference_name, feature_source_properties_with,
-    insert_feature_source_property, schema_operation_kind, FeatureOutputIndex, SchemaClassList,
+    insert_feature_source_property, schema_operation_kind, section_summary, FeatureOutputIndex,
+    SchemaClassList,
 };
+use super::super::feature_record::{ArenaCopy, FeatureRecord};
 use super::super::native::annotate;
+use super::super::operation::Operation;
 use super::super::sketch_ids::owning_feature_definition_ref;
+use super::super::source_carriers::SourceUnitCarriers;
 use super::super::uniqueness::unique_feature_datum_plane;
-use crate::decode::sketch_transfer::constraints::close_sketch_constraint_parameter_references;
 use crate::decode::sketch_transfer::recipe::{
-    admitted_feature_recipe, admitted_feature_recipe_parent, current_feature_operation,
-    row_feature_schema_classes, FeatureSchemaClasses,
+    admitted_feature_recipe, current_feature_operation, row_feature_schema_classes,
+    FeatureSchemaClasses,
 };
 
 fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::CodecError> {
@@ -68,40 +65,25 @@ pub(in crate::decode) fn commit_regeneration_edges(
     refused
 }
 
-fn append_regeneration_edge(
-    edges: &mut Vec<(IrFeatureId, IrFeatureId)>,
-    child: &IrFeatureId,
-    parent: &IrFeatureId,
-) {
-    let child = child.clone();
-    let parent = parent.clone();
-    edges.push((child, parent));
-}
-
-fn refresh_feature_outputs(
+pub(in crate::decode) fn refresh_feature_outputs(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-    ir: &mut CadIr,
+    ir: &CadIr,
+    source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let output_index = FeatureOutputIndex::new(scan, ir);
-    let mut output_updates = Vec::new();
-    for (index, feature) in ir.model.features.iter().enumerate() {
-        let Some(feature_id) = feature
-            .id
-            .as_str()
-            .strip_prefix("creo:model:feature#")
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let outputs = cadmpeg_ir::features::selections::DistinctMembers::try_from(
-            output_index.output_bodies(ctx, feature_id)?,
-        )
-        .map_err(cadmpeg_core::CodecError::from)?;
-        output_updates.push((index, outputs));
+    let output_index = FeatureOutputIndex::new(scan, ir, source_carriers.features());
+    let mut outputs = Vec::new();
+    for feature in source_carriers.features() {
+        outputs.push(
+            crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
+                .map(|feature_id| output_index.output_bodies(ctx, feature_id))
+                .transpose()?,
+        );
     }
-    for (index, outputs) in output_updates {
-        ir.model.features[index].evaluation.set_outputs(outputs);
+    for (feature, outputs) in source_carriers.features_mut().iter_mut().zip(outputs) {
+        if let Some(outputs) = outputs {
+            feature.outputs = outputs;
+        }
     }
     Ok(())
 }
@@ -120,17 +102,17 @@ fn ordered_row_feature_ids(rows: &[crate::feature::rows::FeatureRow]) -> Vec<u32
 pub(super) fn emit_model_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-    ir: &mut CadIr,
+    ir: &CadIr,
     annotations: &mut AnnotationBuilder,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = FeatureSchemaClasses::new(scan);
-    let mut regeneration_edges = Vec::new();
-    let prototype_feature_dependencies = surface_prototype_feature_dependencies(scan)?;
-    let mut operation_feature_ids = BTreeSet::new();
-    for operation in &scan.features.operations {
-        operation_feature_ids.insert(operation.feature_id);
-    }
+    let operation_feature_ids = scan
+        .features
+        .operations
+        .iter()
+        .map(|operation| operation.feature_id)
+        .collect::<BTreeSet<_>>();
     let rejected_state_ids = scan
         .features
         .operation_states
@@ -138,15 +120,17 @@ pub(super) fn emit_model_features(
         .map(|state| state.feature_id)
         .filter(|id| !operation_feature_ids.contains(id))
         .collect::<BTreeSet<_>>();
+    let listed = |carriers: &SourceUnitCarriers, id: &IrFeatureId| {
+        carriers.features().iter().any(|feature| feature.id == *id)
+    };
     for datum in &scan.planes.datums {
-        if rejected_state_ids.contains(&datum.feature_id) {
-            continue;
-        }
-        if operation_feature_ids.contains(&datum.feature_id) {
+        if rejected_state_ids.contains(&datum.feature_id)
+            || operation_feature_ids.contains(&datum.feature_id)
+        {
             continue;
         }
         let id = compose_feature_id(datum.feature_id)?;
-        if ir.model.features.iter().any(|feature| feature.id == id) {
+        if listed(source_carriers, &id) {
             continue;
         }
         annotate(
@@ -158,37 +142,20 @@ pub(super) fn emit_model_features(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model features")?;
-        let feature = Feature {
-            product_definition: None,
+        source_carriers.admit_feature(FeatureRecord::new(
             id,
-            ordinal: cadmpeg_core::decode::u64_from_index(ir.model.features.len()),
-            name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                if unique_feature_datum_plane(&scan.planes.datums, datum.feature_id).is_some() {
-                    datum_plane_feature_definition(&datum.plane())
-                } else {
-                    IrFeatureDefinition::Operation(IrFeatureOperation::Unresolved {
-                        family: UnresolvedFamily::DatumPlane,
-                    })
-                },
-            ),
-            native_ref: None,
-        };
-        source_carriers.admit_feature(ctx, ir, feature)?;
+            if unique_feature_datum_plane(&scan.planes.datums, datum.feature_id).is_some() {
+                datum_plane_operation(&datum.plane())
+            } else {
+                Operation::DatumPlane(None)
+            },
+        ))?;
     }
-    let row_feature_ids = ordered_row_feature_ids(&scan.features.rows);
     let mut geometry_generator_feature_count = 0;
     for generator in geometry_generator_features(scan) {
         let feature_id = generator.feature_id;
         let id = compose_feature_id(feature_id)?;
-        if ir.model.features.iter().any(|feature| feature.id == id) {
+        if listed(source_carriers, &id) {
             continue;
         }
         annotate(
@@ -200,136 +167,44 @@ pub(super) fn emit_model_features(
             Exactness::ByteExact,
         )?;
         ctx.charge_entities(1, "admit Creo model features")?;
-        let feature = Feature {
-            product_definition: None,
-            id,
-            ordinal: cadmpeg_core::decode::u64_from_index(ir.model.features.len()),
-            name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-                if scan
-                    .features
-                    .legacy_rounds
-                    .iter()
-                    .any(|round| round.feature_id == feature_id)
-                {
-                    schema_feature_definition(
-                        ctx,
-                        scan,
-                        ir,
-                        source_carriers,
-                        feature_id,
-                        Some(SchemaClass::Round),
-                        "Fillet",
-                    )?
-                } else {
-                    IrFeatureDefinition::Operation(IrFeatureOperation::StoredGeometry {})
-                },
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                    FeatureOutputIndex::new(scan, ir).output_bodies(ctx, feature_id)?,
-                )
-                .map_err(cadmpeg_core::CodecError::from)?,
-            ),
-            native_ref: None,
+        let operation = if scan
+            .features
+            .legacy_rounds
+            .iter()
+            .any(|round| round.feature_id == feature_id)
+        {
+            schema_operation(
+                ctx,
+                scan,
+                ir,
+                source_carriers,
+                feature_id,
+                Some(SchemaClass::Round),
+                "Fillet",
+            )?
+        } else {
+            Operation::StoredGeometry
         };
-        source_carriers.admit_feature(ctx, ir, feature)?;
-        refresh_feature_outputs(ctx, scan, ir)?;
+        source_carriers.admit_feature(FeatureRecord::new(id, operation))?;
+        refresh_feature_outputs(ctx, scan, ir, source_carriers)?;
         geometry_generator_feature_count += 1;
     }
-    let operation_ordinal_base = ir.model.features.len();
-    for (operation_index, operation) in scan.features.operations.iter().enumerate() {
-        if !ir.model.features.iter().any(|feature| {
-            crate::identity::matches_numbered_identity(
-                feature.id.as_str(),
-                "creo:model:feature#",
-                operation.feature_id,
-            )
-        }) {
-            ctx.charge_entities(1, "admit Creo model features")?;
+    for operation in &scan.features.operations {
+        let feature_id = operation.feature_id;
+        let id = compose_feature_id(feature_id)?;
+        if listed(source_carriers, &id) {
+            continue;
         }
-        let current_operation =
-            current_feature_operation(&scan.features.operations, operation.feature_id);
-        let outputs = FeatureOutputIndex::new(scan, ir).output_bodies(ctx, operation.feature_id)?;
-        let mut source_properties =
-            feature_source_properties_with(scan, &schema_classes, operation.feature_id);
-        let mut parameters = feature_parameters(scan, operation.feature_id);
-        let schema_class = schema_classes.get(operation.feature_id);
-        let definition = schema_class.map_or_else(
-            || {
-                admitted_feature_recipe(scan, operation.feature_id)
-                    .map(|_| {
-                        schema_feature_definition(
-                            ctx,
-                            scan,
-                            ir,
-                            source_carriers,
-                            operation.feature_id,
-                            None,
-                            operation.kind.as_str(),
-                        )
-                    })
-                    .or_else(|| {
-                        current_operation.and_then(|operation| {
-                            named_or_referenced_feature_definition(
-                                ctx,
-                                scan,
-                                ir,
-                                source_carriers,
-                                operation.feature_id,
-                                operation.kind.as_str(),
-                            )
-                            .transpose()
-                        })
-                    })
-                    .or_else(|| {
-                        match unbounded_feature_plane_definition(
-                            scan,
-                            ir,
-                            source_carriers,
-                            operation.feature_id,
-                        ) {
-                            Ok(Some(definition)) => Some(Ok(definition)),
-                            Ok(None) => None,
-                            Err(error) => Some(Err(error)),
-                        }
-                    })
-                    .unwrap_or_else(|| {
-                        Ok(IrFeatureDefinition::Operation(IrFeatureOperation::Native {
-                            kind: current_operation
-                                .map_or("Native Feature", |operation| operation.kind.as_str())
-                                .to_owned()
-                                .into(),
-                            parameters: cadmpeg_core::text::named_entries(
-                                format_args!("creo:model:feature#{}", operation.feature_id),
-                                std::mem::take(&mut parameters),
-                            )?,
-                        }))
-                    })
-            },
-            |schema_class| {
-                schema_feature_definition(
-                    ctx,
-                    scan,
-                    ir,
-                    source_carriers,
-                    operation.feature_id,
-                    Some(schema_class),
-                    operation.kind.as_str(),
-                )
-            },
-        )?;
-        retain_native_feature_parameters(&mut source_properties, &definition, &parameters);
-        let dependencies = feature_dependencies(
+        ctx.charge_entities(1, "admit Creo model features")?;
+        let current_operation = current_feature_operation(&scan.features.operations, feature_id);
+        let read = stated_operation(
+            ctx,
             scan,
             ir,
-            operation.feature_id,
-            &prototype_feature_dependencies,
+            source_carriers,
+            operation,
+            current_operation,
+            schema_classes.get(feature_id),
         )?;
         let operation_section = scan
             .framing
@@ -341,65 +216,6 @@ pub(super) fn emit_model_features(
             .filter(|operation| operation.display_name_stored())
             .and_then(|operation| operation.name.stored_name_bytes())
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-        let source_tag = admitted_feature_recipe(scan, operation.feature_id)
-            .map(|recipe| recipe.name().to_owned());
-        let native_ref = owning_feature_definition_ref(scan, operation.feature_id);
-        let id = compose_feature_id(operation.feature_id)?;
-        let parent = admitted_feature_recipe_parent(scan, operation.feature_id)
-            .and_then(|parent_feature_id| {
-                ir.model.features.iter().find(|feature| {
-                    crate::identity::matches_numbered_identity(
-                        feature.id.as_str(),
-                        "creo:model:feature#",
-                        parent_feature_id,
-                    )
-                })
-            })
-            .map(|feature| &feature.id);
-        if let Some(parent) = parent.filter(|parent| **parent != id) {
-            append_regeneration_edge(&mut regeneration_edges, &id, parent);
-        }
-        if let Some(existing) = ir
-            .model
-            .features
-            .iter_mut()
-            .find(|feature| feature.id == id)
-        {
-            let upgrade_legacy_round = scan
-                .features
-                .legacy_rounds
-                .iter()
-                .any(|round| round.feature_id == operation.feature_id)
-                && matches!(
-                    &definition,
-                    IrFeatureDefinition::Operation(IrFeatureOperation::Fillet { .. })
-                )
-                && matches!(
-                    existing.evaluation.definition(),
-                    IrFeatureDefinition::Operation(IrFeatureOperation::StoredGeometry {})
-                );
-            if upgrade_legacy_round {
-                source_carriers.replace_feature_definition(ctx, existing, definition)?;
-            }
-            if name.is_some() {
-                existing.name = name;
-            }
-            existing.dependencies.extend(dependencies);
-            existing
-                .source_properties
-                .extend(cadmpeg_core::text::named_entries(
-                    format_args!("creo:model:feature#{}", operation.feature_id),
-                    source_properties,
-                )?);
-            if source_tag.is_some() {
-                existing.source_tag = source_tag;
-            }
-            if existing.native_ref.is_none() {
-                existing.native_ref = native_ref;
-            }
-            refresh_feature_outputs(ctx, scan, ir)?;
-            continue;
-        }
         let (operation_annotation_kind, operation_exactness) = if operation.display_state_conflict {
             ("feature_operation_state_consensus", Exactness::Derived)
         } else if operation.display_name_stored() {
@@ -415,38 +231,31 @@ pub(super) fn emit_model_features(
             operation_annotation_kind,
             operation_exactness,
         )?;
-        let feature = Feature {
-            product_definition: None,
-            id,
-            ordinal: cadmpeg_core::decode::u64_from_index(operation_ordinal_base + operation_index),
+        source_carriers.admit_feature(FeatureRecord {
             name,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(dependencies)
-                .map_err(cadmpeg_core::CodecError::from)?,
-            source_properties: cadmpeg_core::text::named_entries(
-                format_args!("creo:model:feature#{}", operation.feature_id),
-                source_properties,
-            )?,
-            source_tag,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-                definition,
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(outputs)
-                    .map_err(cadmpeg_core::CodecError::from)?,
-            ),
-            native_ref,
-        };
-        source_carriers.admit_feature(ctx, ir, feature)?;
-        refresh_feature_outputs(ctx, scan, ir)?;
+            parameters: feature_parameters(scan, feature_id),
+            native_ref: owning_feature_definition_ref(scan, feature_id),
+            copy: ArenaCopy {
+                computed: section_summary(scan, feature_id),
+                source_properties: feature_source_properties_with(
+                    scan,
+                    &schema_classes,
+                    feature_id,
+                ),
+                source_tag: admitted_feature_recipe(scan, feature_id)
+                    .map(|recipe| recipe.name().to_owned()),
+                ..ArenaCopy::default()
+            },
+            ..FeatureRecord::new(id, read)
+        })?;
+        refresh_feature_outputs(ctx, scan, ir, source_carriers)?;
     }
-    for feature_id in row_feature_ids {
+    for feature_id in ordered_row_feature_ids(&scan.features.rows) {
         if rejected_state_ids.contains(&feature_id) {
             continue;
         }
         let id = compose_feature_id(feature_id)?;
-        if ir.model.features.iter().any(|feature| feature.id == id) {
+        if listed(source_carriers, &id) {
             continue;
         }
         let schema_class = schema_classes.get(feature_id);
@@ -461,9 +270,9 @@ pub(super) fn emit_model_features(
             continue;
         };
         ctx.charge_entities(1, "admit Creo model features")?;
-        let reference_name = feature_reference_name(scan, feature_id).map(String::from_utf8_lossy);
-        let reference_name = reference_name.as_deref();
-        let kind = reference_name.unwrap_or_else(|| {
+        let name = feature_reference_name(scan, feature_id)
+            .map(|name| String::from_utf8_lossy(name).into_owned());
+        let kind = name.as_deref().unwrap_or_else(|| {
             schema_class
                 .and_then(schema_operation_kind)
                 .unwrap_or("Native Feature")
@@ -476,43 +285,17 @@ pub(super) fn emit_model_features(
             "schema_feature_operation",
             Exactness::ByteExact,
         )?;
-        let mut parameters = feature_parameters(scan, feature_id);
+        let read = row_operation(
+            ctx,
+            scan,
+            ir,
+            source_carriers,
+            feature_id,
+            kind,
+            &schema_classes,
+        )?;
         let mut source_properties =
             feature_source_properties_with(scan, &schema_classes, feature_id);
-        let definition = schema_class.map_or_else(
-            || match match named_feature_definition_with(
-                ctx,
-                scan,
-                ir,
-                source_carriers,
-                feature_id,
-                kind,
-                &schema_classes,
-            )? {
-                Some(definition) => Some(definition),
-                None => unbounded_feature_plane_definition(scan, ir, source_carriers, feature_id)?,
-            } {
-                Some(definition) => Ok(definition),
-                None => Ok(IrFeatureDefinition::Operation(IrFeatureOperation::Native {
-                    kind: kind.to_owned().into(),
-                    parameters: cadmpeg_core::text::named_entries(
-                        format_args!("creo:model:feature#{feature_id}"),
-                        std::mem::take(&mut parameters),
-                    )?,
-                })),
-            },
-            |schema_class| {
-                schema_feature_definition(
-                    ctx,
-                    scan,
-                    ir,
-                    source_carriers,
-                    feature_id,
-                    Some(schema_class),
-                    kind,
-                )
-            },
-        )?;
         let row_schema_classes = row_feature_schema_classes(&scan.features.rows, feature_id);
         if schema_class.is_none() {
             insert_feature_source_property(
@@ -532,44 +315,108 @@ pub(super) fn emit_model_features(
                 SchemaClassList(&row_schema_classes),
             );
         }
-        retain_native_feature_parameters(&mut source_properties, &definition, &parameters);
-        let feature = Feature {
-            product_definition: None,
-            id,
-            ordinal: cadmpeg_core::decode::u64_from_index(ir.model.features.len()),
-            name: Some(match reference_name {
-                Some(name) => name.to_owned(),
-                None => format!("{kind} id {feature_id}"),
-            }),
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                feature_dependencies(scan, ir, feature_id, &prototype_feature_dependencies)?,
-            )
-            .map_err(cadmpeg_core::CodecError::from)?,
-            source_properties: cadmpeg_core::text::named_entries(
-                format_args!("creo:model:feature#{feature_id}"),
-                source_properties,
-            )?,
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-                definition,
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                    FeatureOutputIndex::new(scan, ir).output_bodies(ctx, feature_id)?,
-                )
-                .map_err(cadmpeg_core::CodecError::from)?,
-            ),
+        let label = format!("{kind} id {feature_id}");
+        source_carriers.admit_feature(FeatureRecord {
+            name,
+            parameters: feature_parameters(scan, feature_id),
             native_ref: owning_feature_definition_ref(scan, feature_id),
-        };
-        source_carriers.admit_feature(ctx, ir, feature)?;
-        refresh_feature_outputs(ctx, scan, ir)?;
+            copy: ArenaCopy {
+                label: Some(label),
+                computed: section_summary(scan, feature_id),
+                source_properties,
+                ..ArenaCopy::default()
+            },
+            ..FeatureRecord::new(id, read)
+        })?;
+        refresh_feature_outputs(ctx, scan, ir, source_carriers)?;
     }
-    // `reconcile_feature_links` rebuilds every recipe-parent edge after it
-    // orders the features, and charges each edge it drops.
-    let _refused = commit_regeneration_edges(ir, regeneration_edges);
     Ok(geometry_generator_feature_count)
+}
+
+/// The operation of a feature with a stored operation state.
+fn stated_operation(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
+    operation: &crate::feature::operations::FeatureOperation,
+    current: Option<&crate::feature::operations::FeatureOperation>,
+    schema_class: Option<SchemaClass>,
+) -> Result<Operation, cadmpeg_core::CodecError> {
+    let feature_id = operation.feature_id;
+    if schema_class.is_some() || admitted_feature_recipe(scan, feature_id).is_some() {
+        return schema_operation(
+            ctx,
+            scan,
+            ir,
+            source_carriers,
+            feature_id,
+            schema_class,
+            operation.kind.as_str(),
+        );
+    }
+    if let Some(current) = current {
+        if let Some(read) = named_or_referenced_operation(
+            ctx,
+            scan,
+            ir,
+            source_carriers,
+            feature_id,
+            current.kind.as_str(),
+        )? {
+            return Ok(read);
+        }
+    }
+    Ok(
+        unbounded_feature_plane_operation(scan, ir, source_carriers, feature_id)?.unwrap_or_else(
+            || Operation::Native {
+                kind: current
+                    .map_or("Native Feature", |current| current.kind.as_str())
+                    .to_owned(),
+            },
+        ),
+    )
+}
+
+/// The operation of a feature with a row and no stored operation state.
+fn row_operation(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
+    feature_id: u32,
+    kind: &str,
+    schema_classes: &FeatureSchemaClasses,
+) -> Result<Operation, cadmpeg_core::CodecError> {
+    if let Some(schema_class) = schema_classes.get(feature_id) {
+        return schema_operation(
+            ctx,
+            scan,
+            ir,
+            source_carriers,
+            feature_id,
+            Some(schema_class),
+            kind,
+        );
+    }
+    if let Some(read) = named_operation_with(
+        ctx,
+        scan,
+        ir,
+        source_carriers,
+        feature_id,
+        kind,
+        schema_classes,
+    )? {
+        return Ok(read);
+    }
+    Ok(
+        unbounded_feature_plane_operation(scan, ir, source_carriers, feature_id)?.unwrap_or_else(
+            || Operation::Native {
+                kind: kind.to_owned(),
+            },
+        ),
+    )
 }
 
 pub(super) fn finish_feature_transfers(
@@ -578,12 +425,19 @@ pub(super) fn finish_feature_transfers(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     coverage: &mut cadmpeg_ir::report::decode::Coverage,
-    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
+    source_carriers: &mut SourceUnitCarriers,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(usize, usize), cadmpeg_core::CodecError> {
     let prototype_feature_dependencies = surface_prototype_feature_dependencies(scan)?;
-    link_feature_sketch_history(scan, ir)?;
-    reconcile_feature_links(ctx, scan, ir, &prototype_feature_dependencies, losses)?;
+    link_feature_sketch_history(scan, source_carriers.features_mut())?;
+    reconcile_feature_links(
+        ctx,
+        scan,
+        ir,
+        source_carriers,
+        &prototype_feature_dependencies,
+        losses,
+    )?;
     let feature_result_topology_count = emit_feature_result_topologies(ctx, scan, ir)?;
     let feature_result_edge_count = ir
         .model
@@ -825,7 +679,7 @@ pub(super) fn finish_feature_transfers(
                 })?,
         );
     }
-    close_sketch_constraint_parameter_references(ir);
+    source_carriers.admit_relations(ir)?;
     Ok((feature_result_topology_count, feature_result_edge_count))
 }
 

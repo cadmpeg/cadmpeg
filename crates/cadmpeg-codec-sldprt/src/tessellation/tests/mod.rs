@@ -1721,22 +1721,6 @@ fn decode_reports_display_list_geometry() {
             .decode(&mut cur, &DecodeOptions::default())
             .unwrap(),
     );
-    let source = result.ir().source.as_ref().expect("source metadata");
-
-    assert_eq!(
-        source
-            .attributes
-            .get("displaylist_vertices")
-            .map(String::as_str),
-        Some("3")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("displaylist_triangles")
-            .map(String::as_str),
-        Some("1")
-    );
     assert_eq!(result.ir().model.tessellations.len(), 1);
     assert_eq!(result.ir().model.tessellations[0].vertices().len(), 3);
     assert_eq!(result.ir().model.tessellations[0].vertices()[1].x, 1000.0);
@@ -1838,13 +1822,6 @@ fn decode_rejects_inconsistent_display_list_table() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     assert!(result.ir().model.tessellations.is_empty());
-    assert!(!result
-        .ir()
-        .source
-        .as_ref()
-        .unwrap()
-        .attributes
-        .contains_key("displaylist_vertices"));
 }
 
 #[test]

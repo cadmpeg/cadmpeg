@@ -305,6 +305,7 @@ pub(super) fn decode(
                 label: name.as_deref().map(std::borrow::ToOwned::to_owned),
                 description,
                 part_number: product_id.clone(),
+                title: None,
                 bom_properties: BTreeMap::new(),
                 bodies,
                 native_ref: Some(

@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::design::dimension::Dimension;
+use crate::design::feature::FeatureOperation;
 use crate::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchPlane,
@@ -53,10 +54,22 @@ pub(super) fn sketch_cuts<'ir>(
                 .push(entity);
         }
     }
+    let features = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<HashMap<_, _>>();
+    let owner_name = |sketch: &Sketch| {
+        let owner = features.get(&sketch.owner)?;
+        matches!(owner.definition.operation, FeatureOperation::Sketch(_))
+            .then_some(owner.name.as_ref())
+            .flatten()
+    };
     let sketch_cuts = ir.model.sketches.iter().filter_map(|model| {
         let id = model.id.as_str();
         let design = sketches.get(id).filter(|_| compared(id))?;
-        Some((id, sketch_cut(model, design)))
+        Some((id, sketch_cut(model, design, owner_name(design))))
     });
     let entity_cuts = ir.model.sketch_entities.iter().filter_map(|model| {
         let id = model.id().as_str();
@@ -66,8 +79,13 @@ pub(super) fn sketch_cuts<'ir>(
     sketch_cuts.chain(entity_cuts).collect()
 }
 
-/// The fields `design` leaves out of `model`.
-fn sketch_cut(model: &ModelSketch, design: &Sketch) -> BTreeSet<&'static str> {
+/// The fields `design` leaves out of `model`. `owner` is the name of the
+/// sketch feature that owns the sketch.
+fn sketch_cut(
+    model: &ModelSketch,
+    design: &Sketch,
+    owner: Option<&String>,
+) -> BTreeSet<&'static str> {
     let mut cut = BTreeSet::new();
     let mut leave = |field: ModelSketchField, carried: bool| {
         if !carried {
@@ -76,7 +94,7 @@ fn sketch_cut(model: &ModelSketch, design: &Sketch) -> BTreeSet<&'static str> {
     };
     leave(
         ModelSketchField::Name,
-        model.name.is_none() || model.name == design.name,
+        model.name.is_none() || model.name.as_ref() == design.name.as_ref().or(owner),
     );
     leave(
         ModelSketchField::Configuration,

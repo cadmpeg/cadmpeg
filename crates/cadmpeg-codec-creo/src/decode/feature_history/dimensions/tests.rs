@@ -10,9 +10,8 @@ use cadmpeg_ir::features::{
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::super::dimensions::{
-    dimension_expression, feature_dimension_parameter_row_id, insert_dimension_property,
-    planned_feature_dimension_parameter_ids, push_feature_source_parameter,
-    transfer_feature_dimensions, HexToken,
+    feature_dimension_parameter_row_id, planned_feature_dimension_parameter_ids,
+    push_feature_source_parameter, transfer_feature_dimensions,
 };
 
 fn layout_key() -> cadmpeg_ir::sketches::SketchId {
@@ -103,7 +102,7 @@ fn dimension_transfer_records_parameter_for_external_id() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
     .expect("transfer the feature dimensions");
@@ -130,21 +129,6 @@ fn feature_source_parameter_keeps_order_and_duplicate_refusal() {
     let error = push_feature_source_parameter(&mut content, id)
         .expect_err("duplicate parameter remains invalid");
     assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-}
-
-#[test]
-fn dimension_hex_token_keeps_lowercase_byte_order() {
-    let mut properties = BTreeMap::new();
-    insert_dimension_property(
-        &mut properties,
-        "value_token",
-        HexToken(&[0x00, 0xf1, 0x7f]),
-    );
-    assert_eq!(properties["value_token"], "00f17f");
-    assert_eq!(
-        dimension_expression(Some(5.0)).expect("expression fits"),
-        "5"
-    );
 }
 
 #[test]
@@ -275,7 +259,7 @@ fn dimension_transfer_rejects_duplicate_owner_feature_ids() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
     .expect("valid test fixture");
@@ -331,7 +315,7 @@ fn diameter_parameter_doubles_the_native_radius() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
     .expect("dimensions transfer");
@@ -371,7 +355,7 @@ fn diameter_overflow_retains_a_native_value_and_reports_loss() {
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
     .expect("dimensions transfer");

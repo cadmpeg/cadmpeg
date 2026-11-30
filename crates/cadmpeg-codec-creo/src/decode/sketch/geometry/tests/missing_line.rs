@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::saved_section_missing_line_geometry;
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
+use crate::decode::section::SectionGeometry;
 
 fn fixture() -> crate::feature::definitions::FeatureDefinition {
     use crate::feature::definitions::{
@@ -97,10 +97,10 @@ fn missing_line_keeps_service_geometry_and_offset() {
     assert_eq!(offset, 41);
     assert_eq!(
         geometry,
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: cadmpeg_ir::math::Point2::new(-8.0, -0.85),
-            end: cadmpeg_ir::math::Point2::new(8.0, -0.85),
-        })
+        SectionGeometry::line(
+            cadmpeg_ir::math::Point2::new(-8.0, -0.85),
+            cadmpeg_ir::math::Point2::new(8.0, -0.85)
+        )
         .expect("line geometry")
     );
 }

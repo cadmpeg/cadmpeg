@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{assert_no_dangling_reference, run, seed};
+use super::{assert_no_dangling_reference, lose, run, seed};
 use crate::topology::Unstated;
 use crate::CadIr;
 
@@ -35,7 +35,7 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
     ir.finalize();
     assert_no_dangling_reference(&ir);
 
-    let (outcome, _) = run(&mut ir, seed("design", "containers", &shown));
+    let outcome = lose(&mut ir, &seed("design", "containers", &shown));
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     assert_eq!(outcome.marked, BTreeSet::from([part.clone()]));
     let scope = ir
@@ -67,9 +67,9 @@ fn a_scope_that_loses_a_root_keeps_its_other_roots() {
         unstated: None,
     });
     ir.finalize();
-    let (outcome, _) = run(
+    let outcome = lose(
         &mut ir,
-        seed("design", "containers", &id::<String>("container", "other")),
+        &seed("design", "containers", &id::<String>("container", "other")),
     );
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     assert_eq!(outcome.marked, BTreeSet::from([other.clone()]));
@@ -102,7 +102,7 @@ fn a_lost_configuration_marks_its_scope_and_the_configurations_it_is_the_parent_
     let mut ir = document();
     let before = ir.clone();
     let base: String = id("configuration", "base");
-    let (outcome, _) = run(&mut ir, seed("design", "configurations", &base));
+    let outcome = lose(&mut ir, &seed("design", "configurations", &base));
     assert_eq!(
         outcome.dropped,
         BTreeSet::from([id("evaluation", "after-extrude")])
