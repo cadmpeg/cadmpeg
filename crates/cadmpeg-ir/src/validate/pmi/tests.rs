@@ -1029,3 +1029,101 @@ fn one_key_is_not_both_a_native_option_and_a_source_setting() {
     ir.model.pmi.push(annotation);
     assert_errors(&mut ir, "both native_options and source_settings", 1);
 }
+
+#[test]
+fn an_annotation_target_is_a_dimension_of_a_semantic_annotation() {
+    let on = |key: &str| -> InstanceTarget<PmiTarget> {
+        PmiTarget::Annotation {
+            annotation: pmi_id(key),
+        }
+        .into()
+    };
+    let dimension = |key: &str, targets| {
+        PmiAnnotation::new(
+            pmi_id(key),
+            targets,
+            PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Size)),
+        )
+    };
+    let document = |annotations: Vec<PmiAnnotation>| {
+        let mut ir = CadIr::empty();
+        ir.model.pmi = annotations;
+        ir
+    };
+    let datum = |targets| {
+        let definition = PmiDefinition::Datum {
+            identification: None,
+        };
+        PmiAnnotation::new(pmi_id("datum"), targets, definition)
+    };
+    let size = || dimension("size", Vec::new());
+    assert_errors(&mut document(vec![size(), datum(vec![on("size")])]), "", 0);
+    for (annotations, fragment) in [
+        (vec![datum(vec![on("absent")])], "unresolved PMI target"),
+        (
+            vec![datum(Vec::new()), dimension("size", vec![on("datum")])],
+            "unresolved PMI target",
+        ),
+        (
+            vec![dimension("size", vec![on("size")])],
+            "annotation targets form a cycle",
+        ),
+        (
+            vec![size(), {
+                let mut note = shown("note", None, None);
+                note.targets = vec![on("size")];
+                note
+            }],
+            "is not a target of a semantic annotation",
+        ),
+        (
+            vec![size(), {
+                let mut path = dimension("path", Vec::new());
+                path.definition =
+                    PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::CurveLength {
+                        path: vec![on("size")],
+                    }));
+                path
+            }],
+            "is not a target of a semantic annotation",
+        ),
+    ] {
+        assert_errors(&mut document(annotations), fragment, 1);
+    }
+}
+
+#[test]
+fn a_datum_target_names_a_datum_and_is_placed_rigidly() {
+    let target = |datum: Option<&str>, placement| {
+        let mut ir = CadIr::empty();
+        ir.model.pmi = vec![
+            PmiAnnotation::new(
+                pmi_id("datum"),
+                Vec::new(),
+                PmiDefinition::Datum {
+                    identification: None,
+                },
+            ),
+            PmiAnnotation::new(
+                pmi_id("target"),
+                Vec::new(),
+                PmiDefinition::DatumTarget {
+                    form: None,
+                    identification: None,
+                    datum: datum.map(pmi_id),
+                    placement,
+                    movable: None,
+                    basis: Vec::new(),
+                },
+            ),
+        ];
+        ir
+    };
+    let mut scaled = crate::transform::Transform::identity().affine_rows();
+    scaled[0][0] = 2.0;
+    let scaled = crate::transform::Transform::affine(scaled);
+    let rigid = Some(crate::transform::Transform::identity());
+    assert_errors(&mut target(Some("datum"), rigid), "", 0);
+    assert_errors(&mut target(Some("target"), None), "names no datum", 1);
+    assert_errors(&mut target(None, scaled), "not a proper rigid transform", 1);
+}

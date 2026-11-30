@@ -219,3 +219,79 @@ fn a_lost_datum_drops_the_system_that_names_it() {
     assert!(outcome.dropped.contains(&system_id));
     assert_closed(&ir, &datum_id, &outcome);
 }
+
+#[test]
+fn a_lost_datum_leaves_its_target_and_a_lost_dimension_its_tolerance() {
+    use crate::ids::PmiId;
+    use crate::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
+    use crate::pmi::{
+        GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
+        PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
+    };
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let face = ir.geometry.faces[0].id.clone();
+    let id = |name: &str| PmiId::mint(format!("test:model:pmi#{name}")).unwrap();
+    let datum = PmiDefinition::Datum {
+        identification: None,
+    };
+    let target = PmiDefinition::DatumTarget {
+        form: None,
+        identification: None,
+        datum: Some(id("datum")),
+        placement: None,
+        movable: None,
+        basis: Vec::new(),
+    };
+    let dimension = PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Size));
+    let tolerance = PmiDefinition::GeometricTolerance {
+        tolerance: GeometricToleranceKind::Position,
+        magnitude: PmiMagnitude::new(PmiValue::new(0.1, PmiQuantity::Length).unwrap()).unwrap(),
+        defined_unit: None,
+        defined_area_unit: None,
+        defined_area_second_unit: None,
+        datum_system: None,
+        modifiers: Vec::new(),
+        displacement: None,
+        maximum_upper: None,
+        composite_of: None,
+        zones: vec![ToleranceZone {
+            form: ToleranceZoneForm::Spherical,
+            projections: vec![ToleranceProjection {
+                boundaries: Vec::new(),
+                end: vec![PmiTarget::Face { face: face.clone() }.into()],
+                length: crate::scalar::PositiveLength::new(1.0).unwrap(),
+                offset: None,
+            }],
+        }],
+    };
+    let on_dimension = PmiTarget::Annotation {
+        annotation: id("dimension"),
+    };
+    ir.model.pmi = vec![
+        PmiAnnotation::new(id("datum"), Vec::new(), datum),
+        PmiAnnotation::new(id("target"), Vec::new(), target),
+        PmiAnnotation::new(id("dimension"), Vec::new(), dimension),
+        PmiAnnotation::new(id("tolerance"), vec![on_dimension.into()], tolerance),
+    ];
+    for (home, arena, lost, holder) in [
+        ("model", "pmi", id("datum").as_str(), id("target")),
+        ("model", "pmi", id("dimension").as_str(), id("tolerance")),
+        ("geometry", "faces", face.as_str(), id("tolerance")),
+    ] {
+        let mut ir = ir.clone();
+        let (outcome, _) = run(&mut ir, seed(home, arena, lost));
+        let kept = ir.model.pmi.iter().find(|item| item.id == holder).unwrap();
+        assert_eq!(kept.unstated, Some(Unstated::Members), "{lost}");
+        match &kept.definition {
+            PmiDefinition::DatumTarget { datum, .. } => assert_eq!(*datum, None),
+            PmiDefinition::GeometricTolerance { zones, .. } => {
+                let end = &zones[0].projections[0].end;
+                assert_eq!(end.is_empty(), home == "geometry");
+                assert_eq!(kept.targets.is_empty(), home == "model");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_closed(&ir, lost, &outcome);
+    }
+}

@@ -12,6 +12,7 @@ use cadmpeg_ir::ids::{CurveId, OccurrenceId, PointId, SurfaceId};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::tessellation::TessellationId;
 
 use super::super::topology::TopologyData;
 use super::super::{source_numeric_id, step_source_id, RecordExt, ValueExt};
@@ -39,6 +40,7 @@ pub(super) struct Carriers {
     points: BTreeMap<u64, Vec<PointId>>,
     pub(super) curves: BTreeMap<u64, Vec<CurveId>>,
     surfaces: BTreeMap<u64, Vec<SurfaceId>>,
+    meshes: BTreeSet<TessellationId>,
 }
 
 impl Carriers {
@@ -62,13 +64,15 @@ impl Carriers {
                 ids.push(surface.id.clone());
             }
         }
+        let meshes = ir.model.tessellations.iter();
+        carriers.meshes = meshes.map(|mesh| mesh.id.clone()).collect();
         carriers
     }
 }
 
 /// The shape aspects of an exchange and the geometry that each identifies.
 pub(super) struct Aspects<'a> {
-    exchange: &'a Exchange,
+    pub(super) exchange: &'a Exchange,
     topology: &'a TopologyData,
     pub(super) carriers: Carriers,
     occurrences: BTreeSet<OccurrenceId>,
@@ -76,6 +80,8 @@ pub(super) struct Aspects<'a> {
     related: BTreeMap<u64, Vec<Link>>,
     relating: BTreeMap<u64, Vec<Link>>,
     target_features: BTreeMap<u64, Link>,
+    /// The datum targets that parameters place.
+    placed: BTreeSet<u64>,
     claims: HashSet<u64>,
     charged: BTreeSet<u64>,
     assumed: BTreeSet<u64>,
@@ -96,6 +102,7 @@ impl<'a> Aspects<'a> {
         exchange: &'a Exchange,
         topology: &'a TopologyData,
         ir: &CadIr,
+        placed: BTreeSet<u64>,
         ctx: &DecodeContext<'_>,
     ) -> Result<Self, CodecError> {
         let mut usages = BTreeMap::<u64, Vec<Usage>>::new();
@@ -132,6 +139,7 @@ impl<'a> Aspects<'a> {
             related,
             relating,
             target_features: datum_target_features(exchange),
+            placed,
             claims: HashSet::new(),
             charged: BTreeSet::new(),
             assumed: BTreeSet::new(),
@@ -194,6 +202,49 @@ impl<'a> Aspects<'a> {
             .filter(|id| self.has_partial(*id, |name| name == "DATUM"));
         let datum = datums.next()?;
         datums.next().is_none().then_some(datum)
+    }
+
+    /// Whether `aspect` is a datum target whose parameters are all its geometry.
+    fn is_placed_only(&self, aspect: u64) -> bool {
+        self.placed.contains(&aspect)
+            && !self.usages.contains_key(&aspect)
+            && !self.target_features.contains_key(&aspect)
+    }
+
+    /// The datum that the datum target `target` establishes.
+    pub(super) fn datum_of_target(&mut self, target: u64) -> Option<u64> {
+        let is_datum = |link: &&Link| self.has_partial(link.aspect, |name| name == "DATUM");
+        let links = |map: &BTreeMap<u64, Vec<Link>>| {
+            let links = map.get(&target).into_iter().flatten();
+            links.filter(is_datum).copied().collect::<Vec<_>>()
+        };
+        let mut datums = links(&self.related);
+        let assumed = datums.is_empty();
+        if assumed {
+            datums = links(&self.relating);
+        }
+        match datums[..] {
+            [] => None,
+            [datum] => {
+                self.claims.insert(datum.id);
+                if assumed && self.assumed.insert(target) {
+                    self.losses
+                        .push(StepLossCode::PmiAspectDirectionAssumed.note(format!(
+                            "datum target #{target} relates to no datum; it establishes the datum #{} that relates to it the other way",
+                            datum.aspect
+                        )));
+                }
+                Some(datum.aspect)
+            }
+            _ => {
+                self.losses
+                    .push(StepLossCode::PmiDatumTargetParameterUnread.note(format!(
+                        "datum target #{target} relates to {} datums; it names none",
+                        datums.len()
+                    )));
+                None
+            }
+        }
     }
 
     /// The records read and the losses charged.
@@ -271,11 +322,16 @@ impl<'a> Aspects<'a> {
                 )));
             }
         }
+        let mut placed = false;
         for link in parts {
-            self.collect(link.aspect, path, found, ctx)?;
             self.claims.insert(link.id);
+            if self.is_placed_only(link.aspect) {
+                placed = true;
+                continue;
+            }
+            self.collect(link.aspect, path, found, ctx)?;
         }
-        if found.targets.len() + found.unresolved.len() == stated {
+        if !placed && found.targets.len() + found.unresolved.len() == stated {
             found.unresolved.push(aspect);
         } else {
             self.claims.insert(aspect);
@@ -305,7 +361,7 @@ impl<'a> Aspects<'a> {
                 if first {
                     self.losses
                         .push(StepLossCode::PmiAspectUnresolved.note(format!(
-                        "item usage #{} identifies #{item}, which decodes as no topology or carrier",
+                        "item usage #{} identifies #{item}, which decodes as no topology, carrier or mesh",
                         usage.id
                     )));
                 }
@@ -436,6 +492,10 @@ impl<'a> Aspects<'a> {
         targets.extend(surfaces.map(|surface| PmiTarget::Surface {
             surface: surface.clone(),
         }));
+        let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), item));
+        if carriers.meshes.contains(&mesh) {
+            targets.push(PmiTarget::Tessellation { tessellation: mesh });
+        }
         targets
     }
 }

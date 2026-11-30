@@ -192,6 +192,8 @@ fn dimensions(ir: &CadIr) -> Vec<Dimension> {
                             DimensionModifier::Reference => "auxiliary",
                             DimensionModifier::Statistical => "statistical",
                             DimensionModifier::ControlledRadius => "controlled radius",
+                            DimensionModifier::Envelope => "envelope requirement",
+                            DimensionModifier::Independency => "independency",
                             DimensionModifier::Other(text) => text.as_str(),
                         }
                         .to_owned()

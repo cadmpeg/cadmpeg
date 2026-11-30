@@ -10752,7 +10752,7 @@
       }
     },
     "DatumTargetForm": {
-      "description": "Geometric form of a datum target feature.",
+      "description": "Geometric form of a datum target feature, with its size. The placement of\nthe target gives its center and axes.",
       "oneOf": [
         {
           "description": "Point target.",
@@ -10775,10 +10775,21 @@
             "kind": {
               "type": "string",
               "const": "line"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "Its length along the x axis of the placement.",
+                  "$ref": "#/$defs/PositiveLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
@@ -10789,38 +10800,75 @@
             "kind": {
               "type": "string",
               "const": "rectangle"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "Its length along the x axis of the placement.",
+                  "$ref": "#/$defs/PositiveLength"
+                },
+                "width": {
+                  "description": "Its width along the y axis of the placement.",
+                  "$ref": "#/$defs/PositiveLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
         {
-          "description": "Circular target.",
+          "description": "Circular target, the area in a circle.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "circle"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "diameter": {
+                  "description": "The diameter of the circle.",
+                  "$ref": "#/$defs/PositiveLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
         {
-          "description": "Circular-curve target.",
+          "description": "Circular-curve target, the circle without its area.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "circular_curve"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "diameter": {
+                  "description": "The diameter of the circle.",
+                  "$ref": "#/$defs/PositiveLength"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [
-            "kind"
+            "kind",
+            "value"
           ],
           "additionalProperties": false
         },
@@ -13030,6 +13078,34 @@
             "kind": {
               "type": "string",
               "const": "controlled_radius"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The size of the feature also limits its form: no part of it lies\noutside the envelope of perfect form at maximum material size (ISO 8015).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "envelope"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The size of the feature does not limit its form (ISO 8015).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "independency"
             }
           },
           "required": [
@@ -40225,6 +40301,18 @@
               "description": "Target identifier shown with the datum target.",
               "$ref": "#/$defs/NonBlankString"
             },
+            "datum": {
+              "description": "The datum that the target establishes, with other targets or alone.",
+              "$ref": "#/$defs/PmiId"
+            },
+            "placement": {
+              "description": "The center of the target and its axes, in the coordinates of the\ndefinition that owns the targets: a proper rigid transform. The z\naxis is normal to the surface and points away from the material.",
+              "$ref": "#/$defs/Transform"
+            },
+            "movable": {
+              "description": "The direction in which a movable target moves, in the coordinates of\nthe definition that owns the targets. Absent where the source does not\nstate that the target moves.",
+              "$ref": "#/$defs/NonzeroVector3"
+            },
             "basis": {
               "description": "The faces, edges, curves, or points that give the region of the\ntarget. The annotation's targets are the feature on which it lies.",
               "type": "array",
@@ -40909,6 +40997,44 @@
           "required": [
             "kind",
             "subd"
+          ]
+        },
+        {
+          "description": "A mesh.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tessellation"
+            },
+            "tessellation": {
+              "description": "Qualified mesh.",
+              "$ref": "#/$defs/TessellationId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "tessellation"
+          ]
+        },
+        {
+          "description": "A dimension, which states no path and no state.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "annotation"
+            },
+            "annotation": {
+              "description": "Qualified dimension.",
+              "$ref": "#/$defs/PmiId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "annotation"
           ]
         },
         {
@@ -63340,8 +63466,11 @@
           }
         },
         "end": {
-          "description": "Feature at the projection end.",
-          "$ref": "#/$defs/PmiTargetInstanceTarget"
+          "description": "The geometry of the feature at the projection end.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PmiTargetInstanceTarget"
+          }
         },
         "length": {
           "description": "Positive projection length in millimetres.",

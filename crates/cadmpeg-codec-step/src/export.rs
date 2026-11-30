@@ -5175,6 +5175,8 @@ impl<'a> Builder<'a> {
             | PmiTarget::Occurrence { .. }
             | PmiTarget::Surface { .. }
             | PmiTarget::Subd { .. }
+            | PmiTarget::Tessellation { .. }
+            | PmiTarget::Annotation { .. }
             | PmiTarget::Feature { .. }
             | PmiTarget::ViewElement { .. }
             | PmiTarget::External { .. }
@@ -5444,9 +5446,32 @@ impl<'a> Builder<'a> {
             }
         }
         for annotation in &annotations {
-            if matches!(&annotation.definition, PmiDefinition::DatumTarget { .. }) {
-                self.written_pmi += usize::from(targets_exact(annotation));
+            let PmiDefinition::DatumTarget {
+                form,
+                datum,
+                placement,
+                movable,
+                ..
+            } = &annotation.definition
+            else {
+                continue;
+            };
+            let named = datum
+                .as_ref()
+                .map(|datum| annotation_refs.get(datum).copied());
+            if let (Some(Some(datum)), Some(target)) =
+                (named, datum_target_refs.get(&annotation.id))
+            {
+                self.emitter.emit(
+                    "SHAPE_ASPECT_RELATIONSHIP",
+                    &format!("'','datum target',{target},{datum}"),
+                );
             }
+            let exact = named != Some(None)
+                && placement.is_none()
+                && movable.is_none()
+                && form.as_ref().is_none_or(datum_target_form_is_unsized);
+            self.written_pmi += usize::from(exact && targets_exact(annotation));
         }
         for annotation in &annotations {
             if let PmiDefinition::DatumSystem { references } = &annotation.definition {
@@ -5658,6 +5683,8 @@ impl<'a> Builder<'a> {
                             DimensionModifier::Reference => "auxiliary",
                             DimensionModifier::Statistical => "statistical",
                             DimensionModifier::ControlledRadius => "controlled radius",
+                            DimensionModifier::Envelope => "envelope requirement",
+                            DimensionModifier::Independency => "independency",
                             DimensionModifier::Other(text) => text.as_str(),
                         };
                         let item = self.emitter.emit(
@@ -5921,6 +5948,10 @@ impl<'a> Builder<'a> {
                             &format!("'','',{pds},.F.,({tolerance_ref}),{form}"),
                         );
                         for projection in &zone.projections {
+                            if projection.end.len() != 1 {
+                                projections_exact = false;
+                                continue;
+                            }
                             let mut sides = Vec::new();
                             for target in projection.targets() {
                                 let unresolved = target.entity.unresolved_text();
@@ -7409,13 +7440,27 @@ fn runs_on_segments(loop_curves: &[&str], segment_curves: &[&str]) -> bool {
     loop_curves == segment_curves || loop_curves.iter().rev().eq(segment_curves.iter())
 }
 
+fn datum_target_form_is_unsized(form: &DatumTargetForm) -> bool {
+    match form {
+        DatumTargetForm::Line { length } => length.is_none(),
+        DatumTargetForm::Rectangle { length, width } => length.is_none() && width.is_none(),
+        DatumTargetForm::Circle { diameter } | DatumTargetForm::CircularCurve { diameter } => {
+            diameter.is_none()
+        }
+        DatumTargetForm::Point
+        | DatumTargetForm::Area
+        | DatumTargetForm::Curve
+        | DatumTargetForm::Other(_) => true,
+    }
+}
+
 fn datum_target_form_text(form: &DatumTargetForm) -> &str {
     match form {
         DatumTargetForm::Point => "point",
-        DatumTargetForm::Line => "line",
-        DatumTargetForm::Rectangle => "rectangle",
-        DatumTargetForm::Circle => "circle",
-        DatumTargetForm::CircularCurve => "circular curve",
+        DatumTargetForm::Line { .. } => "line",
+        DatumTargetForm::Rectangle { .. } => "rectangle",
+        DatumTargetForm::Circle { .. } => "circle",
+        DatumTargetForm::CircularCurve { .. } => "circular curve",
         DatumTargetForm::Area => "area",
         DatumTargetForm::Curve => "curve",
         DatumTargetForm::Other(value) => value.as_str(),

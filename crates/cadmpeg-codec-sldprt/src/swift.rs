@@ -3504,6 +3504,8 @@ enum PmiTargetKey {
     Occurrence(String),
     Surface(String),
     Subd(String),
+    Tessellation(String),
+    Annotation(String),
     Feature(String),
     ViewElement(String, String),
     External(String, String),
@@ -3525,6 +3527,12 @@ impl PmiTargetKey {
             }
             PmiTarget::Surface { surface } => Self::Surface(surface.as_str().to_owned()),
             PmiTarget::Subd { subd } => Self::Subd(subd.as_str().to_owned()),
+            PmiTarget::Tessellation { tessellation } => {
+                Self::Tessellation(tessellation.as_str().to_owned())
+            }
+            PmiTarget::Annotation { annotation } => {
+                Self::Annotation(annotation.as_str().to_owned())
+            }
             PmiTarget::Feature { feature } => Self::Feature(feature.as_str().to_owned()),
             PmiTarget::ViewElement { view, element } => Self::ViewElement(
                 view.as_str().to_owned(),

@@ -382,15 +382,11 @@ fn scrub_pmi_definition(definition: &mut PmiDefinition) -> (bool, bool) {
             let mut dropped = false;
             let mut cleared = false;
             for zone in zones.iter_mut() {
-                let before = zone.projections.len();
-                zone.projections.retain(|projection| {
-                    !matches!(projection.end.entity, PmiTarget::Feature { .. })
-                });
-                dropped |= zone.projections.len() != before;
                 for projection in &mut zone.projections {
                     dropped |= drop_features(&mut projection.boundaries);
+                    dropped |= drop_features(&mut projection.end);
                     cleared |= targets(&mut projection.boundaries);
-                    cleared |= target(&mut projection.end);
+                    cleared |= targets(&mut projection.end);
                 }
             }
             (dropped, cleared)

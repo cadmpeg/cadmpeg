@@ -16,9 +16,8 @@ use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, PmiDefinition, PmiDimension, PmiDimensionKind,
-    PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits,
+    PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -36,6 +35,7 @@ use super::StageOutcome;
 
 mod annotations;
 mod aspects;
+mod datum_targets;
 mod dimensions;
 mod frames;
 mod presentations;
@@ -89,7 +89,14 @@ pub(super) fn decode(
     let mut typed = HashSet::new();
     let mut losses = Vec::new();
     let mut annotations = Annotations::default();
-    let mut aspects = Aspects::new(exchange, topology, ir, ctx)?;
+    let mut parameters =
+        datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
+    let placed = parameters
+        .iter()
+        .filter(|(_, parameters)| parameters.placement.is_some())
+        .map(|(id, _)| *id)
+        .collect();
+    let mut aspects = Aspects::new(exchange, topology, ir, placed, ctx)?;
     let characteristic_values =
         characteristic_values(exchange, geometry, &mut typed, &mut losses, ctx)?;
     for (id, record) in exchange.entities("DATUM") {
@@ -131,6 +138,7 @@ pub(super) fn decode(
         let Some(record) = exchange.records().get(&id) else {
             continue;
         };
+        let mut parameters = parameters.remove(&id).unwrap_or_default();
         let form = shape_aspect_parameter(record, 1)
             .and_then(|value| {
                 decode_text(
@@ -142,7 +150,8 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .and_then(|value| datum_target_form(&value));
+            .and_then(|value| parameters.form(&value));
+        parameters.charge_unplaced(id, &mut losses);
         let identification = datum_target_identification_parameter(record)
             .and_then(|value| {
                 decode_text(
@@ -155,6 +164,9 @@ pub(super) fn decode(
                 )
             })
             .and_then(NonBlankString::new);
+        let datum = aspects
+            .datum_of_target(id)
+            .filter(|datum| annotations.get(*datum).is_some());
         let region = aspects.region(id);
         let targets = aspects.target_feature(id, ctx)?;
         annotations.push(
@@ -176,6 +188,9 @@ pub(super) fn decode(
                 definition: PmiDefinition::DatumTarget {
                     form,
                     identification,
+                    datum: datum.map(pmi_id),
+                    placement: parameters.placement,
+                    movable: parameters.movable,
                     basis: region,
                 },
             },
@@ -739,8 +754,8 @@ pub(super) fn decode(
         let targets = tolerance_targets(
             id,
             record,
-            exchange,
             products,
+            &annotations,
             &mut aspects,
             &mut losses,
             ctx,
@@ -1043,20 +1058,11 @@ fn admit_dimension(
     }
     let mut modifiers = std::collections::BTreeSet::new();
     for note in notes {
-        let modifier = match note.to_ascii_lowercase().as_str() {
-            "auxiliary" | "reference" => DimensionModifier::Reference,
-            "statistical" => DimensionModifier::Statistical,
-            "controlled radius" => DimensionModifier::ControlledRadius,
-            "theoretical" if tolerance.is_none() && nominal.is_some() => {
-                tolerance = Some(Tolerance::Basic);
-                continue;
-            }
-            _ => match cadmpeg_core::text::NonBlankString::new(note.as_str()) {
-                Some(text) => DimensionModifier::Other(text),
-                None => continue,
-            },
-        };
-        modifiers.insert(modifier);
+        if note.eq_ignore_ascii_case("theoretical") && tolerance.is_none() && nominal.is_some() {
+            tolerance = Some(Tolerance::Basic);
+        } else {
+            modifiers.extend(modifier(note));
+        }
     }
     let mut dimension = PmiDimension::new(kind.clone());
     dimension.nominal = nominal.map(Dimension::Literal);
@@ -1067,6 +1073,12 @@ fn admit_dimension(
         native_options,
         source_settings,
     })
+}
+
+/// The modifier that a dimensional note or qualifier states.
+fn modifier(text: &str) -> Option<DimensionModifier> {
+    DimensionModifier::named(text)
+        .or_else(|| NonBlankString::new(text).map(DimensionModifier::Other))
 }
 
 fn measure_option(value: PmiValue) -> NativeOption {
@@ -1206,8 +1218,8 @@ fn dimension_targets(
 fn tolerance_targets(
     id: u64,
     record: &RawRecord,
-    exchange: &Exchange,
     products: &BTreeMap<u64, ProductDefinitionId>,
+    annotations: &Annotations,
     aspects: &mut Aspects<'_>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
@@ -1220,14 +1232,19 @@ fn tolerance_targets(
             product: product.clone(),
         })]);
     }
-    let named = exchange.records().get(&target);
+    let named = aspects.exchange.records().get(&target);
     let is = |matches: fn(&str) -> bool| {
         named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
     };
     if is(is_dimension_name) {
         if !is(is_shape_aspect_name) {
+            if annotations.get(target).is_some() {
+                return Ok(vec![InstanceTarget::new(PmiTarget::Annotation {
+                    annotation: pmi_id(target),
+                })]);
+            }
             losses.push(StepLossCode::PmiToleranceOnDimension.note(format!(
-                "geometric tolerance #{id} tolerances dimension #{target}; it keeps the targets of the dimension"
+                "geometric tolerance #{id} tolerances dimension #{target}, which is no annotation; it keeps the targets of the dimension"
             )));
         }
         return Ok(match named {
@@ -1571,27 +1588,6 @@ fn introduced<'a>(
 
 fn pmi_id(id: u64) -> PmiId {
     PmiId::from(ids::presentation(kind!("pmi"), id))
-}
-
-fn datum_target_form(value: &str) -> Option<cadmpeg_ir::DatumTargetForm> {
-    let form = value.trim();
-    Some(if form.eq_ignore_ascii_case("point") {
-        DatumTargetForm::Point
-    } else if form.eq_ignore_ascii_case("line") {
-        DatumTargetForm::Line
-    } else if form.eq_ignore_ascii_case("rectangle") {
-        DatumTargetForm::Rectangle
-    } else if form.eq_ignore_ascii_case("circle") {
-        DatumTargetForm::Circle
-    } else if form.eq_ignore_ascii_case("circular curve") {
-        DatumTargetForm::CircularCurve
-    } else if form.eq_ignore_ascii_case("area") {
-        DatumTargetForm::Area
-    } else if form.eq_ignore_ascii_case("curve") {
-        DatumTargetForm::Curve
-    } else {
-        DatumTargetForm::Other(NonBlankString::new(value.to_owned())?)
-    })
 }
 
 fn datum_identification_parameter(record: &RawRecord) -> Option<&Value> {

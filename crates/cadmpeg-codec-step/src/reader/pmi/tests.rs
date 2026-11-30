@@ -270,8 +270,19 @@ fn datum_target_transfers_form_and_identification() {
 
     for (name, form, identification) in [
         ("point target", DatumTargetForm::Point, "A"),
-        ("circle target", DatumTargetForm::Circle, "B"),
-        ("rectangle target", DatumTargetForm::Rectangle, "C"),
+        (
+            "circle target",
+            DatumTargetForm::Circle { diameter: None },
+            "B",
+        ),
+        (
+            "rectangle target",
+            DatumTargetForm::Rectangle {
+                length: None,
+                width: None,
+            },
+            "C",
+        ),
     ] {
         let target = result
             .ir()
@@ -1723,7 +1734,7 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
     assert!(matches!(
         &datum_target.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
@@ -1878,7 +1889,7 @@ fn datum_target_writes_and_round_trips() {
     assert!(matches!(
         &target.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if identification.as_ref().map(NonBlankString::as_str) == Some("A")
@@ -1904,7 +1915,7 @@ fn datum_target_writes_and_round_trips() {
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
         PmiDefinition::DatumTarget {
-            form: Some(DatumTargetForm::Circle),
+            form: Some(DatumTargetForm::Circle { diameter: None }),
             identification,
             ..
         } if annotation.name.as_deref() == Some("datum target")

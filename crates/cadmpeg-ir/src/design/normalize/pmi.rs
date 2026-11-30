@@ -39,7 +39,7 @@ pub(super) fn normalize_model(model: &mut Model) {
 fn normalize_modifiers(modifiers: &mut BTreeSet<DimensionModifier>) {
     if !modifiers
         .iter()
-        .any(|modifier| matches!(modifier, DimensionModifier::Other(text) if modifier_named(text.as_str()).is_some()))
+        .any(DimensionModifier::other_names_a_typed_modifier)
     {
         return;
     }
@@ -47,26 +47,11 @@ fn normalize_modifiers(modifiers: &mut BTreeSet<DimensionModifier>) {
         .into_iter()
         .map(|modifier| match modifier {
             DimensionModifier::Other(text) => {
-                modifier_named(text.as_str()).unwrap_or(DimensionModifier::Other(text))
+                DimensionModifier::named(text.as_str()).unwrap_or(DimensionModifier::Other(text))
             }
-            arm @ (DimensionModifier::Reference
-            | DimensionModifier::Statistical
-            | DimensionModifier::ControlledRadius) => arm,
+            arm => arm,
         })
         .collect();
-}
-
-/// The modifier arm a text names: `Reference`, which STEP names
-/// `auxiliary`, `Statistical`, or `ControlledRadius`.
-fn modifier_named(text: &str) -> Option<DimensionModifier> {
-    [
-        ("reference", DimensionModifier::Reference),
-        ("auxiliary", DimensionModifier::Reference),
-        ("statistical", DimensionModifier::Statistical),
-        ("controlled radius", DimensionModifier::ControlledRadius),
-    ]
-    .into_iter()
-    .find_map(|(name, arm)| text.eq_ignore_ascii_case(name).then_some(arm))
 }
 
 fn normalize_dimension_kind(kind: &mut PmiDimensionKind) {
