@@ -1571,6 +1571,27 @@ result, point, material, inspection, or toolpath value from these bytes. The exa
 property, XML value, and complete member remain authoritative, and the logical member span remains
 `named_opaque`.
 
+A design-depth decode that finds a CAM proxy — a job, a tool controller, an operation, or a
+dressup — reads that manufacturing data into `CadIr.process` and holds `scope.process`. A
+`Path::Feature` with no proxy is a stored path and stays the native payload it already is. A job is one
+setup and one program. The setup's coordinate system is the model. A stored job placement that is
+not the identity is the setup's frame. The setup's stock is the job's stock object: a box states
+its length, width, and height, and a cylinder states its height and keeps the stored radius as a
+parameter. Its workpieces are the model clones the job stores. The fixture string `G54` is work
+offset 1; any other fixture string stays a parameter. A tool bit states `Diameter`,
+`FluteLength`, `ShankDiameter`, `CornerRadius`, and `TipDiameter` in millimetres, and `Flutes`
+when that count is positive. A tool controller is one preset of that tool: `HorizFeed` is the
+cutting feed and `VertFeed` the plunge feed, both millimetres per second, and the spindle float,
+which the file stores in revolutions per minute, is stated in radians per second. An operation
+states its kind, its tool controller, its base geometry, its heights, and its step down. A
+dressup states the operation it wraps, and the job's operation list is the setup's order. A
+`Path::PropertyPath` value is a toolpath record whose content names the encoding
+`Path::PropertyPath`; the G-code is not read into motions. G-code stored as the `Gcode` string
+list of a custom operation is an NC function. An operation class this decoder does not know stays
+unclassified, and the options the file stores for it are process parameters. A property the typed
+record cannot hold stays a process parameter, and that record is marked unstated. A shallower
+decode does not read this manufacturing data.
+
 `Mesh::PropertyMeshKernel` contains exactly one direct `Mesh` value root. A duplicate or missing
 root is malformed. That root has zero or one non-empty lowercase `file` attribute; a non-empty
 attribute identifies the property's only binary side entry. A non-empty file attribute on another
