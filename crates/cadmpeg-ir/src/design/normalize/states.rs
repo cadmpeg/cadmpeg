@@ -231,7 +231,7 @@ fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarg
         PmiDefinition::GeometricTolerance { zones, .. } => zones
             .iter()
             .flat_map(|zone| &zone.projections)
-            .flat_map(|projection| projection.boundaries.iter().chain([&projection.end]))
+            .flat_map(crate::pmi::zones::ToleranceProjection::targets)
             .collect(),
         PmiDefinition::Dimension(dimension) => match &dimension.dimension {
             PmiDimensionKind::CurveLength { path } => path.iter().collect(),
@@ -250,12 +250,7 @@ fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTa
         PmiDefinition::GeometricTolerance { zones, .. } => zones
             .iter_mut()
             .flat_map(|zone| &mut zone.projections)
-            .flat_map(|projection| {
-                projection
-                    .boundaries
-                    .iter_mut()
-                    .chain([&mut projection.end])
-            })
+            .flat_map(|projection| projection.boundaries.iter_mut().chain(&mut projection.end))
             .collect(),
         PmiDefinition::Dimension(dimension) => match &mut dimension.dimension {
             PmiDimensionKind::CurveLength { path } => path.iter_mut().collect(),

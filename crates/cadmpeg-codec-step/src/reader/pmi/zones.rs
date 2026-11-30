@@ -9,7 +9,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiQuantity};
-use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::unknown::part::Cause;
@@ -19,8 +18,7 @@ use super::super::geometry::GeometryData;
 use super::super::string_text;
 use super::super::{named_parameter, RecordExt, ValueExt};
 use super::{
-    introduced, measure, measure_context, references, unresolved, Annotations, Aspects,
-    MeasureContext,
+    introduced, measure, measure_context, references, Annotations, Aspects, MeasureContext,
 };
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -397,16 +395,7 @@ fn projection(
         zone,
         ToleranceProjection {
             boundaries,
-            end: match <[_; 1]>::try_from(aspects.resolve(end, ctx)?) {
-                Ok([end]) => end,
-                Err(items) => {
-                    losses.push(StepLossCode::PmiZoneUnresolved.note(format!(
-                        "projected zone #{id} ends at shape aspect #{end}, which identifies {} items; the end stays unresolved",
-                        items.len()
-                    )));
-                    InstanceTarget::new(unresolved(end))
-                }
-            },
+            end: aspects.resolve(end, ctx)?,
             length,
             offset: offset.flatten(),
         },

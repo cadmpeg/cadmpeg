@@ -16,12 +16,12 @@ use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, PmiDefinition, PmiDimension, PmiDimensionKind,
-    PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits,
+    Movable, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
@@ -35,6 +35,7 @@ use super::StageOutcome;
 
 mod annotations;
 mod aspects;
+mod datum_targets;
 mod dimensions;
 mod frames;
 mod presentations;
@@ -88,6 +89,8 @@ pub(super) fn decode(
     let mut typed = HashSet::new();
     let mut losses = Vec::new();
     let mut annotations = Annotations::default();
+    let mut parameters =
+        datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
     let mut aspects = Aspects::new(exchange, topology, ir, ctx)?;
     let characteristic_values =
         characteristic_values(exchange, geometry, &mut typed, &mut losses, ctx)?;
@@ -118,7 +121,7 @@ pub(super) fn decode(
                         StepLossCode::MetadataStringInvalid,
                     )
                 }),
-                targets: aspects.resolve(id, ctx)?,
+                targets: aspects.members_of_datum(id, ctx)?,
                 visible: None,
                 definition: PmiDefinition::Datum { identification },
             },
@@ -130,6 +133,7 @@ pub(super) fn decode(
         let Some(record) = exchange.records().get(&id) else {
             continue;
         };
+        let parameters = parameters.entry(id).or_default();
         let form = shape_aspect_parameter(record, 1)
             .and_then(|value| {
                 decode_text(
@@ -141,7 +145,8 @@ pub(super) fn decode(
                     StepLossCode::MetadataStringInvalid,
                 )
             })
-            .and_then(|value| datum_target_form(&value));
+            .and_then(|value| parameters.form(&value));
+        parameters.charge_unplaced(id, &mut losses);
         let identification = datum_target_identification_parameter(record)
             .and_then(|value| {
                 decode_text(
@@ -154,6 +159,9 @@ pub(super) fn decode(
                 )
             })
             .and_then(NonBlankString::new);
+        let datum = aspects
+            .datum_of_target(id)
+            .filter(|datum| annotations.get(*datum).is_some());
         let region = aspects.region(id);
         let targets = aspects.target_feature(id, ctx)?;
         annotations.push(
@@ -175,12 +183,25 @@ pub(super) fn decode(
                 definition: PmiDefinition::DatumTarget {
                     form,
                     identification,
+                    datum: datum.map(pmi_id),
+                    placement: None,
+                    movable: parameters.movable.then(Movable::default),
                     basis: region,
                 },
             },
         );
         typed.insert(id);
     }
+
+    datum_targets::state_coordinates(
+        parameters,
+        products,
+        ir,
+        &annotations,
+        exchange,
+        &mut typed,
+        &mut losses,
+    );
 
     for (id, record) in exchange.entities("DATUM_SYSTEM") {
         let constituents = record
@@ -398,13 +419,11 @@ pub(super) fn decode(
                 definition.dimension
             )));
         }
-        if matches!(definition.dimension, PmiDimensionKind::DirectedLocation)
-            && !dimension_targets.two_sides
-        {
-            losses.push(StepLossCode::PmiLocationSidesUnstated.note(format!(
-                "directed dimension #{id} has targets on one side or none; its kind is {dimension_name}"
-            )));
-            definition.dimension = PmiDimensionKind::Other(directed_location_name());
+        if let Some(why) = dimension_targets.unstated {
+            losses.push(
+                StepLossCode::PmiLocationSidesUnstated
+                    .note(format!("dimension #{id} {dimension_name} {}", why.text())),
+            );
         }
         if definition.first_side.is_some() && !definition.dimension.admits_first_side() {
             losses.push(StepLossCode::PmiLocationSidesUnstated.note(format!(
@@ -443,6 +462,9 @@ pub(super) fn decode(
             },
         );
         let annotation = &mut ir.model.pmi[index.get()];
+        if dimension_targets.unstated == Some(SidesUnstated::NoAspect) {
+            annotation.unstated = Some(Unstated::Members);
+        }
         annotation.native_options = native_options;
         annotation.source_settings = source_settings;
         typed.insert(id);
@@ -738,8 +760,8 @@ pub(super) fn decode(
         let targets = tolerance_targets(
             id,
             record,
-            exchange,
             products,
+            &annotations,
             &mut aspects,
             &mut losses,
             ctx,
@@ -1042,20 +1064,11 @@ fn admit_dimension(
     }
     let mut modifiers = std::collections::BTreeSet::new();
     for note in notes {
-        let modifier = match note.to_ascii_lowercase().as_str() {
-            "auxiliary" | "reference" => DimensionModifier::Reference,
-            "statistical" => DimensionModifier::Statistical,
-            "controlled radius" => DimensionModifier::ControlledRadius,
-            "theoretical" if tolerance.is_none() && nominal.is_some() => {
-                tolerance = Some(Tolerance::Basic);
-                continue;
-            }
-            _ => match cadmpeg_core::text::NonBlankString::new(note.as_str()) {
-                Some(text) => DimensionModifier::Other(text),
-                None => continue,
-            },
-        };
-        modifiers.insert(modifier);
+        if note.eq_ignore_ascii_case("theoretical") && tolerance.is_none() && nominal.is_some() {
+            tolerance = Some(Tolerance::Basic);
+        } else {
+            modifiers.extend(modifier(note));
+        }
     }
     let mut dimension = PmiDimension::new(kind.clone());
     dimension.nominal = nominal.map(Dimension::Literal);
@@ -1066,6 +1079,12 @@ fn admit_dimension(
         native_options,
         source_settings,
     })
+}
+
+/// The modifier that a dimensional note or qualifier states.
+fn modifier(text: &str) -> Option<DimensionModifier> {
+    DimensionModifier::named(text)
+        .or_else(|| NonBlankString::new(text).map(DimensionModifier::Other))
 }
 
 fn measure_option(value: PmiValue) -> NativeOption {
@@ -1132,7 +1151,28 @@ fn mark_characteristic_representations(
 struct DimensionTargets {
     targets: Vec<InstanceTarget<PmiTarget>>,
     first_side: Option<NonZeroU32>,
-    two_sides: bool,
+    /// Why `targets` do not divide into the sides that the source states.
+    unstated: Option<SidesUnstated>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidesUnstated {
+    /// One aspect is both sides, which `dimensional_location` WR1 excludes.
+    OneAspect,
+    /// An attribute is no reference.
+    NoReference,
+    /// An attribute names a record that is no decoded aspect.
+    NoAspect,
+}
+
+impl SidesUnstated {
+    fn text(self) -> &'static str {
+        match self {
+            Self::OneAspect => "names one aspect as both of its sides",
+            Self::NoReference => "does not name its aspects",
+            Self::NoAspect => "names a record that is no shape aspect",
+        }
+    }
 }
 
 /// The targets of the relating aspect before those of the related aspect. An
@@ -1143,7 +1183,12 @@ fn dimension_targets(
     aspects: &mut Aspects<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<DimensionTargets, CodecError> {
-    let sides = dimensions::sides(record).filter(|sides| match sides {
+    let stated = dimensions::sides(record);
+    let unaspected = match &stated {
+        Some(_) => SidesUnstated::NoAspect,
+        None => SidesUnstated::NoReference,
+    };
+    let sides = stated.filter(|sides| match sides {
         Sides::Size(aspect) => *aspect == id || aspects.is_aspect(*aspect),
         Sides::Location(relating, related) => {
             aspects.is_aspect(*relating) && aspects.is_aspect(*related)
@@ -1153,13 +1198,12 @@ fn dimension_targets(
         Some(Sides::Size(aspect)) => Ok(DimensionTargets {
             targets: aspects.resolve(aspect, ctx)?,
             first_side: None,
-            two_sides: false,
+            unstated: None,
         }),
-        // `dimensional_location` WR1 excludes one aspect at both ends.
         Some(Sides::Location(relating, related)) if relating == related => Ok(DimensionTargets {
             targets: aspects.resolve(relating, ctx)?,
             first_side: None,
-            two_sides: false,
+            unstated: Some(SidesUnstated::OneAspect),
         }),
         Some(Sides::Location(relating, related)) => {
             let mut targets = aspects.resolve(relating, ctx)?;
@@ -1169,15 +1213,14 @@ fn dimension_targets(
                     targets.push(target);
                 }
             }
-            let one_a_side = first == 1 && targets.len() == 2;
             let first_side = u32::try_from(first)
                 .ok()
                 .and_then(NonZeroU32::new)
-                .filter(|_| !one_a_side && first < targets.len());
+                .filter(|_| first < targets.len());
             Ok(DimensionTargets {
-                two_sides: first < targets.len(),
                 targets,
                 first_side,
+                unstated: None,
             })
         }
         None => {
@@ -1193,22 +1236,18 @@ fn dimension_targets(
             Ok(DimensionTargets {
                 targets,
                 first_side: None,
-                two_sides: false,
+                unstated: Some(unaspected),
             })
         }
     }
-}
-
-fn directed_location_name() -> NonBlankString {
-    cadmpeg_core::nonblank_literal!("directed_dimensional_location")
 }
 
 /// The targets that `toleranced_shape_aspect` names.
 fn tolerance_targets(
     id: u64,
     record: &RawRecord,
-    exchange: &Exchange,
     products: &BTreeMap<u64, ProductDefinitionId>,
+    annotations: &Annotations,
     aspects: &mut Aspects<'_>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
@@ -1221,14 +1260,19 @@ fn tolerance_targets(
             product: product.clone(),
         })]);
     }
-    let named = exchange.records().get(&target);
+    let named = aspects.exchange.records().get(&target);
     let is = |matches: fn(&str) -> bool| {
         named.is_some_and(|record| record.partials.iter().any(|partial| matches(&partial.name)))
     };
     if is(is_dimension_name) {
         if !is(is_shape_aspect_name) {
+            if annotations.get(target).is_some() {
+                return Ok(vec![InstanceTarget::new(PmiTarget::Annotation {
+                    annotation: pmi_id(target),
+                })]);
+            }
             losses.push(StepLossCode::PmiToleranceOnDimension.note(format!(
-                "geometric tolerance #{id} tolerances dimension #{target}; it keeps the targets of the dimension"
+                "geometric tolerance #{id} tolerances dimension #{target}, which is no annotation; it keeps the targets of the dimension"
             )));
         }
         return Ok(match named {
@@ -1572,27 +1616,6 @@ fn introduced<'a>(
 
 fn pmi_id(id: u64) -> PmiId {
     PmiId::from(ids::presentation(kind!("pmi"), id))
-}
-
-fn datum_target_form(value: &str) -> Option<cadmpeg_ir::DatumTargetForm> {
-    let form = value.trim();
-    Some(if form.eq_ignore_ascii_case("point") {
-        DatumTargetForm::Point
-    } else if form.eq_ignore_ascii_case("line") {
-        DatumTargetForm::Line
-    } else if form.eq_ignore_ascii_case("rectangle") {
-        DatumTargetForm::Rectangle
-    } else if form.eq_ignore_ascii_case("circle") {
-        DatumTargetForm::Circle
-    } else if form.eq_ignore_ascii_case("circular curve") {
-        DatumTargetForm::CircularCurve
-    } else if form.eq_ignore_ascii_case("area") {
-        DatumTargetForm::Area
-    } else if form.eq_ignore_ascii_case("curve") {
-        DatumTargetForm::Curve
-    } else {
-        DatumTargetForm::Other(NonBlankString::new(value.to_owned())?)
-    })
 }
 
 fn datum_identification_parameter(record: &RawRecord) -> Option<&Value> {
