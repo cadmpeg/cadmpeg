@@ -136,7 +136,7 @@ impl<'a> From<&'a Drawn<'_>> for ArrangedEntity<'a> {
 
 /// The arrangement of `curves`, where the curves that `first` names come
 /// before the others, so that they name the pieces they share.
-fn arrange(
+pub(crate) fn arrange(
     sketch: &SketchId,
     curves: &Curves<'_>,
     first: impl Fn(&SketchEntityId) -> bool,
@@ -170,7 +170,7 @@ fn borders<'a>(arrangement: &'a Arrangement, entity: &SketchEntityId) -> &'a [Op
 }
 
 /// The faces that `picks` take.
-fn taken(
+pub(crate) fn taken(
     arrangement: &Arrangement,
     picks: impl Iterator<Item = PickTarget>,
 ) -> Option<Vec<BTreeSet<usize>>> {
@@ -178,18 +178,17 @@ fn taken(
     arrangement.taken(&picks).ok()
 }
 
-/// The closed chains of `curves`, where each curve is in one and no curve
-/// touches another between its ends: each chain by its curves in walking
-/// order, the chains by their first curve. `None` where the curves are no
-/// such set.
+/// The closed chains of `curves`, the curves of `arrangement`, where each
+/// curve is in one and no curve touches another between its ends: each chain
+/// by its curves in walking order, the chains by their first curve. `None`
+/// where the curves are no such set.
 pub(crate) fn whole_chains<'a>(
-    sketch: &SketchId,
+    arrangement: &Arrangement,
     curves: &Curves<'a>,
 ) -> Option<Vec<Vec<&'a SketchEntityId>>> {
-    let arrangement = arrange(sketch, curves, |_| false).ok()?;
     let mut held = HashSet::new();
     let mut chains = Vec::new();
-    for face in faces(&arrangement).ok()? {
+    for face in faces(arrangement).ok()? {
         if face.pinched || !face.open.is_empty() || !face.outer.iter().all(whole) {
             return None;
         }

@@ -91,7 +91,7 @@ pub(super) fn project<'a>(
         &mut timeline.features,
         &sketch::Context {
             ctx: scope.ctx,
-            stated,
+            records: &sketch::records::Records::of(stated),
             entries,
             scope: scope.definition,
             supports: &supports,

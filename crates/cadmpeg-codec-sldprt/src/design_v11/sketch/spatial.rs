@@ -18,9 +18,9 @@ use cadmpeg_ir::sketches::SpatialSketchEntityId;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::relations::{native_name, native_operands, operand_options, stated, Value};
+use super::records::{self, only, Records};
+use super::relations::{native_name, native_operands, operand_options, Value};
 use super::{Context, Sketches};
-use crate::design_read::parameters::Parameter;
 use crate::design_read::spatial_sketches::{
     self as record, SpatialSketchConstraintDefinitionInput as Kind,
     SpatialSketchGeometryDefinition as Geometry,
@@ -49,12 +49,14 @@ pub(super) fn restate(
     at: &Anchor,
     out: &mut Sketches,
 ) {
-    let entities = context
-        .stated
-        .spatial_sketch_entities
-        .iter()
-        .filter(|entity| entity.sketch == read.id)
-        .collect::<Vec<_>>();
+    let unread = records::Spatial::default();
+    let stated = context.records.spatial(&read.id).unwrap_or(&unread);
+    let carried = only(
+        stated
+            .entities
+            .iter()
+            .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),
+    );
     let mut restated = Restated {
         sketch: SpatialSketch {
             id: read.id.clone(),
@@ -74,7 +76,7 @@ pub(super) fn restate(
         native_relations: Vec::new(),
         unbound: Vec::new(),
     };
-    for entity in &entities {
+    for entity in &stated.entities {
         let curve = curve(&entity.geometry);
         if curve.is_none() {
             restated.native_entities.push(entity.id().clone());
@@ -98,14 +100,10 @@ pub(super) fn restate(
             native_ref: entity.native_ref.clone(),
         });
     }
-    let parameters = &context.stated.parameters;
-    for constraint in &context.stated.spatial_sketch_constraints {
-        if constraint.sketch != read.id {
-            continue;
-        }
+    for constraint in &stated.constraints {
         let id = constraint.id.clone();
         let kind = constraint.definition.kind();
-        let dimension = dimension(kind, parameters);
+        let dimension = dimension(kind, context.records);
         let bound = dimension.filter(|(parameter, _)| context.entries.contains(parameter));
         out.bound
             .extend(bound.map(|(parameter, quantity)| (parameter.clone(), quantity)));
@@ -114,7 +112,9 @@ pub(super) fn restate(
         }
         let value = dimension.and_then(|(parameter, quantity)| match bound {
             Some(_) => Some(Value::Bound(parameter)),
-            None => stated(parameters, parameter)
+            None => context
+                .records
+                .parameter(parameter)
                 .and_then(|source| source.stored(quantity))
                 .map(Value::Stored),
         });
@@ -134,14 +134,8 @@ pub(super) fn restate(
                 } => (
                     native_kind.as_str(),
                     native_operands(operands, at, |operand| {
-                        let native = operand.native_ref.as_ref()?;
-                        let mut named = entities
-                            .iter()
-                            .filter(|entity| entity.native_ref.as_ref() == Some(native));
-                        match (named.next(), named.next()) {
-                            (Some(entity), None) => Some(entity.id().clone()),
-                            _ => None,
-                        }
+                        let native = operand.native_ref.as_deref()?;
+                        carried.get(native).map(|id| (*id).clone())
                     }),
                 ),
             };
@@ -184,12 +178,12 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
 
 /// The parameter that the dimension `kind` names and the quantity it
 /// measures: that of the value its record stores for a native dimension.
-fn dimension<'k>(kind: &'k Kind, parameters: &[Parameter]) -> Option<(&'k ParameterId, Quantity)> {
+fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k ParameterId, Quantity)> {
     match kind {
         Kind::PointLineDistance { parameter, .. } => Some((parameter, Quantity::LENGTH)),
         Kind::Native { parameter, .. } => {
             let parameter = parameter.as_ref()?;
-            Some((parameter, stated(parameters, parameter)?.quantity()?))
+            Some((parameter, records.parameter(parameter)?.quantity()?))
         }
     }
 }
