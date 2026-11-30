@@ -175,4 +175,4 @@ rewrite_enum!(AttributeJson, []; {
     Array(field0),
     Object(field0),
 });
-rewrite_record!(SourceAttribute, []; {id, target, name, values, native_ref});
+rewrite_record!(SourceAttribute, []; {id, target, name, values});

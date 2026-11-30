@@ -1001,7 +1001,6 @@ pub(in crate::families) fn attach(
                     cadmpeg_ir::units::FiniteVector::new(range.endpoints()),
                     fit_tolerance,
                 ),
-                native_ref: None,
             });
             ir.geometry.coedges[coedge_index].pcurves.push(PcurveUse {
                 pcurve: id,

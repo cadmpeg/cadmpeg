@@ -84,7 +84,6 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
         source_object: None,
-        native_ref: None,
     });
     let corner = (0.4, 0.5);
     let uv = [
@@ -154,7 +153,6 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
@@ -216,7 +214,6 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
         id: surface.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
         source_object: None,
-        native_ref: None,
     });
     let nurbs = PcurveNurbs::new(
         1,
@@ -264,7 +261,6 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
@@ -312,7 +308,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
         )),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let surface = SurfaceId::mint("test:approximation:surface#sweep").unwrap();
     let sweep = ProceduralSurfaceId::mint("test:approximation:construction#sweep").unwrap();
@@ -323,7 +318,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         sweep,
@@ -380,7 +374,6 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
@@ -473,7 +466,6 @@ fn a_kinked_curve_on_a_plane_becomes_the_exact_spline_through_the_plane() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();
@@ -545,7 +537,6 @@ fn fitting_retains_an_evaluation_resource_refusal() {
         },
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);

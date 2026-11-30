@@ -396,7 +396,6 @@ pub(super) fn emit_edges(
             id: model_curve_id,
             geometry,
             source_object: Some(cgm_source("edge", edge_id)?),
-            native_ref: None,
         });
         let procedural = if let Some(helix) = helix {
             Some((
@@ -477,7 +476,6 @@ pub(super) fn emit_edges(
                 .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: None,
-            native_ref: None,
         });
     }
     Ok(edge_id_map)

@@ -48,7 +48,6 @@ fn subd_round_trip_and_directed_ring_validation() {
             Vec::new(),
         )
         .unwrap(),
-        native_ref: None,
     };
     ir.geometry.push_cage_object(
         surface,

@@ -372,7 +372,6 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
                 id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#7").expect("surface"),
                 geometry: cylinder.clone(),
                 source_object: None,
-                native_ref: None,
             },
             cadmpeg_ir::geometry::Surface {
                 id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("surface"),
@@ -385,7 +384,6 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
                     .expect("plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ];
         let path = crate::curve::TwoChartPcurveSamples {
@@ -569,7 +567,6 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                     .expect("cylinder"),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("plane id"),
@@ -578,7 +575,6 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                     .expect("cap plane"),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(

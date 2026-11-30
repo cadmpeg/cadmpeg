@@ -992,7 +992,6 @@ fn mixed_current_and_generated_edges_remain_native() {
                 .expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
 
     assert_eq!(
@@ -1285,14 +1284,12 @@ fn geometry_signal_excludes_opaque_carriers() {
         id: surface_id.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: CurveId::mint("test:model:entity#curve".to_string()).expect("identity grammar"),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
 
     assert!(!has_transferred_geometry(&ir));

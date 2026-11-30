@@ -190,7 +190,6 @@ fn append_oriented_wire_curve(
         id: curve_id,
         geometry,
         source_object: None,
-        native_ref: None,
     });
     Ok(())
 }
@@ -354,7 +353,6 @@ fn transfer_closed_wire_loops(
                     id: vertex_id.clone(),
                     point: point_id,
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
-                    native_ref: None,
                 });
                 vertex_ids.push(vertex_id);
                 counts.points += 1;
@@ -607,7 +605,6 @@ fn transfer_closed_wire_loops(
                         vertex_ids[(index + 1) % member_count].clone(),
                     )),
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
-                    native_ref: None,
                 });
                 if param_range.is_some() {
                     annotations.derived(&edge_id, "carrier.param_range")?;
@@ -627,7 +624,6 @@ fn transfer_closed_wire_loops(
                     name: None,
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 });
                 let shells = vec![shell_id.clone()];
@@ -703,7 +699,6 @@ fn transfer_closed_wire_loops(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         let shells = vec![shell_id.clone()];
@@ -871,7 +866,6 @@ pub(in crate::families) fn try_decode_zero_entity(
             id: id.clone(),
             geometry: surface.geometry,
             source_object: None,
-            native_ref: None,
         });
         surface_ids_by_position.insert(surface.pos, id);
     }
@@ -901,7 +895,6 @@ pub(in crate::families) fn try_decode_zero_entity(
                     id: curve_id.clone(),
                     geometry,
                     source_object: None,
-                    native_ref: None,
                 });
                 support_curve_ids.insert(support.record_ordinal, curve_id);
                 transferred_support_curves += 1;
@@ -994,7 +987,6 @@ pub(in crate::families) fn try_decode_zero_entity(
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
@@ -1271,7 +1263,6 @@ mod tests {
                 .expect("valid linear NURBS"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -1284,7 +1275,6 @@ mod tests {
                 .expect("valid LineCurve fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let support_runs = vec![
             crate::families::zero_entity::records::ZeroEntitySupportRun {
@@ -1385,7 +1375,6 @@ mod tests {
                         .expect("valid LineCurve fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
         }
         let support_runs = vec![
@@ -1579,7 +1568,6 @@ mod tests {
                 .expect("valid CircleCurve fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -1592,7 +1580,6 @@ mod tests {
                 .expect("valid LineCurve fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let support_runs = vec![
             crate::families::zero_entity::records::ZeroEntitySupportRun {
@@ -1722,7 +1709,6 @@ mod tests {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(

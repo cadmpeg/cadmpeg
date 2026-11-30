@@ -183,7 +183,6 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             })
             .collect();
@@ -294,7 +293,6 @@ fn repeated_occurrence_merge_remaps_typed_graphs_disjointly() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         }],
         regions: vec![Region::new(
@@ -432,7 +430,6 @@ fn occurrence_merge_preserves_a_body_name_that_spells_its_identity() {
         name: Some(source_id.into()),
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     };
     let scoped = OccurrenceScope {

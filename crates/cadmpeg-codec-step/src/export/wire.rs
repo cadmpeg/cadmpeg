@@ -73,7 +73,6 @@ mod tests {
                 VertexId::mint(format!("test:model:vertex#{end}")).expect("vertex id"),
             )),
             tolerance: None,
-            native_ref: None,
         };
         let edges = [
             edge(1, 1, 2),

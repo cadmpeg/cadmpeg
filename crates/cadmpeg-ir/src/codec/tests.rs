@@ -887,7 +887,7 @@ fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
 }
 
 /// A decoder that emits the cube's first point three times; with `differ`
-/// the later copies hold another `native_ref`.
+/// the later copies hold another position.
 struct RepeatedIdentityCodec {
     differ: bool,
 }
@@ -917,10 +917,15 @@ impl CodecBackend for RepeatedIdentityCodec {
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut ir = unit_cube().expect("valid unit cube fixture");
-        for copy in ["second", "third"] {
+        for at in [1.0, 2.0] {
             let mut point = ir.geometry.points[0].clone();
             if self.differ {
-                point.native_ref = Some(copy.into());
+                point.set_position(
+                    crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(
+                        at, 0.0, 0.0,
+                    ))
+                    .expect("finite"),
+                );
             }
             ir.geometry.points.push(point);
         }
@@ -1367,7 +1372,6 @@ fn add_procedural_curve(
             cache,
         },
         source_object: None,
-        native_ref: None,
     });
 }
 
@@ -1406,7 +1410,6 @@ fn add_procedural_surface(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
 }
 

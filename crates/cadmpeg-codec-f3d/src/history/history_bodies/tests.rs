@@ -1498,7 +1498,6 @@ fn link_attribute(body: i64, design_id: &str, design_reference: i64) -> SourceAt
             Some(AttributeValue::Integer(design_reference)),
             Some(AttributeValue::Integer(0)),
         ],
-        native_ref: None,
     }
 }
 

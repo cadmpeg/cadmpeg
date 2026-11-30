@@ -1964,7 +1964,6 @@ impl<'a> DecodeContext<'a> {
                 id: surface_id.clone(),
                 geometry: surface_geometry,
                 source_object: Some(association),
-                native_ref: None,
             });
             set_exactness(
                 candidate_annotations,
@@ -3258,7 +3257,6 @@ impl<'a> DecodeContext<'a> {
                     id: vertex_id.clone(),
                     point: point_id.clone(),
                     tolerance: None,
-                    native_ref: None,
                 });
                 self.session
                     .append_geometry_mut()?
@@ -3350,7 +3348,6 @@ impl<'a> DecodeContext<'a> {
                         id: vertex_id.clone(),
                         point: point_id,
                         tolerance: None,
-                        native_ref: None,
                     });
                     vertices.push(vertex_id);
                 }
@@ -3449,7 +3446,6 @@ impl<'a> DecodeContext<'a> {
                         id: surface_id.clone(),
                         geometry: geometry.into_geometry(),
                         source_object: Some(association.clone()),
-                        native_ref: None,
                     });
                     set_exactness(
                         &mut self.annotations,
@@ -3520,7 +3516,6 @@ impl<'a> DecodeContext<'a> {
                 id: surface_id.clone(),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(geometry)),
                 source_object: Some(association),
-                native_ref: None,
             });
             let procedural_id = {
                 Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ProceduralSurfaceId::compose(
@@ -3624,7 +3619,6 @@ impl<'a> DecodeContext<'a> {
                         boundary.boundary.lateral.clone(),
                     )),
                     source_object: Some(association.clone()),
-                    native_ref: None,
                 });
                 candidate
                     .geometry
@@ -3722,7 +3716,6 @@ impl<'a> DecodeContext<'a> {
                     record: Some(unknown.clone()),
                 }),
                 source_object: Some(association),
-                native_ref: None,
             });
             set_exactness(candidate_annotations, &id, Exactness::Unknown);
             Ok::<_, CandidateError>(id.to_string())
@@ -4266,7 +4259,6 @@ fn stage_extrusion_caps(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
             )),
             source_object: Some(association.clone()),
-            native_ref: None,
         });
         let mut loop_ids = Vec::new();
         for (profile, committed) in boundaries.iter().enumerate() {
@@ -4294,7 +4286,6 @@ fn stage_extrusion_caps(
                         boundary.end_nurbs.clone(),
                     )),
                     source_object: Some(association.clone()),
-                    native_ref: None,
                 });
                 annotate_derived(annotations, &id);
                 id
@@ -4393,7 +4384,6 @@ fn stage_extrusion_caps(
                 id: vertex_id.clone(),
                 point: point_id.clone(),
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.edges.push(Edge {
                 id: edge_id.clone(),
@@ -4403,7 +4393,6 @@ fn stage_extrusion_caps(
                     vertex_id.clone(),
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.pcurves.push(Pcurve {
                 id: pcurve_id.clone(),
@@ -4420,7 +4409,6 @@ fn stage_extrusion_caps(
                     ),
                     None,
                 ),
-                native_ref: None,
             });
             ir.geometry.coedges.push(Coedge {
                 id: coedge_id.clone(),
@@ -4448,7 +4436,6 @@ fn stage_extrusion_caps(
                     },
                 }],
                 use_curve: None,
-                native_ref: None,
             });
             ir.geometry.loops.push(Loop {
                 id: loop_id.clone(),
@@ -4457,7 +4444,6 @@ fn stage_extrusion_caps(
                     cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
                         .map_err(|error| format!("extrusion cap staging: {error}"))?,
                 ),
-                native_ref: None,
             });
             loop_ids.push(loop_id.clone());
             for id in [
@@ -4484,7 +4470,6 @@ fn stage_extrusion_caps(
             name: None,
             color: display.color,
             tolerance: None,
-            native_ref: None,
         });
         annotate_derived(annotations, &surface_id);
         annotate_derived(annotations, &face_id);
@@ -4510,7 +4495,6 @@ fn stage_extrusion_caps(
         name: display.name.clone(),
         color: display.color,
         visible: display.visible,
-        native_ref: None,
         unstated: None,
     });
     annotate_derived(annotations, &body_id);
@@ -4815,7 +4799,6 @@ fn stage_brep_carriers(
                     id: id.clone(),
                     geometry: geometry.into_geometry(),
                     source_object: Some(association.clone()),
-                    native_ref: None,
                 });
                 staged.draft.exactness(
                     &id,
@@ -4997,7 +4980,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             id: vertex_id.clone(),
             point: point_id,
             tolerance: scaled_tolerance(resolved.vertices[index].tolerance, scale)?,
-            native_ref: None,
         });
         vertex_ids.push(vertex_id);
     }
@@ -5023,7 +5005,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                 vertex_ids[vertices[1]].clone(),
             )),
             tolerance: scaled_tolerance(resolved.edges[index].tolerance, scale)?,
-            native_ref: None,
         });
         edge_ids.push(id);
     }
@@ -5149,7 +5130,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                             vertex_ids[trim_refs.vertices[0]].clone(),
                         )),
                         tolerance: scaled_tolerance(trim_refs.tolerances[1], scale)?,
-                        native_ref: None,
                     });
                 }
                 synthetic_id
@@ -5194,7 +5174,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                 ),
                 pcurves,
                 use_curve: None,
-                native_ref: None,
             });
             coedges.push(coedge_id);
         }
@@ -5209,7 +5188,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                     crate::curves::GeometryError::unpositioned(error.to_string())
                 })?,
             ),
-            native_ref: None,
         });
 
         face_loop_ids[loop_record.face].push(id);
@@ -5226,7 +5204,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             name: None,
             color,
             tolerance: None,
-            native_ref: None,
         });
     }
     for edge_index in 0..resolved.edges.len() {
@@ -5317,7 +5294,6 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         name: display.name.clone(),
         color: display.color,
         visible: display.visible,
-        native_ref: None,
         unstated: None,
     });
 
@@ -5578,7 +5554,6 @@ fn stage_brep_procedural_surface(
         id: surface_id.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(geometry)),
         source_object: Some(context.association.clone()),
-        native_ref: None,
     });
     let procedural_id = cadmpeg_ir::ids::ProceduralSurfaceId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "object", "procedural-surface"),
@@ -5664,7 +5639,6 @@ fn stage_curve_tree_indexed(
         id: id.clone(),
         geometry,
         source_object: Some(association.clone()),
-        native_ref: None,
     });
     staged.draft.exactness(&id, Exactness::Derived);
     staged.links.push(id.to_string());
@@ -5851,7 +5825,6 @@ fn decode_pcurves(
                 Some(trim.proxy_domain.0),
                 trim_refs.tolerances[0].fit(),
             ),
-            native_ref: None,
         });
 
         ids.insert(index, id);
@@ -6224,7 +6197,6 @@ fn commit_curve_tree(
         id: id.clone(),
         geometry,
         source_object: Some(source.association.clone()),
-        native_ref: None,
     });
     set_exactness(annotations, &id, Exactness::Derived);
     Ok(id)
@@ -6311,7 +6283,6 @@ fn transform_decoded_curve(
                 ),
                 geometry: source,
                 source_object: None,
-                native_ref: None,
             };
             transform_curve(ctx, &mut carrier, transform)?;
             *geometry = carrier.geometry;
@@ -6562,7 +6533,6 @@ fn body(id: cadmpeg_ir::ids::BodyId, display: &ObjectDisplay) -> Body {
         name: display.name.clone(),
         color: display.color,
         visible: display.visible,
-        native_ref: None,
         unstated: None,
     }
 }

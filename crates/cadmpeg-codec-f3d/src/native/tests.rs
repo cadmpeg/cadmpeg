@@ -568,7 +568,6 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
                 expected.clone(),
             )),
             source_object: None,
-            native_ref: None,
         });
     let tolerant_coedge = source_less.geometry.coedges[0].id.clone();
     source_less.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {

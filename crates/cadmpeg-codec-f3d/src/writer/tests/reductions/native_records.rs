@@ -1073,7 +1073,6 @@ fn tolerant_coedge_cube(record_range: [f64; 2]) -> (CadIr, String) {
         id: curve.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve,

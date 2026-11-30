@@ -201,13 +201,6 @@ pub struct SourceAttribute {
     /// source-defined and vary per attribute name. `None` where the source
     /// states no value at that position.
     pub values: Vec<Option<AttributeValue>>,
-    /// The native record this attribute was projected from.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 #[cfg(test)]
@@ -257,7 +250,6 @@ mod tests {
             values: vec![Some(super::AttributeValue::Parameter(
                 crate::features::ParameterId::mint("test:design:parameter#mass").unwrap(),
             ))],
-            native_ref: None,
         });
         let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
         let missing = report
@@ -284,6 +276,5 @@ mod wire_forms;
 
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_object, String, "object");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 
 mod identity_rewrite;

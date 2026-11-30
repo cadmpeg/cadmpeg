@@ -748,7 +748,6 @@ pub(super) fn try_decode_geometry(
                 id: vid.clone(),
                 point: pid.clone(),
                 tolerance: None,
-                native_ref: None,
             });
             points_by_xmt.insert(node.xmt(), pid);
             counts.points += 1;
@@ -795,7 +794,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             surfaces_by_xmt.insert(node.xmt(), id);
         }
@@ -815,7 +813,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: surf.geometry,
                 source_object: None,
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(surf.pos) {
                 surfaces_by_xmt.insert(node.xmt(), id);
@@ -870,7 +867,6 @@ pub(super) fn try_decode_geometry(
                             })?,
                             instance_path: Vec::new(),
                         }),
-                        native_ref: None,
                     });
                     (surface_id, None)
                 };
@@ -942,7 +938,6 @@ pub(super) fn try_decode_geometry(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             });
             annotations.note(
                 &procedural_id,
@@ -1015,7 +1010,6 @@ pub(super) fn try_decode_geometry(
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             let procedural_index = ir.geometry.procedural_surfaces.len();
             let attached = procedural_admission.add_surface(
@@ -1097,7 +1091,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry,
                 source_object: None,
-                native_ref: None,
             });
             curves_by_xmt.insert(node.xmt(), id);
         }
@@ -1118,7 +1111,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: crv.geometry,
                 source_object: None,
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(crv.pos) {
                 curves_by_xmt.insert(node.xmt(), id);
@@ -1140,7 +1132,6 @@ pub(super) fn try_decode_geometry(
                 id: id.clone(),
                 geometry: pcurve.geometry,
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             });
             if let Some(node) = graph.at_pos(pcurve.pos) {
                 pcurves_by_xmt.insert(node.xmt(), id);
@@ -1343,7 +1334,6 @@ pub(super) fn try_decode_geometry(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             });
             annotations.note(
                 &procedural_id,
@@ -1513,7 +1503,6 @@ pub(super) fn try_decode_geometry(
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
                 let _attached = procedural_admission.add_surface(
                     &mut ir.geometry,
@@ -2628,7 +2617,6 @@ fn finalize_point_topology(
             id: vertex_id.clone(),
             point: point.id.clone(),
             tolerance: None,
-            native_ref: None,
         });
         free_vertices.push(vertex_id);
     }
@@ -2657,7 +2645,6 @@ fn finalize_point_topology(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     Ok(())

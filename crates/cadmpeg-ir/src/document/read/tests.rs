@@ -241,7 +241,7 @@ fn an_old_root_repro_member_is_ignored_and_reported() {
 #[test]
 fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let mut ir = unit_cube().unwrap();
-    ir.geometry.points[0].native_ref = Some("ab".into());
+    ir.model.product_definitions[0].native_ref = Some("ab".into());
     let text = json::to_string(&ir).unwrap();
     let marker = "\"native_ref\":\"ab\"";
     assert_eq!(text.matches(marker).count(), 1);
@@ -253,7 +253,9 @@ fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
         .collect::<Vec<u8>>();
     let read = read(&bytes);
     assert_eq!(
-        read.document.geometry.points[0].native_ref.as_deref(),
+        read.document.model.product_definitions[0]
+            .native_ref
+            .as_deref(),
         Some("a\u{FFFD}b")
     );
     assert_eq!(codes(&read.report), ["read/value.normalized"]);
@@ -910,17 +912,19 @@ fn a_member_in_another_case_beside_its_exact_name_is_one_member_stated_twice() {
 
 #[test]
 fn a_key_restated_with_different_values_in_a_kept_record_is_given_up_as_parts() {
-    let mut ir = unit_cube().unwrap();
-    ir.geometry.points[0].native_ref = None;
+    let ir = unit_cube().unwrap();
     let text = json::to_string(&ir).unwrap();
-    let point = json::to_string(&ir.geometry.points[0]).unwrap();
-    assert_eq!(text.matches(&point).count(), 1);
+    let definition = json::to_string(&ir.model.product_definitions[0]).unwrap();
+    assert_eq!(text.matches(&definition).count(), 1);
     let restated = format!(
         "{},\"native_ref\":\"a\",\"native_ref\":\"b\"}}",
-        &point[..point.len() - 1]
+        &definition[..definition.len() - 1]
     );
-    let read = read(text.replacen(&point, &restated, 1).as_bytes());
+    let read = read(text.replacen(&definition, &restated, 1).as_bytes());
     assert_eq!(read.document.geometry, ir.geometry);
+    assert!(read.document.model.product_definitions[0]
+        .native_ref
+        .is_none());
     assert_eq!(codes(&read.report), ["read/record.repeated"]);
     assert_eq!(read.document.native_unknowns("cadir").unwrap().len(), 2);
 }

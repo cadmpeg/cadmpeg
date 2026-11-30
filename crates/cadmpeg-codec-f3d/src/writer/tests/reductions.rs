@@ -105,7 +105,6 @@ fn wire_with_vertex_free_edge(curve: SolvedCurveGeometry) -> (CadIr, String) {
         id: curve_id.clone(),
         geometry: CurveGeometry::Solved(curve),
         source_object: None,
-        native_ref: None,
     });
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = EdgeCarrier::new(Some(curve_id), None).expect("a curve without a range");
@@ -303,7 +302,6 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: pole.clone(),
@@ -312,7 +310,6 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
             vertex,
             pcurves: Vec::new(),
         },
-        native_ref: None,
     });
     match &mut ir.geometry.faces[0].loops {
         FaceLoops::Unspecified { loops } | FaceLoops::PartialUnspecified { loops } => {
@@ -468,7 +465,6 @@ fn geometry_of_a_design_with_no_body_is_named_as_not_written() {
         id: CurveId::mint("generated:test:loose-line#0").expect("identity grammar"),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
         source_object: None,
-        native_ref: None,
     });
     let report = assert_written_with_loss(
         &ir,

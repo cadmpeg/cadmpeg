@@ -479,7 +479,6 @@ mod consolidated_revolution_binding_tests {
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let torus = |minor_radius| {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
@@ -521,7 +520,6 @@ mod consolidated_revolution_binding_tests {
                 .expect("finite wide curve"),
             )),
             source_object: None,
-            native_ref: None,
         });
         let vertices = [0, 1].map(|ordinal| {
             let point_id = PointId::mint(format!("catia:test:point#wide-torus-{ordinal}"))
@@ -538,7 +536,6 @@ mod consolidated_revolution_binding_tests {
                 id: vertex_id.clone(),
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
             vertex_id
         });
@@ -555,7 +552,6 @@ mod consolidated_revolution_binding_tests {
                 vertices[1].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         let face_id = FaceId::mint("catia:test:face#wide-torus").expect("identity grammar");
         let loop_id = LoopId::mint("catia:test:loop#wide-torus").expect("identity grammar");
@@ -569,7 +565,6 @@ mod consolidated_revolution_binding_tests {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
@@ -578,7 +573,6 @@ mod consolidated_revolution_binding_tests {
                 cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
                     .expect("one-edge loop"),
             ),
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge_id.clone(),
@@ -588,7 +582,6 @@ mod consolidated_revolution_binding_tests {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
 
         let result = crate::test_support::with_service_context(|ctx| {
@@ -627,7 +620,6 @@ mod consolidated_revolution_binding_tests {
                 id: id.clone(),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             });
         }
         let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
@@ -659,7 +651,6 @@ mod consolidated_revolution_binding_tests {
                     .expect("identity grammar"),
                 point,
                 tolerance: None,
-                native_ref: None,
             });
         }
         let curve_id =
@@ -669,7 +660,6 @@ mod consolidated_revolution_binding_tests {
             id: curve_id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: EdgeId::mint("catia:test:edge#seam-edge".to_string()).expect("identity grammar"),
@@ -685,7 +675,6 @@ mod consolidated_revolution_binding_tests {
                     .expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
         for (side, surface) in surface_ids.iter().enumerate() {
             let face =
@@ -704,7 +693,6 @@ mod consolidated_revolution_binding_tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.loops.push(Loop {
                 id: loop_id.clone(),
@@ -713,7 +701,6 @@ mod consolidated_revolution_binding_tests {
                     cadmpeg_ir::topology::LoopRing::new(vec![coedge.clone()], Vec::new())
                         .expect("valid loop ring"),
                 ),
-                native_ref: None,
             });
             ir.geometry.coedges.push(Coedge {
                 id: coedge.clone(),
@@ -729,7 +716,6 @@ mod consolidated_revolution_binding_tests {
                 },
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             });
         }
         ir.geometry
@@ -1217,7 +1203,6 @@ fn attach_free_vertices(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     admission.charge()?;
@@ -1259,7 +1244,6 @@ fn standard_extrusion_support_id(
         id: id.clone(),
         geometry,
         source_object: Some(source_object),
-        native_ref: None,
     });
     let map_id = id.clone();
     procedural_supports.insert(surface_object_id, map_id);
@@ -1303,7 +1287,6 @@ fn emit_standard_extrusion_definition(
                 id: directrix_id.clone(),
                 geometry: curve,
                 source_object: Some(cgm_source("curve", extrusion.directrix_object_id)?),
-                native_ref: None,
             });
         }
         crate::families::b5::transfer::ResolvedExtrusionDirectrix::Offset {
@@ -1332,7 +1315,6 @@ fn emit_standard_extrusion_definition(
                 id: source_id.clone(),
                 geometry: source_curve,
                 source_object: Some(cgm_source("curve", source_object_id)?),
-                native_ref: None,
             });
             annotate(
                 annotations,
@@ -1348,7 +1330,6 @@ fn emit_standard_extrusion_definition(
                 id: directrix_id.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 source_object: Some(cgm_source("curve", extrusion.directrix_object_id)?),
-                native_ref: None,
             });
             let procedure_id = ProceduralCurveId::compose(
                 &cadmpeg_ir::identity_namespace!(
@@ -2319,7 +2300,6 @@ fn try_decode_standard_population(
                     id: id.clone(),
                     geometry,
                     source_object: Some(admitted!(cgm_source( "carrier", *tag))),
-                    native_ref: None,
                 });
                 if let Some(procedure) = admitted!(freeform_procedural_surfaces.get(tag)
                     .map(copy_standard_procedure).transpose()) {
@@ -2381,7 +2361,6 @@ fn try_decode_standard_population(
                     id,
                     geometry: geom,
                     source_object: Some(admitted!(cgm_source("carrier", prefix.target))),
-                    native_ref: None,
                 });
             }
             None => {
@@ -2409,7 +2388,6 @@ fn try_decode_standard_population(
                         record: Some(admitted!(UnknownId::mint(("catia:payload:unknown#brep-stream").to_owned()).map_err(cadmpeg_core::CodecError::malformed))),
                     }),
                     source_object: Some(admitted!(cgm_source("carrier", prefix.target))),
-                    native_ref: None,
                 });
             }
         }
@@ -2471,7 +2449,6 @@ fn try_decode_standard_population(
                                 id: id.clone(),
                                 geometry: support,
                                 source_object: Some(source_object),
-                                native_ref: None,
                             });
                             procedural_supports.insert(support_object_id, id.clone());
                             id
@@ -2494,7 +2471,6 @@ fn try_decode_standard_population(
                                 record: None,
                             }),
                             source_object: Some(admitted!(cgm_source("surface", support_object_id))),
-                            native_ref: None,
                         });
                         let definition = match emit_standard_extrusion_definition(&mut ir, &mut annotations, (&mut surfaces, &mut procedural_supports), &mut extrusion_definitions, *extrusion, &mut admission) {
                             Ok(definition) => definition,
@@ -2588,7 +2564,6 @@ fn try_decode_standard_population(
                         revolution.directrix,
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
                 (
                     "object_stream_b5_03_2d",
@@ -2680,7 +2655,6 @@ fn try_decode_standard_population(
             id: vertex_id,
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
     }
     for (id, stream, offset, tag, exactness) in surface_annotations {
@@ -4001,7 +3975,6 @@ fn attach_standard_faces(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
     annotate(
@@ -4021,7 +3994,6 @@ fn attach_standard_faces(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     annotate(
@@ -6489,7 +6461,6 @@ fn emit_standard_topology(
                 standard_id("v", format_args!("{end_point}"), VertexId::mint)?,
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -6668,7 +6639,6 @@ refusal)?
                             ),
                             None,
                         ),
-                        native_ref: None,
                     });
                     Ok((id, range))
                 })
@@ -6719,7 +6689,6 @@ refusal)?
                     },
                     pcurves,
                     use_curve: None,
-                    native_ref: None,
                 });
             }
             annotate(
@@ -6743,7 +6712,6 @@ refusal)?
                 id: loop_id,
                 face: standard_id("face", format_args!("{face_index}"), FaceId::mint)?,
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
         }
         ir.geometry.faces[face_index].loops = face_loops;

@@ -291,7 +291,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
         Body {
@@ -301,7 +300,6 @@ fn segment_bound_bodies_form_the_exact_retained_history_input() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         },
     ]);
@@ -372,7 +370,6 @@ fn segment_bound_bodies_match_bindings_by_exact_stream_prefix() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     }));
     let bindings = (0..256_u32)

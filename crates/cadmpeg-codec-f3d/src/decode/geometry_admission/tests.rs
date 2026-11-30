@@ -28,7 +28,6 @@ fn exact_curve() -> CadIr {
         )),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_curves(vec![(

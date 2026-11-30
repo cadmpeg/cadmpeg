@@ -637,7 +637,6 @@ fn attach_part_attributes<'a>(
             target: AttributeTarget::Document.into(),
             name: attribute_title.to_string(),
             values: vec![Some(AttributeValue::String(attribute_value.to_string()))],
-            native_ref: None,
         });
     }
     Ok(())
@@ -824,7 +823,6 @@ fn attach_display_jt_color(
         base_color: Some(color),
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: binding_id,
@@ -892,7 +890,6 @@ fn ensure_rm_color_appearance(
         base_color: Some(color),
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
 
     let lookup_id = id.clone();
@@ -5417,7 +5414,6 @@ fn push_topology_attribute(
         target: context.target.clone().into(),
         name,
         values: values.into_iter().map(Some).collect(),
-        native_ref: None,
     });
 }
 

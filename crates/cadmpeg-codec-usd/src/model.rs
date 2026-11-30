@@ -890,7 +890,6 @@ impl Builder<'_, '_, '_, '_> {
             name: Some(definition_name(prim, key).to_owned()),
             color,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }
@@ -1364,7 +1363,6 @@ impl Builder<'_, '_, '_, '_> {
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
                 parameter_range,
                 source_object: None,
-                native_ref: None,
             });
             let start_vertex = crate::ids::vertex(key, ordinal, 0);
             let end_vertex = if closed {
@@ -1387,7 +1385,6 @@ impl Builder<'_, '_, '_, '_> {
                     id: vertex,
                     point,
                     tolerance: None,
-                    native_ref: None,
                 });
             }
             let edge = crate::ids::edge(key, ordinal);
@@ -1399,7 +1396,6 @@ impl Builder<'_, '_, '_, '_> {
                     end_vertex,
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             edges.push(edge);
             self.admit("usd_curve")?;
@@ -1532,7 +1528,6 @@ impl Builder<'_, '_, '_, '_> {
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: None,
-            native_ref: None,
         });
         let face = crate::ids::face(key);
         let region = crate::ids::region(key);
@@ -1550,7 +1545,6 @@ impl Builder<'_, '_, '_, '_> {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         let shell_record = Shell::new(shell.clone(), region.clone());
         self.ir.geometry.shells.push(shell_record);
@@ -1738,7 +1732,6 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         base_color,
         properties,
         textures: Vec::new(),
-        native_ref: None,
     }
 }
 

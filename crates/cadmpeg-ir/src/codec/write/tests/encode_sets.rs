@@ -143,7 +143,6 @@ fn bare_body(key: &str) -> crate::topology::Body {
         color: None,
         visible: None,
         unstated: None,
-        native_ref: None,
     }
 }
 

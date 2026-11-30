@@ -231,7 +231,7 @@ How many formats store a fact is no test. A typed fact's definition is complete 
 
 A source's encoding of content the document states (kernel delta chains, byte layouts, record child sequences) is native as layout under (b): two encodings of one state are one design. Source expression text that the neutral grammar cannot express stays `Source` (§5.13).
 
-**Linkage.** A neutral record may state a source key in `native_ref`. Where the key has a format prefix and the document holds that format's native namespace, a checked `native_ref` must name a record in that namespace. A key without a format prefix, or whose namespace the document does not hold, need not resolve. Native records carry no reference into the neutral model and keep all their typed fields.
+**Linkage.** A neutral record may state a source key in `native_ref`. A record of a `Topology` (§5.6), a tessellation, an appearance, and a source attribute have no `native_ref`: the key of the record's id is the source's persistent key where it has one (§2.2), its provenance, where the sidecar has it, is where the record was read (§3.2), and `source_object`, on a point, a carrier, a cage, and a tessellation, is the source object it was read from (§5.6). A point cloud keeps `native_ref`, which names the native record of the data the cloud does not state, and an appearance binding keeps it, which names the native record that holds the assignment (§8). Where the key has a format prefix and the document holds that format's native namespace, a checked `native_ref` must name a record in that namespace. A key without a format prefix, or whose namespace the document does not hold, need not resolve. Native records carry no reference into the neutral model and keep all their typed fields.
 
 **Stored states.** A decoder that can apply a source's state encoding (an ASM delta chain, a Parasolid partition delta, a Creo topology increment) emits every state that the encoding joins to a design position as an evaluation (§5.4): it composes the stored kernel deltas between two design positions into one neutral delta per position, against the base the source's own chain gives (§5.4). ASM and Parasolid chains replay as data, with no kernel. The encoding stays native as layout for its own writer (Rule N case (b)). States inside one feature (Inventor holds several kernel states per feature, Fusion one per ASM operation within a scope) are kernel execution steps of that feature: they have no design position, the state after the feature is the design fact, and they stay native (case (b)). Where several features share one stored delta (SolidWorks), the states between them are not stored. SolidWorks joins a feature to its state by id: the first word of the feature's `moPMarkRecord_c` (in `Config-N-ResolvedFeatures`) is the PMARK id of the mark set after the feature; an imported feature's own state is not stored, because its bodies merge into the next feature's delta. A source operation that changes geometry between two design features and that the source does not list as a feature is a member of its own, decoded by its stored kind, so the state it leaves has a position. A Fusion scope that the timeline does not list and whose state lies in the chain between two listed states is an operation of its stored kind applied to the state before it. A Thread so placed right after the hole it threads is that hole's `Hole.thread` (§6.4), and the hole's state is the state after it. That the timeline does not list it is the source setting `f3d:unlisted`, a presentation fact (case (b)). A state the decoder cannot join to a position is a state whose meaning is typed, the evaluation at that position (§5.4), and whose position the decoder has not read: it stays in its native record until the join is established (typed, carrier unread; part 11).
 
@@ -710,12 +710,11 @@ pub struct Body {
     pub color: Option<Color>,
     pub visible: Option<bool>,
     pub unstated: Option<Unstated>,
-    pub native_ref: Option<String>,
 }
 pub enum BodyKind { Solid, Sheet, Wire, General }
 pub struct Color { pub r: Fraction, pub g: Fraction, pub b: Fraction, pub a: Fraction }
-pub struct Region { pub id: RegionId, pub body: BodyId, pub shells: Vec<ShellId>, pub unstated: Option<RegionUnstated>, pub native_ref: Option<String> }
-pub struct Shell { pub id: ShellId, pub region: RegionId, pub members: Vec<ShellMember>, pub unstated: Option<Unstated>, pub native_ref: Option<String> }
+pub struct Region { pub id: RegionId, pub body: BodyId, pub shells: Vec<ShellId>, pub unstated: Option<RegionUnstated> }
+pub struct Shell { pub id: ShellId, pub region: RegionId, pub members: Vec<ShellMember>, pub unstated: Option<Unstated> }
 pub enum Unstated { Members }
 pub enum RegionUnstated { Voids, Exterior { voids: Vec<ShellId> }, Unclassified { shells: Vec<ShellId> } }
 pub enum ShellMember { WireEdge { id: EdgeId }, FreeVertex { id: VertexId }, Subd { id: SubdId } }
@@ -728,7 +727,6 @@ pub struct Face {
     pub name: Option<String>,
     pub color: Option<Color>,
     pub tolerance: Option<PositiveLength>,
-    pub native_ref: Option<String>,
 }
 pub enum Sense { Forward, Reversed }
 pub enum FaceLoops {
@@ -737,7 +735,7 @@ pub enum FaceLoops {
     PartialUnspecified { loops: Vec<LoopId> },
     PartialClassified { outer: Option<LoopId>, inner: Vec<LoopId> },
 }
-pub struct Loop { pub id: LoopId, pub face: FaceId, pub boundary: LoopBoundary, pub native_ref: Option<String> }
+pub struct Loop { pub id: LoopId, pub face: FaceId, pub boundary: LoopBoundary }
 pub enum LoopBoundary { Vertex { vertex: VertexId, pcurves: Vec<PcurveUse> }, Ring(LoopRing) }
 pub struct LoopRing { coedges: Vec<CoedgeId>, vertex_uses: Vec<AnchoredVertexUse> }
 pub struct AnchoredVertexUse { pub vertex: VertexId, pub after: CoedgeId, pub pcurves: Vec<PcurveUse> }
@@ -749,7 +747,6 @@ pub struct Coedge {
     pub sense: Sense,
     pub pcurves: Vec<PcurveUse>,
     pub use_curve: Option<CoedgeUseCurve>,
-    pub native_ref: Option<String>,
 }
 pub struct PcurveUse { pub pcurve: PcurveId, pub isoparametric: Option<bool>, pub parameter_range: Option<DirectedParameterRange> }
 pub struct CoedgeUseCurve { pub curve: CurveId, pub parameter_range: ParameterInterval }
@@ -758,17 +755,16 @@ pub struct Edge {
     pub carrier: EdgeCarrier,
     pub ends: Option<EdgeEnds>,
     pub tolerance: Option<PositiveLength>,
-    pub native_ref: Option<String>,
 }
 pub struct EdgeEnds { pub start: VertexId, pub end: VertexId }
 pub struct EdgeCarrier { curve: Option<CurveId>, param_range: Option<[FiniteReal; 2]> }
-pub struct Vertex { pub id: VertexId, pub point: PointId, pub tolerance: Option<PositiveLength>, pub native_ref: Option<String> }
-pub struct Point { pub id: PointId, pub position: FinitePoint3, pub source_object: Option<SourceObjectAssociation>, pub native_ref: Option<String> }
+pub struct Vertex { pub id: VertexId, pub point: PointId, pub tolerance: Option<PositiveLength> }
+pub struct Point { pub id: PointId, pub position: FinitePoint3, pub source_object: Option<SourceObjectAssociation> }
 pub struct ParameterInterval([FiniteReal; 2]);
 pub struct IncreasingParameterInterval([FiniteReal; 2]);
 pub struct DirectedParameterRange([FiniteReal; 2]);
 
-pub struct Surface { pub id: SurfaceId, pub geometry: SurfaceGeometry, pub source_object: Option<SourceObjectAssociation>, pub native_ref: Option<String> }
+pub struct Surface { pub id: SurfaceId, pub geometry: SurfaceGeometry, pub source_object: Option<SourceObjectAssociation> }
 pub enum SurfaceGeometry {
     Procedural { construction: ProceduralSurfaceId, cache: Option<SolvedSurfaceGeometry> },
     Solved(SolvedSurfaceGeometry),
@@ -778,13 +774,12 @@ pub struct Curve {
     pub geometry: CurveGeometry,
     pub parameter_range: Option<IncreasingParameterInterval>,
     pub source_object: Option<SourceObjectAssociation>,
-    pub native_ref: Option<String>,
 }
 pub enum CurveGeometry {
     Procedural { construction: ProceduralCurveId, cache: Option<SolvedCurveGeometry> },
     Solved(SolvedCurveGeometry),
 }
-pub struct Pcurve { pub id: PcurveId, pub geometry: PcurveGeometry, pub metadata: PcurveMetadata, pub native_ref: Option<String> }
+pub struct Pcurve { pub id: PcurveId, pub geometry: PcurveGeometry, pub metadata: PcurveMetadata }
 pub enum PcurveMetadata { AsmInline { form: PcurveInlineForm }, General { form: PcurveGeneralForm } }
 pub struct PcurveInlineForm { pub wrapper_reversed: bool, pub native_tail_flags: [bool; 4], pub uv_offset: [FiniteReal; 2], pub fit_tolerance: FitTolerance }
 pub struct PcurveGeneralForm {
@@ -798,12 +793,11 @@ pub struct ProceduralSurface {
     pub id: ProceduralSurfaceId,
     pub definition: ProceduralSurfaceDefinition,
     pub record_bounds: Option<RecordBounds>,
-    pub native_ref: Option<String>,
 }
 pub struct RecordBounds(pub [Option<FiniteReal>; 4]);
-pub struct ProceduralCurve { pub id: ProceduralCurveId, pub definition: ProceduralCurveDefinition, pub native_ref: Option<String> }
+pub struct ProceduralCurve { pub id: ProceduralCurveId, pub definition: ProceduralCurveDefinition }
 
-pub struct SubdSurface { pub id: SubdId, pub scheme: SubdScheme, pub cage: SubdCage, pub source_object: Option<SourceObjectAssociation>, pub native_ref: Option<String> }
+pub struct SubdSurface { pub id: SubdId, pub scheme: SubdScheme, pub cage: SubdCage, pub source_object: Option<SourceObjectAssociation> }
 pub enum SubdScheme { CatmullClark, TSpline }
 pub struct SubdCage { vertices: Vec<SubdVertex>, edges: Vec<SubdEdge>, faces: Vec<SubdFace>, symmetries: Vec<SubdSymmetry> }
 pub struct SubdVertex { pub point: FinitePoint3, pub tag: SubdVertexTag, pub secondary_grips: Option<SubdVertexGripLayout> }
@@ -4516,7 +4510,6 @@ pub struct Tessellation {
     pub texture_coordinates: Vec<TextureCoordinates>,
     pub colors: Option<MeshColors>,
     pub channels: Vec<TessellationChannel>,
-    pub native_ref: Option<String>,
 }
 pub enum Meshed {
     Body { body: BodyId, faces: Vec<FaceId> },
@@ -4574,7 +4567,6 @@ pub struct Appearance {
     pub base_color: Option<Color>,
     pub properties: BTreeMap<NonBlankString, FiniteReal>,
     pub textures: Vec<TextureRef>,
-    pub native_ref: Option<String>,
 }
 pub enum TextureAssetId { Guid(NonBlankString), Asset(AssetId) }
 pub struct TextureRef {
@@ -4643,7 +4635,6 @@ pub struct SourceAttribute {
     pub target: InstanceTarget<AttributeTarget>,
     pub name: String,
     pub values: Vec<Option<AttributeValue>>,
-    pub native_ref: Option<String>,
 }
 pub enum AttributeTarget {
     Document, Body(BodyId), Face(FaceId), Shell(ShellId), Loop(LoopId), Coedge(CoedgeId), Edge(EdgeId), Vertex(VertexId),

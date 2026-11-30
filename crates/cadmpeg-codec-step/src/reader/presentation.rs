@@ -407,7 +407,6 @@ pub(super) fn decode(
                 base_color: Some(color),
                 textures: Vec::new(),
                 properties: BTreeMap::new(),
-                native_ref: None,
             });
             appearance_ids.insert(appearance_key, id.clone());
             id

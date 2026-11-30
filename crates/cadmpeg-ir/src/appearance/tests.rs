@@ -57,7 +57,6 @@ fn appearance_asset_and_binding_round_trip() {
                 normal_scale: Some(real(0.75)),
             }),
         }],
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "synthetic:test:appearance-binding#0"
@@ -154,7 +153,6 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     let binding = |group: &str| AppearanceBinding {
         id: "synthetic:test:appearance-binding#group"
