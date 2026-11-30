@@ -696,13 +696,13 @@ fn each_document_of_an_archive_states_the_rows_of_its_own_table() {
     for key in [None, Some("part-7")] {
         let mut native = table(&document());
         native.set_active_row(active("1", "tall")).unwrap();
-        let mut wire = serde_json::to_value(&native).unwrap();
+        let mut wire = cadmpeg_core::serde_erase::json::to_value(&native).unwrap();
         if let Some(key) = key {
             wire["id"] = crate::ids::qualify(wire["id"].as_str().unwrap(), key)
                 .unwrap()
                 .into();
         }
-        documents.push(serde_json::from_value(wire).unwrap());
+        documents.push(cadmpeg_core::serde_erase::json::from_value(wire).unwrap());
     }
     let native = crate::native::F3dNative {
         design_configurations: documents,
