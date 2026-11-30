@@ -38,8 +38,12 @@ impl<'a> Writer<'_, 'a> {
             let why = "STEP has no entity for an ordinate dimension";
             return self.charges.not_written(annotation, why);
         }
-        if matches!(dimension.measured, Some(MeasuredIn::View(_))) {
-            let why = "a dimension measures a view of a drawing";
+        let why = match dimension.measured {
+            Some(MeasuredIn::View(_)) => Some("a dimension measures a view of a drawing"),
+            Some(MeasuredIn::Sheet(_)) => Some("a dimension measures a sheet"),
+            Some(MeasuredIn::Model) | None => None,
+        };
+        if let Some(why) = why {
             return self.charges.not_written(annotation, why);
         }
         let follows = match kind {

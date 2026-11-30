@@ -13,7 +13,7 @@ use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
 use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
 use crate::features::ParameterId;
-use crate::ids::{CurveId, Identity};
+use crate::ids::CurveId;
 use crate::ids::{PmiId, ProductDefinitionId};
 use crate::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use crate::pmi::{
@@ -27,7 +27,7 @@ use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
-use crate::units::FiniteVector;
+use crate::units::{FiniteVector, NonzeroVector};
 use crate::validate::validate_neutral;
 
 fn parameter_id(key: &str) -> ParameterId {
@@ -766,7 +766,15 @@ fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
     let mut angular = PmiDimension::new(PmiDimensionKind::Angular);
     angular.angle_selection = Some(AngleSelection::Small);
     angular.measured = Some(MeasuredIn::Model);
+    let mut width = PmiDimension::new(PmiDimensionKind::Linear);
+    width.measured = Some(MeasuredIn::Sheet(page_id.clone()));
+    width.along = Some(MeasuredAlong::SheetX);
     let mut ir = CadIr::empty();
+    ir.model.pmi.push(PmiAnnotation::new(
+        pmi_id("width"),
+        Vec::new(),
+        PmiDefinition::Dimension(width),
+    ));
     ir.model.drawings.extend([view, page]);
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("located"),
@@ -924,6 +932,24 @@ fn angle_selection_sheet_axis_and_measured_view_name_what_they_measure() {
     ));
     let mut ir = with_dimension(size);
     assert_errors(&mut ir, "names no view", 1);
+
+    let front = drawing("front", DrawingDefinition::View(Box::default()));
+    let page = drawing("sheet", DrawingDefinition::Sheet(Sheet::default()));
+    for (named, along, message) in [
+        (&front, MeasuredAlong::SheetX, "names no sheet"),
+        (
+            &page,
+            MeasuredAlong::Direction(NonzeroVector::new([1.0, 0.0, 0.0]).expect("nonzero")),
+            "model direction",
+        ),
+    ] {
+        let mut size = PmiDimension::new(PmiDimensionKind::Size);
+        size.measured = Some(MeasuredIn::Sheet(named.id.clone()));
+        size.along = Some(along);
+        let mut ir = with_dimension(size);
+        ir.model.drawings.extend([front.clone(), page.clone()]);
+        assert_errors(&mut ir, message, 1);
+    }
 }
 
 #[test]
@@ -985,7 +1011,8 @@ fn a_presentation_curve_and_asset_name_records() {
 
     let mut ir = CadIr::empty();
     let mut missing = Presentation::new(None, None, Vec::new());
-    missing.assets = vec![Identity::new("test:model:asset#missing").expect("valid identity")];
+    missing.assets =
+        vec![crate::assets::AssetId::mint("test:model:asset#missing").expect("valid identity")];
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("show"),
         Vec::new(),
@@ -1061,6 +1088,7 @@ fn a_placement_states_one_frame() {
         Some(Placement::Plane {
             plane: skewed,
             at: None,
+            rotation: None,
         }),
         None,
     ));
