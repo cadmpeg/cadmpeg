@@ -1309,7 +1309,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#Profile",
-          "name": "Profile",
           "native_options": {},
           "native_ref": "fcstd:native:object#Profile",
           "owner": "fcstd:design:feature#Profile",

@@ -285,7 +285,10 @@ fn a_merged_name_has_a_kind_only_where_its_members_share_one() {
 
 #[test]
 fn booleans_fit_their_outputs() {
-    let apply = |op| Boolean::Apply { op, targets: None };
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(Targets::All),
+    };
     assert_finding(
         &extruding(|e| e.output.boolean = Some(apply(BooleanOp::Assemble))),
         "occurs only as a Combine's op",
@@ -583,7 +586,7 @@ fn hole(head: Option<HoleHead>, series: bool) -> FeatureOperation {
             length: None,
             modeled: None,
         }),
-        targets: None,
+        targets: Some(Targets::All),
         series: if series {
             vec![crate::design::ops::dressup::SeriesStage {
                 parts: named(Vec::new()),
@@ -1342,14 +1345,14 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
 }
 
 #[test]
-fn a_profile_region_has_an_outer_boundary_of_curves() {
+fn a_profile_region_has_boundaries_of_curves() {
     let mut ir = sketched();
     let region = crate::design::selection::SketchRegion {
         outer: vec![crate::design::selection::BoundaryUse {
             entity: id("sketch-entity", "start"),
             fragment: None,
         }],
-        holes: Vec::new(),
+        holes: vec![Vec::new()],
     };
     let mut picking = extrude();
     picking.profile = named(vec![pick(PickTarget::SketchRegion {
@@ -1358,6 +1361,7 @@ fn a_profile_region_has_an_outer_boundary_of_curves() {
     })]);
     ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(picking));
     assert_finding(&ir, "which is no non-construction curve of the sketch");
+    assert_finding(&ir, "a SketchRegion's hole boundary is empty");
 }
 
 // ----------------------------------------------------------------- stated content only
@@ -1640,8 +1644,10 @@ mod generators;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;
+mod sketch_names;
 mod spine_limits;
 mod split_tools;
+mod targets;
 mod transitions;
 
 #[test]

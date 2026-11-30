@@ -14,12 +14,13 @@ use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::parameters::Entries;
 use super::profile_check::{self, Difference, Unchecked};
+use super::read::Read;
 use super::sketch::{pick, selection};
 
 /// What the projections read besides the feature.
 pub(super) struct Context<'a> {
     pub(super) model: &'a cadmpeg_ir::document::Model,
-    pub(super) histories: &'a [crate::records::FeatureHistory],
+    pub(super) read: &'a Read<'a>,
     pub(super) entries: &'a Entries<'a>,
     /// The sketches the design states.
     pub(super) sketches: &'a HashSet<SketchId>,
