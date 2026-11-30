@@ -882,9 +882,7 @@ pub(super) fn decode(
         typed.insert(id);
         typed.extend(text_records);
     }
-    for (id, _) in
-        exchange.entities_any(&["DRAUGHTING_MODEL", "ANNOTATION_PLANE", "DRAUGHTING_CALLOUT"])
-    {
+    for (id, _) in exchange.entities("ANNOTATION_PLANE") {
         typed.insert(id);
     }
 

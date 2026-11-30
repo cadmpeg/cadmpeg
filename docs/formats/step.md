@@ -2984,7 +2984,7 @@ definition, draughting model, and callout links plus its annotation placeholder
 occurrence. Complex association instances hold these attributes in their
 inherited `ITEM_IDENTIFIED_REPRESENTATION_USAGE` partial. `DRAUGHTING_CALLOUT`
 carries a set of callout contents. A draughting model is annotated model space
-and no sheet or view: these records are no drawing records and stay opaque,
-also where a PMI annotation is read through one of them. Unsupported drawing
-graphics retain their source entity and references without becoming geometric
-carriers.
+and no sheet or view, so these records are no drawing records. A model or a
+callout stays opaque, and an association that no PMI annotation states does.
+Unsupported drawing graphics retain their source entity and references without
+becoming geometric carriers.

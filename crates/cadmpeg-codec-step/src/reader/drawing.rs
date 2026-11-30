@@ -34,15 +34,6 @@ use super::{decode_text, representation, RecordExt, StageOutcome, ValueExt};
 
 pub(super) mod curves;
 
-/// Records of a draughting model that no drawing record holds. PMI claims
-/// them for the part of them that it states.
-const DRAUGHTING_MODEL_TYPES: &[&str] = &[
-    "DRAUGHTING_MODEL",
-    "DRAUGHTING_CALLOUT",
-    "DRAUGHTING_MODEL_ITEM_ASSOCIATION",
-    "DRAUGHTING_MODEL_ITEM_ASSOCIATION_WITH_PLACEHOLDER",
-];
-
 /// The attributes a sheet revision or a view takes from `REPRESENTATION`.
 struct Area<'a> {
     name: &'a Value,
@@ -104,6 +95,7 @@ struct Reader<'a> {
     products: &'a BTreeMap<u64, ProductDefinitionId>,
     ctx: &'a DecodeContext<'a>,
     claims: HashSet<u64>,
+    /// Mapped items that the product stage claims and no drawing states.
     released: BTreeSet<u64>,
     losses: Vec<LossNote>,
     /// The products that each shape representation is the shape of.
@@ -115,8 +107,8 @@ struct Reader<'a> {
     sizes: BTreeMap<u64, Vec<(u64, Option<u64>)>>,
 }
 
-/// Decode the drawing structure. The value is the records whose claim by an
-/// earlier stage is withdrawn, because no stage states what they list.
+/// Decode the drawing structure. The value is the mapped items whose claim by
+/// the product stage is withdrawn, because no drawing states where they are.
 pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
@@ -124,17 +116,13 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<BTreeSet<u64>>, CodecError> {
-    let released = exchange
-        .entities_any(DRAUGHTING_MODEL_TYPES)
-        .map(|(id, _)| id)
-        .collect();
     let mut reader = Reader {
         exchange,
         geometry,
         products,
         ctx,
         claims: HashSet::new(),
-        released,
+        released: BTreeSet::new(),
         losses: Vec::new(),
         shapes: BTreeMap::new(),
         hidden: BTreeSet::new(),
