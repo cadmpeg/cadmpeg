@@ -1504,11 +1504,9 @@ fn variable_fillet_radii_join_control_vertices_to_edge_endpoints() {
 
     let groups = variable_fillet_radius_groups(
         "variable",
-        &mut VariableFilletObjects::new(
-            std::slice::from_ref(&history),
-            std::slice::from_ref(&lane),
-        ),
+        &VariableFilletObjects::new(std::slice::from_ref(&history), std::slice::from_ref(&lane)),
         &[&selection],
+        None,
     )
     .expect("vertex join");
     assert!(matches!(
@@ -1699,8 +1697,9 @@ fn variable_fillet_legacy_edge_controls_apply_one_profile_to_endpointless_edges(
 
     let groups = variable_fillet_radius_groups(
         "variable",
-        &mut VariableFilletObjects::new(&[history], &[lane]),
+        &VariableFilletObjects::new(&[history], &[lane]),
         &[&selection],
+        None,
     )
     .expect("legacy edge-control join");
     assert!(matches!(
@@ -1770,8 +1769,9 @@ fn variable_fillet_two_control_roster_rejects_endpoint_collision() {
 
     let groups = variable_fillet_radius_groups(
         "variable",
-        &mut VariableFilletObjects::new(std::slice::from_ref(&history), &[]),
+        &VariableFilletObjects::new(std::slice::from_ref(&history), &[]),
         &[&selection],
+        None,
     )
     .expect("endpoint-less two-control roster");
     assert!(matches!(
@@ -1788,8 +1788,9 @@ fn variable_fillet_two_control_roster_rejects_endpoint_collision() {
     collision.references[0][0].instance = Some(0x8083);
     assert!(variable_fillet_radius_groups(
         "variable",
-        &mut VariableFilletObjects::new(&[history], &[]),
-        &[&collision]
+        &VariableFilletObjects::new(&[history], &[]),
+        &[&collision],
+        None,
     )
     .is_none());
 }

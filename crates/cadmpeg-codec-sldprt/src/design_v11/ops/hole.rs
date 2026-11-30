@@ -102,10 +102,14 @@ impl Sizes<'_, '_> {
             taper: hole.taper.map(Dimension::<SlopeAngle>::Literal),
             bottom: hole.tip.map(|tip| match tip {
                 HoleTip::Flat => HoleBottom::Flat,
-                HoleTip::Point(angle) => HoleBottom::DrillPoint {
-                    angle: Some(self.operand(&ANGLE, angle)),
-                    depth_to: Some(DepthTo::Shoulder),
-                },
+                HoleTip::Point(angle) => {
+                    self.reader
+                        .inferred("definition.operation.value.shape.bottom.value.depth_to");
+                    HoleBottom::DrillPoint {
+                        angle: Some(self.operand(&ANGLE, angle)),
+                        depth_to: Some(DepthTo::Shoulder),
+                    }
+                }
             }),
             near_chamfer,
             neck_chamfer: None,
@@ -198,7 +202,10 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             };
             extent = Some(match hole.depth {
                 Some(depth) => Limit::Amount(sizes.length(depth)),
-                None => Limit::ThroughAll,
+                None => {
+                    sizes.reader.inferred("definition.operation.value.extent");
+                    Limit::ThroughAll
+                }
             });
             thread = hole.thread.map(|(major, length)| ThreadSpec {
                 major_diameter: Some(sizes.length(major)),

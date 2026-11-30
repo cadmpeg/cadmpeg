@@ -664,6 +664,12 @@
             "geometry.value.u_axis": "derived"
           },
           "kind": "fields"
+        },
+        "sldprt:model:feature#247:0": {
+          "fields": {
+            "definition.operation.value.output.boolean": "inferred"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {

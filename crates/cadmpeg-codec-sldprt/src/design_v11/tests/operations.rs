@@ -232,6 +232,19 @@ fn a_class_tells_a_cut_sweep_and_loft_from_a_sheet_and_a_first_body() {
 }
 
 #[test]
+fn the_new_body_of_a_first_feature_is_inferred() {
+    dressed(
+        ("Feature", "moSweep_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let boolean = "definition.operation.value.output.boolean";
+            assert!(typed.inferred.contains(&(feature.id.clone(), boolean)));
+        },
+    );
+}
+
+#[test]
 fn a_thin_class_or_kind_states_no_form_of_its_result() {
     for (tag, kind, class) in [
         ("Extrusion", "BossExtrude", "moBossThin_c"),
