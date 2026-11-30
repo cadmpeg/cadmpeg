@@ -12,12 +12,13 @@ use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
     ParameterId, UnresolvedFamily,
 };
-use cadmpeg_ir::ids::AttributeId;
+use cadmpeg_ir::ids::{AttributeId, PmiId};
+use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write};
 
 use crate::history::classify::{
-    feature_tree_node_role, is_custom_property, is_semantic_note, principal_plane_in_history,
+    feature_tree_node_role, is_custom_property, is_note, principal_plane_in_history,
     HistoryMetadata,
 };
 use crate::records::FeatureSource;
@@ -314,51 +315,37 @@ pub(crate) fn project_features(
     project_feature_model(histories, datums).map(|projection| projection.features)
 }
 
-/// Project standalone history notes into the semantic-annotation arena.
-pub(crate) fn project_semantic_notes(
+/// The presentations of the standalone notes of `histories`.
+pub(crate) fn project_notes(
     histories: &[FeatureHistory],
-) -> Result<Vec<cadmpeg_ir::semantic_annotations::SemanticAnnotation>, CodecError> {
-    let mut notes = Vec::new();
-    for history in histories {
-        for feature in &history.features {
-            if !is_semantic_note(feature) {
-                continue;
-            }
+) -> Result<Vec<PmiAnnotation>, CodecError> {
+    histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| is_note(feature))
+        .map(|feature| {
             let native_id = feature
                 .id
                 .strip_prefix("sldprt:history:feature#")
                 .unwrap_or(&feature.id);
-            let id = format!(
-                "sldprt:semantic-annotation:note#{}",
+            let id = PmiId::mint(format!(
+                "sldprt:history:note#{}",
                 EncodedNativeKey(native_id)
-            );
-            let id = cadmpeg_ir::semantic_annotations::SemanticAnnotationId::mint(id)
-                .map_err(|_| CodecError::malformed("invalid SLDPRT semantic note ID"))?;
-            let mut text = Vec::new();
-            if let Some(value) = &feature.text {
-                let value = value.to_owned();
-                text.push(value);
-            }
-            notes.push(cadmpeg_ir::semantic_annotations::SemanticAnnotation {
-                text,
-                references: BTreeMap::new(),
-                value: None,
-                format: None,
-                position: None,
-                parameters: BTreeMap::new(),
-                assets: Vec::new(),
-                ..cadmpeg_ir::semantic_annotations::SemanticAnnotation::new(
-                    id,
-                    cadmpeg_ir::ids::Identity::try_from(feature.id.as_str())
-                        .map_err(|_| CodecError::malformed("invalid SLDPRT feature ID"))?,
-                    cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                    Some(feature.kind.clone()),
-                    Some(feature.id.clone()),
-                )
-            });
-        }
-    }
-    Ok(notes)
+            ))
+            .map_err(|_| CodecError::malformed("invalid SLDPRT note ID"))?;
+            let text = feature
+                .text
+                .as_ref()
+                .map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
+            let mut presentation = Presentation::new(text, None, Vec::new());
+            presentation.form = Some(PresentationForm::Note);
+            let mut note =
+                PmiAnnotation::new(id, Vec::new(), PmiDefinition::Presentation(presentation));
+            note.name = Some(feature.name.clone()).filter(|name| !name.is_empty());
+            note.native_ref = Some(feature.id.clone());
+            Ok(note)
+        })
+        .collect()
 }
 
 fn bind_native_construction_features(
