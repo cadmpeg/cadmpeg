@@ -64,6 +64,7 @@ mod feature;
 mod first_feature;
 mod helical_sweep;
 mod hole;
+pub(crate) use hole::freecad_program_version;
 mod loft;
 mod offset_parameters;
 mod operand;
