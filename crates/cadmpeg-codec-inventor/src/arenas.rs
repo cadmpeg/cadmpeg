@@ -14,6 +14,7 @@ use cadmpeg_ir::features::evaluation::{
     FeatureEvaluation, FeatureInputTopology, FeatureResultMembers, FeatureResultTopology,
     HistoricalEdgeGeometry,
 };
+use cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame;
 use cadmpeg_ir::features::parameters::{self, DesignParameter};
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
@@ -308,6 +309,9 @@ fn unstated(
             .copied()
             .flatten()
             .and_then(work_plane::frame)
+            .and_then(|frame| {
+                FeatureDatumPlaneFrame::from_parts(frame.origin, frame.normal, frame.u_axis)
+            })
     };
     let (tag, operation) = match &node.kind {
         NodeKind::Feature(family) => (

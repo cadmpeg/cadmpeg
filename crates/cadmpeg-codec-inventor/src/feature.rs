@@ -4059,15 +4059,12 @@ fn target_plane(
     u_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     v_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     native: String,
-) -> Option<(
-    cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame,
-    cadmpeg_core::text::NonBlankString,
-)> {
+) -> Option<(operation::PlaneFrame, cadmpeg_core::text::NonBlankString)> {
     let vector = |value: [cadmpeg_ir::scalar::FiniteReal; 3]| {
         Vector3::new(value[0].get(), value[1].get(), value[2].get())
     };
     let u_axis = vector(u_axis);
-    let plane = cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
+    let plane = operation::PlaneFrame::new(
         Point3::new(
             origin[0].get() * 10.0,
             origin[1].get() * 10.0,

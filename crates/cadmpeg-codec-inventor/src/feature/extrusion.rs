@@ -182,11 +182,7 @@ pub(super) fn work_point_plane(
     } else {
         normal
     };
-    let plane = cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-        point.origin,
-        oriented_normal,
-        u_axis.get(),
-    )?;
+    let plane = super::operation::PlaneFrame::new(point.origin, oriented_normal, u_axis.get())?;
     Some(Termination::ToPlane(PlaneTarget {
         plane,
         native: cadmpeg_core::text::NonBlankString::new(point.native)?,

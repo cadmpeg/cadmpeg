@@ -2,7 +2,7 @@
 //! Edge, face, and size operands of the dress-up, drilling, and face kinds.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::{FeatureSupportPlaneFrame, FinitePoint3};
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
@@ -171,7 +171,7 @@ pub(crate) enum HoleEnd {
     ThroughNext,
     ThroughAll,
     ToPlane {
-        plane: FeatureSupportPlaneFrame,
+        plane: super::PlaneFrame,
         native: NonBlankString,
     },
     ToFace {

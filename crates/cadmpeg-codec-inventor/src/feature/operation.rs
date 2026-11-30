@@ -7,11 +7,10 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::{
-    FeatureDirection3, FeatureSupportPlaneFrame, FinitePoint3, FiniteVector3,
-};
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
@@ -58,9 +57,29 @@ pub(crate) enum PlaneSource {
 }
 
 /// A plane the record names, with the frame it resolved.
+/// A plane with a direction in it.
+#[derive(Clone, Copy)]
+pub(crate) struct PlaneFrame {
+    pub(crate) origin: FinitePoint3,
+    pub(crate) normal: FeatureDirection3,
+    pub(crate) u_axis: FeatureDirection3,
+}
+
+impl PlaneFrame {
+    /// The plane at `origin`, where the origin is finite and both directions
+    /// have a length.
+    pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
+        Some(Self {
+            origin: FinitePoint3::new(origin)?,
+            normal: FeatureDirection3::new(normal)?,
+            u_axis: FeatureDirection3::new(u_axis)?,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct PlaneTarget {
-    pub(crate) plane: FeatureSupportPlaneFrame,
+    pub(crate) plane: PlaneFrame,
     pub(crate) native: NonBlankString,
     pub(crate) source: PlaneSource,
 }

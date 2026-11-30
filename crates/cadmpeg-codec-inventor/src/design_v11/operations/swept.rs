@@ -8,7 +8,7 @@ use cadmpeg_ir::design::construction::{
     Relation, Subject,
 };
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FeatureSupportPlaneFrame, FinitePoint3};
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -77,7 +77,7 @@ pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane
 }
 
 pub(super) fn plane(
-    value: FeatureSupportPlaneFrame,
+    value: crate::feature::operation::PlaneFrame,
     native: &str,
     source: Option<PlaneSource>,
 ) -> Projected<Construction<kinds::Plane>> {
@@ -99,10 +99,10 @@ pub(super) fn plane(
             })
         }),
         resolved: Some(PlaneValue {
-            origin: value.origin(),
-            normal: UnitVector3::normalized_nonzero(value.normal().into())
+            origin: value.origin,
+            normal: UnitVector3::normalized_nonzero(value.normal.into())
                 .ok_or("the plane normal is degenerate")?,
-            x_axis: UnitVector3::normalized_nonzero(value.u_axis().into())
+            x_axis: UnitVector3::normalized_nonzero(value.u_axis.into())
                 .ok_or("the plane x axis is degenerate")?,
         }),
         after: Vec::new(),

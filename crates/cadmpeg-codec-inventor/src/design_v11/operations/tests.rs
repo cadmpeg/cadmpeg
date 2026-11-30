@@ -1529,7 +1529,7 @@ fn contour_flange_with_a_sharp_bend_states_radius_zero() {
 
 #[test]
 fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
-    let plane = cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
+    let plane = operation::PlaneFrame::new(
         cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
@@ -1558,10 +1558,7 @@ fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
     let Some(cadmpeg_ir::design::ops::swept::ExtrudeOrigin::Plane(start)) = value.origin else {
         panic!("origin");
     };
-    assert_eq!(
-        start.resolved.as_ref().expect("frame").origin,
-        plane.origin()
-    );
+    assert_eq!(start.resolved.as_ref().expect("frame").origin, plane.origin);
     assert_eq!(
         start.mode.expect("source").method,
         cadmpeg_ir::design::names::NativeNameValue::Text(cadmpeg_core::nonblank_literal!(
@@ -1574,7 +1571,7 @@ fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
     let Limit::ToPlane(end) = *end else {
         panic!("plane limit");
     };
-    assert_eq!(end.resolved.as_ref().expect("frame").origin, plane.origin());
+    assert_eq!(end.resolved.as_ref().expect("frame").origin, plane.origin);
     assert_eq!(
         end.mode.expect("source").method,
         cadmpeg_ir::design::names::NativeNameValue::Text(cadmpeg_core::nonblank_literal!(

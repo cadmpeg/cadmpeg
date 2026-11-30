@@ -9,7 +9,7 @@ use cadmpeg_ir::features::extents::{
     AngularTermination, ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart,
     ExtrusionDirectionSource, LinearTermination, PlaneTargetSource,
 };
-use cadmpeg_ir::features::geometry::FeatureDirection3;
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FeatureSupportPlaneFrame};
 use cadmpeg_ir::features::holes::{HoleConstruction, HoleKind, HolePlacement, HoleShape};
 use cadmpeg_ir::features::operation_settings::{
     BodyTrimSide, BooleanKind, BooleanOp, CombineDestination,
@@ -44,8 +44,8 @@ use crate::feature::operation::operands::{
     PlateSide, UnreadChamfer,
 };
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PathRead, PatternLaw, PlaneSource,
-    Seed, Side, SplitTool, Termination, TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PathRead, PatternLaw, PlaneFrame,
+    PlaneSource, Seed, Side, SplitTool, Termination, TrimSide,
 };
 
 impl Operation {
@@ -179,12 +179,12 @@ impl Operation {
                 start: match origin {
                     ExtrudeOrigin::ProfilePlane => ExtrudeStart::ProfilePlane {},
                     ExtrudeOrigin::Plane(target) => ExtrudeStart::FromPlane {
-                        plane: target.plane,
+                        plane: target.plane.arena()?,
                         native: target.native.clone(),
                         source: Some(plane_source(target.source)),
                     },
                 },
-                extent: extent_arena(extent),
+                extent: extent_arena(extent)?,
                 op: boolean_op(*op),
                 solid: Some(*solid),
                 face_maker: None,
@@ -427,13 +427,19 @@ fn boolean_op(op: BodyBoolean) -> BooleanOp {
     }
 }
 
-fn termination_arena(termination: &Termination) -> LinearTermination {
-    match termination {
+impl PlaneFrame {
+    fn arena(self) -> Option<FeatureSupportPlaneFrame> {
+        FeatureSupportPlaneFrame::from_parts(self.origin, self.normal, self.u_axis)
+    }
+}
+
+fn termination_arena(termination: &Termination) -> Option<LinearTermination> {
+    Some(match termination {
         Termination::Blind(length) => LinearTermination::Blind { length: *length },
         Termination::ThroughAll => LinearTermination::ThroughAll {},
         Termination::ThroughNext => LinearTermination::ThroughNext {},
         Termination::ToPlane(target) => LinearTermination::ToPlane {
-            plane: target.plane,
+            plane: target.plane.arena()?,
             native: target.native.clone(),
             source: Some(plane_source(target.source)),
         },
@@ -441,29 +447,29 @@ fn termination_arena(termination: &Termination) -> LinearTermination {
             face: FaceSelection::Native(native.clone()),
             offset: None,
         },
-    }
+    })
 }
 
-fn side_arena(side: &Side) -> ExtrudeSide {
-    ExtrudeSide {
-        termination: termination_arena(&side.termination),
+fn side_arena(side: &Side) -> Option<ExtrudeSide> {
+    Some(ExtrudeSide {
+        termination: termination_arena(&side.termination)?,
         draft: side.draft,
-    }
+    })
 }
 
-fn extent_arena(extent: &Extent) -> ExtrudeExtent {
-    match extent {
+fn extent_arena(extent: &Extent) -> Option<ExtrudeExtent> {
+    Some(match extent {
         Extent::One(side) => ExtrudeExtent::OneSided {
-            side: side_arena(side),
+            side: side_arena(side)?,
         },
         Extent::Two { first, second } => ExtrudeExtent::TwoSided {
-            first: side_arena(first),
-            second: side_arena(second),
+            first: side_arena(first)?,
+            second: side_arena(second)?,
         },
         Extent::Symmetric(side) => ExtrudeExtent::Symmetric {
-            side: side_arena(side),
+            side: side_arena(side)?,
         },
-    }
+    })
 }
 
 impl EdgeRead {
@@ -665,7 +671,7 @@ impl Hole {
                 HoleEnd::ThroughNext => LinearTermination::ThroughNext {},
                 HoleEnd::ThroughAll => LinearTermination::ThroughAll {},
                 HoleEnd::ToPlane { plane, native } => LinearTermination::ToPlane {
-                    plane: *plane,
+                    plane: plane.arena()?,
                     native: native.clone(),
                     source: None,
                 },
