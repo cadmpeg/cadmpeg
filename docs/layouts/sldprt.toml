@@ -12621,6 +12621,52 @@ anchor = "and u16 `0`"
 value = 0
 
 [[record]]
+name = "identity_hop_body"
+kind = "byte"
+section = "2.3"
+anchor = "has a 14-byte head after its own class tag or declaration"
+size = 14
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/hops.rs"
+note = "Head of an identity-representation object whose `moFR_c` object is tagged and refers to a document already written."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "declaration: u16 `0`"
+value = 0
+
+[[record.field]]
+name = "record_tag"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "the u16 class tag of `moFR_c`"
+
+[[record.field]]
+name = "document"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "the u16 reference to the `moExtObject_c` object"
+
+[[record.field]]
+name = "producer"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "the u32 object identifier of the producing feature"
+
+[[record.field]]
+name = "timestamp"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "and the u32 time stamp"
+
+[[record]]
 name = "three_int_identity_own"
 kind = "byte"
 section = "2.3"

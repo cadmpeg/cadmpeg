@@ -71,13 +71,18 @@ fn product(ir: &mut cadmpeg_ir::CadIr) {
         part_number: None,
         title: None,
         bom_properties: std::collections::BTreeMap::default(),
+        generated_from: None,
         bodies: Vec::new(),
         native_ref: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
+        general_tolerance: None,
         unstated: None,
+        active: None,
     }];
 }
 

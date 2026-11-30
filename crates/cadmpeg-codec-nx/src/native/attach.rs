@@ -76,8 +76,7 @@ use crate::container::EntryContent;
 use crate::decode::ids::{extended_id, native_entity_key, IdScope};
 use crate::decode::Scan;
 use crate::native::history::{
-    active_feature_closure, BodyWriterHistory, FeatureDependencies,
-    NATIVE_PRIMARY_BODY_CLOSURE_WITNESS, NATIVE_PRIMARY_BODY_OBJECT_INDEX,
+    BodyWriterHistory, FeatureDependencies, NATIVE_PRIMARY_BODY_OBJECT_INDEX,
 };
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::operation::{
@@ -594,7 +593,6 @@ fn attach_records(
         &model.features.feature_block_dimensions,
         annotations,
     )?;
-    attach_current_feature_states(ir, annotations)?;
     ir.model
         .features
         .sort_by(|first, second| first.id.cmp(&second.id));
@@ -1153,27 +1151,6 @@ fn attach_material_texture_assets(
     Ok(())
 }
 
-fn attach_current_feature_states(
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let mut current_bodies = Vec::new();
-    for body in &ir.geometry.bodies {
-        current_bodies.push(body.id.clone());
-    }
-    let Ok(active_features) = active_feature_closure(ir, &current_bodies) else {
-        return Ok(());
-    };
-    for index in active_features.into_values() {
-        let feature = &mut ir.model.features[index];
-        feature.suppressed = Some(false);
-        annotations
-            .derived(&feature.id, "suppressed")
-            .map_err(cadmpeg_core::CodecError::from)?;
-    }
-    Ok(())
-}
-
 /// Materialize the exact body set present when retained feature replay begins.
 fn attach_initial_segment_bodies(
     ir: &mut CadIr,
@@ -1246,7 +1223,7 @@ fn attach_initial_segment_bodies(
         id: id.clone(),
         ordinal: cadmpeg_core::decode::u64_from_index(ir.model.features.len()),
         name: Some("Retained history input".to_string()),
-        suppressed: Some(false),
+        suppressed: None,
         dependencies: DistinctMembers::default(),
         source_properties,
         source_tag: None,
@@ -4249,37 +4226,6 @@ fn attach_feature_operations(
                     },
                     losses,
                 );
-            }
-        }
-    }
-    // Only namespace-admitted primary-body relations can open the state-only
-    // witness. Unique fields rejected by native_primary_body_references remain
-    // native evidence without becoming current-body state roots.
-    if !body_references.is_empty() {
-        if let Some(initial_body_id) = initial_body_id.as_ref() {
-            if let Some(initial_feature) = ir
-                .model
-                .features
-                .iter_mut()
-                .find(|feature| feature.id == *initial_body_id)
-            {
-                const WITNESS_VALUE: &str = "primary-body-relations";
-
-                initial_feature.source_properties.insert(
-                    cadmpeg_core::text::NonBlankString::new(
-                        NATIVE_PRIMARY_BODY_CLOSURE_WITNESS.to_owned(),
-                    )
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX primary body closure witness key is blank")
-                    })?,
-                    WITNESS_VALUE.to_owned(),
-                );
-                annotations
-                    .derived(
-                        initial_body_id,
-                        &format!("source_properties.{NATIVE_PRIMARY_BODY_CLOSURE_WITNESS}"),
-                    )
-                    .map_err(cadmpeg_core::CodecError::from)?;
             }
         }
     }

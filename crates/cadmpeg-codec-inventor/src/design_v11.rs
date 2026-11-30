@@ -282,6 +282,7 @@ fn project_history(
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: Some(node.record.clone()),
         });
     }

@@ -16,7 +16,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{assert_no_design_findings, part_with_history, timeline_feature};
+use super::super::read::selections::EdgeHops;
+use super::{assert_no_design_findings, no_ids, part_with_history, timeline_feature};
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::resolved_features::datums::{Axis, Datums, Plane, PlaneFace, PlaneFaceIdentity};
@@ -91,6 +92,7 @@ impl Part {
                 &[],
                 datums,
                 configured,
+                EdgeHops::default(),
                 ir.tolerances.angular.get(),
             ),
             &mut timeline,
@@ -102,6 +104,7 @@ impl Part {
                 surfaces: &ir.geometry.surfaces,
                 linear: ir.tolerances.linear.get(),
             },
+            no_ids(),
         )
         .expect("the session admits the evaluation");
         (timeline, entries, typed)
@@ -118,7 +121,7 @@ fn configuration(name: &str, plane: Plane) -> Datums {
 type Projected<'a> = (
     super::super::tree::Timeline,
     super::super::parameters::Entries<'a>,
-    super::super::typed::Typed,
+    super::super::typed::Typed<'a>,
 );
 
 fn part() -> Part {
@@ -262,7 +265,7 @@ fn assert_unread(inputs: &[ConstructionInput]) {
 }
 
 /// The note of `code` among the typed datum notes.
-fn note(typed: &super::super::typed::Typed, code: SldprtLossCode) -> String {
+fn note(typed: &super::super::typed::Typed<'_>, code: SldprtLossCode) -> String {
     typed
         .datums
         .iter()

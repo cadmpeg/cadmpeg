@@ -1,20 +1,256 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::names::{GenerationRole, NameKind, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::features::edge_treatments::{ChamferGroup, ChamferSpec, FilletGroup, RadiusSpec};
 use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation as OldOperation};
 use cadmpeg_ir::scalar::PositiveLength;
 
-use super::{part_with_history, timeline_feature, typed_timeline};
+use super::{part_with_history, timeline_feature, typed_timeline, typed_timeline_of};
+use crate::records::FeatureInputLane;
+use crate::test_support::hops::Class::Declared;
+use crate::test_support::hops::{EdgeLane, Hop};
+
+const SIDE: &str = "moFromSktEntSurfIdRep_c";
+const END: &str = "moEndFaceSurfIdRep_c";
+
+/// The hops of the edge between the side `local` and the start cap of the
+/// feature `producer`, whose ends lie on the sides `ends`.
+fn rim(producer: u32, local: u32, ends: [u32; 2]) -> Vec<Vec<u32>> {
+    let list = |code, fields: &[u32]| [&[code, producer, 100, 0], fields].concat();
+    vec![
+        list(74, &[local]),
+        list(40, &[0, 0]),
+        list(74, &[ends[0]]),
+        list(74, &[ends[1]]),
+    ]
+}
+
+/// The lane `slot` with one vector of the record `record` for each edge of
+/// `edges`: its hops, and the record whose result holds it.
+fn lane(slot: &str, record: &str, edges: &[(Vec<Vec<u32>>, Option<&str>)]) -> FeatureInputLane {
+    let mut lane = EdgeLane::new();
+    for (local, (lists, owner)) in (1..).zip(edges) {
+        let hops = lists
+            .iter()
+            .map(|list| -> Option<Hop<'_>> {
+                let class = if list[0] == 74 { SIDE } else { END };
+                Some((Declared(class), [list[1], list[2]], &list[4..]))
+            })
+            .collect::<Vec<_>>();
+        lane.vector(record, *owner, &[local], &hops);
+    }
+    let mut lane = lane.lane();
+    lane.configuration = Some(slot.into());
+    for vector in &mut lane.edge_selections {
+        vector.id = format!("{slot}:{}", vector.id);
+    }
+    lane
+}
+
+/// The picks of the one edge set of a fillet.
+fn fillet_picks(feature: &Feature) -> &[Picked] {
+    let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
+        panic!("expected fillet")
+    };
+    let [FilletSet::Edges { edges, .. }] = fillet.sets.as_slice() else {
+        panic!("expected edge set")
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("expected named edges")
+    };
+    picks.as_slice()
+}
+
+/// The edges of `Fillet1` of a part whose lanes are `lanes` of the records
+/// that the source ids name, and the part's timeline.
+fn fillet_edges(
+    lanes: impl Fn(&dyn Fn(u32) -> String) -> Vec<FeatureInputLane>,
+    active: Option<usize>,
+) -> (Vec<Picked>, super::super::tree::Timeline) {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss1" id="5"/><Fillet Name="Fillet1" id="9" Edges="edge selection"><Dimension Name="Radius">2mm</Dimension></Fillet><Extrusion Name="Boss2" id="12"/></Keywords>"#,
+        &[
+            ("moExtrusion_c", "Boss1", 5),
+            ("moFillet_c", "Fillet1", 9),
+            ("moExtrusion_c", "Boss2", 12),
+        ],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let histories = native.feature_histories.clone();
+    native.feature_input_lanes = lanes(&|source| {
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .find(|record| record.source_value() == Some(source))
+            .unwrap()
+            .id
+            .clone()
+    });
+    let (timeline, _, _) = typed_timeline_of(&ir, &native, active);
+    let picks = fillet_picks(timeline_feature(&timeline, "Fillet1")).to_vec();
+    (picks, timeline)
+}
+
+/// The partition stores each hop's face under the same list, so the feature
+/// input and the partition agree on it.
+#[test]
+fn the_hops_of_a_nist_fillet_are_ids_of_faces_of_the_part() {
+    let design = &crate::test_support::nist::ftc_08().ir().design;
+    let faces = design
+        .names
+        .entries()
+        .iter()
+        .filter(|(entity, _)| matches!(entity, EntityRef::Face(_)))
+        .filter_map(|(_, entry)| integers(entry.native.as_ref()?))
+        .collect::<Vec<_>>();
+    for name in ["Fillet3", "Fillet4", "Fillet8", "Fillet9"] {
+        let feature = design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
+        for pick in fillet_picks(feature) {
+            assert!(
+                matches!(&pick.target, PickTarget::Entity(TopoName::Bounded { .. })),
+                "{name}"
+            );
+            let mut rest = integers(pick.native.as_ref().unwrap()).unwrap();
+            for _ in 0..4 {
+                rest = faces
+                    .iter()
+                    .find_map(|face| rest.strip_prefix(*face))
+                    .unwrap_or_else(|| panic!("{name}: no face has the id at {rest:?}"));
+            }
+            assert!(rest.is_empty(), "{name}");
+        }
+    }
+}
+
+fn integers(native: &NativeName) -> Option<&[i64]> {
+    match &native.value {
+        NativeNameValue::Integers(values) => Some(values),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_stored_edge_is_named_by_the_faces_its_hops_name() {
+    let hops = rim(5, 1, [2, 3]);
+    let (picks, timeline) = fillet_edges(
+        |id| vec![lane("0", &id(9), &[(hops.clone(), Some(&id(5)))])],
+        None,
+    );
+    let face = |role, index| TopoName::Generated {
+        kind: NameKind::Face,
+        feature: timeline_feature(&timeline, "Boss1").id.clone(),
+        role: Some(role),
+        generator: None,
+        index,
+    };
+    let [picked] = picks.as_slice() else {
+        panic!("expected one edge")
+    };
+    assert_eq!(
+        picked.target,
+        PickTarget::Entity(TopoName::Bounded {
+            faces: [
+                face(GenerationRole::Side, None),
+                face(GenerationRole::Start, Some(0)),
+            ]
+            .into(),
+            ends: [face(GenerationRole::Side, None)].into(),
+            index: None,
+        })
+    );
+    assert_eq!(
+        picked.native.as_ref().unwrap().value,
+        NativeNameValue::Integers(hops.concat().into_iter().map(i64::from).collect())
+    );
+}
+
+#[test]
+fn an_edge_with_a_hop_that_joins_no_earlier_feature_keeps_its_native_name() {
+    // The document has no feature 7, and the fillet precedes the feature 12.
+    for (producer, owner) in [(7, 5), (12, 5), (12, 12)] {
+        let (picks, timeline) = fillet_edges(
+            |id| {
+                vec![lane(
+                    "0",
+                    &id(9),
+                    &[(rim(producer, 1, [2, 3]), Some(&id(owner)))],
+                )]
+            },
+            None,
+        );
+        let [picked] = picks.as_slice() else {
+            panic!("expected one edge")
+        };
+        let within = (owner == 5)
+            .then(|| NativeOwner::Feature(timeline_feature(&timeline, "Boss1").id.clone()));
+        assert_eq!(picked.target, PickTarget::Native { within });
+        assert!(matches!(
+            picked.native.as_ref().unwrap().value,
+            NativeNameValue::Text(_)
+        ));
+    }
+}
+
+#[test]
+fn vectors_with_the_same_hops_state_one_pick() {
+    let [first, second] = [rim(5, 1, [2, 3]), rim(5, 2, [1, 3])];
+    let (picks, _) = fillet_edges(
+        |id| {
+            let edges = [&first, &second, &first].map(|hops| (hops.clone(), None));
+            vec![lane("0", &id(9), &edges)]
+        },
+        None,
+    );
+    // The two names agree; the native names tell the edges apart.
+    assert_eq!(picks.len(), 2);
+    assert_eq!(picks[0].target, picks[1].target);
+}
+
+#[test]
+fn the_lane_of_the_active_configuration_states_the_edges() {
+    let [first, second] = [rim(5, 1, [2, 3]), rim(5, 2, [1, 3])];
+    let native = |active| {
+        let (picks, _) = fillet_edges(
+            |id| {
+                let other = lane("2", &id(12), &[(second.clone(), None)]);
+                vec![
+                    lane("0", &id(9), &[(first.clone(), None)]),
+                    lane("1", &id(9), &[(second.clone(), None)]),
+                    other,
+                ]
+            },
+            active,
+        );
+        let [picked] = picks.as_slice() else {
+            panic!("expected one edge")
+        };
+        picked.native.clone().unwrap()
+    };
+    assert_ne!(native(Some(0)), native(Some(1)));
+    // The lane of the third stores no edge of the fillet.
+    assert_eq!(native(Some(2)), native(Some(0)));
+    assert_eq!(native(None), native(Some(0)));
+}
 
 #[test]
 fn a_fillet_states_its_radius_and_native_edges() {
     let mut ir = part_with_history(
-        br#"<Keywords Name="Part"><Fillet Name="Fillet1" id="9"><Dimension Name="Radius">2mm</Dimension></Fillet></Keywords>"#,
+        br#"<Keywords Name="Part"><Fillet Name="Fillet1" id="9" Edges="edge selection"><Dimension Name="Radius">2mm</Dimension></Fillet></Keywords>"#,
         &[("moFillet_c", "Fillet1", 9)],
     );
     let native = crate::test_support::native::load_under(
@@ -223,7 +459,7 @@ fn a_variable_fillet_binds_unique_control_radii() {
 #[test]
 fn a_chamfer_states_its_distance_and_edges() {
     let mut ir = part_with_history(
-        br#"<Keywords Name="Part"><Chamfer Name="Chamfer1" id="9"><Dimension Name="Distance">2mm</Dimension></Chamfer></Keywords>"#,
+        br#"<Keywords Name="Part"><Chamfer Name="Chamfer1" id="9" Edges="edge selection"><Dimension Name="Distance">2mm</Dimension></Chamfer></Keywords>"#,
         &[("moChamfer_c", "Chamfer1", 9)],
     );
     let native = crate::test_support::native::load_under(
