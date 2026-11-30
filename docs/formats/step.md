@@ -2664,7 +2664,8 @@ not consist of them. A `COMPONENT_PATH_SHAPE_ASPECT` is its
 `MULTI_LEVEL_REFERENCE_DESIGNATOR` with a list of them from the root.
 
 CADIR decision: the targets of an annotation are the items of the aspect that
-its attribute names, in the order of the usage records, each once. The items of
+its attribute names, in the order of the usage records, each once in each
+component that the aspects name. The items of
 a plain aspect with no usage of its own are those of the aspects it relates to.
 Where the direction of the relationships gives an aspect no part, its parts are
 the aspects with usages of their own that relate to it, and
@@ -2736,7 +2737,8 @@ The item names are case-insensitive. One item named `nominal value` supplies
 an explicit nominal. One `lower limit` item and one `upper limit` item supply
 absolute lower and upper limits, in compatible measure units. The lower limit
 is at most the upper limit. Limit values are not signed deviations from a
-nominal. The bounds are independent of the nominal. Multiple items with the
+nominal. CADIR decision: the deviation of a limit is the shortest decimal that
+gives the limit when it is added to the nominal. The bounds are independent of the nominal. Multiple items with the
 same role are ambiguous. An incomplete pair does not define limits. An unnamed
 measure supplies a nominal only when it is the sole measure outside the limit
 items. Aggregate order and entity identity do not assign measure roles.
@@ -2744,7 +2746,8 @@ Complex measure records referenced by a characteristic representation are
 typed measure carriers.
 The name of a `DIMENSIONAL_SIZE` distinguishes `diameter`, `radius`,
 `spherical diameter`, `spherical radius`, and `curve length`. Each has a length
-quantity.
+quantity. CADIR decision: such a name is the kind of the dimension, and the
+annotation has no name.
 A `DESCRIPTIVE_REPRESENTATION_ITEM` named `dimensional note` supplies a
 dimension modifier through its `description`. `theoretical` denotes a basic
 dimension and `auxiliary` denotes a reference dimension. Other modifiers
@@ -2754,7 +2757,8 @@ belongs to the dimensional characteristic whose representation contains the
 item. Numeric measure selection does not consume a modifier as a nominal.
 An `AXIS2_PLACEMENT_3D` named `orientation` among the items of the
 `SHAPE_DIMENSION_REPRESENTATION` states the direction of measurement by its x
-axis (CAx-IF AP242 PMI Recommended Practices 4.1 §5.1.4). Older files state it
+axis (CAx-IF AP242 PMI Recommended Practices 4.1 §5.1.4), which is the reference
+direction where that is perpendicular to the z axis. Older files state it
 in a `REPRESENTATION` that a `PROPERTY_DEFINITION` of the dimension carries.
 A measure that is also a `QUALIFIED_REPRESENTATION_ITEM` holds qualifiers. A
 `TYPE_QUALIFIER` states a qualifier of the dimension, such as `maximum`,
@@ -3015,6 +3019,40 @@ does not change visibility on a shared geometry or tessellation carrier. Where
 it hides some of the contents, `pmi.callout-visibility-mixed` reports it.
 Annotation placeholder occurrences are occurrences of the same model. They draw
 nothing: the visibility of a callout is that of its other contents.
+
+CADIR export decision: the writer writes PMI to the AP242 editions. It writes
+what a document states, so that the file reads back to equal annotations. An
+annotation with no STEP spelling is not written and reports
+`pmi.annotation-not-written`. A part of a written annotation that has none, or a
+value that STEP requires and the document does not state, reports
+`pmi.annotation-reduced`: `angle_selection`, the name of a size that states a
+category, a target with no item in the file, a direction that a movable datum
+target does not state, the `unstated` mark, and the visibility of a semantic
+annotation are examples. A dimension whose characteristic is only the nearest
+one reports `pmi.dimension-kind-assumed`.
+
+One shape aspect identifies all the targets of a side, in one item usage. Items
+of one instance of a component are in a `COMPONENT_PATH_SHAPE_ASPECT`, and an
+aspect with items in several places is a `COMPOSITE_SHAPE_ASPECT`. Annotations
+with equal targets share the aspect. The features of a datum are a
+`DATUM_FEATURE`, which other semantic annotations of its targets share and
+presentations do not. A location is written between the two sides that
+`first_side` states and never on one aspect. A fit takes the one
+`PLUS_MINUS_TOLERANCE` of its dimension, and its deviations are the limits of
+the nominal.
+
+`ITEM_IDENTIFIED_REPRESENTATION_USAGE` UR1 and UR2 admit an item and a
+definition once in a representation, so a repeated item is in a further
+`SHAPE_REPRESENTATION` or `DRAUGHTING_MODEL`. The first draughting model has an
+empty name and lists every presentation and plane.
+
+A presentation with one part is an annotation occurrence, and any other is a
+`DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a
+dimension form is a `DIMENSION_CALLOUT`, which admits any contents. A text is a
+`TEXT_LITERAL` at its point of the plane, and its font is the stated family in
+an `EXTERNALLY_DEFINED_TEXT_FONT` or a `PRE_DEFINED_TEXT_FONT` with no name. An
+occurrence has a `NULL_STYLE`. A curve or a mesh that only presentations draw is
+in no representation of the shape.
 
 `PLUS_MINUS_TOLERANCE` carries
 numeric lower and upper

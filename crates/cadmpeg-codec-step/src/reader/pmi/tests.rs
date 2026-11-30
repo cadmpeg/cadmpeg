@@ -150,10 +150,19 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         &StepWriteOptions::default(),
     )
     .expect("write semantic PMI");
-    assert!(!report
+    let reduced = report
         .losses
         .iter()
-        .any(|loss| loss.message.contains("PMI annotation")));
+        .filter(|loss| loss.message.contains("PMI annotation"))
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            reduced[..],
+            [loss] if loss.code == StepLossCode::PmiAnnotationReduced.kind()
+                && loss.message.contains("the name of a size states its category")
+        ),
+        "{reduced:#?}"
+    );
     let roundtrip = StepCodec::default()
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("decode written semantic PMI");
@@ -1818,7 +1827,13 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         .model
         .pmi
         .iter()
-        .find(|annotation| annotation.name.as_deref() == Some("diameter"))
+        .find(|annotation| {
+            matches!(
+                &annotation.definition,
+                PmiDefinition::Dimension(dimension)
+                    if dimension.dimension == cadmpeg_ir::pmi::PmiDimensionKind::Diameter
+            )
+        })
         .expect("roundtripped dimension");
     assert!(roundtripped_dimension.targets.iter().any(|target| matches!(
         &target.entity,

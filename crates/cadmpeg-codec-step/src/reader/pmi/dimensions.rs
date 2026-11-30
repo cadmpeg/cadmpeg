@@ -321,14 +321,23 @@ impl StatementReader<'_, '_> {
         if !name.is_some_and(|name| name.trim().eq_ignore_ascii_case("orientation")) {
             return;
         }
-        let x_axis = self
-            .geometry
-            .placements
-            .get(&item)
-            .map(|(_, _, x)| x.as_raw());
+        let x_axis = self.x_axis(item);
         if let Some(direction) = x_axis.and_then(|x| NonzeroVector::new([x.x, x.y, x.z])) {
             target.directions.insert(item, direction);
         }
+    }
+
+    /// The x axis of the placement `item`: its reference direction, less what
+    /// of it lies along the z axis.
+    fn x_axis(&self, item: u64) -> Option<cadmpeg_ir::math::Vector3> {
+        const EPS_PERPENDICULAR: f64 = 1.0e-12;
+        let (_, axis, x) = self.geometry.placements.get(&item)?;
+        let record = self.exchange.records().get(&item)?;
+        let reference = named_parameter(record, "AXIS2_PLACEMENT_3D", 3)
+            .and_then(ValueExt::reference)
+            .and_then(|id| self.geometry.directions.get(&id))
+            .filter(|reference| reference.as_raw().dot(*axis.as_raw()).abs() < EPS_PERPENDICULAR);
+        Some(*reference.unwrap_or(x).as_raw())
     }
 
     /// Reads a qualifier of the nominal, or of the limit item that the type
