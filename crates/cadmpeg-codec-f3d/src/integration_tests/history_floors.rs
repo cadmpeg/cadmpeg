@@ -140,7 +140,7 @@ fn external_fusion_history_and_design_floors() {
                 .iter()
                 .fold(String::new(), |mut hex, byte| {
                     use std::fmt::Write as _;
-                    let _ = write!(hex, "{byte:02x}");
+                    write!(hex, "{byte:02x}").expect("writing to a String does not fail");
                     hex
                 }),
             fixture.sha256,
