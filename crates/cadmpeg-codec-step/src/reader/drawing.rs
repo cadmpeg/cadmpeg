@@ -108,6 +108,8 @@ struct Reader<'a> {
     geometry: &'a GeometryData,
     products: &'a BTreeMap<u64, ProductDefinitionId>,
     ctx: &'a DecodeContext<'a>,
+    /// The annotations whose presentations state the drawing they are on.
+    annotations: &'a BTreeSet<u64>,
     claims: HashSet<u64>,
     outcome: Outcome,
     losses: Vec<LossNote>,
@@ -124,6 +126,7 @@ pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
     products: &BTreeMap<u64, ProductDefinitionId>,
+    annotations: &BTreeSet<u64>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
@@ -132,6 +135,7 @@ pub(super) fn decode(
         geometry,
         products,
         ctx,
+        annotations,
         claims: HashSet::new(),
         outcome: Outcome::default(),
         losses: Vec::new(),
@@ -346,6 +350,9 @@ impl<'a> Reader<'a> {
         let mut cameras = Vec::new();
         let mut strokes = Vec::new();
         for item in items.iter().filter_map(ValueExt::reference) {
+            if self.annotations.contains(&item) {
+                continue;
+            }
             let Some(record) = self.record(item) else {
                 unstated.push(format!("item #{item}"));
                 continue;
@@ -596,6 +603,9 @@ impl<'a> Reader<'a> {
             .extend(corner.map(|corner| (id, corner)));
         let mut placed = Vec::new();
         for item in items.iter().filter_map(ValueExt::reference) {
+            if self.annotations.contains(&item) {
+                continue;
+            }
             if let Some(view) = self.view_id(item) {
                 placed.push((
                     item,

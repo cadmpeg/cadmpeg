@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::feature::tests::copies::native_feature;
 use crate::feature::tests::{reference, reference_list, test_feature, test_label, test_property};
 use crate::feature::{
-    native_feature, ClassId, FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+    ClassId, FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
     CHAMFER_CLASS_ID, CORNER_ROUND_CLASS_ID, FILLET_CLASS_ID,
 };
 use crate::pmdc::PmDcU32List;

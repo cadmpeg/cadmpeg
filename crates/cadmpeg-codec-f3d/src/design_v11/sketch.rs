@@ -693,7 +693,7 @@ fn relation(
             .iter()
             .find(|candidate| &candidate.id == parameter)
             .and_then(|candidate| match candidate.kind {
-                ValueKind::Quantity(quantity) => Some(quantity),
+                Some(ValueKind::Quantity(quantity)) => Some(quantity),
                 _ => None,
             })
             .or_else(|| scope.records.stored_quantity(parameter))
@@ -705,7 +705,7 @@ fn relation(
     };
     let reference = constraint.driving == Some(false);
     let bound = scope.parameters.iter().any(|candidate| {
-        &candidate.id == parameter && candidate.kind == ValueKind::Quantity(quantity)
+        &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
     }) || out.parameters.iter().any(|minted| &minted.id == parameter)
         || (reference && mint(parameter, quantity, owner, scope, out));
     let value = if bound {
@@ -764,7 +764,7 @@ fn mint(
         owner: Some(ParameterOwner::Feature(owner.clone())),
         position: None,
         name,
-        kind: ValueKind::Quantity(quantity),
+        kind: Some(ValueKind::Quantity(quantity)),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: scope

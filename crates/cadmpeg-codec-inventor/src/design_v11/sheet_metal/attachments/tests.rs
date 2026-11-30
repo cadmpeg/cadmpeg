@@ -267,6 +267,7 @@ fn attached_plate(parent: Flange) -> CadIr {
         &mut Vec::new(),
     )
     .expect("projection");
+    crate::arenas::restate(&mut ir, reads.nodes, &std::collections::BTreeSet::new());
     ir
 }
 
@@ -317,7 +318,7 @@ fn attachment_picks_witness_their_input_edges() {
         ir.design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
-    let witness = crate::design_v11::topologies::edge_witness;
+    let witness = crate::arenas::topologies::edge_witness;
     assert_eq!(
         witnesses(&ir),
         [Some(witness(&sample(903))), Some(witness(&sample(901)))]
@@ -338,7 +339,7 @@ fn an_input_sample_that_no_pick_witnesses_is_stated_in_part() {
     assert_eq!(
         witnesses(&ir),
         [
-            Some(crate::design_v11::topologies::edge_witness(&sample(903))),
+            Some(crate::arenas::topologies::edge_witness(&sample(903))),
             None
         ]
     );

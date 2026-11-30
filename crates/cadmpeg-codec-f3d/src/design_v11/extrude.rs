@@ -82,7 +82,7 @@ fn measure(
                 parameter: None,
             })
         }
-        [parameter] if parameter.kind == ValueKind::Quantity(quantity) => Some(*parameter),
+        [parameter] if parameter.kind == Some(ValueKind::Quantity(quantity)) => Some(*parameter),
         _ => None,
     };
     let number = parameter.and_then(|parameter| match &parameter.value {

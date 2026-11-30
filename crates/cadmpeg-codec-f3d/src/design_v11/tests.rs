@@ -379,7 +379,7 @@ fn parameters_keep_declared_units_and_stored_values() {
         projected[0].value,
         Some(ParameterValue::Number(FiniteReal::new(25.4).unwrap()))
     );
-    assert_eq!(projected[1].kind, ValueKind::Quantity(Quantity::AREA));
+    assert_eq!(projected[1].kind, Some(ValueKind::Quantity(Quantity::AREA)));
     assert!(matches!(
         &projected[1].definition,
         ParameterDefinition::Expression(Expression::Neutral(_))
@@ -390,7 +390,7 @@ fn parameters_keep_declared_units_and_stored_values() {
     );
     assert_eq!(
         projected[2].kind,
-        ValueKind::Quantity(Quantity::of(0, 1, 0, 0))
+        Some(ValueKind::Quantity(Quantity::of(0, 1, 0, 0)))
     );
     assert!(matches!(
         &projected[2].definition,
@@ -400,7 +400,7 @@ fn parameters_keep_declared_units_and_stored_values() {
         projected[2].value,
         Some(ParameterValue::Number(FiniteReal::new(3.0).unwrap()))
     );
-    assert!(matches!(projected[3].kind, ValueKind::Native(_)));
+    assert!(matches!(projected[3].kind, Some(ValueKind::Native(_))));
     assert_eq!(
         projected[3].value,
         Some(ParameterValue::Number(FiniteReal::new(4.0).unwrap()))

@@ -2143,11 +2143,11 @@ fn refresh_parameter_unit_loss(
         .filter(|parameter| {
             matches!(
                 parameter.kind,
-                cadmpeg_ir::design::units::ValueKind::Integer
+                Some(cadmpeg_ir::design::units::ValueKind::Integer)
             ) || (parameter.unit.is_some()
                 && matches!(
                     parameter.kind,
-                    cadmpeg_ir::design::units::ValueKind::Quantity(_)
+                    Some(cadmpeg_ir::design::units::ValueKind::Quantity(_))
                 ))
         })
         .filter_map(|parameter| parameter.native_ref.as_deref())

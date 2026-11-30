@@ -14,11 +14,16 @@ fn mirror_new_body_uses_the_source_collection_and_generated_result() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = fixture
-        .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
-        .expect("new body")
-        .expect("projection");
+    let (feature, result) = crate::feature::tests::copies::mirror(
+        &fixture.index(),
+        &ctx,
+        &source,
+        &fixture.label,
+        |_| None,
+        |_| {},
+    )
+    .expect("new body")
+    .expect("projection");
     let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
         source: selected, ..
     }) = feature.evaluation.definition()
@@ -34,14 +39,6 @@ fn mirror_new_body_uses_the_source_collection_and_generated_result() {
         result.bodies()[0].as_str(),
         fixture.properties.last().expect("output").id()
     );
-    assert!(fixture.index().matches_projection(
-        &source,
-        &fixture.label,
-        &feature,
-        &result,
-        false,
-        |_| None
-    ));
 }
 
 #[test]
@@ -210,11 +207,16 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = fixture
-        .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
-        .expect("replacement")
-        .expect("projection");
+    let (feature, result) = crate::feature::tests::copies::mirror(
+        &fixture.index(),
+        &ctx,
+        &source,
+        &fixture.label,
+        |_| None,
+        |_| {},
+    )
+    .expect("replacement")
+    .expect("projection");
     let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
         source: selected,
         plane_origin,
@@ -250,39 +252,30 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
 #[test]
 fn mirror_source_resolves_to_the_current_body_of_its_wrapper() {
     let (fixture, source) = new_body_form();
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = fixture
-        .index()
-        .project(&ctx, &source, &fixture.label, |_| None, |_| {}, |_| {})
-        .expect("new body")
-        .expect("projection");
     let body = cadmpeg_ir::ids::BodyId::mint("inventor:brep:entity#1").expect("body id");
     let joined = std::collections::HashMap::from([(fixture.properties[3].id(), body.clone())]);
-    let mut definition = feature.evaluation.definition().clone();
-    crate::feature::body_selection::definition(&mut definition, &joined, None);
-    let FeatureDefinition::Operation(FeatureOperation::MirrorShape {
-        source: selected, ..
-    }) = &definition
-    else {
-        panic!("mirror shape")
+    let source_after = |bodies: &std::collections::HashMap<_, _>| {
+        let mut operation = fixture
+            .index()
+            .resolve(&source, &fixture.label, |_| None)
+            .expect("new body")
+            .operation;
+        operation.resolve(bodies, &std::collections::HashSet::new(), None, false);
+        let Some(FeatureOperation::MirrorShape { source, .. }) = operation.arena() else {
+            panic!("mirror shape")
+        };
+        source
     };
-    let BodySelection::Resolved { bodies, native } = selected else {
+    let BodySelection::Resolved { bodies, native } = source_after(&joined) else {
         panic!("resolved source")
     };
     assert_eq!(&bodies[..], &[body]);
-    assert_eq!(native, &fixture.properties[2].id());
-    let mut resolved = feature.clone();
-    resolved.evaluation =
-        cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(definition);
-    let index = fixture.index().with_bodies(&joined);
-    assert!(index.matches_projection(&source, &fixture.label, &resolved, &result, false, |_| None));
-    // A wrapper without a current body leaves the source unresolved, and an
-    // unresolved projection does not match a resolved feature.
-    let empty = std::collections::HashMap::new();
-    let index = fixture.index().with_bodies(&empty);
-    assert!(!index.matches_projection(&source, &fixture.label, &resolved, &result, false, |_| None));
+    assert_eq!(native, fixture.properties[2].id());
+    // A wrapper without a current body leaves the source unresolved.
+    assert!(matches!(
+        source_after(&std::collections::HashMap::new()),
+        BodySelection::Local { .. }
+    ));
 }
 
 #[test]

@@ -1278,7 +1278,7 @@ fn part_revolution_float_angle_binds_as_an_angle() {
         panic!("{:?}", value.span);
     };
     let parameter = ir.design.parameters.iter().find(|p| p.id == *id).unwrap();
-    assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert!(
         matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - 225.0_f64.to_radians()).abs() < 1e-12)
     );

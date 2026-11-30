@@ -91,7 +91,7 @@ pub(super) fn restate(
                 let value = measured.and_then(|(parameter, quantity)| {
                     let bound = scope.parameters.iter().any(|candidate| {
                         &candidate.id == parameter
-                            && candidate.kind == ValueKind::Quantity(quantity)
+                            && candidate.kind == Some(ValueKind::Quantity(quantity))
                     });
                     if bound {
                         return Some((quantity, Value::Parameter(parameter.clone())));

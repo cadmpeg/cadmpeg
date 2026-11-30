@@ -300,7 +300,11 @@ fn overrides(
         overrides.parameters.insert(
             id.clone(),
             ParameterOverride {
-                expression: Some(expression(&cell.expression, &parameter.kind, &vocabulary)),
+                expression: Some(expression(
+                    &cell.expression,
+                    parameter.kind.as_ref(),
+                    &vocabulary,
+                )),
                 value,
             },
         );
@@ -837,7 +841,7 @@ fn overlay(
             continue;
         };
         let typed = |value: Option<ParameterValue>| {
-            value.and_then(|value| legacy_value(&value, &parameter.kind))
+            value.and_then(|value| legacy_value(&value, parameter.kind.as_ref()))
         };
         let evaluation = typed(values.evaluation(id));
         if projected.parameters.get(id) == Some(stated) {
@@ -853,7 +857,8 @@ fn overlay(
         let text = match (&stated.expression, own) {
             (Some(expression), _) => {
                 let text = spelled(expression, &names).filter(|text| {
-                    &super::parameters::expression(text, &parameter.kind, &vocabulary) == expression
+                    &super::parameters::expression(text, parameter.kind.as_ref(), &vocabulary)
+                        == expression
                 });
                 let Some(text) = text else {
                     charges.unstated.push(format!(
@@ -874,7 +879,7 @@ fn overlay(
         let stated_value = stated
             .value
             .as_ref()
-            .and_then(|value| legacy_value(value, &parameter.kind));
+            .and_then(|value| legacy_value(value, parameter.kind.as_ref()));
         let charged = stated.value.is_some() && stated_value.is_none();
         if charged {
             charges.unstated.push(format!(
@@ -1114,13 +1119,13 @@ impl<'a> Values<'a> {
                     else {
                         return None;
                     };
-                    let kind = &scoped.get(target)?.kind;
+                    let kind = scoped.get(target)?.kind.as_ref()?;
                     cache_value(kind, &self.value(target)?)
                 });
                 self.open.pop();
                 value
                     .ok()
-                    .and_then(|value| kind_value(&parameter.kind, value).ok())
+                    .and_then(|value| kind_value(parameter.kind.as_ref()?, value).ok())
             }
             _ => None,
         };
@@ -1346,8 +1351,12 @@ fn number(value: f64, unit: &Unit) -> Option<String> {
 }
 
 /// The v10 value of `value`, a value of a parameter of `kind`: the inverse
-/// of [`cache`].
-pub(crate) fn legacy_value(value: &ParameterValue, kind: &ValueKind) -> Option<LegacyValue> {
+/// of [`cache`]. A value of no stated kind has none.
+pub(crate) fn legacy_value(
+    value: &ParameterValue,
+    kind: Option<&ValueKind>,
+) -> Option<LegacyValue> {
+    let kind = kind?;
     Some(match value {
         ParameterValue::Number(number) if *kind == ValueKind::Quantity(Quantity::LENGTH) => {
             LegacyValue::Length(Length::new(number.get())?)

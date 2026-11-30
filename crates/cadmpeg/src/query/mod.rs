@@ -307,12 +307,33 @@ struct RefusalProbe {
     target: Option<Value>,
 }
 
+/// Lenient format identity: a classified one states its layers, and an
+/// unclassified one its format.
+#[derive(Default, Deserialize)]
+struct IdentityProbe {
+    #[serde(default, deserialize_with = "deserialize_identity_format")]
+    format: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_identity_dialects")]
+    dialects: Option<DialectLayers>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_identity_format, String, "format");
+cadmpeg_core::named_optional_field!(deserialize_identity_dialects, DialectLayers, "dialects");
+
+impl IdentityProbe {
+    fn format(&self) -> Option<&str> {
+        let classified = self
+            .dialects
+            .as_ref()
+            .map(|layers| layers.primary().format());
+        classified.or(self.format.as_deref())
+    }
+}
+
 #[derive(Deserialize)]
 struct ContainerSummaryProbe {
     #[serde(default)]
-    format: Option<String>,
-    #[serde(default)]
-    dialects: Option<DialectLayers>,
+    identity: IdentityProbe,
     #[serde(default)]
     losses: Vec<LossProbe>,
 }
@@ -337,15 +358,13 @@ enum ExportIdentityProbe {
 #[derive(Deserialize)]
 struct DecodeReportProbe {
     #[serde(default)]
-    format: Option<String>,
+    identity: IdentityProbe,
     #[serde(default)]
     transfer: Option<DecodeTransferProbe>,
     #[serde(default)]
     coverage: BTreeMap<String, u64>,
     #[serde(default)]
     losses: Vec<LossProbe>,
-    #[serde(default)]
-    dialects: Option<DialectLayers>,
 }
 
 /// Lenient decode-transfer state: the tag reads as a string so a future state
@@ -434,18 +453,21 @@ mod tests {
     #[test]
     fn decode_summary_names_every_extra_dialect_layer() {
         let decode: DecodeReportProbe = json::from_value(cadmpeg_core::json!({
-            "dialects": {
-                "primary": {
-                    "dialect": "f3d:archive-2",
-                    "declared": {"manifest_version": "2"},
-                    "admission": {"kind": "admitted"}
-                },
-                "extra": [{
-                    "dialect": "acis:sab-22300",
-                    "declared": {"save_format": "22300"},
-                    "admission": {"kind": "unverified", "using": "sab-22200"},
-                    "instance": "member:model.sab"
-                }]
+            "identity": {
+                "kind": "classified",
+                "dialects": {
+                    "primary": {
+                        "dialect": "f3d:archive-2",
+                        "declared": {"manifest_version": "2"},
+                        "admission": {"kind": "admitted"}
+                    },
+                    "extra": [{
+                        "dialect": "acis:sab-22300",
+                        "declared": {"save_format": "22300"},
+                        "admission": {"kind": "unverified", "using": "sab-22200"},
+                        "instance": "member:model.sab"
+                    }]
+                }
             }
         }))
         .unwrap();
@@ -829,14 +851,18 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                 rows.push(("generator".to_owned(), cell(generator).into()));
             }
             if let Some(summary) = &report.summary {
-                if let Some(format) = &summary.format {
+                if let Some(format) = summary.identity.format() {
                     rows.push(("inspect_format".to_owned(), cell(format).into()));
                 }
-                push_dialect_layers_summary(&mut rows, "inspect", summary.dialects.as_ref())?;
+                push_dialect_layers_summary(
+                    &mut rows,
+                    "inspect",
+                    summary.identity.dialects.as_ref(),
+                )?;
             }
             match &report.decode_report {
                 Some(decode) => {
-                    if let Some(format) = &decode.format {
+                    if let Some(format) = decode.identity.format() {
                         rows.push(("decode_format".to_owned(), cell(format).into()));
                     }
                     if let Some(transfer) = decode
@@ -959,7 +985,7 @@ fn summary(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
             ));
             match &sidecar.report {
                 Some(decode) => {
-                    if let Some(format) = &decode.format {
+                    if let Some(format) = decode.identity.format() {
                         rows.push(("decode_format".to_owned(), cell(format).into()));
                     }
                     rows.push((
@@ -1054,7 +1080,7 @@ fn push_decode_dialect_summary(
     rows: &mut Vec<(String, SummaryCell)>,
     decode: &DecodeReportProbe,
 ) -> Result<()> {
-    push_dialect_layers_summary(rows, "decode", decode.dialects.as_ref())
+    push_dialect_layers_summary(rows, "decode", decode.identity.dialects.as_ref())
 }
 
 struct DialectLayersOutput<'a>(&'a DialectLayers);

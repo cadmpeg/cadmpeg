@@ -8,17 +8,17 @@ use crate::declared_measures::DeclaredTarget;
 use crate::physics::solver::{SolverTarget, SolverValue};
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::products::RepresentationContent;
-use crate::references::{InstanceTarget, ReferenceSelection, ReferenceTarget};
+use crate::references::InstanceTarget;
 use crate::schema::ArenaRecord;
 
 /// Each model arena with the ids of its records that reference the design
 /// class: an instance target's or a tessellation's state, a declared
-/// measure of a state, a reference to a feature, a solver target that names
-/// a joint feature, an attribute on a
-/// configuration, a feature, a sketch, or a parameter, an attribute's
-/// parameter value or expression, or a representation's features.
+/// measure of a state, a PMI target that names a feature, a solver target
+/// that names a joint feature, an attribute on a configuration, a feature, a
+/// sketch, or a parameter, an attribute's parameter value or expression, or a
+/// representation's features.
 pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
-    let arenas: [(&str, Vec<&str>); 14] = [
+    let arenas: [(&str, Vec<&str>); 13] = [
         (
             "appearance_bindings",
             reading(&model.appearance_bindings, |binding| {
@@ -86,12 +86,6 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
             "drawings",
             reading(&model.drawings, |drawing| {
                 drawing.shows().iter().any(pmi_target_reads_design)
-            }),
-        ),
-        (
-            "semantic_annotations",
-            reading(&model.semantic_annotations, |annotation| {
-                references_read_design(annotation.references.values())
             }),
         ),
         (
@@ -167,12 +161,6 @@ fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
         | PmiDefinition::DatumSystem { .. }
         | PmiDefinition::Presentation(_) => false,
     }
-}
-
-fn references_read_design<'a>(groups: impl Iterator<Item = &'a Vec<ReferenceSelection>>) -> bool {
-    groups
-        .flatten()
-        .any(|selection| selection.target.reads_design())
 }
 
 /// What leaving the design class out of a document does to one model
@@ -297,12 +285,6 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
                 drawing.unstated = Some(crate::topology::Unstated::Members);
             }
             kept_if(dropped || cleared)
-        }),
-    );
-    each(
-        "semantic_annotations",
-        fates(&mut model.semantic_annotations, |annotation| {
-            kept_if(references(annotation.references.values_mut()))
         }),
     );
     each(
@@ -438,25 +420,4 @@ fn scrub_pmi_definition(definition: &mut PmiDefinition) -> (bool, bool) {
         | PmiDefinition::DatumSystem { .. }
         | PmiDefinition::Presentation(_) => (false, false),
     }
-}
-
-/// States each reference without its state, and a reference to a feature as
-/// unresolved.
-fn references<'a>(groups: impl Iterator<Item = &'a mut Vec<ReferenceSelection>>) -> bool {
-    groups.flatten().fold(false, |changed, selection| {
-        let cleared = match &mut selection.target {
-            ReferenceTarget::Entity(entity) => target(entity),
-            ReferenceTarget::Feature(_) => true,
-            ReferenceTarget::Null
-            | ReferenceTarget::Drawing { .. }
-            | ReferenceTarget::Annotation(_)
-            | ReferenceTarget::Pmi(_)
-            | ReferenceTarget::External { .. }
-            | ReferenceTarget::Unresolved => false,
-        };
-        if matches!(selection.target, ReferenceTarget::Feature(_)) {
-            selection.target = ReferenceTarget::Unresolved;
-        }
-        cleared | changed
-    })
 }

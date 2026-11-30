@@ -274,7 +274,7 @@ fn record(
             .iter()
             .filter_map(|id| Some((*names.get(id)?, id)))
             .collect::<HashMap<_, _>>();
-        let expression = expression(&parameter.expression, &kind, &vocabulary);
+        let expression = expression(&parameter.expression, Some(&kind), &vocabulary);
         (ParameterDefinition::Expression(expression), value)
     };
     if let Some(role) = parameter.role.clone().and_then(NonBlankString::new) {
@@ -289,7 +289,7 @@ fn record(
         owner: owner.cloned().map(ParameterOwner::Feature),
         position: None,
         name: Some(name),
-        kind,
+        kind: Some(kind),
         unit,
         definition,
         value,
@@ -350,19 +350,25 @@ pub(crate) fn cache(value: &LegacyValue) -> (ValueKind, Option<ParameterValue>) 
 }
 
 /// The expression `text` states for a parameter of `kind`, whose names in
-/// `vocabulary` are references to those parameters.
+/// `vocabulary` are references to those parameters. One of no stated kind has
+/// no neutral expression.
 pub(crate) fn expression(
     text: &str,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     vocabulary: &HashMap<&str, &ParameterId>,
 ) -> Expression {
     if let Some(node) = literal(text, kind) {
         return Expression::Neutral(Neutral(node));
     }
     match <[_; 1]>::try_from(tokens(text, vocabulary)) {
-        Ok([ExpressionToken::Reference(reference)]) => {
+        Ok([ExpressionToken::Reference(reference)]) if kind.is_some() => {
             Expression::Neutral(Neutral(Node::Reference(reference)))
         }
+        Ok([ExpressionToken::Reference(_)]) => Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens: vec![ExpressionToken::Text(text.to_owned())],
+            unplaced: Vec::new(),
+        },
         Ok(token) => Expression::Source {
             dialect: ExpressionDialect::Fusion,
             tokens: token.into(),
@@ -378,7 +384,8 @@ pub(crate) fn expression(
 
 /// The literal `text` states, where it is one number with a unit of the
 /// parameter's quantity, or a bare number of a dimensionless parameter.
-pub(crate) fn literal(text: &str, kind: &ValueKind) -> Option<Node<ParameterRef>> {
+pub(crate) fn literal(text: &str, kind: Option<&ValueKind>) -> Option<Node<ParameterRef>> {
+    let kind = kind?;
     let text = text.trim();
     let split = text
         .find(|character: char| character.is_ascii_alphabetic())
