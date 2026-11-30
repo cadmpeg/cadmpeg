@@ -206,6 +206,7 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: named("bom"),
         bodies: Vec::new(),
         native_ref: None,

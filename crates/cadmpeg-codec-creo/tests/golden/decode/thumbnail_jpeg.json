@@ -88,10 +88,7 @@
     },
     "source": {
       "attributes": {
-        "section.0.name": "THMB_IMG_MAIN",
         "section.0.raw_name": "THMB_IMG_MAIN",
-        "section.0.role": "thumbnail",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {

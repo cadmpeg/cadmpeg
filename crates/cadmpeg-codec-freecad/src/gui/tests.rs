@@ -796,7 +796,14 @@ Co 1001000 +2 0 *
                 .model
                 .appearance_bindings
                 .iter()
-                .filter(|binding| binding.channels.contains_key("precedence"))
+                .filter(|binding| {
+                    matches!(
+                        &binding.target.entity,
+                        cadmpeg_ir::appearance::AppearanceTarget::Face(_)
+                            | cadmpeg_ir::appearance::AppearanceTarget::Edge(_)
+                            | cadmpeg_ir::appearance::AppearanceTarget::Vertex(_)
+                    )
+                })
                 .count(),
             expected_valid_bindings
         );
