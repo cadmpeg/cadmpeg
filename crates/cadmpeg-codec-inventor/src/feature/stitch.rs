@@ -10,9 +10,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::{
     FeatureEvaluation, FeatureResultMembers, FeatureResultTopology,
 };
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, NativeSelections};
+use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, SewBodySelection,
+    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
 };
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -56,7 +56,11 @@ pub(crate) fn operation<'a>(
     source: &PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     length: impl Fn(u32) -> Option<Length>,
-) -> Option<(FeatureOperation, &'a PmDcFeatureProperty)> {
+) -> Option<(
+    FeatureOperation,
+    &'a PmDcFeatureProperty,
+    super::operation::Operation,
+)> {
     let slots = source.properties.references();
     if slots.len() != SLOT_COUNT || slots[1].index() != 0 {
         return None;
@@ -95,17 +99,14 @@ pub(crate) fn operation<'a>(
         return None;
     }
     let gap_tolerance = PositiveLength::new(length(slots[TOLERANCE_SLOT].index())?.get())?;
-    let bodies = match wrappers.as_slice() {
-        [one] => BodySelection::Native(one.clone()),
-        _ => BodySelection::NativeSet(NativeSelections::try_from(wrappers).ok()?),
-    };
-    Some((
-        FeatureOperation::SewBodies {
-            bodies: SewBodySelection::try_from(bodies).ok()?,
-            gap_tolerance: Some(gap_tolerance),
+    let operation = super::operation::Operation::Stitch {
+        bodies: match wrappers.as_slice() {
+            [one] => super::maps::BodyOperand::one(one.clone()),
+            _ => super::maps::BodyOperand::set(wrappers),
         },
-        result,
-    ))
+        gap: Some(gap_tolerance),
+    };
+    Some((operation.arena()?, result, operation))
 }
 
 /// Project a Stitch Surface with its operand wrappers and its result body.
@@ -116,11 +117,12 @@ pub(super) fn project(
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
     let token = source.identity.segment_token.as_str();
-    let (operation, wrapper) = operation(
+    let (arena, wrapper, operation) = operation(
         source,
         |reference| super::resolve_property(token, reference, index),
         |reference| super::raw_length_reference(token, reference, index),
     )?;
+    index.note_operation(&source.id(), operation);
     let members = FeatureResultMembers::new(
         vec![cadmpeg_core::text::NonBlankString::new(wrapper.id())?],
         Vec::new(),
@@ -160,7 +162,7 @@ pub(super) fn project(
             source_tag: Some(TAG.into()),
             source_text: None,
             source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation)),
+            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(arena)),
             native_ref: Some(source.id()),
         },
         result,

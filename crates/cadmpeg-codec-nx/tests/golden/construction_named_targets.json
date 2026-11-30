@@ -50,7 +50,8 @@
             },
             "id": "nx:feature-history:feature#0000000000-0000000000",
             "name": "EXTRUDE",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000",
+            "unstated": "members"
           },
           {
             "definition": {

@@ -143,7 +143,7 @@ cadmpeg_ir::loss_codes! {
     /// A Display-JT polygon mesh did not resolve to a tessellation and was
     /// skipped.
     DisplayJtTessellationsDropped => ("carrier.display-jt-tessellations-dropped", Warning, ObjectRecordsUntransferred),
-    /// A sketch record has no design record.
+    /// A sketch states no entity, since the decoder reads none of its records.
     SketchDesignUnprojected => ("sketch.design-unprojected", Warning, ParametricRecordOmitted),
     /// An expression stores a blank name, and a design parameter requires a
     /// name.
