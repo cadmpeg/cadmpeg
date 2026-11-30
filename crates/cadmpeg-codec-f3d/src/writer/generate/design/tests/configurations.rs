@@ -25,7 +25,7 @@ use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 
 const TOLERANCE: f64 = 1e-9;
 
-fn configuration(name: &str) -> DesignConfiguration {
+pub(super) fn configuration(name: &str) -> DesignConfiguration {
     DesignConfiguration {
         id: ConfigurationId::mint(format!("test:design:configuration#{name}")).unwrap(),
         scope: root(),
