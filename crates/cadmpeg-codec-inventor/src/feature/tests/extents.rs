@@ -600,9 +600,10 @@ fn build_extent_extrusion(
         );
         assert_eq!(profile_losses, usize::from(projected.is_some()));
         assert_eq!(polarity_losses, usize::from(projected.is_some()));
-    } else if projected.as_ref().is_some_and(|feature| {
-        crate::feature::extrusion::has_native_profile(feature.evaluation.definition())
-    }) {
+    } else if projected
+        .as_ref()
+        .is_some_and(|feature| has_native_profile(feature.evaluation.definition()))
+    {
         assert!(losses.iter().any(|note| note.code.local_code()
             == crate::loss::InventorLossCode::FeatureExtrusionProfileNative.code()));
     } else if projected.is_none() {
@@ -612,8 +613,7 @@ fn build_extent_extrusion(
         assert!(losses.is_empty());
     }
     if let Some(projected) = projected.as_ref().filter(|feature| {
-        output == Output::Surface
-            || !crate::feature::extrusion::has_native_profile(feature.evaluation.definition())
+        output == Output::Surface || !has_native_profile(feature.evaluation.definition())
     }) {
         let mut model = cadmpeg_ir::document::Model::default();
         model.parameters.extend(neutral_parameters.iter().cloned());
@@ -968,7 +968,7 @@ fn assert_native_profile_validator(
     use crate::feature::extrusion;
     let feature = feature.expect("extrusion with native profile");
     let definition = feature.evaluation.definition();
-    assert!(extrusion::has_native_profile(definition));
+    assert!(has_native_profile(definition));
     assert!(extrusion::matches(index, source, label, definition));
     let mut changed = definition.clone();
     let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) = &mut changed
@@ -1949,7 +1949,22 @@ fn parses_work_point_across_header_and_value_count_forms() {
     }
 }
 
+mod face_targets;
 mod parametric_face;
 mod plane_controls;
 mod surface;
 mod work_point;
+
+fn has_native_profile(definition: &cadmpeg_ir::features::FeatureDefinition) -> bool {
+    matches!(
+        definition,
+        cadmpeg_ir::features::FeatureDefinition::Operation(
+            cadmpeg_ir::features::FeatureOperation::Extrude {
+                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
+                    cadmpeg_ir::features::profiles::PlanarProfileRef::Native(_)
+                ),
+                ..
+            }
+        )
+    )
+}

@@ -8,17 +8,19 @@ use cadmpeg_core::{
     CodecError,
 };
 use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
-use cadmpeg_ir::ids::HistoricalEdgeId;
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureId};
 
 use super::{
     flange::Flange,
     operands,
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
+};
+use crate::feature::maps::ProfileRead;
+use crate::feature::operation::{
+    operands::{Bend, EdgeRead, GeneratedEdge, InputEdge},
+    Operation, Operations,
 };
 use crate::feature::{
     body_result, edge_selection::historical, feature_result, length_reference, resolve_property,
@@ -168,10 +170,10 @@ fn attachment_collections<'a>(
 fn generated_attachment(
     collections: &[&PmDcFeatureProperty],
     index: &ProjectionIndex<'_>,
-) -> Option<Vec<cadmpeg_ir::features::selections::GeneratedEdgeRef>> {
+) -> Option<Vec<GeneratedEdge>> {
     let mut edges = Vec::new();
     for collection in collections {
-        let EdgeSelection::Generated {
+        let EdgeRead::Generated {
             edges: resolved, ..
         } = crate::feature::edge_selection::resolve(collection, index)
         else {
@@ -195,7 +197,7 @@ fn historical_attachment(
     collections: &[&PmDcFeatureProperty],
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
-) -> Result<Option<Vec<HistoricalEdgeId>>, CodecError> {
+) -> Result<Option<Vec<InputEdge>>, CodecError> {
     let token = source.identity.segment_token.as_str();
     let mut owners = HashSet::new();
     let mut edges = Vec::new();
@@ -219,7 +221,11 @@ fn historical_attachment(
             {
                 return Ok(None);
             }
-            edges.push(historical::edge_id(token, selected)?);
+            edges.push(InputEdge {
+                id: historical::edge_id(token, selected)?,
+                selector: selected,
+                sample: edge.geometry.clone(),
+            });
         }
     }
     Ok(Some(edges))
@@ -231,24 +237,28 @@ fn attachment(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
-) -> Result<EdgeSelection, PlateError> {
+) -> Result<EdgeRead, PlateError> {
     let (selection, collections) = attachment_collections(source, index)?;
     if let Some(edges) = generated_attachment(&collections, index) {
-        return Ok(
-            EdgeSelection::generated(edges, selection.id()).map_err(|_| PlateRefusal::EdgeName)?
-        );
+        require(!edges.is_empty(), PlateRefusal::EdgeName)?;
+        return Ok(EdgeRead::Generated {
+            edges,
+            native: selection.id(),
+        });
     }
     let edges = historical_attachment(source, &collections, index, inventory)?
         .refuse(PlateRefusal::EdgeName)?;
-    Ok(
-        EdgeSelection::historical(historical::state_id(source)?, edges, selection.id())
-            .map_err(|_| PlateRefusal::EdgeName)?,
-    )
+    require(!edges.is_empty(), PlateRefusal::EdgeName)?;
+    Ok(EdgeRead::Historical {
+        state: historical::state_id(source)?,
+        edges,
+        native: selection.id(),
+    })
 }
 
 /// Whether every selected attachment edge has stored input geometry.
 fn attachment_geometry(
-    attachment: &EdgeSelection,
+    attachment: &EdgeRead,
     token: &str,
     inputs: &[u32],
     inventory: &FeatureInventory,
@@ -256,9 +266,9 @@ fn attachment_geometry(
     inputs.iter().all(|source| {
         let key = (token.to_owned(), *source);
         match attachment {
-            EdgeSelection::Generated { .. } => inventory.edge_inputs.geometry.contains_key(&key),
-            EdgeSelection::Historical { .. } => inventory.edge_inputs.historical.contains_key(&key),
-            _ => false,
+            EdgeRead::Generated { .. } => inventory.edge_inputs.geometry.contains_key(&key),
+            EdgeRead::Historical { .. } => inventory.edge_inputs.historical.contains_key(&key),
+            EdgeRead::Native(_) => false,
         }
     })
 }
@@ -297,6 +307,7 @@ pub(in crate::feature) fn project_plate(
     let profile = index
         .profiles
         .whole_sketch(token, sketch_ordinal, sketch)
+        .filter(|read| read.arena_planar().is_some())
         .refuse(PlateRefusal::Profile)?;
     let (_, normal, u_axis) = sketch.resolved_placement().refuse(PlateRefusal::Profile)?;
     let values = plate_values(source, normal, u_axis, index, inventory)?;
@@ -304,6 +315,14 @@ pub(in crate::feature) fn project_plate(
         .refuse(PlateRefusal::Result)?
         .map_err(PlateError::Codec)?;
     ctx.charge_entities(1, "project Inventor attached plate")?;
+    let operation = Operation::AttachedPlate {
+        profile,
+        thickness: values.thickness,
+        side: values.side,
+        attachment,
+    };
+    let definition = operation.definition()?;
+    index.note_operation(&source.id(), operation);
     Ok((
         Feature {
             product_definition: None,
@@ -316,14 +335,7 @@ pub(in crate::feature) fn project_plate(
             source_tag: Some("sheet_metal_attached_plate".into()),
             source_text: None,
             source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::SheetMetalAttachedPlate {
-                    profile,
-                    thickness: values.thickness,
-                    side: values.side,
-                    attachment,
-                },
-            )),
+            evaluation: FeatureEvaluation::from_definition(definition),
             native_ref: Some(source.id()),
         },
         result,
@@ -388,38 +400,38 @@ fn plate_values(
     )
 }
 
-pub(crate) fn bend_definition<'a>(
-    plate: &Feature,
-    plate_source: &PmDcFeature,
-    bend_source: &PmDcFeature,
-    values: &operands::PlateOperands,
-    property: impl Fn(crate::pmdc::PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
-) -> Option<FeatureOperation> {
-    if plate.native_ref.as_deref() != Some(plate_source.id().as_str())
-        || !operands::bend(plate_source, bend_source, property)
-    {
-        return None;
-    }
-    let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
-        attachment:
-            attachment @ (EdgeSelection::Generated { .. } | EdgeSelection::Historical { .. }),
+/// The bend between the plate of record `plate` and the sheet it attaches to,
+/// when the plate record joins its attachment edges and the bend record
+/// repeats the operands of the plate.
+fn bend_record<'a>(
+    id: &FeatureId,
+    plate: &Operation,
+    (plate_source, bend_source): (&PmDcFeature, &PmDcFeature),
+    values: operands::PlateOperands,
+    property: impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<Operation> {
+    let Operation::AttachedPlate {
+        attachment: attachment @ (EdgeRead::Generated { .. } | EdgeRead::Historical { .. }),
         ..
-    }) = plate.evaluation.definition()
+    } = plate
     else {
         return None;
     };
-    Some(FeatureOperation::SheetMetalBend {
-        plate: plate.id.clone(),
-        attachment: attachment.clone(),
-        inside_radius: values.inside_radius,
-        relief: values.relief.clone(),
-        transition: values.transition.clone(),
+    operands::bend(plate_source, bend_source, property).then(|| {
+        Operation::Bend(Box::new(Bend {
+            plate: id.clone(),
+            attachment: attachment.clone(),
+            inside_radius: values.inside_radius,
+            relief: values.relief,
+            transition: values.transition,
+        }))
     })
 }
 
 pub(in crate::feature) fn reject_unresolved_inputs(
     ctx: &DecodeContext<'_>,
     projected: &mut [HistoryItem<'_>],
+    operations: &mut Operations,
     inventory: &FeatureInventory,
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
@@ -430,11 +442,7 @@ pub(in crate::feature) fn reject_unresolved_inputs(
         .collect();
     let mut rejected = 0;
     for item in projected {
-        let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
-            attachment,
-            ..
-        }) = item.feature.evaluation.definition()
-        else {
+        let Some(Operation::AttachedPlate { attachment, .. }) = item.operation(operations) else {
             continue;
         };
         let earlier = |feature: &str| {
@@ -443,18 +451,22 @@ pub(in crate::feature) fn reject_unresolved_inputs(
                 .is_some_and(|ordinal| *ordinal < item.feature.ordinal)
         };
         let complete = match attachment {
-            EdgeSelection::Generated { edges, .. } => {
+            EdgeRead::Generated { edges, .. } => {
                 edges.iter().all(|edge| earlier(edge.feature.as_str()))
             }
-            EdgeSelection::Historical { .. } => historical_producers(&item.feature, inventory)?
+            EdgeRead::Historical { .. } => historical_producers(&item.feature, inventory)?
                 .is_some_and(|features| features.iter().all(|feature| earlier(feature.as_str()))),
-            _ => false,
+            EdgeRead::Native(_) => false,
         };
         if complete {
             continue;
         }
-        refusals.record(&item.feature, PlateRefusal::InputProducer);
-        retain_native(ctx, item, inventory)?;
+        refusals.record(
+            item.operation(operations),
+            &item.feature,
+            PlateRefusal::InputProducer,
+        );
+        retain_native(ctx, item, operations, inventory)?;
         rejected += 1;
     }
     Ok(rejected)
@@ -524,11 +536,9 @@ impl Refusals {
 
     /// Record a refusal for a projected attached plate. Other operations have
     /// no plate refusal.
-    fn record(&mut self, feature: &Feature, refusal: PlateRefusal) {
-        if let (
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate { .. }),
-            Some(source),
-        ) = (feature.evaluation.definition(), &feature.native_ref)
+    fn record(&mut self, operation: Option<&Operation>, feature: &Feature, refusal: PlateRefusal) {
+        if let (Some(Operation::AttachedPlate { .. }), Some(source)) =
+            (operation, &feature.native_ref)
         {
             self.insert(source.clone(), refusal);
         }
@@ -537,22 +547,16 @@ impl Refusals {
     /// One loss note for each plate that stays native in the final features.
     pub(in crate::feature) fn losses(
         &self,
-        features: &[Feature],
+        nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { .. })
-                )
-            })
-            .filter_map(|feature| {
-                let refusal = self.0.get(feature.native_ref.as_deref()?)?;
+        nodes
+            .native()
+            .filter_map(|(node, _)| {
+                let refusal = self.0.get(node.record.as_str())?;
                 Some(
                     crate::loss::InventorLossCode::FeatureSheetMetalPlateRefused.note(format!(
                         "Retained {} as native: the first refused attached-plate check is {}.",
-                        feature.id,
+                        node.id,
                         refusal.detail()
                     )),
                 )
@@ -564,6 +568,7 @@ impl Refusals {
 fn retain_native(
     ctx: &DecodeContext<'_>,
     item: &mut HistoryItem<'_>,
+    operations: &mut Operations,
     inventory: &FeatureInventory,
 ) -> Result<(), CodecError> {
     let source = inventory
@@ -579,6 +584,7 @@ fn retain_native(
     native.suppressed = item.feature.suppressed;
     native.dependencies = item.feature.dependencies.clone();
     native.source_properties = item.feature.source_properties.clone();
+    operations.remove(&source.id());
     item.feature = native;
     item.result = None;
     item.neutral = false;
@@ -588,35 +594,36 @@ fn retain_native(
 pub(in crate::feature) fn reject_incomplete_pairs(
     ctx: &DecodeContext<'_>,
     projected: &mut [HistoryItem<'_>],
+    operations: &mut Operations,
     inventory: &FeatureInventory,
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
     let pairs: HashSet<_> = projected.iter().filter_map(|plate| {
-        if !plate.neutral || !matches!(plate.feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate { .. })) {
+        if !plate.neutral || !matches!(plate.operation(operations), Some(Operation::AttachedPlate { .. })) {
             return None;
         }
         let mut bends = projected.iter().filter(|bend| bend.neutral && bend.feature.ordinal > plate.feature.ordinal
             && bend.feature.dependencies.contains(&plate.feature.id)
-            && matches!(bend.feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::SheetMetalBend { plate: target, .. }) if *target == plate.feature.id));
+            && matches!(bend.operation(operations), Some(Operation::Bend(bend)) if bend.plate == plate.feature.id));
         let bend = bends.next()?;
         bends.next().is_none().then_some((plate.feature.id.clone(), bend.feature.id.clone()))
     }).collect();
     let mut rejected = 0;
     for item in projected {
-        let complete = match item.feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate { .. }) => {
+        let complete = match item.operation(operations) {
+            Some(Operation::AttachedPlate { .. }) => {
                 pairs.iter().any(|(plate, _)| *plate == item.feature.id)
             }
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalBend { .. }) => {
-                pairs.iter().any(|(_, bend)| *bend == item.feature.id)
-            }
+            Some(Operation::Bend(_)) => pairs.iter().any(|(_, bend)| *bend == item.feature.id),
             _ => continue,
         };
         if !complete {
-            refusals.record(&item.feature, PlateRefusal::BendPair);
-            retain_native(ctx, item, inventory)?;
+            refusals.record(
+                item.operation(operations),
+                &item.feature,
+                PlateRefusal::BendPair,
+            );
+            retain_native(ctx, item, operations, inventory)?;
             rejected += 1;
         }
     }
@@ -626,6 +633,7 @@ pub(in crate::feature) fn reject_incomplete_pairs(
 pub(in crate::feature) fn project_bends(
     ctx: &DecodeContext<'_>,
     projected: &mut [HistoryItem<'_>],
+    operations: &mut Operations,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
 ) -> Result<usize, CodecError> {
@@ -667,10 +675,12 @@ pub(in crate::feature) fn project_bends(
         if projected[plate_position].feature.ordinal >= projected[bend_position].feature.ordinal {
             continue;
         }
-        let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
-            profile: cadmpeg_ir::features::profiles::PlanarProfileRef::SketchRegions { sketch, .. },
-            ..
-        }) = projected[plate_position].feature.evaluation.definition()
+        let Some(
+            plate @ Operation::AttachedPlate {
+                profile: ProfileRead::Regions { sketch, .. },
+                ..
+            },
+        ) = projected[plate_position].operation(operations)
         else {
             continue;
         };
@@ -684,11 +694,11 @@ pub(in crate::feature) fn project_bends(
         let Ok(values) = plate_values(plate_source, normal, u_axis, index, inventory) else {
             continue;
         };
-        let Some(definition) = bend_definition(
-            &projected[plate_position].feature,
-            plate_source,
-            bend_source,
-            &values,
+        let Some(operation) = bend_record(
+            &projected[plate_position].feature.id,
+            plate,
+            (plate_source, bend_source),
+            values,
             |reference| resolve_property(token, reference.index(), index),
         ) else {
             continue;
@@ -707,8 +717,8 @@ pub(in crate::feature) fn project_bends(
         }
         let plate_id = projected[plate_position].feature.id.clone();
         let item = &mut projected[bend_position];
-        item.feature.evaluation =
-            FeatureEvaluation::from_definition(FeatureDefinition::Operation(definition));
+        item.feature.evaluation = FeatureEvaluation::from_definition(operation.definition()?);
+        operations.insert(bend_source.id(), operation);
         item.feature.dependencies.insert(plate_id);
         item.feature.source_tag = Some("sheet_metal_bend".into());
         item.result = Some(result);
@@ -719,4 +729,4 @@ pub(in crate::feature) fn project_bends(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

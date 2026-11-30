@@ -227,8 +227,10 @@ fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
         records.insert(key.into(), record);
         assert!(
             DecodeSidecar::read(&wire.to_string())
-                .map(|(sidecar, _)| sidecar)
-                .is_err(),
+                .unwrap()
+                .0
+                .fidelity
+                .is_none(),
             "{key:?}"
         );
     }
@@ -236,10 +238,9 @@ fn complete_sidecar_admission_rejects_malformed_digests_and_record_keys() {
     wire["fidelity"]["retained_records"][id("a").as_str()]["bytes"] = cadmpeg_core::json!({
         "kind": "digest", "byte_len": 3, "sha256": "wire-value"
     });
-    let error = DecodeSidecar::read(&wire.to_string())
-        .map(|(sidecar, _)| sidecar)
-        .unwrap_err();
-    assert!(error.to_string().contains(id("a").as_str()), "{error}");
+    let (sidecar, notes) = DecodeSidecar::read(&wire.to_string()).unwrap();
+    assert!(sidecar.fidelity.is_none());
+    assert!(notes[0].message.contains(id("a").as_str()));
 }
 
 #[test]
@@ -269,14 +270,15 @@ fn complete_sidecar_admission_checks_inline_and_digest_extents() {
             assert_eq!(
                 parsed
                     .fidelity
+                    .as_ref()
+                    .unwrap()
                     .retained_record(id("a").as_str())
                     .unwrap()
                     .end_offset(),
                 u64::MAX
             );
         } else {
-            let error = parsed.unwrap_err();
-            assert!(error.to_string().contains(id("a").as_str()), "{error}");
+            assert!(parsed.unwrap().fidelity.is_none());
         }
     }
     assert!(RetainedSourceRecord::from_bytes(

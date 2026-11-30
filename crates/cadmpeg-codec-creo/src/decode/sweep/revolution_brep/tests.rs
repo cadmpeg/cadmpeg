@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{push_revolution_loss, revolution_identity, transfer_resolved_revolution_breps};
+use crate::decode::section::test_support::{carriers, entity, forward, section};
+use crate::decode::section::SectionGeometry;
+use crate::decode::source_carriers::SourceUnitCarriers;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 
 fn definition() -> crate::feature::definitions::FeatureDefinition {
@@ -127,6 +127,7 @@ fn axis_endpoint_with_offset_neighbor_reports_boundary_rejection() {
         });
     let sketch_id = SketchId::mint("creo:model:sketch#40".to_string()).expect("sketch id");
     let mut ir = CadIr::empty();
+    let mut entities = Vec::new();
     let mut uses = Vec::new();
     for (index, (start, end)) in [
         ([1.0, 0.0], [0.0, 0.0]),
@@ -138,29 +139,14 @@ fn axis_endpoint_with_offset_neighbor_reports_boundary_rejection() {
     {
         let id = SketchEntityId::mint(format!("creo:featdefs:sketch_entity#40:{index}"))
             .expect("entity id");
-        ir.model.sketch_entities.push(SketchEntity::new(
-            id.clone(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
-            })
-            .expect("line"),
+        entities.push(entity(
+            &id,
+            SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                .expect("line"),
         ));
-        uses.push(SketchEntityUse {
-            entity: id,
-            reversed: false,
-        });
+        uses.push(forward(&id));
     }
-    ir.model.sketches.push(Sketch {
-        id: sketch_id,
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: SketchProfiles::try_from(vec![uses]).expect("profile"),
-        native_ref: None,
-    });
+    let mut carriers = carriers(section(&sketch_id, entities, vec![uses]));
     let mut losses = Vec::new();
     let count = crate::decode::with_service_context(|ctx| {
         transfer_resolved_revolution_breps(
@@ -169,7 +155,7 @@ fn axis_endpoint_with_offset_neighbor_reports_boundary_rejection() {
             &mut ir,
             &mut AnnotationBuilder::new(),
             &mut losses,
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("transfer");
@@ -184,7 +170,11 @@ fn axis_endpoint_with_offset_neighbor_reports_boundary_rejection() {
     assert!(losses[0].message.contains("boundary pcurve"));
 }
 
-fn closed_off_axis_revolution() -> (crate::container::ContainerScan<'static>, CadIr) {
+fn closed_off_axis_revolution() -> (
+    crate::container::ContainerScan<'static>,
+    CadIr,
+    SourceUnitCarriers,
+) {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.definitions.push(definition());
     scan.features.section_transforms.push(
@@ -218,7 +208,8 @@ fn closed_off_axis_revolution() -> (crate::container::ContainerScan<'static>, Ca
             offset: 0,
         });
     let sketch_id = SketchId::mint("creo:model:sketch#40".to_string()).expect("sketch id");
-    let mut ir = CadIr::empty();
+    let ir = CadIr::empty();
+    let mut entities = Vec::new();
     let mut uses = Vec::new();
     for (index, (start, end)) in [
         ([1.0, 0.0], [2.0, 0.0]),
@@ -231,35 +222,20 @@ fn closed_off_axis_revolution() -> (crate::container::ContainerScan<'static>, Ca
     {
         let id = SketchEntityId::mint(format!("creo:featdefs:sketch_entity#40:{index}"))
             .expect("entity id");
-        ir.model.sketch_entities.push(SketchEntity::new(
-            id.clone(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
-            })
-            .expect("line"),
+        entities.push(entity(
+            &id,
+            SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                .expect("line"),
         ));
-        uses.push(SketchEntityUse {
-            entity: id,
-            reversed: false,
-        });
+        uses.push(forward(&id));
     }
-    ir.model.sketches.push(Sketch {
-        id: sketch_id,
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: SketchProfiles::try_from(vec![uses]).expect("profile"),
-        native_ref: None,
-    });
-    (scan, ir)
+    let carriers = carriers(section(&sketch_id, entities, vec![uses]));
+    (scan, ir, carriers)
 }
 
 #[test]
 fn closed_off_axis_revolution_reaches_brep_admission() {
-    let (scan, mut ir) = closed_off_axis_revolution();
+    let (scan, mut ir, mut carriers) = closed_off_axis_revolution();
     let mut losses = Vec::new();
     let count = crate::decode::with_service_context(|ctx| {
         transfer_resolved_revolution_breps(
@@ -268,7 +244,7 @@ fn closed_off_axis_revolution_reaches_brep_admission() {
             &mut ir,
             &mut AnnotationBuilder::new(),
             &mut losses,
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            &mut carriers,
         )
     })
     .expect("transfer resolved revolution B-reps");

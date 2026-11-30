@@ -25,7 +25,7 @@ use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchEntityUse, SketchId};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
 
@@ -46,6 +46,12 @@ const CLASSIFY_BUDGET: usize = 1 << 24;
 const PAIR_BUDGET: usize = 1 << 24;
 
 type Point = [f64; 2];
+
+/// A curve of a stored profile loop, which runs against it where `reversed`.
+pub(super) struct LoopUse {
+    pub(super) entity: SketchEntityId,
+    pub(super) reversed: bool,
+}
 
 /// How a `Sketch` pick's regions differ from the stored profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -89,7 +95,7 @@ impl Difference {
 /// Why the check did not compare a `Sketch` pick's regions with the stored
 /// profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Unchecked {
+pub(crate) enum Unchecked {
     /// The sketch holds no curve other than points and construction curves,
     /// so the pick takes no region.
     NoProfileCurve,
@@ -118,7 +124,7 @@ impl Unchecked {
 
 /// The curve of each non-construction entity of `sketch` other than a
 /// point.
-pub(super) fn curves<'a>(
+pub(crate) fn curves<'a>(
     sketch: &SketchId,
     entities: &'a [SketchEntity<Planar>],
 ) -> Result<HashMap<&'a SketchEntityId, &'a PlanarCurve>, Unchecked> {
@@ -140,10 +146,62 @@ pub(super) fn curves<'a>(
     Ok(curves)
 }
 
+/// The closed chains of `curves`, where each curve is in one and no curve
+/// touches another between its ends: each chain by its curves in walking
+/// order, the chains by their first curve. `None` where the curves are no
+/// such set.
+pub(crate) fn whole_chains<'a>(
+    curves: &HashMap<&'a SketchEntityId, &PlanarCurve>,
+) -> Option<Vec<Vec<&'a SketchEntityId>>> {
+    let arrangement = Arrangement::new(curves, |_| false).ok()?;
+    let pieces = &arrangement.pieces;
+    if pieces.len() != arrangement.ids.len()
+        || pieces.iter().any(|piece| {
+            piece.repeats.is_some() || piece.joints.is_some_and(|[start, end]| start == end)
+        })
+    {
+        return None;
+    }
+    let mut at_joint = vec![Vec::new(); arrangement.joints.len()];
+    for (index, piece) in pieces.iter().enumerate() {
+        for joint in piece.joints.into_iter().flatten() {
+            at_joint[joint].push(index);
+        }
+    }
+    if at_joint.iter().any(|pieces| pieces.len() != 2) {
+        return None;
+    }
+    let mut walked = vec![false; pieces.len()];
+    let mut chains = Vec::new();
+    for first in 0..pieces.len() {
+        let mut chain = Vec::new();
+        let mut next = Some((first, pieces[first].joints.map(|[_, end]| end)));
+        while let Some((index, end)) = next.filter(|(index, _)| !walked[*index]) {
+            walked[index] = true;
+            chain.push(arrangement.ids[pieces[index].entity]);
+            next = end.and_then(|joint| {
+                let other = at_joint[joint]
+                    .iter()
+                    .copied()
+                    .find(|&other| other != index)?;
+                let far = pieces[other]
+                    .joints?
+                    .into_iter()
+                    .find(|&far| far != joint)?;
+                Some((other, Some(far)))
+            });
+        }
+        if !chain.is_empty() {
+            chains.push(chain);
+        }
+    }
+    Some(chains)
+}
+
 /// How the closed regions of the sketch whose curves are `curves` differ
 /// from the stored profile `loops`, in order; empty where they agree.
 pub(super) fn check(
-    loops: &[Vec<SketchEntityUse>],
+    loops: &[Vec<LoopUse>],
     curves: &HashMap<&SketchEntityId, &PlanarCurve>,
 ) -> Result<Vec<Difference>, Unchecked> {
     if curves.is_empty() {
@@ -198,7 +256,7 @@ pub(super) fn check(
 }
 
 pub(super) fn stored_regions(
-    loops: &[Vec<SketchEntityUse>],
+    loops: &[Vec<LoopUse>],
     curves: &HashMap<&SketchEntityId, &PlanarCurve>,
 ) -> Option<Vec<SketchRegion>> {
     let boundary = loops
@@ -928,7 +986,7 @@ fn bridges(joints: &[Point], edges: &[(usize, [usize; 2])]) -> Vec<bool> {
 /// How the closing pieces `extra`, whose curves the stored profile leaves
 /// out, change its regions.
 fn classify(
-    loops: &[Vec<SketchEntityUse>],
+    loops: &[Vec<LoopUse>],
     arrangement: &Arrangement<'_>,
     is_stored: &impl Fn(usize) -> bool,
     extra: &[usize],
@@ -1025,7 +1083,7 @@ fn outside(rings: &[Vec<Point>], point: Point) -> bool {
 /// The closed polygon a stored loop traces, or `None` where a use names a
 /// curve the sketch does not hold as profile geometry, a circle is joined
 /// to other curves, or consecutive uses do not meet.
-fn ring(uses: &[SketchEntityUse], arrangement: &Arrangement<'_>) -> Option<Vec<Point>> {
+fn ring(uses: &[LoopUse], arrangement: &Arrangement<'_>) -> Option<Vec<Point>> {
     let mut points: Vec<Point> = Vec::new();
     for usage in uses {
         let shape = arrangement.shapes[*arrangement.index.get(&usage.entity)?];

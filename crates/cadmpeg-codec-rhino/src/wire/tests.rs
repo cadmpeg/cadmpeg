@@ -4,26 +4,6 @@
 use super::{read_finite, Uuid};
 use crate::chunks::{BoundedReader, FramingError};
 
-#[test]
-fn canonical_json_sorts_nested_keys() {
-    #[derive(serde::Serialize)]
-    struct Nested {
-        z: u32,
-        a: u32,
-    }
-    #[derive(serde::Serialize)]
-    struct Root {
-        z: Nested,
-        a: u32,
-    }
-    let value = Root {
-        z: Nested { z: 2, a: 1 },
-        a: 3,
-    };
-    let text = super::canonical_json(&value).expect("JSON serializes");
-    assert_eq!(text, r#"{"a":3,"z":{"a":1,"z":2}}"#);
-}
-
 /// A non-finite value is refused at its own first byte, not after the read.
 #[test]
 fn read_finite_refuses_a_nonfinite_value_at_its_first_byte() {

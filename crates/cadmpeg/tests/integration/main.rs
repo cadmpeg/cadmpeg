@@ -23,4 +23,6 @@ mod refusals;
 mod registry;
 mod reports;
 mod resource_refusals;
+#[cfg(all(feature = "f3d", feature = "sldprt"))]
+mod sldprt_design_synthesis;
 mod support;

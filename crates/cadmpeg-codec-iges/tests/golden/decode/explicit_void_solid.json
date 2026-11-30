@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -1655,6 +1657,30 @@
             },
             {
               "entity": {
+                "face": "iges:model:face#D109:D107:D101",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D103",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D105",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "face": "iges:model:face#D109:D107:D99",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
                 "face": "iges:model:face#D109:D53:D45",
                 "kind": "face"
               }
@@ -1674,30 +1700,6 @@
             {
               "entity": {
                 "face": "iges:model:face#D109:D53:D51",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D99",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D101",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D103",
-                "kind": "face"
-              }
-            },
-            {
-              "entity": {
-                "face": "iges:model:face#D109:D107:D105",
                 "kind": "face"
               }
             },
@@ -9777,9 +9779,23 @@
         "views": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -9866,7 +9882,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": [

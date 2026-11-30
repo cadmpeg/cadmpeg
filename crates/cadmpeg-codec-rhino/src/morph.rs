@@ -6,16 +6,16 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, NonZeroReal};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::cage::Cage;
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader};
 use crate::curves::GeometryError;
 use crate::mesh::MeshExpand;
-use crate::settings::{interval, point, vector, xform, MillimeterScale};
-use crate::wire::{scaled_coordinate, uuid, Uuid};
+use crate::settings::{interval, point, vector, xform, MillimeterScale, Xform};
+use crate::wire::{scaled_coordinate, uuid, Unscaled, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
 // resource-cap: MAX_LOCALIZERS = 2
@@ -37,7 +37,7 @@ pub(crate) enum Control {
         end: NurbsSurface,
     },
     Cage {
-        start_transform: FiniteVector<16>,
+        start_transform: Xform,
         end: Cage,
     },
 }
@@ -92,10 +92,15 @@ pub(crate) struct Localizer {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Morph {
-    source_range: Range<usize>,
     pub(crate) control: Control,
     pub(crate) captive_ids: Vec<Uuid>,
     pub(crate) localizers: Vec<Localizer>,
+    /// `None` where the record version stores no settings.
+    pub(crate) settings: Option<MorphSettings>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MorphSettings {
     pub(crate) tolerance: NonNegativeReal,
     pub(crate) quick_preview: bool,
     pub(crate) preserve_structure: bool,
@@ -286,20 +291,13 @@ fn control_child<T>(
 fn scaled_transform(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
-) -> Result<FiniteVector<16>, GeometryError> {
-    let mut transform = xform(reader)?.0;
-    for index in [3, 7, 11] {
-        let scaled = scaled_coordinate(transform[index], scale).map_err(|unscaled| {
-            unscaled.charge(GeometryError::malformed(
-                reader.position() - 128,
-                "scaled cage transform is invalid",
-            ))
-        })?;
-        transform = transform.with_component(index, scaled).ok_or_else(|| {
-            GeometryError::malformed(reader.position() - 128, "scaled cage transform is invalid")
-        })?;
-    }
-    Ok(transform)
+) -> Result<Xform, GeometryError> {
+    xform(reader)?.to_millimetres(scale).ok_or_else(|| {
+        Unscaled::Overflow.charge(GeometryError::malformed(
+            reader.position() - 128,
+            "scaled cage transform is invalid",
+        ))
+    })
 }
 
 fn cage_at(
@@ -335,16 +333,13 @@ pub(crate) fn decode(
         let start_transform = scaled_transform(&mut outer, scale)?;
         outer.skip_remaining()?;
         return Ok(Morph {
-            source_range: range,
             control: Control::Cage {
                 start_transform,
                 end,
             },
             captive_ids,
             localizers: Vec::new(),
-            tolerance: NonNegativeReal::ZERO,
-            quick_preview: false,
-            preserve_structure: false,
+            settings: None,
         });
     }
 
@@ -387,26 +382,27 @@ pub(crate) fn decode(
     let captive_ids = captive_ids(data, &mut outer, archive)?;
 
     let localizers = localizers(data, &mut outer, scale, archive)?;
-    let (tolerance, quick_preview, preserve_structure) = if minor >= 1 {
+    let settings = if minor >= 1 {
         let raw_tolerance = outer.f64()?;
         let offset = outer.position() - 8;
         let invalid = || GeometryError::malformed(offset, "invalid morph tolerance");
         let tolerance = scaled_coordinate(raw_tolerance, scale)
             .map_err(|unscaled| unscaled.charge(invalid()))
             .and_then(|value| NonNegativeReal::from_finite(value).ok_or_else(invalid))?;
-        (tolerance, outer.bool()?, outer.bool()?)
+        Some(MorphSettings {
+            tolerance,
+            quick_preview: outer.bool()?,
+            preserve_structure: outer.bool()?,
+        })
     } else {
-        (NonNegativeReal::ZERO, false, false)
+        None
     };
     outer.skip_remaining()?;
     Ok(Morph {
-        source_range: range,
         control,
         captive_ids,
         localizers,
-        tolerance,
-        quick_preview,
-        preserve_structure,
+        settings,
     })
 }
 
@@ -439,414 +435,39 @@ fn localizers(
     Ok(localizers)
 }
 
-struct CommaList<I>(I);
-
-impl<I> fmt::Display for CommaList<I>
-where
-    I: Clone + Iterator,
-    I::Item: fmt::Display,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, value) in self.0.clone().enumerate() {
-            if index > 0 {
-                f.write_str(",")?;
-            }
-            write!(f, "{value}")?;
-        }
-        Ok(())
-    }
-}
-
-fn write_points(
-    f: &mut fmt::Formatter<'_>,
-    values: impl Iterator<Item = cadmpeg_ir::math::Point3>,
-) -> fmt::Result {
-    for (index, point) in values.enumerate() {
-        if index > 0 {
-            f.write_str(";")?;
-        }
-        write!(f, "{},{},{}", point.x, point.y, point.z)?;
-    }
-    Ok(())
-}
-
-struct CurvePoints<'a>(&'a NurbsPoles3<cadmpeg_ir::features::geometry::FinitePoint3>);
-
-impl fmt::Display for CurvePoints<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            NurbsPoles3::Polynomial { points } => {
-                write_points(f, points.iter().map(|point| point.get()))
-            }
-            NurbsPoles3::Rational { points } => {
-                write_points(f, points.iter().map(|pole| pole.point.get()))
-            }
-        }
-    }
-}
-
-struct SurfacePoints<'a>(&'a NurbsPoleGrid<cadmpeg_ir::features::geometry::FinitePoint3>);
-
-impl fmt::Display for SurfacePoints<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            NurbsPoleGrid::Polynomial { rows } => {
-                write_points(f, rows.iter().flatten().map(|point| point.get()))
-            }
-            NurbsPoleGrid::Rational { rows } => {
-                write_points(f, rows.iter().flatten().map(|pole| pole.point.get()))
-            }
-        }
-    }
-}
-
-struct CagePoints<'a>(&'a [Vec<FiniteReal>]);
-
-impl fmt::Display for CagePoints<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, point) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(";")?;
-            }
-            write!(
-                f,
-                "{}",
-                CommaList(point.iter().copied().map(FiniteReal::get))
-            )?;
-        }
-        Ok(())
-    }
-}
-
-fn insert_property(
-    properties: &mut std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-    key: fmt::Arguments<'_>,
-    value: fmt::Arguments<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let key = key.to_string();
-    let key = cadmpeg_core::text::NonBlankString::new(key)
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("blank generated Rhino morph key"))?;
-    let value = value.to_string();
-    properties.insert(key, value);
-    Ok(())
-}
-
-fn curve_properties(
-    prefix: &str,
-    curve: &NurbsCurve,
-    properties: &mut std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    insert_property(
-        properties,
-        format_args!("{prefix}_degree"),
-        format_args!("{}", curve.degree()),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_knots"),
-        format_args!("{}", CommaList(curve.knots().iter().copied())),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_control_points"),
-        format_args!("{}", CurvePoints(curve.pole_rows())),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_periodic"),
-        format_args!("{}", curve.periodic()),
-    )?;
-    if let NurbsPoles3::Rational { points } = curve.pole_rows() {
-        insert_property(
-            properties,
-            format_args!("{prefix}_weights"),
-            format_args!("{}", CommaList(points.iter().map(|pole| pole.weight.get()))),
-        )?;
-    }
-    Ok(())
-}
-
-fn surface_properties(
-    prefix: &str,
-    surface: &NurbsSurface,
-    properties: &mut std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    insert_property(
-        properties,
-        format_args!("{prefix}_u_degree"),
-        format_args!("{}", surface.u_degree()),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_v_degree"),
-        format_args!("{}", surface.v_degree()),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_u_knots"),
-        format_args!("{}", CommaList(surface.u_knots().iter().copied())),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_v_knots"),
-        format_args!("{}", CommaList(surface.v_knots().iter().copied())),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_u_count"),
-        format_args!("{}", surface.u_count()),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_v_count"),
-        format_args!("{}", surface.v_count()),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_control_points"),
-        format_args!("{}", SurfacePoints(surface.pole_grid())),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_u_periodic"),
-        format_args!("{}", surface.u_periodic()),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_v_periodic"),
-        format_args!("{}", surface.v_periodic()),
-    )?;
-    if let NurbsPoleGrid::Rational { rows } = surface.pole_grid() {
-        insert_property(
-            properties,
-            format_args!("{prefix}_weights"),
-            format_args!(
-                "{}",
-                CommaList(rows.iter().flatten().map(|pole| pole.weight.get()))
-            ),
-        )?;
-    }
-    Ok(())
-}
-
-fn cage_properties(
-    prefix: &str,
-    cage: &Cage,
-    properties: &mut std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    insert_property(
-        properties,
-        format_args!("{prefix}_dimension"),
-        format_args!("{}", cage.dimension),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_rational"),
-        format_args!("{}", cage.rational()),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_orders"),
-        format_args!("{},{},{}", cage.orders[0], cage.orders[1], cage.orders[2]),
-    )?;
-    insert_property(
-        properties,
-        format_args!("{prefix}_counts"),
-        format_args!("{},{},{}", cage.counts[0], cage.counts[1], cage.counts[2]),
-    )?;
-    for (axis, knots) in ["u", "v", "w"].into_iter().zip(&cage.knots) {
-        insert_property(
-            properties,
-            format_args!("{prefix}_{axis}_knots"),
-            format_args!("{}", CommaList(knots.iter().copied().map(FiniteReal::get))),
-        )?;
-    }
-    insert_property(
-        properties,
-        format_args!("{prefix}_control_points"),
-        format_args!("{}", CagePoints(&cage.control_points)),
-    )?;
-    if let Some(weights) = &cage.weights {
-        insert_property(
-            properties,
-            format_args!("{prefix}_weights"),
-            format_args!(
-                "{}",
-                CommaList(weights.iter().copied().map(NonZeroReal::get))
-            ),
-        )?;
-    }
-    Ok(())
-}
-
-/// Projects one decoded morph control into a native feature.
-///
-/// `resolve_captive` maps each captive UUID to its native record identity.
-/// It charges unresolved references as needed; raw UUIDs stay in `captive_ids`.
-pub(crate) fn project(
-    morph: &Morph,
-    key: &str,
-    name: Option<String>,
-    native_ref: String,
-    mut resolve_captive: impl FnMut(Uuid) -> Option<String>,
-) -> Result<cadmpeg_ir::features::Feature, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    use std::collections::BTreeMap;
-
-    let (variant, mut properties) = match &morph.control {
-        Control::Curve { start, end } => {
-            let mut properties = BTreeMap::new();
-            curve_properties("start", start, &mut properties)?;
-            curve_properties("end", end, &mut properties)?;
-            ("curve", properties)
-        }
-        Control::Surface { start, end } => {
-            let mut properties = BTreeMap::new();
-            surface_properties("start", start, &mut properties)?;
-            surface_properties("end", end, &mut properties)?;
-            ("surface", properties)
-        }
-        Control::Cage {
-            start_transform,
-            end,
-        } => {
-            let mut properties = BTreeMap::new();
-            insert_property(
-                &mut properties,
-                format_args!("start_transform"),
-                format_args!("{}", CommaList(start_transform.iter().copied())),
-            )?;
-            cage_properties("end", end, &mut properties)?;
-            ("cage", properties)
-        }
-    };
-    for (index, localizer) in morph.localizers.iter().enumerate() {
-        let prefix = format!("localizer_{index}");
-        insert_property(
-            &mut properties,
-            format_args!("{prefix}_type"),
-            format_args!("{}", localizer.kind),
-        )?;
-        insert_property(
-            &mut properties,
-            format_args!("{prefix}_point"),
-            format_args!("{}", CommaList(localizer.point.into_iter())),
-        )?;
-        insert_property(
-            &mut properties,
-            format_args!("{prefix}_vector"),
-            format_args!("{}", CommaList(localizer.vector.into_iter())),
-        )?;
-        insert_property(
-            &mut properties,
-            format_args!("{prefix}_interval"),
-            format_args!("{}", CommaList(localizer.interval.into_iter())),
-        )?;
-        if let Some(curve) = &localizer.curve {
-            let curve_prefix = format!("{prefix}_curve");
-            curve_properties(&curve_prefix, curve, &mut properties)?;
-        }
-        if let Some(surface) = &localizer.surface {
-            let surface_prefix = format!("{prefix}_surface");
-            surface_properties(&surface_prefix, surface, &mut properties)?;
-        }
-    }
-    let key = key.to_owned();
-    let key = cadmpeg_ir::ids::IdentityKey::try_new(key)
-        .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?;
-    let feature_id = FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "morph", "feature"),
-        key,
-    );
-    let ordinal = cadmpeg_core::decode::u64_from_index(morph.source_range.start);
-    let mut parameters = BTreeMap::new();
-    insert_property(
-        &mut parameters,
-        format_args!("variant"),
-        format_args!("{variant}"),
-    )?;
-    insert_property(
-        &mut parameters,
-        format_args!("captive_ids"),
-        format_args!("{}", CommaList(morph.captive_ids.iter().copied())),
-    )?;
-    insert_property(
-        &mut parameters,
-        format_args!("tolerance"),
-        format_args!("{}", morph.tolerance.get()),
-    )?;
-    insert_property(
-        &mut parameters,
-        format_args!("quick_preview"),
-        format_args!("{}", morph.quick_preview),
-    )?;
-    insert_property(
-        &mut parameters,
-        format_args!("preserve_structure"),
-        format_args!("{}", morph.preserve_structure),
-    )?;
-    for (index, id) in morph.captive_ids.iter().enumerate() {
-        if let Some(record) = resolve_captive(*id) {
-            let key = format!("captive_{index}_object");
-            let key = cadmpeg_core::text::NonBlankString::new(key).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("blank generated Rhino morph key")
-            })?;
-            parameters.insert(key, record);
-        }
-    }
-    Ok(Feature {
-        product_definition: None,
-        id: feature_id.clone(),
-        ordinal,
-        name,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: properties,
-        source_tag: Some("RhinoMorphControl".to_string()),
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "morph_control".into(),
-                parameters,
-            }),
-        ),
-        native_ref: Some(native_ref),
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{decode, localizer, project, Control, LocalizerKind, ANONYMOUS};
+    use super::{decode, localizer, Control, LocalizerKind, ANONYMOUS};
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::curves::GeometryError;
     use crate::settings::MillimeterScale;
-    use crate::test_support::test_dump::crc_chunk;
+    use crate::test_support::test_dump::{
+        crc_chunk, object_record_with_payload, scan_with_objects, set_test_units,
+    };
+    use crate::test_support::{
+        cage_payload, integer_option, length_option, native_feature, native_option, option_picks,
+        option_points, text_option,
+    };
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::NativeOption;
+
+    /// The document holding one morph object, decoded.
+    fn decode_object(payload: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+        let mut scan = scan_with_objects(&[object_record_with_payload(
+            ArchiveVersion::V5,
+            0x20_0000,
+            super::CLASS.to_wire(),
+            payload,
+        )]);
+        set_test_units(&mut scan, 10.0);
+        crate::decode::decode_for_test(&scan)
+    }
 
     fn anonymous(major: i32, minor: i32, suffix: &[u8]) -> Vec<u8> {
         let mut body = major.to_le_bytes().to_vec();
         body.extend(minor.to_le_bytes());
         body.extend(suffix);
         crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body)
-    }
-
-    fn cage() -> Vec<u8> {
-        let mut body = 3_i32.to_le_bytes().to_vec();
-        body.extend(0_i32.to_le_bytes());
-        for _ in 0..6 {
-            body.extend(2_i32.to_le_bytes());
-        }
-        for _ in 0..3 {
-            body.extend(0.0_f64.to_le_bytes());
-            body.extend(1.0_f64.to_le_bytes());
-        }
-        for index in 0..8 {
-            for coordinate in [f64::from(index), 0.0, 0.0] {
-                body.extend(coordinate.to_le_bytes());
-            }
-        }
-        anonymous(1, 0, &body)
     }
 
     fn curve(end: f64) -> Vec<u8> {
@@ -866,6 +487,235 @@ mod tests {
         bytes
     }
 
+    /// A cage morph of the version `2.minor`, with the captives `captives`.
+    fn cage_morph(minor: i32, captives: &[[u8; 16]]) -> Vec<u8> {
+        let mut transform = Vec::new();
+        for value in [
+            1.0_f64, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 3.0, 0.0, 0.0, 1.0, 4.0, 0.0, 0.0, 0.0, 1.0,
+        ] {
+            transform.extend(value.to_le_bytes());
+        }
+        let mut captive_body = i32::try_from(captives.len())
+            .expect("fixture count")
+            .to_le_bytes()
+            .to_vec();
+        captive_body.extend(captives.concat());
+        let mut content = 3_i32.to_le_bytes().to_vec();
+        content.extend(anonymous(1, 0, &transform));
+        content.extend(anonymous(1, 0, &cage_payload()));
+        content.extend(anonymous(1, 0, &captive_body));
+        content.extend(anonymous(1, 0, &0_i32.to_le_bytes()));
+        if minor >= 1 {
+            content.extend(0.01_f64.to_le_bytes());
+            content.extend([1, 0]);
+        }
+        anonymous(2, minor, &content)
+    }
+
+    #[test]
+    fn a_cage_morph_states_each_field_under_its_key() {
+        let captive = [0x44; 16];
+        let result = decode_object(&cage_morph(1, &[[0; 16], captive]));
+        let feature = native_feature(result.ir(), "morph_control");
+        assert_eq!(feature.unstated, None);
+        assert_eq!(
+            native_option(feature, "variant"),
+            Some(&text_option("cage"))
+        );
+        assert_eq!(
+            native_option(feature, "quick_preview"),
+            Some(&NativeOption::Bool(Dimension::Literal(true)))
+        );
+        assert_eq!(
+            native_option(feature, "preserve_structure"),
+            Some(&NativeOption::Bool(Dimension::Literal(false)))
+        );
+        assert_eq!(
+            native_option(feature, "tolerance"),
+            Some(&length_option(0.1))
+        );
+        let Some(NativeOption::Frame(frame)) = native_option(feature, "start_transform") else {
+            panic!("a rigid start transform is a frame");
+        };
+        assert_eq!(
+            frame.origin.get(),
+            cadmpeg_ir::math::Point3::new(20.0, 30.0, 40.0)
+        );
+        assert_eq!(
+            option_points(native_option(feature, "end.control_points"))[7],
+            [70.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            native_option(feature, "localizer.count"),
+            Some(&integer_option(0))
+        );
+        assert_eq!(
+            option_picks(native_option(feature, "captives")),
+            [crate::wire::Uuid::from_wire(captive).to_string()]
+        );
+    }
+
+    fn surface_payload(x: f64) -> Vec<u8> {
+        let mut bytes = vec![0x10];
+        for value in [3_i32, 1, 2, 2, 2, 2, 0, 0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0; 48]);
+        for knots in [[5.0_f64, 6.0], [7.0, 9.0]] {
+            bytes.extend(2_i32.to_le_bytes());
+            bytes.extend(knots.into_iter().flat_map(f64::to_le_bytes));
+        }
+        bytes.extend(4_i32.to_le_bytes());
+        for pole in [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [x, 0.0, 0.0, 1.0],
+            [2.0 * x, 2.0, 0.0, 2.0],
+        ] {
+            bytes.extend(pole.into_iter().flat_map(f64::to_le_bytes));
+        }
+        bytes
+    }
+
+    /// A morph of the variant `code` between two children, with one localizer
+    /// that stores a curve and a surface.
+    fn variant_morph(code: i32, start: &[u8], end: &[u8]) -> Vec<u8> {
+        let optional = |payload: &[u8]| anonymous(1, 0, &[&[1], payload].concat());
+        let mut localizer = 6_i32.to_le_bytes().to_vec();
+        for value in [1.0_f64, 2.0, 3.0, 0.0, 0.0, 1.0, 4.0, 5.0] {
+            localizer.extend(value.to_le_bytes());
+        }
+        localizer.extend(optional(&curve(3.0)));
+        localizer.extend(optional(&surface_payload(4.0)));
+        let mut localizers = 1_i32.to_le_bytes().to_vec();
+        localizers.extend(anonymous(1, 0, &localizer));
+        let mut content = code.to_le_bytes().to_vec();
+        content.extend(anonymous(1, 0, start));
+        content.extend(anonymous(1, 0, end));
+        content.extend(anonymous(1, 0, &0_i32.to_le_bytes()));
+        content.extend(anonymous(1, 0, &localizers));
+        anonymous(2, 0, &content)
+    }
+
+    #[test]
+    fn a_morph_states_the_carriers_of_its_variant_and_of_its_localizers() {
+        use crate::test_support::real_option;
+        use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let list = |values: Vec<NativeOption>| NativeOption::List(values);
+        let reals = |values: [f64; 2]| list(values.map(real_option).to_vec());
+        let point = |x: f64, y: f64, z: f64| {
+            NativeOption::Point(FinitePoint3::new(Point3::new(x, y, z)).expect("finite"))
+        };
+        let boolean = |value| NativeOption::Bool(Dimension::Literal(value));
+        let curve_keys = |prefix: &str, end: f64| {
+            [
+                ("form", text_option("nurbs")),
+                ("degree", integer_option(1)),
+                ("knots", reals([0.0, 1.0])),
+                ("periodic", boolean(false)),
+                (
+                    "control_points",
+                    list(vec![point(0.0, 0.0, 0.0), point(end, 0.0, 0.0)]),
+                ),
+            ]
+            .map(|(key, value)| (format!("{prefix}.{key}"), value))
+            .to_vec()
+        };
+        let surface_keys = |prefix: &str, x: f64| {
+            let pole = |point, weight| list(vec![point, real_option(weight)]);
+            [
+                ("form", text_option("nurbs")),
+                ("u_degree", integer_option(1)),
+                ("u_knots", reals([5.0, 6.0])),
+                ("u_periodic", boolean(false)),
+                ("v_degree", integer_option(1)),
+                ("v_knots", reals([7.0, 9.0])),
+                ("v_periodic", boolean(false)),
+                (
+                    "weighted_control_points",
+                    list(vec![
+                        list(vec![
+                            pole(point(0.0, 0.0, 0.0), 1.0),
+                            pole(point(0.0, 10.0, 0.0), 1.0),
+                        ]),
+                        list(vec![
+                            pole(point(x, 0.0, 0.0), 1.0),
+                            pole(point(x, 10.0, 0.0), 2.0),
+                        ]),
+                    ]),
+                ),
+            ]
+            .map(|(key, value)| (format!("{prefix}.{key}"), value))
+            .to_vec()
+        };
+        for (variant, payload, carriers) in [
+            (
+                "curve",
+                variant_morph(1, &curve(1.0), &curve(2.0)),
+                [curve_keys("start", 10.0), curve_keys("end", 20.0)].concat(),
+            ),
+            (
+                "surface",
+                variant_morph(2, &surface_payload(1.0), &surface_payload(2.0)),
+                [surface_keys("start", 10.0), surface_keys("end", 20.0)].concat(),
+            ),
+        ] {
+            let result = decode_object(&payload);
+            let feature = native_feature(result.ir(), "morph_control");
+            let localizer = [
+                ("variant", text_option(variant)),
+                ("localizer.count", integer_option(1)),
+                ("localizer.0.type", integer_option(6)),
+                ("localizer.0.point", point(10.0, 20.0, 30.0)),
+                (
+                    "localizer.0.vector",
+                    NativeOption::Vector(
+                        FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("finite"),
+                    ),
+                ),
+                ("localizer.0.interval.start", length_option(40.0)),
+                ("localizer.0.interval.end", length_option(50.0)),
+            ]
+            .map(|(key, value)| (key.to_owned(), value))
+            .to_vec();
+            let expected = [
+                localizer,
+                carriers,
+                curve_keys("localizer.0.curve", 30.0),
+                surface_keys("localizer.0.surface", 40.0),
+            ]
+            .concat()
+            .into_iter()
+            .map(|(key, value)| (format!("rhino:{key}"), value))
+            .collect::<std::collections::BTreeMap<_, _>>();
+            let cadmpeg_ir::design::feature::FeatureOperation::Native { native_options, .. } =
+                &feature.definition.operation
+            else {
+                panic!("a native operation");
+            };
+            let stated = native_options
+                .iter()
+                .map(|(key, value)| (key.as_str().to_owned(), value.clone()))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(stated, expected, "{variant}");
+        }
+    }
+
+    #[test]
+    fn a_morph_of_minor_zero_states_no_setting() {
+        let result = decode_object(&cage_morph(0, &[[0; 16]]));
+        let feature = native_feature(result.ir(), "morph_control");
+        for key in [
+            "tolerance",
+            "quick_preview",
+            "preserve_structure",
+            "captives",
+        ] {
+            assert_eq!(native_option(feature, key), None, "{key}");
+        }
+    }
+
     #[test]
     fn decodes_cage_morph_future_minor_and_unit_scaling() {
         let mut transform = Vec::new();
@@ -875,7 +725,7 @@ mod tests {
             transform.extend(value.to_le_bytes());
         }
         let start = anonymous(1, 0, &transform);
-        let end = anonymous(1, 0, &cage());
+        let end = anonymous(1, 0, &cage_payload());
         let mut captives = 1_i32.to_le_bytes().to_vec();
         captives.extend([0; 16]);
         let captives = anonymous(1, 0, &captives);
@@ -900,9 +750,10 @@ mod tests {
         })
         .expect("required invariant");
         assert_eq!(morph.captive_ids.len(), 1);
-        assert_eq!(morph.tolerance.get(), 0.1);
-        assert!(morph.quick_preview);
-        assert!(!morph.preserve_structure);
+        let settings = morph.settings.as_ref().expect("minor 2 stores settings");
+        assert_eq!(settings.tolerance.get(), 0.1);
+        assert!(settings.quick_preview);
+        assert!(!settings.preserve_structure);
         let Control::Cage {
             start_transform,
             end,
@@ -910,63 +761,10 @@ mod tests {
         else {
             panic!("expected cage morph");
         };
-        assert_eq!(start_transform[3], 20.0);
-        assert_eq!(start_transform[7], 30.0);
-        assert_eq!(start_transform[11], 40.0);
+        assert_eq!(start_transform.0[3], 20.0);
+        assert_eq!(start_transform.0[7], 30.0);
+        assert_eq!(start_transform.0[11], 40.0);
         assert_eq!(end.control_points[7][0].get(), 70.0);
-        // One nil captive: no resolved identity and no charge.
-        assert_eq!(morph.captive_ids.len(), 1);
-        let feature = project(&morph, "test", None, "native".to_string(), |_| None)
-            .expect("the fixture states named properties");
-        assert_eq!(feature.source_tag.as_deref(), Some("RhinoMorphControl"));
-        let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native { parameters, .. },
-        ) = feature.evaluation.definition()
-        else {
-            panic!("expected a native morph definition");
-        };
-        assert!(!parameters.contains_key("captive_0_object"));
-        let resolved = project(&morph, "test", None, "native".to_string(), |_| {
-            Some("rhino:object:record#000007".to_string())
-        })
-        .expect("the fixture states named properties");
-        let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native { parameters, .. },
-        ) = resolved.evaluation.definition()
-        else {
-            panic!("expected a native morph definition");
-        };
-        assert_eq!(parameters["captive_0_object"], "rhino:object:record#000007");
-    }
-
-    #[test]
-    fn morph_projection_records_start_degree() {
-        let curve = super::NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .expect("valid test curve");
-        let morph = super::Morph {
-            source_range: 0..1,
-            control: super::Control::Curve {
-                start: curve.clone(),
-                end: curve,
-            },
-            captive_ids: vec![super::Uuid::nil()],
-            localizers: Vec::new(),
-            tolerance: super::NonNegativeReal::new(0.0).expect("valid tolerance"),
-            quick_preview: false,
-            preserve_structure: false,
-        };
-        let feature = super::project(&morph, "fixture", None, "native".into(), |_| None)
-            .expect("morph projection");
-        assert_eq!(feature.source_properties["start_degree"], "1");
     }
 
     #[test]
@@ -1027,7 +825,9 @@ mod tests {
         assert_eq!(morph.localizers[0].point.get(), [10.0, 20.0, 30.0]);
         assert_eq!(morph.localizers[0].vector.get(), [0.0, 0.0, 1.0]);
         assert_eq!(morph.localizers[0].interval.get(), [40.0, 50.0]);
-        assert!(morph.preserve_structure);
+        assert!(morph
+            .settings
+            .is_some_and(|settings| settings.preserve_structure));
     }
 
     #[test]

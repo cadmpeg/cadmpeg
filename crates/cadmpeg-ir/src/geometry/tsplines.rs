@@ -234,11 +234,16 @@ pub struct TSplineSurfaceConstruction {
     /// Native discontinuity tail flag.
     pub(super) discontinuity_flag: bool,
     /// Cache contract: the revision-gated form, or the legacy solved-cache
-    /// tolerance this construction states instead. The revision layout stores
-    /// the shared tail first, then four optional parameter values
-    /// (`support_bounds`), the type code as an enum, the nested subtransform
-    /// scope, and the trailing integer.
-    pub(super) cache: CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>,
+    /// tolerance this construction states instead. Absent: it states
+    /// neither. The revision layout stores the shared tail first, then four
+    /// optional parameter values (`support_bounds`), the type code as an enum,
+    /// the nested subtransform scope, and the trailing integer.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    pub(super) cache: Option<CacheContract<RevisionSurfaceForm<Vec<bool>, FiniteReal>>>,
 }
 
 impl TSplineSurfaceConstruction {
@@ -251,7 +256,7 @@ impl TSplineSurfaceConstruction {
         trailing_value: i64,
         discontinuities: [Vec<f64>; 6],
         discontinuity_flag: bool,
-        cache: CacheContract<RevisionSurfaceForm>,
+        cache: Option<CacheContract<RevisionSurfaceForm>>,
     ) -> Result<Self, ProceduralGeometryError> {
         let parameter_ranges = [
             crate::topology::ParameterInterval::new(parameter_ranges[0])
@@ -262,9 +267,13 @@ impl TSplineSurfaceConstruction {
         let discontinuities = FiniteReal::lanes(discontinuities).ok_or(
             ProceduralGeometryError::Payload("T-spline discontinuities must be finite"),
         )?;
-        let cache = cache.admit_form(RevisionSurfaceForm::admit).ok_or(
-            ProceduralGeometryError::Payload("T-spline revision cache form is invalid"),
-        )?;
+        let cache = cache
+            .map(|cache| {
+                cache.admit_form(RevisionSurfaceForm::admit).ok_or(
+                    ProceduralGeometryError::Payload("T-spline revision cache form is invalid"),
+                )
+            })
+            .transpose()?;
         Ok(Self {
             parameter_ranges,
             type_code,
@@ -307,8 +316,8 @@ impl TSplineSurfaceConstruction {
     }
 
     /// Return the native revision form value.
-    pub const fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
-        self.cache.form()
+    pub fn revision_form(&self) -> Option<&RevisionSurfaceForm<Vec<bool>, FiniteReal>> {
+        self.cache.as_ref().and_then(CacheContract::form)
     }
 }
 
@@ -330,11 +339,16 @@ pub(super) struct TSplineSurfaceConstructionWire {
     /// Native discontinuity tail flag.
     pub(super) discontinuity_flag: bool,
     /// Cache contract: the revision-gated form, or the legacy solved-cache
-    /// tolerance this construction states instead. The revision layout stores
-    /// the shared tail first, then four optional parameter values
-    /// (`support_bounds`), the type code as an enum, the nested subtransform
-    /// scope, and the trailing integer.
-    pub(super) cache: CacheContract<RevisionSurfaceForm>,
+    /// tolerance this construction states instead. Absent: it states
+    /// neither. The revision layout stores the shared tail first, then four
+    /// optional parameter values (`support_bounds`), the type code as an enum,
+    /// the nested subtransform scope, and the trailing integer.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_contract"
+    )]
+    pub(super) cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
 impl TryFrom<TSplineSurfaceConstructionWire> for TSplineSurfaceConstruction {
@@ -356,17 +370,14 @@ impl TryFrom<TSplineSurfaceConstructionWire> for TSplineSurfaceConstruction {
 impl TSplineSurfaceConstruction {
     /// Solved-cache fit contract this construction states.
     #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
-        }
+    pub fn legacy_cache(&self) -> Option<LegacyCache> {
+        self.cache.as_ref().and_then(CacheContract::legacy_cache)
     }
 
     /// Mutable legacy solved-cache slot, absent when a revision-gated form
     /// states the tolerance instead.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.cache.legacy_cache_mut().map(LegacyCacheSlot::Optional)
+        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 
@@ -376,3 +387,4 @@ cadmpeg_core::named_optional_field!(
     bool,
     "separator"
 );
+cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

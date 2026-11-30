@@ -10,7 +10,7 @@ use super::laws::FiniteLawFormula;
 #[cfg(feature = "schema")]
 use super::laws::LawFormula;
 use super::legacy_cache::{
-    clear_revision_form_tolerance, CacheContractError, FitTolerance, LegacyCache,
+    clear_revision_form_tolerance, CacheContractError, FitTolerance, LegacyCache, LegacyCacheHome,
     RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT, PARAMETERIZED_NO_SOLVED_CACHE,
 };
 use super::pcurve::PcurveGeometry;
@@ -134,8 +134,8 @@ impl ProceduralCurveDefinition {
             | Self::Intersection { cache, .. }
             | Self::TolerantIntersection { cache, .. }
             | Self::Unknown { cache, .. } => *cache,
+            Self::SurfaceCurve { fit_tolerance, .. } => fit_tolerance.map(LegacyCache::new),
             Self::ThreeSurfaceIntersection(_)
-            | Self::SurfaceCurve { .. }
             | Self::Silhouette(_)
             | Self::Deformable(_)
             | Self::Projection(_)
@@ -149,11 +149,11 @@ impl ProceduralCurveDefinition {
     /// Mutable legacy solved-cache slot of this construction, absent when the
     /// layout states none.
     ///
-    /// The one write route to the legacy cache: the setter, the clear and the
-    /// raise go through it, so a construction cannot answer them differently.
-    /// No curve construction holds a cache it cannot lose, so the slot is a
-    /// plain `&mut Option<LegacyCache>` and `LegacyCacheSlot` is surface-only.
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut Option<LegacyCache>> {
+    /// The write route to a legacy cache slot. A surface curve's fit tolerance
+    /// is a scalar, so it has no slot; the setter, the clear and the raise
+    /// write that scalar themselves. No other curve construction holds a cache
+    /// it cannot lose, so the slot is a plain [`LegacyCacheHome`].
+    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut dyn LegacyCacheHome> {
         match self {
             Self::Compound(construction) => Some(construction.legacy_cache_slot_mut()),
             Self::Helix(construction) => Some(construction.legacy_cache_slot_mut()),
@@ -181,10 +181,25 @@ impl ProceduralCurveDefinition {
 
     /// State the legacy solved-cache fit contract. A construction whose
     /// layout states none refuses a contract.
+    ///
+    /// A surface curve stores that contract as its fit-tolerance scalar. A
+    /// cache-first tail is the other home of a fit tolerance, so a surface
+    /// curve that already states one refuses the scalar.
     pub fn set_legacy_cache(&mut self, cache: LegacyCache) -> Result<(), CacheContractError> {
+        if let Self::SurfaceCurve {
+            family,
+            fit_tolerance,
+        } = self
+        {
+            if family.has_cache_first_tail() {
+                return Err(CacheContractError::Layout(SURFACE_CURVE_ONE_FIT_HOME));
+            }
+            *fit_tolerance = Some(cache.fit_tolerance);
+            return Ok(());
+        }
         match self.legacy_cache_slot_mut() {
             Some(slot) => {
-                *slot = Some(cache);
+                slot.set(Some(cache));
                 Ok(())
             }
             None => Err(CacheContractError::Layout(NO_LEGACY_SLOT)),
@@ -193,12 +208,16 @@ impl ProceduralCurveDefinition {
 
     /// Clear the legacy solved-cache fit contract.
     ///
-    /// Total: a construction with a slot loses the contract it states, and a
-    /// construction with no slot has none to lose. No curve construction holds
-    /// a cache it cannot lose, so this refuses nothing.
+    /// Total: a construction with a slot or a surface-curve scalar loses the
+    /// contract it states, and a construction with neither has none to lose.
+    /// This refuses nothing.
     pub fn clear_legacy_cache(&mut self) {
+        if let Self::SurfaceCurve { fit_tolerance, .. } = self {
+            *fit_tolerance = None;
+            return;
+        }
         if let Some(slot) = self.legacy_cache_slot_mut() {
-            *slot = None;
+            slot.set(None);
         }
     }
 
@@ -218,6 +237,15 @@ impl ProceduralCurveDefinition {
         &mut self,
         value: Option<FitTolerance>,
     ) -> Result<(), CacheContractError> {
+        if let Self::SurfaceCurve {
+            family,
+            fit_tolerance: Some(_),
+        } = self
+        {
+            if family.has_cache_first_tail() {
+                return Err(CacheContractError::Layout(SURFACE_CURVE_ONE_FIT_HOME));
+            }
+        }
         if self.owns_revision_cache() {
             return match value {
                 Some(value) => self
@@ -243,7 +271,21 @@ impl ProceduralCurveDefinition {
         match self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale)) {
             RevisionCacheWrite::Written | RevisionCacheWrite::Parameterized => Ok(()),
             RevisionCacheWrite::NoForm => {
-                if let Some(Some(cache)) = self.legacy_cache_slot_mut() {
+                if let Self::SurfaceCurve { fit_tolerance, .. } = self {
+                    if let Some(current) = *fit_tolerance {
+                        let scaled = current.scaled(scale).ok_or_else(|| {
+                            CacheContractError::InvalidValue {
+                                value: current.get() * scale.get(),
+                            }
+                        })?;
+                        *fit_tolerance = Some(scaled);
+                    }
+                    return Ok(());
+                }
+                if let Some(cache) = self
+                    .legacy_cache_slot_mut()
+                    .and_then(LegacyCacheHome::held_mut)
+                {
                     let value = cache.fit_tolerance;
                     cache.fit_tolerance =
                         value
@@ -270,7 +312,8 @@ impl ProceduralCurveDefinition {
     /// refuse: a caller that asked for a solved cache never gets a silent
     /// nothing. The write goes through `legacy_cache_slot_mut`, the one write
     /// route to the slot, so a construction cannot answer it differently from
-    /// the setter and the clear.
+    /// the setter and the clear. A surface curve's fit tolerance is a scalar,
+    /// so that write is the scalar rather than a cache slot.
     pub fn require_cache_fit_tolerance(
         &mut self,
         value: FitTolerance,
@@ -280,19 +323,23 @@ impl ProceduralCurveDefinition {
             RevisionCacheWrite::Parameterized => {
                 Err(CacheContractError::Layout(PARAMETERIZED_NO_SOLVED_CACHE))
             }
-            RevisionCacheWrite::NoForm => match self.legacy_cache_slot_mut() {
-                Some(slot @ None) => {
-                    *slot = Some(LegacyCache::new(value));
-                    Ok(())
-                }
-                Some(Some(cache)) => {
-                    if value.get() > cache.fit_tolerance.get() {
-                        cache.fit_tolerance = value;
+            RevisionCacheWrite::NoForm => {
+                if let Self::SurfaceCurve { fit_tolerance, .. } = self {
+                    if fit_tolerance.is_none_or(|current| value.get() > current.get()) {
+                        *fit_tolerance = Some(value);
                     }
-                    Ok(())
+                    return Ok(());
                 }
-                None => Err(CacheContractError::Layout(NO_LEGACY_SLOT)),
-            },
+                let Some(slot) = self.legacy_cache_slot_mut() else {
+                    return Err(CacheContractError::Layout(NO_LEGACY_SLOT));
+                };
+                match slot.held_mut() {
+                    Some(cache) if cache.fit_tolerance.get() >= value.get() => {}
+                    Some(cache) => cache.fit_tolerance = value,
+                    None => slot.set(Some(LegacyCache::new(value))),
+                }
+                Ok(())
+            }
             RevisionCacheWrite::InvalidValue(value) => {
                 Err(CacheContractError::InvalidValue { value })
             }
@@ -493,6 +540,20 @@ pub enum DeformableCurveSource {
     },
 }
 
+/// ASM intersection record: the boolean that follows the discontinuity arrays.
+///
+/// An intersection states it only where the source did. A stated `false`
+/// stays `false`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct IntersectionAsm {
+    /// Native boolean following the discontinuity arrays.
+    pub discontinuity_flag: bool,
+}
+
 /// Neutral semantics for a procedural curve.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -531,8 +592,9 @@ pub enum ProceduralCurveDefinition {
     Intersection {
         /// Shared surfaces, UV curves, interval, and discontinuity metadata.
         context: IntcurveSupportContext,
-        /// Native boolean following the discontinuity arrays.
-        discontinuity_flag: bool,
+        /// ASM intersection record, absent when the source states none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asm: Option<IntersectionAsm>,
         /// Solved-cache fit contract this construction states itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cache: Option<LegacyCache>,
@@ -550,10 +612,15 @@ pub enum ProceduralCurveDefinition {
     },
     /// Intersection constrained by a third ordered support surface.
     ThreeSurfaceIntersection(super::curve_payloads::ThreeSurfaceIntersectionCurvePayload),
-    /// Surface-related curve whose native subtype has no tail beyond the shared prefix.
+    /// Surface-related curve. An ASM record fills the family's cache-first tail.
+    /// A fit tolerance stated apart from that record is the scalar.
     SurfaceCurve {
-        /// Native family, support context, and optional cache-first tail.
+        /// Native family, support context, and optional ASM cache-first tail.
         family: SurfaceCurveFamily,
+        /// Fit tolerance of a solved cache, absent when the source states none
+        /// and absent when `family` holds a cache-first tail.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit_tolerance: Option<FitTolerance>,
     },
     /// Silhouette of a cast surface in a light direction.
     Silhouette(super::curve_payloads::SilhouetteCurveConstruction),
@@ -643,7 +710,12 @@ pub(super) enum ProceduralCurveDefinitionWire {
     Helix(HelixCurveConstruction),
     Intersection {
         context: IntcurveSupportContext,
-        discontinuity_flag: bool,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_asm"
+        )]
+        asm: Option<IntersectionAsm>,
         /// Solved-cache fit contract this construction states itself.
         #[serde(
             default,
@@ -671,6 +743,12 @@ pub(super) enum ProceduralCurveDefinitionWire {
     ThreeSurfaceIntersection(super::curve_payloads::ThreeSurfaceIntersectionCurvePayload),
     SurfaceCurve {
         family: SurfaceCurveFamily,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_fit_tolerance"
+        )]
+        fit_tolerance: Option<FitTolerance>,
     },
     Silhouette(super::curve_payloads::SilhouetteCurveConstruction),
     SurfaceOffset(super::curve_payloads::SurfaceOffsetCurveConstruction),
@@ -719,7 +797,19 @@ pub(super) enum ProceduralCurveDefinitionWire {
 
 impl<'de> Deserialize<'de> for ProceduralCurveDefinition {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        ProceduralCurveDefinitionWire::deserialize(deserializer)
+        let value = ProceduralCurveDefinitionWire::deserialize(deserializer)?;
+        if let Self::SurfaceCurve {
+            family,
+            fit_tolerance: Some(_),
+        } = &value
+        {
+            if family.has_cache_first_tail() {
+                return Err(serde::de::Error::custom(
+                    "a surface curve states a fit tolerance and a cache-first tail",
+                ));
+            }
+        }
+        Ok(value)
     }
 }
 
@@ -741,7 +831,7 @@ impl ProceduralCurveDefinition {
         &self,
     ) -> Option<&RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>>> {
         match self {
-            Self::SurfaceCurve { family } => family.revision_cache(),
+            Self::SurfaceCurve { family, .. } => family.revision_cache(),
             Self::SurfaceOffset(payload) => payload.cache_first().as_ref().map(|form| &form.cache),
             Self::Spring(definition_payload) => {
                 let layout = definition_payload.layout();
@@ -764,7 +854,7 @@ impl ProceduralCurveDefinition {
         write: ToleranceWrite,
     ) -> RevisionCacheWrite {
         match self {
-            Self::SurfaceCurve { family } => family.write_revision_fit_tolerance(write),
+            Self::SurfaceCurve { family, .. } => family.write_revision_fit_tolerance(write),
             Self::SurfaceOffset(payload) => payload.write_revision_fit_tolerance(write),
             Self::Spring(payload) => payload.write_revision_fit_tolerance(write),
             Self::Deformable(payload) => payload.write_revision_fit_tolerance(write),
@@ -811,4 +901,11 @@ cadmpeg_core::named_optional_field!(
     "parameterization"
 );
 cadmpeg_core::named_optional_field!(deserialize_blend_surface, SurfaceId, "blend_surface");
+cadmpeg_core::named_optional_field!(deserialize_fit_tolerance, FitTolerance, "fit_tolerance");
+cadmpeg_core::named_optional_field!(deserialize_asm, IntersectionAsm, "asm");
+
+/// A surface curve states its fit tolerance once: the scalar, or the
+/// cache-first tail, not both.
+const SURFACE_CURVE_ONE_FIT_HOME: &str =
+    "a surface curve states a fit tolerance and a cache-first tail";
 cadmpeg_core::named_optional_field!(deserialize_native_kind, String, "native_kind");

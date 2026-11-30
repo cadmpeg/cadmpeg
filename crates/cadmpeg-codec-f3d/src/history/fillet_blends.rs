@@ -6,11 +6,11 @@ use super::blend_spine::{
     blend_spines, cylinder_axes, edge_ends, edge_geometry, edge_points, plane_rows, same_surface,
     BlendSpine, CylinderAxis, EdgeGeometry,
 };
+use crate::design::edge_resolve::group_edges::{
+    GroupEdges, Treatment, TreatmentSet, TreatmentSize,
+};
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory};
 use crate::loss::F3dLossCode;
-use cadmpeg_ir::features::edge_treatments::RadiusSpec;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -537,50 +537,41 @@ fn group_edges(radii: &[Option<f64>], blends: &[Blend]) -> Option<Vec<Vec<i64>>>
     Some(edges)
 }
 
-/// Whether a group's selection agrees with the blend edges `slots` at its
-/// radius. A native or unresolved selection states no edge. A partial
-/// selection agrees when every edge it states is in `slots`, and a complete
-/// selection when it states exactly `slots`. A selection of edges outside the
-/// input topology states edges that `slots` cannot confirm.
-pub(super) fn agrees(
-    selection: &EdgeSelection,
-    feature_id: &cadmpeg_ir::features::FeatureId,
-    previous_state_id: i64,
-    slots: &[i64],
-) -> bool {
-    let slot = |edge: &cadmpeg_ir::ids::HistoricalEdgeId| {
-        crate::ids::feature_input_edge_slot(feature_id, previous_state_id, edge)
-    };
-    match selection {
-        EdgeSelection::Native(_) | EdgeSelection::Unresolved => true,
-        EdgeSelection::HistoricalPartial { edges, .. } => edges
-            .iter()
-            .all(|edge| slot(edge).is_some_and(|slot| slots.contains(&slot))),
-        EdgeSelection::Historical { edges, .. } => {
-            edges.iter().map(slot).collect::<Option<HashSet<_>>>()
-                == Some(slots.iter().copied().collect())
+/// Whether the edges of a set agree with the blend edges `slots` at its
+/// radius. A set whose records show no edge states none. A partial reading
+/// agrees when every edge it states is in `slots`, and a complete one when it
+/// states exactly `slots`. Edges outside the input topology are edges that
+/// `slots` cannot confirm.
+pub(super) fn agrees(edges: &GroupEdges, previous_state_id: i64, slots: &[i64]) -> bool {
+    match edges {
+        GroupEdges::Unread | GroupEdges::Unresolved => true,
+        GroupEdges::State {
+            state_id,
+            slots: stated,
+            unresolved,
+            ..
+        } => {
+            *state_id == previous_state_id
+                && stated.iter().all(|slot| slots.contains(slot))
+                && (!unresolved.is_empty() || slots.iter().all(|slot| stated.contains(slot)))
         }
-        EdgeSelection::All
-        | EdgeSelection::Edges(_)
-        | EdgeSelection::Resolved { .. }
-        | EdgeSelection::Generated { .. } => false,
+        GroupEdges::Current(_) => false,
     }
 }
 
-/// The native group reference of a selection that the blend edges replace,
-/// or `None` when the selection stays. A complete selection that agrees
-/// already states the blend edges, in its operand order.
-pub(super) fn replaceable_native(selection: &EdgeSelection) -> Option<&str> {
-    match selection {
-        EdgeSelection::Native(native) => Some(native.as_str()),
-        EdgeSelection::HistoricalPartial { native, .. } => Some(native.as_str()),
-        EdgeSelection::Historical { .. }
-        | EdgeSelection::Unresolved
-        | EdgeSelection::All
-        | EdgeSelection::Edges(_)
-        | EdgeSelection::Resolved { .. }
-        | EdgeSelection::Generated { .. } => None,
-    }
+/// The group of a set whose edges the blend edges replace, or `None` when
+/// they stay. A complete reading that agrees already states the blend edges,
+/// in its operand order.
+pub(super) fn replaceable<'a>(
+    set: &TreatmentSet<'a>,
+) -> Option<&'a crate::records::topology::construction::DesignConstructionOperandGroup> {
+    let replaced = match &set.edges {
+        GroupEdges::Unread => true,
+        GroupEdges::State { unresolved, .. } => !unresolved.is_empty(),
+        GroupEdges::Unresolved | GroupEdges::Current(_) => false,
+    };
+    set.group
+        .filter(|group| replaced && !group.members().is_empty())
 }
 
 /// Bind each `Fillet` group whose operand proofs leave it native or partial
@@ -606,10 +597,8 @@ pub(super) fn replaceable_native(selection: &EdgeSelection) -> Option<&str> {
 /// edges that the blend consumes stay assumed. Returns whether a group binds, and whether a blend of the transition takes the
 /// covering reading.
 pub(super) fn bind_fillet_groups(
-    definition: &mut FeatureDefinition,
+    sets: &mut [TreatmentSet<'_>],
     feature_id: &cadmpeg_ir::features::FeatureId,
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     previous_state_id: i64,
     states: (
         &AsmHistoricalTransition,
@@ -618,12 +607,6 @@ pub(super) fn bind_fillet_groups(
     ),
     notes: &mut Vec<LossNote>,
 ) -> GroupBinding {
-    let FeatureDefinition::Operation(FeatureOperation::Fillet {
-        groups: fillet_groups,
-    }) = definition
-    else {
-        return GroupBinding::Unbound;
-    };
     let (transition, input, output) = states;
     let Some(blends) = transition_blends(transition, input, output) else {
         return GroupBinding::Unbound;
@@ -632,20 +615,20 @@ pub(super) fn bind_fillet_groups(
         .iter()
         .any(|blend| matches!(blend.found, Found::Covering { .. }));
     let mut rebound = false;
-    let radii = fillet_groups
+    let radii = sets
         .iter()
-        .map(|group| match group.radius {
-            RadiusSpec::Constant { radius } => Some(radius.get()),
+        .map(|set| match set.size {
+            TreatmentSize::Radius(radius) => Some(radius),
             _ => None,
         })
         .collect::<Vec<_>>();
     let Some(edges) = group_edges(&radii, &blends) else {
         return GroupBinding::Unbound;
     };
-    if !fillet_groups
+    if !sets
         .iter()
         .zip(&edges)
-        .all(|(group, slots)| agrees(&group.edges, feature_id, previous_state_id, slots))
+        .all(|(set, slots)| agrees(&set.edges, previous_state_id, slots))
     {
         return GroupBinding::Unbound;
     }
@@ -653,30 +636,13 @@ pub(super) fn bind_fillet_groups(
         .iter()
         .map(|blend| (blend.edge, &blend.found))
         .collect::<HashMap<_, _>>();
-    let stream = crate::ids::native_stream(&scope.id);
-    'groups: for (index, (fillet_group, slots)) in fillet_groups.iter_mut().zip(edges).enumerate() {
-        let Some(native) = replaceable_native(&fillet_group.edges).map(str::to_owned) else {
-            continue;
-        };
-        let mut matching = groups.iter().filter(|group| {
-            group.id == native
-                && group.scope_record_index == scope.record_index
-                && crate::ids::native_stream(&group.id) == stream
-        });
-        let (Some(group), None) = (matching.next(), matching.next()) else {
-            continue;
-        };
-        if group.members().is_empty() {
+    'groups: for (index, (set, slots)) in sets.iter_mut().zip(edges).enumerate() {
+        if replaceable(set).is_none() {
             continue;
         }
-        let stated = match &fillet_group.edges {
-            EdgeSelection::HistoricalPartial { edges, .. } => edges
-                .iter()
-                .filter_map(|edge| {
-                    crate::ids::feature_input_edge_slot(feature_id, previous_state_id, edge)
-                })
-                .collect(),
-            _ => HashSet::new(),
+        let stated = match &set.edges {
+            GroupEdges::State { slots, .. } => slots.as_slice(),
+            _ => &[],
         };
         let mut inferred = Vec::new();
         for slot in &slots {
@@ -695,17 +661,13 @@ pub(super) fn bind_fillet_groups(
                 Some(Found::Shared | Found::Inferred { .. }) | None => {}
             }
         }
-        let prefix = crate::ids::feature_input_prefix(feature_id, previous_state_id);
-        let selected = slots
-            .into_iter()
-            .map(|slot| crate::ids::history_input_edge_id(&prefix, slot))
-            .collect();
-        if let Ok(historical) = EdgeSelection::historical(
-            crate::ids::feature_input_topology_id(feature_id, previous_state_id),
-            selected,
-            native,
-        ) {
-            fillet_group.edges = historical;
+        let bound = GroupEdges::state(previous_state_id, slots);
+        if bound != GroupEdges::Unread {
+            set.edges = if inferred.is_empty() {
+                bound
+            } else {
+                bound.assumed()
+            };
             notes.append(&mut inferred);
             rebound = true;
         }
@@ -811,15 +773,6 @@ fn covering_edge_note(at: &str, shared: &[SharedEdge]) -> LossNote {
     ))
 }
 
-/// Design records that `Fillet` binding reads.
-pub(crate) struct TreatmentBlendInputs<'a> {
-    pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
-    pub(crate) groups:
-        &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
-    pub(crate) histories: &'a mut [AsmHistory],
-    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
-}
-
 /// Loss notes and inferred history bindings of `bind_treatment_edges`.
 pub(crate) struct TreatmentBlendBindings {
     pub(crate) notes: Vec<LossNote>,
@@ -828,50 +781,32 @@ pub(crate) struct TreatmentBlendBindings {
     pub(crate) inferred_scope_histories: Vec<(String, String)>,
 }
 
-/// Bind the edges of each `Fillet` feature from the blend faces of its
-/// transition and of each `Chamfer` feature from the bevel faces of its
-/// transition, with a note for each edge that the binding infers.
+/// Bind the edges of each fillet from the blend faces of its transition and
+/// of each chamfer from the bevel faces of its transition, with a note for
+/// each edge that the binding infers.
 pub(crate) fn bind_treatment_edges(
-    features: &mut [cadmpeg_ir::features::Feature],
-    input: TreatmentBlendInputs<'_>,
+    treatments: &mut [Treatment<'_>],
+    histories: &mut [AsmHistory],
+    scope_histories: &HashMap<String, String>,
 ) -> TreatmentBlendBindings {
-    let TreatmentBlendInputs {
-        scopes,
-        groups,
-        histories,
-        scope_histories,
-    } = input;
-    let is_fillet = |feature: &cadmpeg_ir::features::Feature| {
-        matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(
-                FeatureOperation::Fillet { .. } | FeatureOperation::Chamfer { .. }
-            )
-        )
-    };
-    let states = features
+    let states = treatments
         .iter()
-        .map(|feature| {
-            is_fillet(feature)
-                .then(|| {
-                    super::face_selections::face_selection_state(
-                        feature,
-                        scopes,
-                        scope_histories,
-                        histories,
-                    )
-                })
-                .flatten()
+        .map(|treatment| {
+            super::face_selections::scope_selection_state(
+                treatment.scope,
+                scope_histories,
+                histories,
+                |_, _| false,
+            )
         })
         .collect::<Vec<_>>();
-    let candidates = features
+    let candidates = treatments
         .iter()
         .zip(&states)
-        .map(|(feature, state)| {
-            if state.is_none() && is_fillet(feature) {
-                super::face_selections::unbound_face_selection_candidates(
-                    feature,
-                    scopes,
+        .map(|(treatment, state)| {
+            if state.is_none() {
+                super::face_selections::unbound_selection_candidates(
+                    treatment.scope,
                     scope_histories,
                     histories,
                 )
@@ -905,25 +840,17 @@ pub(crate) fn bind_treatment_edges(
     let histories = &*histories;
     let mut notes = Vec::new();
     let mut inferred_scope_histories = Vec::new();
-    for (position, ((feature, state), candidates)) in
-        features.iter_mut().zip(states).zip(candidates).enumerate()
+    for (position, ((treatment, state), candidates)) in treatments
+        .iter_mut()
+        .zip(states)
+        .zip(candidates)
+        .enumerate()
     {
-        let feature_id = feature.id.clone();
         if let Some(state) = state.filter(|_| available.contains(&(position, None))) {
             let Some(states) = fillet_states(histories, &state) else {
                 continue;
             };
-            feature.evaluation.edit(|definition, _| {
-                bind_treatment_groups(
-                    definition,
-                    &feature_id,
-                    state.scope,
-                    groups,
-                    state.previous_state_id,
-                    states,
-                    &mut notes,
-                );
-            });
+            bind_treatment_groups(treatment, state.previous_state_id, states, &mut notes);
             continue;
         }
         // An unbound scope whose state pair several histories hold takes the
@@ -938,36 +865,33 @@ pub(crate) fn bind_treatment_edges(
             let Some(states) = fillet_states(histories, state) else {
                 continue;
             };
-            let mut definition = feature.evaluation.definition().clone();
+            let mut bound = treatment.clone();
             let mut candidate_notes = Vec::new();
             let binding = bind_treatment_groups(
-                &mut definition,
-                &feature_id,
-                state.scope,
-                groups,
+                &mut bound,
                 state.previous_state_id,
                 states,
                 &mut candidate_notes,
             );
-            if binding != GroupBinding::Unbound && every_treatment_group_historical(&definition) {
+            let every_set_historical = bound
+                .sets
+                .iter()
+                .all(|set| matches!(set.edges, GroupEdges::State { .. }));
+            if binding != GroupBinding::Unbound && every_set_historical {
                 resolved.push((
                     state.history,
-                    state.scope,
-                    definition,
+                    bound.sets,
                     candidate_notes,
                     binding == GroupBinding::BoundCovering,
                 ));
             }
         }
-        let covering_only = resolved.iter().filter(|resolved| resolved.4).count();
+        let covering_only = resolved.iter().filter(|resolved| resolved.3).count();
         if covering_only < resolved.len() {
-            resolved.retain(|resolved| !resolved.4);
+            resolved.retain(|resolved| !resolved.3);
         }
-        if let [(history, scope, definition, candidate_notes, covering)] = resolved.as_mut_slice() {
-            let definition = definition.clone();
-            feature
-                .evaluation
-                .edit(|current, _| *current = definition.clone());
+        if let [(history, sets, candidate_notes, covering)] = resolved.as_mut_slice() {
+            treatment.sets.clone_from(sets);
             notes.append(candidate_notes);
             let history_id = histories
                 .get(*history)
@@ -975,23 +899,23 @@ pub(crate) fn bind_treatment_edges(
             notes.push(F3dLossCode::HistoricalEdgeHistoryInferred.note(match covering_only {
                 0 => format!(
                     "feature {}: its scope has no bound history and {} histories hold its state pair; its edges resolve only in {history_id}.",
-                    feature_id.as_str(),
+                    treatment.feature.as_str(),
                     candidates.len(),
                 ),
                 _ if *covering => format!(
                     "feature {}: its scope has no bound history and {} histories hold its state pair; its edges resolve only in {history_id}, through the covering reading.",
-                    feature_id.as_str(),
+                    treatment.feature.as_str(),
                     candidates.len(),
                 ),
                 _ => format!(
                     "feature {}: its scope has no bound history and {} histories hold its state pair; its edges resolve without the covering reading only in {history_id}, and through it in {covering_only} other {}.",
-                    feature_id.as_str(),
+                    treatment.feature.as_str(),
                     candidates.len(),
                     if covering_only == 1 { "history" } else { "histories" },
                 ),
             }));
             if let Some(history) = histories.get(*history) {
-                inferred_scope_histories.push((scope.id.clone(), history.id.clone()));
+                inferred_scope_histories.push((treatment.scope.id.clone(), history.id.clone()));
             }
         }
     }
@@ -1020,33 +944,10 @@ pub(super) fn fillet_states<'a>(
     ))
 }
 
-/// Whether every group of a Fillet or Chamfer definition names historical
-/// edges.
-fn every_treatment_group_historical(definition: &FeatureDefinition) -> bool {
-    let historical = |edges: &EdgeSelection| {
-        matches!(
-            edges,
-            EdgeSelection::Historical { .. } | EdgeSelection::HistoricalPartial { .. }
-        )
-    };
-    match definition {
-        FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-            groups.iter().all(|group| historical(&group.edges))
-        }
-        FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-            groups.iter().all(|group| historical(&group.edges))
-        }
-        _ => false,
-    }
-}
-
-/// Bind the groups of a Fillet or Chamfer definition from the blends or
-/// bevels of its transition. Only a Fillet reports notes.
+/// Bind the sets of a fillet or chamfer from the blends or bevels of its
+/// transition. Only a fillet reports notes.
 fn bind_treatment_groups(
-    definition: &mut FeatureDefinition,
-    feature_id: &cadmpeg_ir::features::FeatureId,
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    treatment: &mut Treatment<'_>,
     previous_state_id: i64,
     states: (
         &AsmHistoricalTransition,
@@ -1055,28 +956,17 @@ fn bind_treatment_groups(
     ),
     notes: &mut Vec<LossNote>,
 ) -> GroupBinding {
-    if matches!(
-        definition,
-        FeatureDefinition::Operation(FeatureOperation::Chamfer { .. })
-    ) {
-        return super::chamfer_blends::bind_chamfer_groups(
-            definition,
-            feature_id,
-            scope,
-            groups,
+    if treatment.fillet {
+        bind_fillet_groups(
+            &mut treatment.sets,
+            &treatment.feature,
             previous_state_id,
             states,
-        );
+            notes,
+        )
+    } else {
+        super::chamfer_blends::bind_chamfer_groups(&mut treatment.sets, previous_state_id, states)
     }
-    bind_fillet_groups(
-        definition,
-        feature_id,
-        scope,
-        groups,
-        previous_state_id,
-        states,
-        notes,
-    )
 }
 
 #[cfg(test)]

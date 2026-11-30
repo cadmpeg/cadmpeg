@@ -51,7 +51,7 @@ fn decode_preserves_unresolved_active_configuration() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Manufacturing"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -105,7 +105,7 @@ fn decode_assigns_selected_partition_bodies_to_configuration() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default" SourceIndex="0"/></Keywords>"#,
     ));
     let decoded = EditableDecodeResult::from(
@@ -298,7 +298,7 @@ fn decode_uses_the_active_configuration_source_site() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First" SourceIndex="0"/><Configuration Name="Second" SourceIndex="1"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -367,7 +367,7 @@ fn decode_uses_the_namespaced_manifest_site_without_source_indices() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First"/><Configuration Name="Second"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -418,7 +418,7 @@ fn multiple_model_names_without_manifest_rows_do_not_mark_the_first_active() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First"/><Configuration Name="Second"/></Keywords>"#,
     ));
     source.extend(make_block(0x43, "Contents/Features", br#"<swSolidWorks><swModel swConfigurationName="First"/><swModel swConfigurationName="Second"/></swSolidWorks>"#));

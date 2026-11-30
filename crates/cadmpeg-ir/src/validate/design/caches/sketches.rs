@@ -10,7 +10,7 @@
 //! An entity is read where it is `Free`, or a `Frame` point: a spline, a
 //! conic, and a derived or instanced curve are not checked. A dimension
 //! bound to a parameter reads the parameter's cache in the scope's active
-//! configuration.
+//! configuration. Spatial sketches are checked in [`spatial`].
 
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
@@ -58,6 +58,7 @@ struct Sketch<'a, 'v> {
 }
 
 pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+    spatial::check(index, findings);
     let design = &index.ir.design;
     let tolerances = index.ir.tolerances;
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
@@ -80,21 +81,32 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             continue;
         }
         let id = record.id.as_str();
-        let active = index
-            .scope_of(MemberKey::Feature(record.owner.as_str()))
+        let scope = index.scope_of(MemberKey::Feature(record.owner.as_str()));
+        let active = scope
             .and_then(|scope| index.scopes.get(scope))
             .and_then(|scope| scope.active_configuration.as_ref())
             .map(crate::features::ConfigurationId::as_str);
+        let Some(chain) = index.configuration_chain(scope, active) else {
+            continue;
+        };
         let held = entities.get(id).map(Vec::as_slice).unwrap_or_default();
         let sketch = Sketch {
             index,
-            chain: index.configuration_chain(active),
+            chain,
             curves: held
                 .iter()
                 .filter_map(|entity| Some((entity.id.as_str(), solved(entity)?)))
                 .collect(),
         };
         for constraint in constraints.get(id).map(Vec::as_slice).unwrap_or_default() {
+            if constraint
+                .active
+                .as_ref()
+                .and_then(|active| dimension_value(index, &sketch.chain, active))
+                == Some(false)
+            {
+                continue;
+            }
             let Some((residual, measure)) = sketch.residual(&constraint.relation) else {
                 continue;
             };
@@ -193,18 +205,20 @@ fn role_position(curve: &PlanarCurve, role: &DefiningRole) -> Option<[f64; 2]> {
     }
 }
 
-impl Sketch<'_, '_> {
-    /// The value of a dimension: its literal, or its parameter's cache in the
-    /// active configuration.
-    fn value<T: Bound + Clone>(&self, dimension: &Dimension<T>) -> Option<T> {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(value) => return Some(value.clone()),
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
-        };
-        from_cache(cache_in(self.index, &self.chain, parameter)?, negated)
-    }
+fn dimension_value<'a, T: Bound + Clone>(
+    index: &DesignRecords<'a>,
+    chain: &[&'a DesignConfiguration],
+    dimension: &Dimension<T>,
+) -> Option<T> {
+    let (parameter, negated) = match dimension {
+        Dimension::Literal(value) => return Some(value.clone()),
+        Dimension::Parameter(parameter) => (parameter, false),
+        Dimension::Negated(parameter) => (parameter, true),
+    };
+    from_cache(cache_in(index, chain, parameter)?, negated)
+}
 
+impl Sketch<'_, '_> {
     fn shape(&self, operand: &Operand<Planar>) -> Option<Shape> {
         match operand {
             Operand::Entity(entity) => shape(self.curves.get(entity.as_str())?),
@@ -278,7 +292,7 @@ impl Sketch<'_, '_> {
                 doubled,
                 value,
             } => {
-                let expected = self.value(value)?.get().abs();
+                let expected = dimension_value(self.index, &self.chain, value)?.get().abs();
                 let (first, second) = (self.shape(a)?, self.shape(b)?);
                 let measured = match along {
                     None | Some(DistanceAxis::Aligned) => separation(first, second)?,
@@ -294,7 +308,9 @@ impl Sketch<'_, '_> {
                 value,
                 ..
             } => {
-                let expected = self.value(value)?.get().rem_euclid(TAU);
+                let expected = dimension_value(self.index, &self.chain, value)?
+                    .get()
+                    .rem_euclid(TAU);
                 let (a, b) = (self.shape(a)?, self.shape(b)?);
                 let (first, second) = (direction(a)?, direction(b)?);
                 let between = dot(first, second).clamp(-1.0, 1.0).portable_acos();
@@ -321,7 +337,7 @@ impl Sketch<'_, '_> {
                     RadialMeasure::Diameter => 2.0 * radius,
                     _ => return None,
                 };
-                length((measured - self.value(value)?.get()).abs())
+                length((measured - dimension_value(self.index, &self.chain, value)?.get()).abs())
             }
             SketchRelation::Equal { members } => {
                 let sizes = members
@@ -462,3 +478,5 @@ fn axis_separation(first: Shape, second: Shape, axis: usize) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
+
+mod spatial;

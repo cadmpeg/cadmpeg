@@ -1796,8 +1796,11 @@ fn absent_stored_thin_domain_refuses_the_scoped_construction() {
         });
     let result = crate::test_support::review::decode(&bytes);
     assert_eq!(
-        crate::test_support::review::design_operation(result.ir(), "Plate"),
-        crate::test_support::review::unresolved("extrude")
+        crate::test_support::review::family(&crate::test_support::review::design_operation(
+            result.ir(),
+            "Plate"
+        )),
+        Some("extrude")
     );
     assert!(result
         .report()
@@ -1971,8 +1974,11 @@ fn absent_stored_thin_side_or_direction_refuses_the_wall() {
         );
         let result = crate::test_support::review::decode(&bytes);
         assert_eq!(
-            crate::test_support::review::design_operation(result.ir(), "Plate"),
-            crate::test_support::review::unresolved("extrude")
+            crate::test_support::review::family(&crate::test_support::review::design_operation(
+                result.ir(),
+                "Plate"
+            )),
+            Some("extrude")
         );
         assert!(result
             .report()

@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -51,7 +53,6 @@
         {
           "id": "usd:stage:occurrence#/Cube",
           "name": "Cube",
-          "native_ref": "/Cube",
           "overrides": [],
           "prototype": "usd:stage:definition#/Cube",
           "transform": [
@@ -78,7 +79,6 @@
         {
           "id": "usd:stage:occurrence#/Cube/Box",
           "name": "Box",
-          "native_ref": "/Cube/Box",
           "overrides": [],
           "prototype": "usd:stage:definition#/Cube/Box",
           "transform": [
@@ -115,7 +115,6 @@
           "id": "usd:stage:definition#/Cube",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "/Cube",
           "occurrences": [
             "usd:stage:occurrence#/Cube/Box"
           ],
@@ -130,7 +129,6 @@
           "id": "usd:stage:definition#/Cube/Box",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Cube/Box",
           "occurrences": [],
           "source_name": "Box",
           "storage": {
@@ -662,9 +660,23 @@
       ]
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -720,7 +732,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

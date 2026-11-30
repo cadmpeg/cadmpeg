@@ -316,16 +316,13 @@ fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection(
         scope.id = format!("f3d:fixture@{}", scope.id.trim_start_matches("f3d:"));
         let mut feature = feature.clone();
         feature.native_ref = Some(scope.id.clone());
-        assert!(
-            crate::design::components::project_derived_instance_features(
-                std::slice::from_mut(&mut feature),
-                std::slice::from_ref(&scope),
-                &crate::design::components::paths::LocalOccurrencePaths::default(),
-                &[],
-            )
-            .unwrap()
-            .is_empty()
+        let losses = crate::design::components::placed::tests::project_features(
+            std::slice::from_mut(&mut feature),
+            std::slice::from_ref(&scope),
+            &crate::design::components::paths::LocalOccurrencePaths::default(),
+            &[],
         );
+        assert_eq!(losses.len(), 1);
         assert!(
             matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::InsertComponents {
             components: InsertedComponents::Native { native }

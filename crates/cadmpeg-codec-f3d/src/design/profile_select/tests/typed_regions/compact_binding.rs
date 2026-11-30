@@ -7,8 +7,7 @@ use crate::design::profile_select::{
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 
 #[test]
 fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_count() {
@@ -39,54 +38,47 @@ fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_
         assert!(selection.compact_references());
         assert!(selection.valid_layout());
         let selections = [selection];
-        let mut feature: Feature = json::from_value(json!({
-            "id": "synthetic:test:feature#compact", "ordinal": 0, "suppressed": false,
-            "native_ref": scope.id,
-            "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind":"sketch", "value":sketch_id}},
-                "direction":{"kind":"profile_normal"}, "start":{"kind":"profile_plane"},
-                "extent":{"kind":"one_sided","side":{"termination":{"kind":"blind","length":1.0}}},
-                "op":"new_body", "solid":true}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []}))
-        .unwrap();
+        let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id.clone()));
+        let scopes = [scope];
+        let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
         crate::test_support::with_decode_context(|ctx| {
             let sketches = [sketch];
-            let scopes = [scope];
             let work = ProfileGeometryWork::new();
             bind_extrude_profile_selections(
-                std::slice::from_mut(&mut feature),
-                &scopes,
-                &[],
-                &[],
-                &sketches,
-                &SketchCurveSelectionResolution {
-                    scopes: &scopes,
+                std::slice::from_mut(&mut extrusion),
+                &crate::design::profile_select::ExtrudeBindInputs {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &selections,
-                    placements: &[],
-                    curve_identities: &[],
+                    members: &[],
                     sketches: &sketches,
-                    sketch_entities: &[],
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
-                },
-                ExtrudeProfileResolution {
-                    entities: &[],
-                    spatial_sketches: &[],
-                    spatial_entities: &[],
-                    histories: &[],
-                    scope_histories: &HashMap::new(),
-                    linear_tolerance: 1.0e-7,
-                    angular_tolerance: 1.0e-9,
-                    profile_work: &work,
-                    ctx,
+                    curve_resolution: &SketchCurveSelectionResolution {
+                        scopes: &scopes,
+                        groups: &[],
+                        operands: &[],
+                        profile_curves: &selections,
+                        placements: &[],
+                        curve_identities: &[],
+                        sketches: &sketches,
+                        sketch_entities: &[],
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
+                    resolution: ExtrudeProfileResolution {
+                        entities: &[],
+                        spatial_sketches: &[],
+                        spatial_entities: &[],
+                        histories: &[],
+                        scope_histories: &HashMap::new(),
+                        linear_tolerance: 1.0e-7,
+                        angular_tolerance: 1.0e-9,
+                        profile_work: &work,
+                        ctx,
+                    },
                 },
             )
             .unwrap();
         });
-        let FeatureDefinition::Operation(FeatureOperation::Extrude {
-            profile: ProfileRef::Planar(PlanarProfileRef::SketchSelection { sketch, selections }),
-            ..
-        }) = feature.evaluation.definition()
+        let ProfileRef::Planar(PlanarProfileRef::SketchSelection { sketch, selections }) =
+            &extrusion.profile
         else {
             panic!("native compact selection")
         };
@@ -176,7 +168,11 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
     assert_eq!(
         resolve(std::slice::from_ref(&compact)),
         Some(ProfileRef::Planar(
-            PlanarProfileRef::sketch_profiles(sketch_id, vec![0]).unwrap()
+            PlanarProfileRef::sketch_regions(
+                sketch_id,
+                vec![SketchProfileRegion::loops(0, vec![]).unwrap()]
+            )
+            .unwrap()
         ))
     );
     compact.groups[0].region[0].entries[0].primary_id = 12;

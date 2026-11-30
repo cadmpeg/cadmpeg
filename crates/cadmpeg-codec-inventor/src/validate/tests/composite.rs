@@ -81,7 +81,12 @@ fn composite_validation_accepts_the_decoder_projection_and_its_outputs() {
         let (_, bodies) = evaluate(&ir, &data, &fixture.feature).expect("join");
         let joined = bodies.into_iter().collect();
         let mut with_outputs = ir.clone();
-        crate::feature::body_selection::project(&mut with_outputs, &joined, &fixture.inventory());
+        crate::feature::body_selection::project(
+            &mut with_outputs,
+            &joined,
+            &fixture.inventory(),
+            &mut std::collections::BTreeMap::new(),
+        );
         assert_eq!(with_outputs.model.features[0].evaluation.outputs().len(), 2);
         assert!(crate::feature::body_selection::outputs_match(
             &with_outputs.model.features[0],

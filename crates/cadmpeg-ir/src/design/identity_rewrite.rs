@@ -177,10 +177,10 @@ rewrite_record!(Picked, []; {target, context, native, domain, witness, resolved}
 rewrite_enum!(PickTarget, []; {
     Entity(value), Native {within}, Sketch(value), SketchEntity(value), SpatialSketchEntity(value),
     SketchRegion {sketch, region}, SketchFrame {sketch, entity}, Datum {feature, part},
-    Principal {entity, container}, Feature(value), FeatureResult(value), TemplateInput {instance, input},
-    Component,
+    Principal {entity, container}, Feature(value), FeatureResult(value), ContainerResult(value), TemplateInput {instance, input},
+    Component, Publication(value),
 });
-rewrite_enum!(NativeOwner, []; {Sketch(value), SpatialSketch(value), Feature(value)});
+rewrite_enum!(NativeOwner, []; {Sketch(value), SpatialSketch(value), Feature(value), Container(value)});
 rewrite_enum!(PickContext, []; {Occurrence(value), Definition(value), InContext {assembly, own, target}});
 rewrite_record!(DefinitionRef, []; {definition, configuration});
 rewrite_record!(OccurrencePath, []; (value));
@@ -208,7 +208,7 @@ rewrite_enum!(AnyConstruction, []; {Point(value), Direction(value), Axis(value),
 rewrite_enum!(ScalarDimension, []; {Length(value), Angle(value), Ratio(value), Uv {u, v}, Position {x, y, z}, Components {x, y, z}, PlaneEquation {a, b, c, d}, ParameterRatio(value)});
 rewrite_enum!(PostStep, []; {Flip(value), Translate {axis, distance}, Rotate {axis, angle}, AxisRotate {axis, angle}, Fixed(value)});
 rewrite_record!(SourceMode, []; {codec, method, native_options, source_settings});
-rewrite_enum!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Text(value), Blank(value), Selection(value), OrderedSelection(value)});
+rewrite_enum!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Text(value), Blank(value), Selection(value), OrderedSelection(value), Point(value), Vector(value), Frame(value), List(value)});
 rewrite_enum!(RefTarget, []; {
     Parameter(value),
     External {definition, name},
@@ -236,12 +236,15 @@ impl RewriteIdentities for Expression {
                 }
                 Ok(())
             }
-            Self::Source { tokens, .. } => tokens.iter().try_for_each(|token| match token {
-                ExpressionToken::Reference(reference) => {
-                    reference.visit_identity_references(ctx, visitor)
-                }
-                ExpressionToken::Text(_) => Ok(()),
-            }),
+            Self::Source {
+                dialect: _,
+                tokens,
+                unplaced,
+            } => tokens
+                .iter()
+                .filter_map(ExpressionToken::reference)
+                .chain(unplaced)
+                .try_for_each(|reference| reference.visit_identity_references(ctx, visitor)),
         }
     }
     fn rewrite_identities(
@@ -263,12 +266,17 @@ impl RewriteIdentities for Expression {
                     pending.extend(node.operands_mut());
                 }
             }
-            Self::Source { tokens, .. } => {
+            Self::Source {
+                dialect: _,
+                tokens,
+                unplaced,
+            } => {
                 for token in tokens {
                     if let ExpressionToken::Reference(reference) = token {
                         rewrite(reference)?;
                     }
                 }
+                unplaced.iter_mut().try_for_each(rewrite)?;
             }
         }
         Ok(self)

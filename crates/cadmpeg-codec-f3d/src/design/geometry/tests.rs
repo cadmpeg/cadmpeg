@@ -1782,3 +1782,15 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
         );
     }
 }
+
+/// A call reports its own assumption, and the open selection keeps both.
+#[test]
+fn a_call_reports_the_assumption_that_it_makes() {
+    let work = ProfileGeometryWork::new();
+    let flags = |at: usize| std::array::from_fn(|flag| flag == at);
+    work.set_assumed_flags(flags(1));
+    assert!(!work.assuming(|| ()).1);
+    assert!(work.assuming(|| work.set_assumed_flags(flags(2))).1);
+    let both = std::array::from_fn(|flag| flag == 1 || flag == 2);
+    assert_eq!(work.assumed_flags(), both);
+}

@@ -32,7 +32,7 @@ use super::lofts::{
     ScaledCompoundLoftConstruction, ScaledCompoundLoftShape,
 };
 use super::procedural_curves::{CompoundComponent, DeformableCurveData};
-use super::procedural_surfaces::{ExactSpline, SplineSurfaceParameters, TaperSurfaceKind};
+use super::procedural_surfaces::{ExactSpline, TaperSurfaceKind};
 use super::revision_forms::{
     RevisionCacheForm, RevisionSurfaceForm, RevisionSurfaceParameterization, VariableBlendCache,
 };
@@ -43,12 +43,13 @@ use super::surface_curves::{
     CacheFirstCurveForm, CacheFirstCurveParameterization, ProjectionTail, SpringLayout,
     SpringPcurve, SpringSupport,
 };
+use super::surface_payloads::{LoftClosure, LoftLayout};
 use super::sweep_surfaces::{SweepRevisionForm, SweepSurfaceConstruction, SweepSurfaceLayout};
 use super::variable_blends::{
     VariableBlendConstruction, VariableBlendCrossSection, VariableBlendInterpolationPoint,
     VariableBlendRadii, VariableBlendTerminal, VariableBlendValue, VariableBlendValuePayload,
 };
-use super::OffsetExtension;
+use super::OffsetAsm;
 use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
@@ -272,76 +273,146 @@ impl VariableBlendCache<FiniteReal> {
     }
 }
 
-impl OffsetExtension {
-    /// The extension with an admitted revision-gated form.
-    pub(super) fn admit(self) -> Option<OffsetExtension<FiniteReal>> {
+impl OffsetAsm {
+    /// The record with an admitted revision-gated form.
+    pub(super) fn admit(self) -> Option<OffsetAsm<FiniteReal>> {
         Some(match self {
-            Self::Legacy { flags, cache } => OffsetExtension::Legacy { flags, cache },
-            Self::Revision { form } => OffsetExtension::Revision {
+            Self::Legacy {
+                u_sense,
+                v_sense,
+                flags,
+                cache,
+            } => OffsetAsm::Legacy {
+                u_sense,
+                v_sense,
+                flags,
+                cache,
+            },
+            Self::Revision { form } => OffsetAsm::Revision {
                 form: Box::new((*form).admit()?),
             },
         })
     }
 }
 
-impl OffsetExtension<FiniteReal> {
-    /// The extension with a raw revision-gated form.
+impl OffsetAsm<FiniteReal> {
+    /// The record with a raw revision-gated form.
     #[must_use]
-    pub fn to_raw(&self) -> OffsetExtension {
+    pub fn to_raw(&self) -> OffsetAsm {
         match self {
-            Self::Legacy { flags, cache } => OffsetExtension::Legacy {
+            Self::Legacy {
+                u_sense,
+                v_sense,
+                flags,
+                cache,
+            } => OffsetAsm::Legacy {
+                u_sense: *u_sense,
+                v_sense: *v_sense,
                 flags: *flags,
                 cache: *cache,
             },
-            Self::Revision { form } => OffsetExtension::Revision {
+            Self::Revision { form } => OffsetAsm::Revision {
                 form: Box::new(form.to_raw()),
             },
         }
     }
 }
 
-impl SplineSurfaceParameters {
-    /// The parameters with admitted intervals.
-    pub(super) fn admit(self) -> Option<SplineSurfaceParameters<FiniteReal>> {
+impl LoftClosure {
+    /// The closures of both directions with admitted intervals.
+    fn admit_pair([u, v]: [Self; 2]) -> Option<[LoftClosure<FiniteReal>; 2]> {
+        Some([u.admit()?, v.admit()?])
+    }
+
+    fn admit(self) -> Option<LoftClosure<FiniteReal>> {
         Some(match self {
-            Self::OrderedRanges { ranges } => SplineSurfaceParameters::OrderedRanges {
-                ranges: FiniteReal::grid(ranges)?,
+            Self::Open {} => LoftClosure::Open {},
+            Self::Closed { interval: None } => LoftClosure::Closed { interval: None },
+            Self::Closed {
+                interval: Some(interval),
+            } => LoftClosure::Closed {
+                interval: Some(FiniteReal::optional(interval)?),
             },
-            Self::RevisionRanges { intervals } => SplineSurfaceParameters::RevisionRanges {
-                intervals: FiniteReal::optional_grid(intervals)?,
+            Self::Periodic {} => LoftClosure::Periodic {},
+        })
+    }
+}
+
+impl LoftClosure<FiniteReal> {
+    fn to_raw(self) -> LoftClosure {
+        match self {
+            Self::Open {} => LoftClosure::Open {},
+            Self::Closed { interval } => LoftClosure::Closed {
+                interval: interval.map(FiniteReal::raw_optional),
+            },
+            Self::Periodic {} => LoftClosure::Periodic {},
+        }
+    }
+}
+
+impl LoftLayout {
+    /// The record with admitted ranges, closures, bridge and form.
+    pub(super) fn admit(self) -> Option<LoftLayout<FiniteReal>> {
+        Some(match self {
+            Self::Legacy {
+                ranges,
+                closures,
+                singularities,
+                mode,
+                bridge,
+                cache,
+            } => LoftLayout::Legacy {
+                ranges: FiniteReal::grid(ranges)?,
+                closures: LoftClosure::admit_pair(closures)?,
+                singularities,
+                mode,
+                bridge: bridge
+                    .into_iter()
+                    .map(LoftBridgeToken::admit)
+                    .collect::<Option<_>>()?,
+                cache,
+            },
+            Self::Revision { closures, form } => LoftLayout::Revision {
+                closures: LoftClosure::admit_pair(closures)?,
+                form: Box::new((*form).admit()?),
             },
         })
     }
 }
 
-impl SplineSurfaceParameters<FiniteReal> {
-    /// The parameters with raw intervals.
+impl LoftLayout<FiniteReal> {
+    /// The record with raw ranges, closures, bridge and form.
     #[must_use]
-    pub fn to_raw(&self) -> SplineSurfaceParameters {
+    pub fn to_raw(&self) -> LoftLayout {
         match self {
-            Self::OrderedRanges { ranges } => SplineSurfaceParameters::OrderedRanges {
+            Self::Legacy {
+                ranges,
+                closures,
+                singularities,
+                mode,
+                bridge,
+                cache,
+            } => LoftLayout::Legacy {
                 ranges: FiniteReal::raw_grid(*ranges),
+                closures: closures.map(LoftClosure::to_raw),
+                singularities: *singularities,
+                mode: *mode,
+                bridge: bridge.iter().map(LoftBridgeToken::to_raw).collect(),
+                cache: *cache,
             },
-            Self::RevisionRanges { intervals } => SplineSurfaceParameters::RevisionRanges {
-                intervals: FiniteReal::raw_optional_grid(*intervals),
+            Self::Revision { closures, form } => LoftLayout::Revision {
+                closures: closures.map(LoftClosure::to_raw),
+                form: Box::new(form.to_raw()),
             },
         }
     }
 }
 
 impl ExactSpline {
-    /// The spline with admitted ranges, intervals and form.
+    /// The record with admitted intervals and form.
     pub(super) fn admit(self) -> Option<ExactSpline<FiniteReal>> {
         Some(match self {
-            Self::Legacy {
-                ranges,
-                extension,
-                cache,
-            } => ExactSpline::Legacy {
-                ranges: FiniteReal::grid(ranges)?,
-                extension,
-                cache,
-            },
+            Self::Legacy { extension, cache } => ExactSpline::Legacy { extension, cache },
             Self::Revision {
                 intervals,
                 extension,
@@ -356,16 +427,11 @@ impl ExactSpline {
 }
 
 impl ExactSpline<FiniteReal> {
-    /// The spline with raw ranges, intervals and form.
+    /// The record with raw intervals and form.
     #[must_use]
     pub fn to_raw(&self) -> ExactSpline {
         match self {
-            Self::Legacy {
-                ranges,
-                extension,
-                cache,
-            } => ExactSpline::Legacy {
-                ranges: FiniteReal::raw_grid(*ranges),
+            Self::Legacy { extension, cache } => ExactSpline::Legacy {
                 extension: *extension,
                 cache: *cache,
             },
@@ -685,7 +751,10 @@ impl DeformableSurfaceConstruction {
         Some(DeformableSurfaceConstruction {
             support: self.support,
             data: self.data.admit()?,
-            cache: self.cache.admit_form(RevisionSurfaceForm::admit)?,
+            cache: match self.cache {
+                Some(cache) => Some(cache.admit_form(RevisionSurfaceForm::admit)?),
+                None => None,
+            },
             discontinuities: FiniteReal::lanes(self.discontinuities)?,
             discontinuity_flag: self.discontinuity_flag,
         })
@@ -699,7 +768,10 @@ impl DeformableSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
         DeformableSurfaceConstruction {
             support: self.support.clone(),
             data: self.data.to_raw(),
-            cache: self.cache.view_form(RevisionSurfaceForm::to_raw),
+            cache: self
+                .cache
+                .as_ref()
+                .map(|cache| cache.view_form(RevisionSurfaceForm::to_raw)),
             discontinuities: FiniteReal::raw_lanes(&self.discontinuities),
             discontinuity_flag: self.discontinuity_flag,
         }
@@ -3276,7 +3348,10 @@ impl SweepSurfaceConstruction {
     ) -> Option<SweepSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(SweepSurfaceConstruction {
             primary_kind: self.primary_kind,
-            cache: self.cache.admit_form(SweepRevisionForm::admit)?,
+            cache: match self.cache {
+                Some(cache) => Some(cache.admit_form(SweepRevisionForm::admit)?),
+                None => None,
+            },
             layout: self.layout.admit()?,
             discontinuities: FiniteReal::lanes(self.discontinuities)?,
             discontinuity_flag: self.discontinuity_flag,
@@ -3290,7 +3365,10 @@ impl SweepSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
     pub fn to_raw(&self) -> SweepSurfaceConstruction {
         SweepSurfaceConstruction {
             primary_kind: self.primary_kind,
-            cache: self.cache.view_form(SweepRevisionForm::to_raw),
+            cache: self
+                .cache
+                .as_ref()
+                .map(|cache| cache.view_form(SweepRevisionForm::to_raw)),
             layout: self.layout.to_raw(),
             discontinuities: FiniteReal::raw_lanes(&self.discontinuities),
             discontinuity_flag: self.discontinuity_flag,

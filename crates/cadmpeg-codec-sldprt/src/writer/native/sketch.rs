@@ -6,13 +6,9 @@
 //! The sketch writes its point records, then its lines and its arcs and
 //! circles as curve records, its dimensions and relations, no display or
 //! region objects, the settings block, a `moSketchChain_c` per profile chain,
-//! and the tail with the profile body and the plane. A sketch of one circle
+//! and the tail with the plane. A sketch of one circle
 //! about the origin also holds the origin point's projection, as native ones
 //! do. Byte runs `sldprt.md` gives as lengths only are zero.
-
-use std::io::Write as _;
-
-use cadmpeg_core::CodecError;
 
 use super::archive::Archive;
 use super::block::{block, named, Schema, Tail, TAIL};
@@ -143,14 +139,14 @@ impl DimensionClass {
     }
 }
 
-/// The wrapper magic of a compressed body (`zlb_wrapper_header`).
-const BODY_MAGIC: [u8; 16] = crate::layout::zlb_wrapper_header::MAGIC_VALUE;
-
-/// The marker before a sketch's profile body: u32 `3`.
+/// The marker in a sketch's tail: u32 `3`.
 const PROFILE_MARKER: u32 = 3;
 
 /// The u32 a sketch tail opens its group list with when it has no groups.
 const NO_CONTOUR_GROUPS: u32 = 100_000;
+
+/// Largest distance, in metres, at which a point is treated as the origin.
+const POINT_ORIGIN_TOLERANCE_M: f64 = 1.0e-9;
 
 /// The zero bytes between a sketch's empty region list and its chain list.
 const CHAIN_LIST_ZEROS: usize = 30;
@@ -164,7 +160,7 @@ const CHAIN_WORDS: [u32; 6] = [6, u32::MAX, 0, 0, 5, 5];
 pub(in crate::writer) struct Sketch {
     /// The feature's name.
     pub(in crate::writer) name: String,
-    /// The feature's object identifier: the history summary's source id.
+    /// The feature's object identifier.
     pub(in crate::writer) feature_id: u32,
     /// The default plane it lies on.
     pub(in crate::writer) plane: Plane,
@@ -179,8 +175,6 @@ pub(in crate::writer) struct Sketch {
     /// The profile chains: each the positions in `curves` of one closed
     /// chain's curves.
     pub(in crate::writer) chains: Vec<Vec<usize>>,
-    /// The nested Parasolid stream of the profile body.
-    pub(in crate::writer) body: Vec<u8>,
 }
 
 /// An operand handle: a point, line or arc by its position among the
@@ -273,7 +267,7 @@ pub(super) fn profile_feature(
     sketch: &Sketch,
     next_id: &mut u32,
     reference: u32,
-) -> Result<u32, CodecError> {
+) -> u32 {
     let index = archive.object("moProfileFeature_c");
     named(
         archive,
@@ -317,7 +311,7 @@ pub(super) fn profile_feature(
     archive.zeros(CHAIN_LIST_ZEROS);
     chain_list(archive, &sketch.chains);
     archive.u32(PROFILE_MARKER);
-    profile_body(archive, &sketch.body)?;
+    archive.u8(1);
     archive.u32(0);
     archive.u16(0);
     archive.u32(0);
@@ -325,7 +319,7 @@ pub(super) fn profile_feature(
     archive.u16(0);
     archive.null();
     plane(archive, sketch.plane, reference);
-    Ok(index)
+    index
 }
 
 /// The 64-byte head of a sketch record of `kind` at `locus`. The object
@@ -421,7 +415,7 @@ pub(in crate::writer) fn one_circle_about_origin(sketch: &Sketch) -> bool {
         && sketch.points[0]
             .at
             .iter()
-            .all(|coordinate| coordinate.abs() <= super::from_ir::POINT_MERGE_TOLERANCE_M)
+            .all(|coordinate| coordinate.abs() <= POINT_ORIGIN_TOLERANCE_M)
 }
 
 /// A point record of a sketch of one circle about the origin.
@@ -800,30 +794,6 @@ fn settings(archive: &mut Archive) {
     archive.u32(1);
     archive.u32(0);
     archive.zeros(24);
-}
-
-/// The compressed profile body: u8 `0`, u32 *A*, u8 `0`, u32 *B* = *A* − 5,
-/// then *B* bytes: the wrapper magic, the inflated and compressed sizes, the
-/// zlib member and eight zero bytes.
-fn profile_body(archive: &mut Archive, stream: &[u8]) -> Result<(), CodecError> {
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(stream)?;
-    let member = encoder.finish()?;
-    let inflated = archive.count32(stream.len(), "profile body length");
-    let compressed = archive.count32(member.len(), "profile body length");
-    let wrapped_length = BODY_MAGIC.len() + 8 + member.len() + 8;
-    let wrapped = archive.count32(wrapped_length, "profile body length");
-    let outer = archive.count32(wrapped_length + 5, "profile body length");
-    archive.u8(0);
-    archive.u32(outer);
-    archive.u8(0);
-    archive.u32(wrapped);
-    archive.bytes(&BODY_MAGIC);
-    archive.u32(inflated);
-    archive.u32(compressed);
-    archive.bytes(&member);
-    archive.zeros(8);
-    Ok(())
 }
 
 /// The sketch's plane: a `moCompRefPlane_c` naming the default plane by its

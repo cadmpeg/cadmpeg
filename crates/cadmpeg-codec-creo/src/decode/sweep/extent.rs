@@ -9,14 +9,15 @@ use super::planes::{
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
+use crate::decode::operation::ExtrudeExtent;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::NonZeroLength;
 
 /// General reconstructed sweep-extent geometry tolerance.
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
@@ -190,14 +191,7 @@ fn blind_extrusion_from_carriers(
         _ => return None,
     }
     Some((
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(length)?,
-                },
-                draft: None,
-            },
-        },
+        ExtrudeExtent::OneSided(NonZeroLength::new(length)?),
         direction,
     ))
 }
@@ -725,7 +719,7 @@ fn rectilinear_extent_from_section_plane(
     });
     let (extent, direction) =
         extrusion_extent_and_direction(section_origin, section_normal, planes)?;
-    if matches!(extent, ExtrudeExtent::OneSided { .. })
+    if matches!(extent, ExtrudeExtent::OneSided(_))
         && dot(cap_direction, direction) < 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
     {
         return None;
@@ -911,18 +905,10 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
     let Some(direction) = normalize(vector) else {
         return Ok(None);
     };
-    let Some(length) = cadmpeg_ir::scalar::NonZeroLength::new(length) else {
+    let Some(length) = NonZeroLength::new(length) else {
         return Ok(None);
     };
-    Ok(Some((
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind { length },
-                draft: None,
-            },
-        },
-        direction,
-    )))
+    Ok(Some((ExtrudeExtent::OneSided(length), direction)))
 }
 
 pub(in super::super) fn directed_blind_extrusion_span(
@@ -961,14 +947,7 @@ fn derived_blind_extrusion_span(
     extent: &ExtrudeExtent,
     direction: [f64; 3],
 ) -> Option<ExtrusionSpan> {
-    let ExtrudeExtent::OneSided {
-        side:
-            ExtrudeSide {
-                termination: LinearTermination::Blind { length },
-                ..
-            },
-    } = extent
-    else {
+    let ExtrudeExtent::OneSided(length) = extent else {
         return None;
     };
     directed_blind_extrusion_span(transform.normal(), direction, length.get())

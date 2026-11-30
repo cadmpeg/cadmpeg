@@ -3,10 +3,10 @@
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
+use crate::design::stored::StoredValue;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
@@ -268,6 +268,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
             tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                 "3 dm".to_owned()
             )],
+            unplaced: Vec::new(),
         })
     );
     assert_eq!(cell("A8").unit, None);
@@ -299,7 +300,7 @@ fn a_stored_angle_is_a_literal_in_degrees() {
     assert_eq!(angle.kind, ValueKind::Quantity(Quantity::ANGLE));
 }
 
-fn literal_text(text: &str, value: &LegacyValue, carrier: Option<&str>) -> Option<String> {
+fn literal_text(text: &str, value: &StoredValue, carrier: Option<&str>) -> Option<String> {
     let node = super::literal(text, Some(value), carrier)?;
     let parameter = Expression::Neutral(Neutral(node));
     let wire = json::to_value(&parameter).unwrap();
@@ -308,7 +309,7 @@ fn literal_text(text: &str, value: &LegacyValue, carrier: Option<&str>) -> Optio
 
 #[test]
 fn a_literal_takes_its_carriers_unit_not_the_one_its_number_agrees_in() {
-    let half_turn = LegacyValue::Angle(Angle::new(std::f64::consts::PI).unwrap());
+    let half_turn = StoredValue::Angle(Angle::new(std::f64::consts::PI).unwrap());
     assert_eq!(
         literal_text(
             "3.141592653589793",
@@ -318,7 +319,7 @@ fn a_literal_takes_its_carriers_unit_not_the_one_its_number_agrees_in() {
         .as_deref(),
         Some("3.14159265358979[rad]")
     );
-    let degrees = LegacyValue::Angle(Angle::new(180_f64.to_radians()).unwrap());
+    let degrees = StoredValue::Angle(Angle::new(180_f64.to_radians()).unwrap());
     assert_eq!(
         literal_text("180", &degrees, Some("App::PropertyAngle")).as_deref(),
         Some("180[deg]")
@@ -328,29 +329,29 @@ fn a_literal_takes_its_carriers_unit_not_the_one_its_number_agrees_in() {
 
 #[test]
 fn a_stored_value_with_no_text_is_a_literal_in_its_carriers_unit() {
-    let text = |value: &LegacyValue, carrier: Option<&str>| {
+    let text = |value: &StoredValue, carrier: Option<&str>| {
         let node = super::stored_literal(value, carrier)?;
         let wire = json::to_value(Expression::Neutral(Neutral(node))).unwrap();
         Some(wire["value"]["text"].as_str().unwrap().to_owned())
     };
-    let degrees = LegacyValue::Angle(Angle::new(12.5_f64.to_radians()).unwrap());
+    let degrees = StoredValue::Angle(Angle::new(12.5_f64.to_radians()).unwrap());
     assert_eq!(
         text(&degrees, Some("App::PropertyAngle")).as_deref(),
         Some("12.5[deg]")
     );
     assert_eq!(text(&degrees, None), None);
-    let length = LegacyValue::Length(Length::new(-3.0).unwrap());
+    let length = StoredValue::Length(Length::new(-3.0).unwrap());
     assert_eq!(text(&length, None).as_deref(), Some("-3[mm]"));
 }
 
 #[test]
 fn a_literal_is_the_shortest_decimal_at_fifteen_significant_digits() {
-    let length = LegacyValue::Length(Length::new(5.751_842_036_105_048).unwrap());
+    let length = StoredValue::Length(Length::new(5.751_842_036_105_048).unwrap());
     assert_eq!(
         literal_text("5.751842036105048", &length, Some("App::PropertyLength")).as_deref(),
         Some("5.75184203610505[mm]")
     );
-    let tenth = LegacyValue::Length(Length::new(0.300_000_000_000_000_04).unwrap());
+    let tenth = StoredValue::Length(Length::new(0.300_000_000_000_000_04).unwrap());
     assert_eq!(
         literal_text("0.30000000000000004", &tenth, None).as_deref(),
         Some("0.3[mm]")

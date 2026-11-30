@@ -286,7 +286,6 @@ mod tests {
             id: vertex_id.clone(),
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
@@ -295,7 +294,6 @@ mod tests {
                 vertex: vertex_id,
                 pcurves: Vec::new(),
             },
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: face_id,
@@ -306,7 +304,6 @@ mod tests {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         let witnesses = face_vertices(&ir);
         let [Some(points)] = witnesses.as_slice() else {

@@ -1,10 +1,6 @@
 //! Pattern, sweep and scalar operand lane binding.
 
 use super::assembly::is_supplemental_config_lane;
-use super::axes::{
-    compact_line_reference_directions, declared_line_reference_directions,
-    linear_pattern_display_directions, temporary_axis_reference, typed_linear_pattern_dimensions,
-};
 use super::component_paths::is_dissected_profile_feature;
 use super::endpoints::{
     alternate_current_indexed_curve_endpoint_indices, compact_indexed_curve_endpoint_indices,
@@ -15,7 +11,7 @@ use super::markers::{
     current_reverse_incidence_endpoint_offsets, linked_profile_point, relation_bindings,
 };
 use super::operands::resolve_scalar_operand_markers;
-use super::reference_geometry::explicit_reference_plane_frame;
+use super::patterns::{pattern_operands, PatternOperands};
 use super::relation_records::{feature_intervals, relation_instances};
 use super::scalars::FeatureObjectNames;
 use super::selections::{
@@ -32,8 +28,9 @@ use crate::history::project::pattern::parse_count;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed, PatternTransform};
+use cadmpeg_ir::features::patterns::{
+    LinearPatternDirection, PatternForm, PatternKind, PatternSeed, PatternTransform,
+};
 use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -43,7 +40,6 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
-const EPS_BINDINGS_BIND_PATTERN_INPUTS_E12: f64 = 1e-12;
 const EPS_BINDINGS_BIND_DETACHED_SPATIAL_RELATION_OBJECTS_E9: f64 = 1e-9;
 
 pub(super) fn history_metadata_ids(histories: &[crate::records::FeatureHistory]) -> HashSet<&str> {
@@ -59,597 +55,167 @@ pub(super) fn history_metadata_ids(histories: &[crate::records::FeatureHistory])
     ids
 }
 
-/// Bind pattern operands carried by adjacent feature-input objects.
+/// Bind pattern operands carried by feature-input objects.
 pub(crate) fn bind_pattern_inputs(
     model_features: &mut [cadmpeg_ir::features::Feature],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let metadata_ids = history_metadata_ids(histories);
-    let history_features = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .collect::<Vec<_>>();
     let mut model_by_native = HashMap::new();
     for (index, feature) in model_features.iter().enumerate() {
         if let Some(native) = &feature.native_ref {
             model_by_native.insert(native.clone(), index);
         }
     }
-    let mut curve_seed_assignments = Vec::<(usize, cadmpeg_ir::features::FeatureId)>::new();
-    let mut curve_path_assignments =
-        Vec::<(usize, cadmpeg_ir::features::FeatureId, PathRef)>::new();
-    let mut pattern_seed_assignments = Vec::<(usize, cadmpeg_ir::features::FeatureId)>::new();
-    let mut circular_axis_assignments = Vec::<(usize, FinitePoint3, UnitVector3)>::new();
-    let mut linear_direction_assignments = Vec::<(usize, FeatureDirection3)>::new();
-    let mut mirror_plane_assignments = Vec::<(usize, Point3, Vector3)>::new();
-
-    for lane in lanes {
-        let discovered_identities;
-        let generated_identities = if lane.generated_surface_identities.is_empty() {
-            discovered_identities = generated_surface_identities(lane)?;
-            &discovered_identities
-        } else {
-            &lane.generated_surface_identities
+    let patterns = pattern_operands(histories, lanes)?;
+    for record in histories.iter().flat_map(|history| &history.features) {
+        let Some((operands, &index)) = patterns
+            .get(&record.id)
+            .zip(model_by_native.get(&record.id))
+        else {
+            continue;
         };
-        // `lanes::admit` compares every stored name offset with the offset
-        // `object_names` read out of `native_payload`, so an admitted name
-        // offset is an index of that payload. It is narrowed once here, where
-        // that proof holds, and the objects below carry `usize` offsets.
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = history_features
-            .iter()
-            .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
-            .filter_map(|feature| {
-                let offset = usize::try_from(names.of(feature)?.offset).ok()?;
-                Some((offset, *feature))
-            })
-            .collect::<Vec<_>>();
-        starts.sort_unstable_by_key(|(left, _)| *left);
-        for (start_index, (_, feature)) in starts.iter().enumerate() {
-            let has_derived_cosmetic_thread_output =
-                starts.get(start_index + 1).is_some_and(|(_, candidate)| {
-                    candidate.input_class.as_deref() == Some("moDerivedCosmeticThread_c")
-                });
-            // The end of this pattern's object is the next object name's
-            // offset, or the end of the payload when this is the last one.
-            // Both are inside `native_payload`: an object name states the
-            // payload bytes at its own offset, and `SldprtNative::load_with_context`
-            // refuses a name whose offset the payload does not state.
-            let pattern_object_end = || {
-                let next = start_index + 1 + usize::from(has_derived_cosmetic_thread_output);
-                match starts.get(next) {
-                    Some((offset, _)) => *offset,
-                    None => lane.native_payload.len(),
-                }
-            };
-            if native_object_class(feature.input_class.as_deref().unwrap_or_default())
-                == NativeClassKind::MirrorPattern
-            {
-                let Some(&model_index) = model_by_native.get(feature.id.as_str()) else {
-                    continue;
-                };
-                let needs_plane = match model_features[model_index].evaluation.definition() {
-                    FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) => {
-                        pattern.is_unresolved()
-                    }
-                    _ => continue,
-                };
-                if !needs_plane {
-                    continue;
-                }
-                let end = pattern_object_end();
-                let start = starts[start_index].0;
-                if start >= end {
-                    continue;
-                }
-                let object = &lane.native_payload[start..end];
-                if let Ok(Some((origin, normal, _))) = explicit_reference_plane_frame(object) {
-                    mirror_plane_assignments.push((model_index, origin, normal));
-                }
-                // Persistent component paths retain provenance, not a complete
-                // authored seed roster. Neither that provenance nor a nearby
-                // cosmetic thread can supply a missing seed relation.
-                continue;
-            }
-            if feature.input_class.as_deref() == Some("moCirPattern_c") {
-                let Some(&model_index) = model_by_native.get(feature.id.as_str()) else {
-                    continue;
-                };
-                let (needs_seed, needs_axis) = match model_features[model_index]
-                    .evaluation
-                    .definition()
-                {
-                    FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern })
-                        if matches!(
-                            pattern.definition(),
-                            PatternTransform::Unresolved {
-                                form: Some(cadmpeg_ir::features::patterns::PatternForm::Circular)
-                            }
-                        ) =>
-                    {
-                        (seeds.is_empty(), true)
-                    }
-                    FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) => {
-                        (seeds.is_empty(), false)
-                    }
-                    _ => continue,
-                };
-                if !needs_seed && !needs_axis {
-                    continue;
-                }
-                let Some(start) =
-                    Some(starts[start_index].0).filter(|start| *start < pattern_object_end())
+        let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
+            model_features[index].evaluation.definition()
+        else {
+            continue;
+        };
+        let open_path = match pattern.definition() {
+            PatternTransform::CurveDriven { path, .. } => path.is_none(),
+            _ if record.input_class.as_deref() == Some("moCurvePattern_c") => continue,
+            _ => false,
+        };
+        let modeled = |record: &crate::records::Feature| {
+            let index = model_by_native.get(&record.id)?;
+            Some(&model_features[*index])
+        };
+        let seed = match operands.seeds[..] {
+            [seed] if seeds.is_empty() => modeled(seed).map(|seed| seed.id.clone()),
+            _ => None,
+        };
+        let path = match operands.paths[..] {
+            [path] if open_path => modeled(path).and_then(|feature| {
+                let FeatureDefinition::Operation(FeatureOperation::Sketch {
+                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
+                }) = feature.evaluation.definition()
                 else {
-                    continue;
+                    return None;
                 };
-                let end = pattern_object_end();
-                if needs_seed {
-                    if let Some(pattern_source) = feature.source_value() {
-                        let seed_candidates = generated_identities
-                            .iter()
-                            .filter(|identity| {
-                                usize::try_from(identity.offset)
-                                    .ok()
-                                    .is_some_and(|offset| (start..end).contains(&offset))
-                            })
-                            .filter(|identity| {
-                                identity.components.first().is_some_and(|component| {
-                                    View::u32_le_at(component.type_signature.as_ref(), 4)
-                                        == Some(pattern_source)
-                                })
-                            })
-                            .filter(|identity| {
-                                identity.components.last().is_some_and(|component| {
-                                    View::u32_le_at(component.type_signature.as_ref(), 4)
-                                        == Some(identity.feature_source_id.value())
-                                        && component.local_id == Some(identity.local_identity)
-                                })
-                            })
-                            .filter_map(|identity| {
-                                let mut matches = history_features.iter().filter(|candidate| {
-                                    candidate.source_value()
-                                        == Some(identity.feature_source_id.value())
-                                });
-                                let seed = matches.next()?;
-                                matches.next().is_none().then_some(seed.id.as_str())
-                            })
-                            .filter_map(|native| model_by_native.get(native).copied())
-                            .filter(|seed_index| *seed_index != model_index)
-                            .map(|seed_index| &model_features[seed_index].id);
-                        let mut seeds = seed_candidates.collect::<Vec<_>>();
-                        seeds.sort_unstable_by(Ord::cmp);
-                        seeds.dedup();
-                        if let [seed] = seeds.as_slice() {
-                            pattern_seed_assignments.push((model_index, (*seed).clone()));
-                        }
-                    }
-                }
-                if needs_axis {
-                    if let Some(axis) = temporary_axis_reference(&lane.native_payload, start, end) {
-                        circular_axis_assignments.push((model_index, axis.0, axis.1));
-                    }
-                }
-                continue;
-            }
-            if feature.input_class.as_deref() == Some("moLPattern_c") {
-                let Some(&model_index) = model_by_native.get(feature.id.as_str()) else {
-                    continue;
-                };
-                let object_start = Some(starts[start_index].0);
-                let end = pattern_object_end();
-                if matches!(&(model_features[model_index].evaluation.definition()),
-                    FeatureDefinition::Operation(FeatureOperation::Pattern {
-                        pattern: admitted_pattern,
-                        ..
-                    }) if matches!(
-                        admitted_pattern.definition(),
-                        PatternTransform::Unresolved {
-                            form: Some(cadmpeg_ir::features::patterns::PatternForm::Linear)
-                        }
-                    )
-                ) {
-                    if let Some((spacing, count)) =
-                        object_start.filter(|start| *start < end).and_then(|start| {
-                            typed_linear_pattern_dimensions(
-                                feature,
-                                lane,
-                                start,
-                                pattern_object_end(),
-                            )
-                        })
-                    {
-                        let admitted = PatternKind::new(PatternTransform::Linear {
-                            direction: None,
-                            spacing,
-                            count,
-                            second: None,
-                            omitted_instances: Vec::new(),
-                            symmetric: false,
-                        })
-                        .map_err(|message| cadmpeg_core::CodecError::Malformed(message.into()))?;
-                        model_features[model_index]
-                            .evaluation
-                            .edit(|definition, _| {
-                                if let FeatureDefinition::Operation(FeatureOperation::Pattern {
-                                    pattern,
-                                    ..
-                                }) = definition
-                                {
-                                    *pattern = admitted;
-                                }
-                            });
-                    }
-                }
-                let needs_direction = match model_features[model_index].evaluation.definition() {
-                    FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) => {
-                        let PatternTransform::Linear { direction, .. } = pattern.definition()
-                        else {
-                            continue;
-                        };
-                        direction.is_none()
-                    }
-                    _ => continue,
-                };
-                if !needs_direction {
-                    continue;
-                }
-                // Source order and generated-thread adjacency do not establish
-                // which feature the pattern repeats. Keep the seed unresolved.
-                let mut declarations = Vec::new();
-                for class in &lane.classes {
-                    if class.name == "moLineRef_w"
-                        && class.offset > u64_from_index(starts[start_index].0)
-                        && class.offset < u64_from_index(end)
-                    {
-                        declarations.push(class);
-                    }
-                }
-                let mut directions = Vec::new();
-                for class in &declarations {
-                    let declared =
-                        declared_line_reference_directions(&lane.native_payload, class.offset, end);
-                    directions.extend(declared);
-                }
-                if let Some(start) = object_start {
-                    let mut excluded_handles = Vec::new();
-                    for class in &declarations {
-                        if let Ok(offset) = usize::try_from(class.offset) {
-                            excluded_handles.extend([offset + 136, offset + 144]);
-                        }
-                    }
-                    let compact = compact_line_reference_directions(
-                        &lane.native_payload,
-                        start,
-                        end,
-                        &excluded_handles,
-                    );
-                    directions.extend(compact);
-                    if directions.is_empty() {
-                        let first_spacing_m = feature
-                            .parameters
-                            .get("D3")
-                            .and_then(|value| {
-                                crate::history::literals::parse_positive_dimension_length_mm(value)
-                            })
-                            .map(|value| value.get() / 1000.0);
-                        let second_spacing_m = feature
-                            .parameters
-                            .get("D4")
-                            .and_then(|value| {
-                                crate::history::literals::parse_positive_dimension_length_mm(value)
-                            })
-                            .map(|value| value.get() / 1000.0);
-                        let display = linear_pattern_display_directions(
-                            &lane.native_payload,
-                            start,
-                            end,
-                            &lane.names,
-                            [first_spacing_m, second_spacing_m],
-                        );
-                        directions.extend(display);
-                    }
-                }
-                let mut unique_directions = Vec::new();
-                for direction in directions
-                    .into_iter()
-                    .map(FeatureDirection3::from_unit_without_small_components)
-                {
-                    if !unique_directions
-                        .iter()
-                        .any(|candidate: &FeatureDirection3| {
-                            let candidate = candidate.get();
-                            let direction = direction.get();
-                            let dot = candidate.x * direction.x
-                                + candidate.y * direction.y
-                                + candidate.z * direction.z;
-                            (dot.abs() - 1.0).abs() <= EPS_BINDINGS_BIND_PATTERN_INPUTS_E12
-                        })
-                    {
-                        unique_directions.push(direction);
-                    }
-                }
-                if matches!(unique_directions.len(), 1 | 2) {
-                    linear_direction_assignments.extend(
-                        unique_directions
-                            .into_iter()
-                            .map(|direction| (model_index, direction)),
-                    );
-                }
-                continue;
-            }
-            if feature.input_class.as_deref() != Some("moCurvePattern_c") {
-                continue;
-            }
-            let Some(&model_index) = model_by_native.get(feature.id.as_str()) else {
-                continue;
-            };
-            let (needs_seed, needs_path) = match model_features[model_index].evaluation.definition()
-            {
-                FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) => {
-                    let PatternTransform::CurveDriven { path, .. } = pattern.definition() else {
-                        continue;
-                    };
-                    (seeds.is_empty(), path.is_none())
-                }
-                _ => continue,
-            };
-            if needs_seed {
-                if let Some((_, seed)) = start_index
-                    .checked_sub(1)
-                    .and_then(|index| starts.get(index))
-                {
-                    if let Some(&seed_index) = model_by_native.get(seed.id.as_str()) {
-                        let seed = model_features[seed_index].id.clone();
-                        curve_seed_assignments.push((model_index, seed));
-                    }
-                }
-            }
-            if !needs_path {
-                continue;
-            }
-            let Some((_, target)) = starts.get(start_index + 1) else {
-                continue;
-            };
-            if target.input_class.as_deref() != Some("moProfileFeature_c") {
-                continue;
-            }
-            let Some(&target_index) = model_by_native.get(target.id.as_str()) else {
-                continue;
-            };
-            let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            }) = model_features[target_index].evaluation.definition()
+                Some((feature.id.clone(), PathRef::Sketch(sketch.clone())))
+            }),
+            _ => None,
+        };
+        let bound = bound_pattern(pattern, operands, record)?;
+        let feature = &mut model_features[index];
+        feature.dependencies.extend(seed.clone());
+        let (dependency, path) = path.unzip();
+        feature.dependencies.extend(dependency);
+        feature.evaluation.edit(|definition, _| {
+            let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }) =
+                definition
             else {
-                continue;
+                return;
             };
-            let dependency = model_features[target_index].id.clone();
-            let sketch = sketch.clone();
-            curve_path_assignments.push((model_index, dependency, PathRef::Sketch(sketch)));
-        }
-    }
-    pattern_seed_assignments.extend(curve_seed_assignments);
-    let mut seeds_by_pattern = HashMap::<usize, Vec<cadmpeg_ir::features::FeatureId>>::new();
-    for (index, seed) in pattern_seed_assignments {
-        let candidates = seeds_by_pattern.entry(index).or_default();
-        if !candidates.contains(&seed) {
-            candidates.push(seed);
-        }
-    }
-    for (index, mut candidates) in seeds_by_pattern {
-        if candidates.len() != 1 {
-            continue;
-        }
-        let Some(seed) = candidates.pop() else {
-            continue;
-        };
-        model_features[index].dependencies.insert(seed.clone());
-        model_features[index].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-                definition
-            {
-                if seeds.is_empty() {
-                    seeds.push(PatternSeed::Feature(seed));
-                }
+            seeds.extend(seed.map(PatternSeed::Feature));
+            if let Some(bound) = bound {
+                *pattern = bound;
             }
-        });
-    }
-    let mut paths_by_pattern = HashMap::<usize, Vec<_>>::new();
-    for (index, dependency, path) in curve_path_assignments {
-        let candidates = paths_by_pattern.entry(index).or_default();
-        if !candidates
-            .iter()
-            .any(|(existing_dependency, existing_path)| {
-                existing_dependency == &dependency && existing_path == &path
-            })
-        {
-            candidates.push((dependency, path));
-        }
-    }
-    for (index, mut candidates) in paths_by_pattern {
-        if candidates.len() != 1 {
-            continue;
-        }
-        let Some((dependency, path)) = candidates.pop() else {
-            continue;
-        };
-        model_features[index].dependencies.insert(dependency);
-        model_features[index].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-                definition
-            {
-                if let Some(slot) = pattern.curve_path_mut() {
-                    if slot.is_none() {
-                        *slot = Some(path);
-                    }
-                }
-            }
-        });
-    }
-    let mut linear_directions_by_pattern = HashMap::<usize, Vec<FeatureDirection3>>::new();
-    for (index, direction) in linear_direction_assignments {
-        let candidates = linear_directions_by_pattern.entry(index).or_default();
-        if !candidates.contains(&direction) {
-            candidates.push(direction);
-        }
-    }
-    for (index, candidates) in linear_directions_by_pattern {
-        let native = model_features[index]
-            .native_ref
-            .as_deref()
-            .and_then(|native| history_features.iter().find(|feature| feature.id == native));
-        let parameters = native.and_then(|feature| {
-            Some((
-                feature.parameters.get("D4").and_then(|value| {
-                    crate::history::literals::parse_positive_dimension_length_mm(value)
-                })?,
-                feature.parameters.get("D2")?.parse::<u32>().ok()?,
-            ))
-        });
-        let mut edit_result = Ok(());
-        model_features[index].evaluation.edit(|definition, _| {
-            edit_result = (|| {
-                if let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-                    definition
-                {
-                    let PatternTransform::Linear {
-                        direction,
-                        spacing,
-                        count,
-                        second,
-                        omitted_instances,
-                        symmetric,
-                    } = pattern.definition()
-                    else {
-                        return Ok(());
-                    };
-                    let mut direction = *direction;
-                    let mut second = second.clone();
-                    match candidates.as_slice() {
-                        [first] if direction.is_none() => direction = Some(*first),
-                        [first, second_direction] => {
-                            if let (true, true, Some((spacing, count))) =
-                                (direction.is_none(), second.is_none(), parameters)
-                            {
-                                direction = Some(*first);
-                                second =
-                                    Some(cadmpeg_ir::features::patterns::LinearPatternDirection {
-                                        direction: *second_direction,
-                                        spacing,
-                                        count,
-                                        symmetric: false,
-                                    });
-                            }
-                        }
-                        _ => {}
-                    }
-                    *pattern = PatternKind::new(PatternTransform::Linear {
-                        direction,
-                        spacing: *spacing,
-                        count: *count,
-                        second,
-                        omitted_instances: omitted_instances.clone(),
-                        symmetric: *symmetric,
-                    })
-                    .map_err(|message| cadmpeg_core::CodecError::Malformed(message.into()))?;
-                }
-                Ok::<_, cadmpeg_core::CodecError>(())
-            })();
-        });
-        edit_result?;
-    }
-    let mut mirror_planes_by_pattern = HashMap::<usize, Vec<_>>::new();
-    for (index, origin, normal) in mirror_plane_assignments {
-        let candidates = mirror_planes_by_pattern.entry(index).or_default();
-        if !candidates.contains(&(origin, normal)) {
-            candidates.push((origin, normal));
-        }
-    }
-    for (index, candidates) in mirror_planes_by_pattern {
-        let [(origin, normal)] = candidates.as_slice() else {
-            continue;
-        };
-        if matches!(
-            model_features[index].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. })
-                if pattern.is_unresolved()
-        ) {
-            let admitted = PatternKind::new(PatternTransform::Mirror {
-                plane_origin: admitted_point(*origin)?,
-                plane_normal: admitted_direction(*normal)?,
-            })
-            .map_err(|message| cadmpeg_core::CodecError::Malformed(message.into()))?;
-            model_features[index].evaluation.edit(|definition, _| {
-                if let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-                    definition
-                {
-                    *pattern = admitted;
-                }
-            });
-        }
-    }
-    let mut circular_axes_by_pattern = HashMap::<usize, Vec<(FinitePoint3, UnitVector3)>>::new();
-    for (index, origin, direction) in circular_axis_assignments {
-        let candidates = circular_axes_by_pattern.entry(index).or_default();
-        if !candidates.contains(&(origin, direction)) {
-            candidates.push((origin, direction));
-        }
-    }
-    for (index, candidates) in circular_axes_by_pattern {
-        let [(axis_origin, axis_dir)] = candidates.as_slice() else {
-            continue;
-        };
-        let Some(native_ref) = model_features[index].native_ref.as_deref() else {
-            continue;
-        };
-        let Some(native) = history_features
-            .iter()
-            .find(|feature| feature.id == native_ref)
-        else {
-            continue;
-        };
-        let Some(angle) = native
-            .parameters
-            .get("Angle")
-            .and_then(|value| parse_positive_angle_rad(value))
-        else {
-            continue;
-        };
-        let Some(count) = native
-            .parameters
-            .get("Count")
-            .and_then(|value| parse_count(value))
-        else {
-            continue;
-        };
-        if !matches!(
-            model_features[index].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. })
-                if matches!(
-                    pattern.definition(),
-                    PatternTransform::Unresolved {
-                        form: Some(cadmpeg_ir::features::patterns::PatternForm::Circular)
-                    }
-                )
-        ) {
-            continue;
-        }
-        let admitted = PatternKind::new(PatternTransform::Circular {
-            axis_origin: *axis_origin,
-            axis_dir: FeatureDirection3::from(*axis_dir),
-            angle,
-            count,
-        })
-        .map_err(|message| cadmpeg_core::CodecError::Malformed(message.into()))?;
-        model_features[index].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-                definition
-            {
-                *pattern = admitted;
+            if let (Some(path), Some(slot)) = (path, pattern.curve_path_mut()) {
+                *slot = Some(path);
             }
         });
     }
     Ok(())
+}
+
+/// The layout of `pattern`, whose record is `record`, with the operands that
+/// it lacks.
+fn bound_pattern(
+    pattern: &PatternKind,
+    operands: &PatternOperands<'_>,
+    record: &crate::records::Feature,
+) -> Result<Option<PatternKind>, cadmpeg_core::CodecError> {
+    let text = |name: &str| record.parameters.get(name).map(String::as_str);
+    let linear = |spacing, count, second: &Option<LinearPatternDirection>| {
+        let run = text("D4")
+            .and_then(crate::history::literals::parse_positive_dimension_length_mm)
+            .zip(text("D2").and_then(|text| text.parse::<u32>().ok()));
+        let (direction, second) = match (&operands.directions[..], second, run) {
+            ([first], second, _) => (Some((*first).into()), second.clone()),
+            ([first, direction], None, Some((spacing, count))) => (
+                Some((*first).into()),
+                Some(LinearPatternDirection {
+                    direction: (*direction).into(),
+                    spacing,
+                    count,
+                    symmetric: false,
+                }),
+            ),
+            (_, second, _) => (None, second.clone()),
+        };
+        (direction, spacing, count, second)
+    };
+    let transform = match pattern.definition() {
+        PatternTransform::Linear {
+            direction: None,
+            spacing,
+            count,
+            second,
+            omitted_instances,
+            symmetric,
+        } => {
+            let (direction, spacing, count, second) = linear(*spacing, *count, second);
+            PatternTransform::Linear {
+                direction,
+                spacing,
+                count,
+                second,
+                omitted_instances: omitted_instances.clone(),
+                symmetric: *symmetric,
+            }
+        }
+        PatternTransform::Unresolved { form } => match (form, operands.run) {
+            (Some(PatternForm::Linear), Some(run)) => {
+                let (direction, spacing, count, second) = linear(run.spacing.1, run.count.1, &None);
+                PatternTransform::Linear {
+                    direction,
+                    spacing,
+                    count,
+                    second,
+                    omitted_instances: Vec::new(),
+                    symmetric: false,
+                }
+            }
+            (Some(PatternForm::Circular), _) => {
+                let ([axis], Some(angle), Some(count)) = (
+                    &operands.axes[..],
+                    text("Angle").and_then(parse_positive_angle_rad),
+                    text("Count").and_then(parse_count),
+                ) else {
+                    return Ok(None);
+                };
+                PatternTransform::Circular {
+                    axis_origin: axis.origin,
+                    axis_dir: axis.direction.into(),
+                    angle,
+                    count,
+                }
+            }
+            _ => {
+                let [(origin, normal, _)] = operands.planes[..] else {
+                    return Ok(None);
+                };
+                PatternTransform::Mirror {
+                    plane_origin: admitted_point(origin)?,
+                    plane_normal: admitted_direction(normal)?,
+                }
+            }
+        },
+        _ => return Ok(None),
+    };
+    PatternKind::new(transform)
+        .map(Some)
+        .map_err(|message| cadmpeg_core::CodecError::Malformed(message.into()))
 }
 
 /// Admits a pattern axis or plane point read from solved `SolidWorks` geometry.
