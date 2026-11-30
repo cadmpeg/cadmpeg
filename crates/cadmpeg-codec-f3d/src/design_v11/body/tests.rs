@@ -214,7 +214,7 @@ impl Document {
             owner: Some(ParameterOwner::Feature(self.id())),
             position: None,
             name: None,
-            kind,
+            kind: Some(kind),
             unit: None,
             definition: ParameterDefinition::Unset,
             value: Some(value),

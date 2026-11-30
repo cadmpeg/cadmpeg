@@ -257,9 +257,9 @@ fn binding(
             return None;
         };
         if parameter.kind
-            != cadmpeg_ir::design::units::ValueKind::Quantity(
+            != Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                 cadmpeg_ir::design::units::Quantity::LENGTH,
-            )
+            ))
         {
             return None;
         }
@@ -515,9 +515,9 @@ fn same_side_span(
             };
             if name.as_str() != role
                 || parameter.kind
-                    != cadmpeg_ir::design::units::ValueKind::Quantity(
+                    != Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                         cadmpeg_ir::design::units::Quantity::LENGTH,
-                    )
+                    ))
             {
                 return None;
             }
@@ -571,7 +571,7 @@ fn taper(
     const EPS_TAPER_PARAMETER_MATCH: f64 = 1e-12;
     let value = Angle::new(value.get())?;
     let mut matches = parameters.iter().filter(|parameter| {
-        parameter.kind == cadmpeg_ir::design::units::ValueKind::Quantity(cadmpeg_ir::design::units::Quantity::ANGLE)
+        parameter.kind == Some(cadmpeg_ir::design::units::ValueKind::Quantity(cadmpeg_ir::design::units::Quantity::ANGLE))
             && matches!(parameter.source_settings.get(&cadmpeg_ir::codec_name!("f3d:role")), Some(NativeOption::Text(Dimension::Literal(name))) if name.as_str() == role)
             && matches!(&parameter.value, Some(ParameterValue::Number(number)) if (number.get() - value.get()).abs() <= EPS_TAPER_PARAMETER_MATCH)
     });
@@ -941,7 +941,7 @@ mod tests {
             owner: Some(ParameterOwner::Feature(feature.clone())),
             position: None,
             name: None,
-            kind: ValueKind::Quantity(Quantity::LENGTH),
+            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: None,
             definition: ParameterDefinition::Unset,
             value: Some(ParameterValue::Number(FiniteReal::new(value).unwrap())),
@@ -1270,7 +1270,7 @@ mod tests {
     fn added_material_taper_negates_the_bound_parameter() {
         let feature = FeatureId::mint("f3d:model:feature#test").unwrap();
         let mut parameter = parameter(&feature, "TaperAngle", 0.2);
-        parameter.kind = ValueKind::Quantity(Quantity::ANGLE);
+        parameter.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
         let mut omitted = Vec::new();
         assert_eq!(
             taper(

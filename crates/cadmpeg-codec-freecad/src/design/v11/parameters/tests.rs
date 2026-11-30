@@ -74,7 +74,7 @@ fn a_property_bound_to_a_named_constraint_is_a_neutral_expression() {
             .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("width")
     );
-    assert_eq!(width.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(width.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn a_dimensionless_reference_bound_to_a_length_is_in_millimetres() {
 </Properties></Object></ObjectData></Document>"#;
     let ir = decode(&archive(document));
     let distance = parameter(&ir, "fcstd:design:parameter#Sketch:constraint:1");
-    assert_eq!(distance.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(distance.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     let (text, refs) = neutral(distance);
     assert_eq!(text, "$0 * 1[mm]");
     assert_eq!(refs.len(), 1);
@@ -140,7 +140,7 @@ fn a_dimensionless_reference_bound_to_an_angle_is_in_degrees() {
 </Properties></Object></ObjectData></Document>"#;
     let ir = decode(&archive(document));
     let angle = parameter(&ir, "fcstd:design:parameter#Sketch:constraint:1");
-    assert_eq!(angle.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(angle.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     let (text, refs) = neutral(angle);
     assert_eq!(text, "$0 * 1[deg]");
     assert_eq!(refs.len(), 1);
@@ -168,26 +168,35 @@ fn a_cell_of_unknown_quantity_is_an_assumed_real_that_a_lone_reference_keeps() {
     let ir = decoded.ir();
     assert_valid_document(ir);
     let cell = parameter(ir, "fcstd:design:parameter#Sheet:cell:A1");
-    assert_eq!(cell.kind, ValueKind::Quantity(Quantity::REAL));
-    let assumed = crate::loss::FreecadLossCode::ParameterQuantityAssumed.note("");
-    assert_eq!(assumed.code.to_string(), "fcstd/parameter.quantity-assumed");
+    assert_eq!(cell.kind, None);
+    let unkinded = crate::loss::FreecadLossCode::ParameterKindUnread.note("");
+    assert_eq!(unkinded.code.to_string(), "fcstd/parameter.kind-unread");
     assert!(
         decoded
             .report()
             .losses
             .iter()
-            .any(|loss| loss.code == assumed.code && loss.message.contains("Sheet:cell:A1")),
+            .any(|loss| loss.code == unkinded.code && loss.message.contains("Sheet:cell:A1")),
         "{:?}",
         decoded.report().losses
     );
-    // The constraint bound to the cell keeps its dependency as a reference.
+    // The constraint bound to the cell keeps its dependency beside its text.
     let distance = parameter(ir, "fcstd:design:parameter#Sketch:constraint:1");
+    let cadmpeg_ir::design::parameter::ParameterDefinition::Expression(Expression::Source {
+        tokens,
+        unplaced,
+        ..
+    }) = &distance.definition
+    else {
+        panic!("{:?}", distance.definition);
+    };
     assert_eq!(
-        neutral(distance),
-        (
-            "$0 * 1[mm]".to_owned(),
-            vec!["fcstd:design:parameter#Sheet:cell:A1".to_owned()]
-        )
+        json::to_value(tokens).unwrap(),
+        cadmpeg_core::json!([{"kind": "text", "value": "Sheet.w"}])
+    );
+    assert_eq!(
+        json::to_value(unplaced).unwrap()[0]["target"]["value"],
+        "fcstd:design:parameter#Sheet:cell:A1"
     );
 }
 
@@ -214,7 +223,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
     let cell =
         |address: &str| parameter(&ir, &format!("fcstd:design:parameter#Sheet:cell:{address}"));
     let text = |address: &str, text: &str| {
-        assert_eq!(cell(address).kind, ValueKind::Text, "{address}");
+        assert_eq!(cell(address).kind, Some(ValueKind::Text), "{address}");
         assert_eq!(
             cell(address).value,
             Some(cadmpeg_ir::design::parameter::ParameterValue::Text(
@@ -229,10 +238,10 @@ fn a_cell_reads_its_content_as_freecad_does() {
     text("A5", "-5 mm");
     text("A10", "note");
 
-    assert_eq!(cell("A4").kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(cell("A4").kind, Some(ValueKind::Quantity(Quantity::REAL)));
     assert_eq!(neutral(cell("A4")), ("2 * 3".to_owned(), Vec::new()));
 
-    assert_eq!(cell("A6").kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(cell("A6").kind, Some(ValueKind::Quantity(Quantity::REAL)));
     assert_eq!(neutral(cell("A6")), ("1 / 2".to_owned(), Vec::new()));
     assert_eq!(
         cell("A6").value,
@@ -240,7 +249,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
     );
 
     // A display unit of the cell's quantity is the parameter's unit.
-    assert_eq!(cell("A7").kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(cell("A7").kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(neutral(cell("A7")), ("2[in]".to_owned(), Vec::new()));
     assert_eq!(
         cell("A7").unit,
@@ -256,7 +265,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
     // A unit with no symbol keeps the source's text. A display unit of a
     // quantity cell that is no neutral unit is a native option; that of a
     // text cell is a source setting.
-    assert_eq!(cell("A8").kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(cell("A8").kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         cell("A8").value,
         FiniteReal::new(300.0).map(cadmpeg_ir::design::parameter::ParameterValue::Number)
@@ -284,7 +293,9 @@ fn a_cell_reads_its_content_as_freecad_does() {
     // A unit of a dimension the vocabulary does not type is a native kind.
     assert_eq!(
         cell("A9").kind,
-        ValueKind::Native(cadmpeg_core::text::NonBlankString::new("mA".to_owned()).unwrap())
+        Some(ValueKind::Native(
+            cadmpeg_core::text::NonBlankString::new("mA".to_owned()).unwrap()
+        ))
     );
     assert_eq!(
         cell("A9").value,
@@ -297,7 +308,7 @@ fn a_stored_angle_is_a_literal_in_degrees() {
     let ir = decode(CORE_OPERATIONS);
     let angle = parameter(&ir, "fcstd:design:parameter#Draft:Angle");
     assert_eq!(neutral(angle), ("5[deg]".to_owned(), Vec::new()));
-    assert_eq!(angle.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(angle.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
 }
 
 fn literal_text(text: &str, value: &StoredValue, carrier: Option<&str>) -> Option<String> {
@@ -385,7 +396,7 @@ fn sheet_cells_are_parameters_named_by_their_alias() {
     };
     let width = "fcstd:design:parameter#Sheet:cell:A1".to_owned();
     assert_eq!(name("A1").as_deref(), Some("w"));
-    assert_eq!(cell("A1").kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(cell("A1").kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(neutral(cell("A1")), ("12[mm]".to_owned(), Vec::new()));
     let settings = json::to_value(&cell("A1").source_settings).unwrap();
     assert_eq!(
@@ -398,7 +409,7 @@ fn sheet_cells_are_parameters_named_by_their_alias() {
     );
 
     assert_eq!(name("A2"), None);
-    assert_eq!(cell("A2").kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(cell("A2").kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(cell("A2").value, None);
     assert_eq!(
         neutral(cell("A2")),
@@ -406,7 +417,7 @@ fn sheet_cells_are_parameters_named_by_their_alias() {
     );
 
     for (address, text) in [("A3", "Plate"), ("A4", "note")] {
-        assert_eq!(cell(address).kind, ValueKind::Text);
+        assert_eq!(cell(address).kind, Some(ValueKind::Text));
         assert_eq!(
             cell(address).value,
             Some(cadmpeg_ir::design::parameter::ParameterValue::Text(
@@ -512,13 +523,13 @@ fn a_formula_cell_takes_the_kind_freecad_computes() {
     let quantity = |address: &str, quantity: Quantity| {
         assert_eq!(
             cell(address).kind,
-            ValueKind::Quantity(quantity),
+            Some(ValueKind::Quantity(quantity)),
             "{address}"
         );
         assert!(
             !charged(
                 &losses,
-                crate::loss::FreecadLossCode::ParameterQuantityAssumed,
+                crate::loss::FreecadLossCode::ParameterKindUnread,
                 &id(address)
             ),
             "{address}: {losses:?}"
@@ -534,7 +545,7 @@ fn a_formula_cell_takes_the_kind_freecad_computes() {
     quantity("A12", Quantity::LENGTH);
     quantity("A13", Quantity::REAL);
     for address in ["A4", "A7", "A8"] {
-        assert_eq!(cell(address).kind, ValueKind::Text, "{address}");
+        assert_eq!(cell(address).kind, Some(ValueKind::Text), "{address}");
     }
     assert_eq!(neutral(cell("A3")), ("$0^2".to_owned(), vec![id("A1")]));
 
@@ -551,7 +562,7 @@ fn a_formula_cell_takes_the_kind_freecad_computes() {
     }
 
     // FreeCAD keeps a formula it does not parse as the cell's text.
-    assert_eq!(cell("A14").kind, ValueKind::Text);
+    assert_eq!(cell("A14").kind, Some(ValueKind::Text));
     assert_eq!(
         cell("A14").value,
         Some(cadmpeg_ir::design::parameter::ParameterValue::Text(
@@ -560,14 +571,14 @@ fn a_formula_cell_takes_the_kind_freecad_computes() {
     );
 
     // A formula in a cycle has no kind the file determines.
-    assert_eq!(cell("A15").kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(cell("A15").kind, None);
     assert!(charged(
         &losses,
-        crate::loss::FreecadLossCode::ParameterQuantityAssumed,
+        crate::loss::FreecadLossCode::ParameterKindUnread,
         &id("A15")
     ));
 
-    assert_eq!(cell("A16").kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(cell("A16").kind, Some(ValueKind::Quantity(Quantity::REAL)));
     assert_eq!(cell("A16").value, None);
     assert!(charged(
         &losses,
@@ -631,10 +642,10 @@ fn text_times_a_number_a_linked_label_a_comparison_and_an_aggregate_take_freecad
     let (ir, losses) = decode_with_losses(document);
     let id = |address: &str| format!("fcstd:design:parameter#Sheet:cell:{address}");
     let cell = |address: &str| parameter(&ir, &id(address));
-    let assumed = |address: &str| {
+    let unkinded = |address: &str| {
         charged(
             &losses,
-            crate::loss::FreecadLossCode::ParameterQuantityAssumed,
+            crate::loss::FreecadLossCode::ParameterKindUnread,
             &id(address),
         )
     };
@@ -651,37 +662,37 @@ fn text_times_a_number_a_linked_label_a_comparison_and_an_aggregate_take_freecad
     // label is the named object's label. An integer property and a whole
     // value cell are integers.
     for address in ["B1", "B2", "B3", "B4", "B5", "G1", "G2"] {
-        assert_eq!(cell(address).kind, ValueKind::Text, "{address}");
-        assert!(!assumed(address), "{address}: {losses:?}");
+        assert_eq!(cell(address).kind, Some(ValueKind::Text), "{address}");
+        assert!(!unkinded(address), "{address}: {losses:?}");
         assert!(!integer(address), "{address}: {losses:?}");
     }
 
     // A formula cell holds an integer where its value is whole; the file
     // does not store that value.
-    assert_eq!(cell("G3").kind, ValueKind::Text);
-    assert!(!assumed("G3"), "{losses:?}");
+    assert_eq!(cell("G3").kind, Some(ValueKind::Text));
+    assert!(!unkinded("G3"), "{losses:?}");
     assert!(integer("G3"), "{losses:?}");
     // The cell that takes the number as an `int` carries the one charge; a
     // cell that references it takes its text.
-    assert_eq!(cell("G7").kind, ValueKind::Text);
-    assert!(!assumed("G7"), "{losses:?}");
+    assert_eq!(cell("G7").kind, Some(ValueKind::Text));
+    assert!(!unkinded("G7"), "{losses:?}");
     assert!(!integer("G7"), "{losses:?}");
 
     // A comparison, a truth constant, and a Bool property are bools. `==`
     // compares any two values `FreeCAD` evaluates.
     for address in ["B6", "B7", "E1", "E2", "E3", "E7"] {
-        assert_eq!(cell(address).kind, ValueKind::Boolean, "{address}");
-        assert!(!assumed(address), "{address}: {losses:?}");
+        assert_eq!(cell(address).kind, Some(ValueKind::Boolean), "{address}");
+        assert!(!unkinded(address), "{address}: {losses:?}");
     }
 
     // An aggregate passes over a text value.
     for (address, quantity) in [("B8", Quantity::LENGTH), ("C3", Quantity::LENGTH)] {
         assert_eq!(
             cell(address).kind,
-            ValueKind::Quantity(quantity),
+            Some(ValueKind::Quantity(quantity)),
             "{address}"
         );
-        assert!(!assumed(address), "{address}: {losses:?}");
+        assert!(!unkinded(address), "{address}: {losses:?}");
     }
 
     // FreeCAD raises on a range with a text cell, text times a length or a
@@ -690,12 +701,8 @@ fn text_times_a_number_a_linked_label_a_comparison_and_an_aggregate_take_freecad
     // a comparison with a tuple or `None`. It reads another property of a
     // linked object at run time.
     for address in ["B9", "D1", "D2", "E4", "E5", "E6", "E8", "G4", "G5", "G6"] {
-        assert_eq!(
-            cell(address).kind,
-            ValueKind::Quantity(Quantity::REAL),
-            "{address}"
-        );
-        assert!(assumed(address), "{address}: {losses:?}");
+        assert_eq!(cell(address).kind, None, "{address}");
+        assert!(unkinded(address), "{address}: {losses:?}");
     }
 }
 
@@ -728,10 +735,10 @@ fn a_comparison_freecad_refuses_an_aggregate_and_a_remainder_take_freecads_kind(
     let (ir, losses) = decode_with_losses(document);
     let id = |address: &str| format!("fcstd:design:parameter#Sheet:cell:{address}");
     let cell = |address: &str| parameter(&ir, &id(address));
-    let assumed = |address: &str| {
+    let unkinded = |address: &str| {
         charged(
             &losses,
-            crate::loss::FreecadLossCode::ParameterQuantityAssumed,
+            crate::loss::FreecadLossCode::ParameterKindUnread,
             &id(address),
         )
     };
@@ -740,12 +747,8 @@ fn a_comparison_freecad_refuses_an_aggregate_and_a_remainder_take_freecads_kind(
     // operand of `==`, and a function with a unit error raises: the cell is
     // in error and holds no value.
     for address in ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "J2", "J3"] {
-        assert_eq!(
-            cell(address).kind,
-            ValueKind::Quantity(Quantity::REAL),
-            "{address}"
-        );
-        assert!(assumed(address), "{address}: {losses:?}");
+        assert_eq!(cell(address).kind, None, "{address}");
+        assert!(unkinded(address), "{address}: {losses:?}");
     }
 
     // An aggregate passes over a value that is no number; a quantity object
@@ -753,10 +756,10 @@ fn a_comparison_freecad_refuses_an_aggregate_and_a_remainder_take_freecads_kind(
     for (address, quantity) in [("J1", Quantity::LENGTH), ("K1", Quantity::REAL)] {
         assert_eq!(
             cell(address).kind,
-            ValueKind::Quantity(quantity),
+            Some(ValueKind::Quantity(quantity)),
             "{address}"
         );
-        assert!(!assumed(address), "{address}: {losses:?}");
+        assert!(!unkinded(address), "{address}: {losses:?}");
     }
 }
 
@@ -883,11 +886,11 @@ fn spreadsheet_constants_keep_their_kind_and_units() {
         ("A4", ValueKind::Quantity(Quantity::LENGTH)),
     ] {
         let id = format!("fcstd:design:parameter#Sheet:cell:{address}");
-        assert_eq!(parameter(&ir, &id).kind, kind, "{address}");
+        assert_eq!(parameter(&ir, &id).kind, Some(kind), "{address}");
         assert!(
             !charged(
                 &losses,
-                crate::loss::FreecadLossCode::ParameterQuantityAssumed,
+                crate::loss::FreecadLossCode::ParameterKindUnread,
                 &id
             ),
             "{address}: {losses:?}"
@@ -919,7 +922,7 @@ fn spreadsheet_range_tokens_bind_endpoints_and_report_implicit_members() {
     let check = |address, expected: &[&str], kind, dropped| {
         let key = id(address);
         let cell = parameter(&ir, &key);
-        assert_eq!(cell.kind, ValueKind::Quantity(kind), "{address}");
+        assert_eq!(cell.kind, kind, "{address}");
         let ParameterDefinition::Expression(Expression::Source { tokens, .. }) = &cell.definition
         else {
             panic!("{address}: {:?}", cell.definition);
@@ -948,21 +951,16 @@ fn spreadsheet_range_tokens_bind_endpoints_and_report_implicit_members() {
     check(
         "B1",
         &["sum(", &id("A1"), " : ", &id("A2"), ")"],
-        Quantity::LENGTH,
+        Some(ValueKind::Quantity(Quantity::LENGTH)),
         false,
     );
     check(
         "B2",
         &["sum(", &id("A1"), ":", &id("A3"), ")"],
-        Quantity::LENGTH,
+        Some(ValueKind::Quantity(Quantity::LENGTH)),
         true,
     );
-    check(
-        "B3",
-        &["sum(", &id("A1"), ":Missing)"],
-        Quantity::REAL,
-        true,
-    );
+    check("B3", &["sum(", &id("A1"), ":Missing)"], None, true);
 }
 
 #[test]
@@ -982,7 +980,7 @@ fn spreadsheet_expressions_bind_unicode_aliases() {
         let cell = parameter(&ir, &key);
         assert_eq!(
             cell.kind,
-            ValueKind::Quantity(Quantity::LENGTH),
+            Some(ValueKind::Quantity(Quantity::LENGTH)),
             "{address}"
         );
         assert_eq!(
@@ -1022,7 +1020,7 @@ fn a_spreadsheet_path_through_a_local_link_takes_the_stored_property_kind() {
     let missing = "fcstd:design:parameter#Sheet:cell:A2";
     assert_eq!(
         parameter(&ir, linked).kind,
-        ValueKind::Quantity(Quantity::LENGTH)
+        Some(ValueKind::Quantity(Quantity::LENGTH))
     );
     assert_eq!(parameter(&ir, linked).value, None);
     let expression = json::to_value(&parameter(&ir, linked).definition).unwrap();
@@ -1032,16 +1030,13 @@ fn a_spreadsheet_path_through_a_local_link_takes_the_stored_property_kind() {
     );
     assert!(!charged(
         &losses,
-        crate::loss::FreecadLossCode::ParameterQuantityAssumed,
+        crate::loss::FreecadLossCode::ParameterKindUnread,
         linked
     ));
-    assert_eq!(
-        parameter(&ir, missing).kind,
-        ValueKind::Quantity(Quantity::REAL)
-    );
+    assert_eq!(parameter(&ir, missing).kind, None);
     assert!(charged(
         &losses,
-        crate::loss::FreecadLossCode::ParameterQuantityAssumed,
+        crate::loss::FreecadLossCode::ParameterKindUnread,
         missing
     ));
 }

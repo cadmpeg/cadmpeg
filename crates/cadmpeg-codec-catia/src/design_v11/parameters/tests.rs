@@ -63,7 +63,7 @@ fn neutral(text: &str, refs: &[ParameterRef]) -> ParameterDefinition {
 fn a_literal_parameter_holds_its_stored_value() {
     let result = decode(standard_catpart_with_formula_relation(4, false));
     let thickness = parameter(&result, "Thickness");
-    assert_eq!(thickness.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(thickness.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         thickness.value,
         Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap()))
@@ -95,7 +95,7 @@ fn a_formula_of_unit_arithmetic_is_neutral() {
     let result = decode(standard_catpart_with_formula_relation(4, false));
     let thickness = parameter(&result, "Thickness");
     let output = parameter(&result, "Result");
-    assert_eq!(output.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         output.value,
         Some(ParameterValue::Number(FiniteReal::new(33.0).unwrap()))
@@ -143,7 +143,7 @@ fn a_predicate_keeps_its_source_text_with_resolved_bindings() {
     let x = reference(&parameter(&result, "X").id);
     let y = reference(&parameter(&result, "Y").id);
     let output = parameter(&result, "Result");
-    assert_eq!(output.kind, ValueKind::Boolean);
+    assert_eq!(output.kind, Some(ValueKind::Boolean));
     assert_eq!(output.value, None);
     assert_eq!(
         output.definition,
@@ -175,11 +175,11 @@ fn a_formula_of_an_integer_and_an_angle_is_neutral() {
         "#1_ /2*0.25rad",
     ));
     let input = parameter(&result, "Thickness");
-    assert_eq!(input.kind, ValueKind::Integer);
+    assert_eq!(input.kind, Some(ValueKind::Integer));
     assert_eq!(input.value, Some(ParameterValue::Integer(2)));
     assert_eq!(input.definition, neutral("2", &[]));
     let output = parameter(&result, "Result");
-    assert_eq!(output.kind, ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert_eq!(
         output.definition,
         neutral("$0 * 0.25[rad]", &[reference(&input.id)])
@@ -257,7 +257,7 @@ fn a_formula_that_is_one_text_or_integer_input_is_its_reference() {
             .iter()
             .find(|parameter| parameter.id == formula.id)
             .unwrap();
-        assert_eq!(output.kind, kind);
+        assert_eq!(output.kind.as_ref(), Some(&kind));
         assert_eq!(
             output.definition,
             ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
@@ -297,7 +297,7 @@ fn a_formula_that_is_one_input_of_another_kind_keeps_its_text() {
     let parameters = BTreeMap::from([(&input.id, &input)]);
     for kind in [ValueKind::Boolean, ValueKind::Quantity(Quantity::LENGTH)] {
         assert_eq!(
-            super::whole_reference(&reference(&input.id), "#1_", &kind, &parameters),
+            super::whole_reference(&reference(&input.id), "#1_", Some(&kind), &parameters),
             Expression::Source {
                 dialect: ExpressionDialect::Catia,
                 tokens: vec![ExpressionToken::Text("#1_".into())],
@@ -415,11 +415,9 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
     }
 }
 
-/// A signature that does not declare `value_type` still states the real
-/// kind. That kind is inferred. A signature that declares `Real` states the
-/// same kind, and that kind is derived.
+/// A signature that does not declare `value_type` has the kind of its value.
 #[test]
-fn a_parameter_whose_signature_declares_no_value_type_has_an_inferred_kind() {
+fn a_parameter_whose_signature_declares_no_value_type_has_its_values_kind() {
     let value = crate::formula::record::Value::Real(FiniteReal::new(1.5).unwrap());
     let expression = crate::formula::parameter_expression(&value);
     let admit = |name: &str, ordinal: u32, value_type: Option<&str>| {
@@ -460,7 +458,7 @@ fn a_parameter_whose_signature_declares_no_value_type_has_an_inferred_kind() {
     })
     .unwrap();
     let mut stated = cadmpeg_ir::AnnotationBuilder::new();
-    crate::design_v11::mark_parameter_exactness(&ir, &records, &mut stated).unwrap();
+    crate::design_v11::mark_parameter_exactness(&ir, &mut stated).unwrap();
     let annotations = stated.build();
     let stated = |name: &str| {
         let parameter = ir
@@ -475,7 +473,7 @@ fn a_parameter_whose_signature_declares_no_value_type_has_an_inferred_kind() {
                     == Some(name)
             })
             .unwrap();
-        assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::REAL));
+        assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::REAL)));
         let fields = annotations.exactness()[parameter.id.as_str()].fields();
         (
             parameter.value.clone(),
@@ -489,7 +487,7 @@ fn a_parameter_whose_signature_declares_no_value_type_has_an_inferred_kind() {
         bare_value,
         Some(ParameterValue::Number(FiniteReal::new(1.5).unwrap()))
     );
-    assert_eq!(bare_kind, cadmpeg_ir::Exactness::Inferred);
+    assert_eq!(bare_kind, cadmpeg_ir::Exactness::Derived);
     assert_eq!(bare_definition, cadmpeg_ir::Exactness::Derived);
     assert_eq!(bare_stored, cadmpeg_ir::Exactness::Derived);
     let (_, declared_kind, declared_definition, declared_stored) = stated("declared");

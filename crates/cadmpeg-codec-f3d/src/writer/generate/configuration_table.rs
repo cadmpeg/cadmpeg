@@ -513,7 +513,7 @@ impl Stated {
             .design
             .parameters
             .iter()
-            .map(|parameter| (&parameter.id, &parameter.kind))
+            .map(|parameter| (&parameter.id, parameter.kind.as_ref()))
             .collect::<BTreeMap<_, _>>();
         let mut unavailable = Vec::new();
         for row in &mut self.rows {
@@ -521,7 +521,7 @@ impl Stated {
                 let placed = match self.expressions.get(&(row.id.clone(), id.clone())) {
                     Some(typed) => crate::design_v11::configurations::spelled(typed, &names),
                     None => {
-                        if kinds.get(id).is_some_and(|kind| {
+                        if kinds.get(id).is_some_and(|&kind| {
                             crate::design_v11::parameters::literal(expression, kind).is_some()
                         }) {
                             continue;

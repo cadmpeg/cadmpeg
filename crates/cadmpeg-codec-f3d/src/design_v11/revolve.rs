@@ -34,9 +34,9 @@ fn angle(
     const EPS_ANGLE_MATCH: f64 = 1e-12;
     let mut matches = parameters.iter().filter_map(|parameter| {
         if parameter.kind
-            != cadmpeg_ir::design::units::ValueKind::Quantity(
+            != Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                 cadmpeg_ir::design::units::Quantity::ANGLE,
-            )
+            ))
         {
             return None;
         }

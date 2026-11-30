@@ -122,7 +122,7 @@ impl<'a> Source<'a> {
     ) -> Option<&'a DesignParameter> {
         let mut found = self.parameters.iter().filter(|parameter| {
             parameter.owner.as_ref() == Some(&ParameterOwner::Feature(self.feature.clone()))
-                && parameter.kind == *kind
+                && parameter.kind.as_ref() == Some(kind)
                 && at(parameter)
         });
         let parameter = found.next()?;

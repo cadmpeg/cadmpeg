@@ -108,7 +108,7 @@ fn state(
     let lengths = parameters
         .stated
         .iter()
-        .filter(|parameter| parameter.kind == ValueKind::Quantity(Quantity::LENGTH))
+        .filter(|parameter| parameter.kind == Some(ValueKind::Quantity(Quantity::LENGTH)))
         .map(|parameter| &parameter.id)
         .collect::<BTreeSet<_>>();
     let mut unread = unread::Unread::default();

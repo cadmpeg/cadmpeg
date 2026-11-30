@@ -88,7 +88,7 @@ impl Inputs<'_> {
         let Some(parameter) = projected.next() else {
             return Err("an unprojected parameter");
         };
-        if projected.next().is_some() || parameter.kind != ValueKind::Quantity(quantity) {
+        if projected.next().is_some() || parameter.kind != Some(ValueKind::Quantity(quantity)) {
             return Err("an ambiguous parameter");
         }
         let Some(ParameterValue::Number(cached)) = &parameter.value else {
@@ -830,7 +830,7 @@ mod tests {
             owner: Some(ParameterOwner::Feature(features[0].id.clone())),
             position: None,
             name: None,
-            kind: ValueKind::Quantity(Quantity::LENGTH),
+            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: None,
             definition: ParameterDefinition::Unset,
             value: Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap())),
@@ -1030,7 +1030,7 @@ mod tests {
             owner: Some(ParameterOwner::Feature(feature)),
             position: None,
             name: None,
-            kind: ValueKind::Quantity(Quantity::LENGTH),
+            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: None,
             definition: ParameterDefinition::Unset,
             value: Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap())),
