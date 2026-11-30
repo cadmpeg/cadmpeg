@@ -76,10 +76,10 @@ pub(crate) fn transfer(
     let owned = |object: &str| by_owner.get(object).map_or(&[][..], Vec::as_slice);
     let mut placements = HashMap::new();
     for record in records {
-        placements.insert(
-            record.object.as_str(),
-            placement(ctx, record, owned(&record.object))?,
-        );
+        let owned = owned(&record.object);
+        if super::read_properties(record.kind.as_str(), owned).len() == owned.len() {
+            placements.insert(record.object.as_str(), placement(ctx, record, owned)?);
+        }
     }
     let graph = Graph::new(records, targets);
     let mut losses = Vec::new();

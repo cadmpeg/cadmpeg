@@ -21,7 +21,7 @@ use crate::loss::FreecadLossCode;
 use crate::native::{AnnotationRuntimeType, ObjectRecord};
 
 /// What a dimension's saved reference geometry states: the value the
-/// dimension shows, and its end anchors in the frame of its view.
+/// dimension measures, and its end anchors in the frame of its view.
 pub(crate) struct Measurement {
     pub(crate) value: Option<FiniteReal>,
     pub(crate) anchors: Vec<FiniteVector<2>>,

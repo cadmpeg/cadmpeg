@@ -1774,7 +1774,8 @@ where its line starts. An annotation whose parents lead to no drawing record sta
 `X` and `Y` are sheet millimetres from the origin of what the annotation lies on, with these
 exceptions. A balloon's `X` and `Y`, and a leader's, are multiplied by the view's scale, and a
 leader's are also turned by the view's rotation. A weld symbol's are from its leader's attach
-point. A balloon's `OriginX` and `OriginY` are its `tip` in the view frame. A rich annotation whose
+point. A balloon's `OriginX` and `OriginY` are its `tip` in the view frame, which FreeCAD before 1.0
+draws unturned, so in a turned view they state a tip only where `ProgramVersion` is 1.0 or later. A rich annotation whose
 `OriginCentered` is false states no position. An annotation on a dimension or a balloon states no
 position, since it is not drawn from that label's stored position. `Rotation` turns a note, a
 symbol, and a picture; the rotation of the others stays in `native_options`. A drawing object
@@ -1784,14 +1785,17 @@ A leader's `WayPoints` run from its attach point with y down. `Scalable` multipl
 view's scale, and `RotatesWithParent` turns them with the view. `AutoHorizontal` lays the last
 segment along the sheet's x axis with its length kept. The path states the result of the three and
 they are then consumed. The path is not stated where the view turns and `AutoHorizontal` is true, or
-where the view provider's `UseOldCoords` makes the points pixels; the points and the flags then stay
-in `native_options`.
+where the points are pixels: FreeCAD before 1.0 stores pixels and no `RotatesWithParent`, and the
+view provider's `UseOldCoords` states them in a later file. The points and the flags then stay in
+`native_options`. An annotation's property of a type that its reader does not expect states no
+member, and stays an option or is named in `drawing.fact-unstated`.
 
 `References3D` are what a dimension measures, and `References2D` where it has none: the projected
 elements of a view, each by the name FreeCAD gives it (`Edge0`, `Vertex2`). An extent dimension that
 names no element measures the whole view. A link that names no element and no model entity is named
-in `drawing.fact-unstated`, and the dimension is `unstated`. Two references are a side each. `MeasureType` `True` measures the model
-and `Projected` the view. A landmark dimension measures the model.
+in `drawing.fact-unstated`, and the dimension is `unstated`. Two references are a side each.
+`MeasureType` `True` measures the model and `Projected` the view. An extent's `DirExtent` is an
+integer, where 0 is the sheet's x axis and 1 its y axis.
 
 A note's text is its lines joined by line breaks: `LabelText`, `Text`, or `AnnoText`. A line of
 `Text` that contains `\x` is Python `unicode_escape` text. `AnnoText` is HTML, and the text is the
@@ -2428,8 +2432,8 @@ another selection are `Other`, by the name with the prefix `fcstd:`.
 
 `FormatSpec` is the presentation's number format where its specifier reads, and its text where
 `Arbitrary` is true. A specifier of another conversion stays in `native_options`. `ShowUnits` is the
-format's `unit_shown`. `Inverted` selects the larger angle of an angular dimension, and shows the
-negative of another dimension's value. `AngleOverride` true makes `LineAngle` and `ExtensionAngle`
+format's `unit_shown`. `Inverted` selects the larger angle of an angular dimension, whose nominal
+is then the rest of the turn, and shows the negative of another dimension's value. `AngleOverride` true makes `LineAngle` and `ExtensionAngle`
 the line directions.
 
 `TheoreticalExact` true is a basic dimension. `OverTolerance` and `UnderTolerance` are
@@ -2505,9 +2509,7 @@ have additional controls.
 ### Exact saved reference measurements
 
 An exact reference measurement has `MeasureType=1` (projected) without a custom
-enumeration list, and `Bool value="false"` for `Arbitrary`, `Inverted`, and
-`AngleOverride`, and local `References2D` entries
-that all target one `DrawViewPart` with stored false `Perspective`. Horizontal
+enumeration list, and local `References2D` entries that all target one `DrawViewPart` with stored false `Perspective`. Horizontal
 and vertical distance require zero Rotation. Distance, radius, diameter, and
 the admitted right angle are rotation invariant. Each saved shape has one root
 edge with identity location, no degeneration, and one located-at-zero 3D curve

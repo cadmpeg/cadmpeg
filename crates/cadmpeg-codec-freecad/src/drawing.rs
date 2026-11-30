@@ -65,6 +65,7 @@ pub(crate) fn transfer(
             TechDrawKind::try_new(object.type_name.clone(), Vec::new(), None)
                 .map_err(CodecError::malformed)?
         };
+        let read = read_properties(&object.type_name, &owned);
         let mut sources = Vec::new();
         for name in [
             "Source",
@@ -74,7 +75,7 @@ pub(crate) fn transfer(
             "References3D",
             "Source3d",
         ] {
-            let links = source_links(&owned, name)?;
+            let links = source_links(&read, name)?;
             sources.extend(links);
         }
         let mut relationships = BTreeMap::new();
@@ -97,7 +98,7 @@ pub(crate) fn transfer(
             kind,
             sources,
             relationships,
-            parameters: drawing_parameters(ctx, &owned)?,
+            parameters: drawing_parameters(ctx, &read)?,
             side_entries,
         });
     }
@@ -286,16 +287,7 @@ fn source_links(
     let Some(property) = sole_named_property("drawing", properties, name)? else {
         return Ok(Vec::new());
     };
-    let valid_type = match name {
-        "Source" => is_link_carrier_type(&property.type_name),
-        "XSource" => property.type_name == "App::PropertyXLinkList",
-        "Sources" => property.type_name == "App::PropertyLinkList",
-        "References2D" | "References3D" | "Source3d" => {
-            property.type_name == "App::PropertyLinkSubList"
-        }
-        _ => false,
-    };
-    if !valid_type {
+    if !carrier_type_matches(name, &property.type_name) {
         return Err(CodecError::malformed(format_args!(
             "drawing source {name} has runtime type {}, which is not a source carrier",
             property.type_name
@@ -439,7 +431,7 @@ fn validate_drawing_property(
     name: &str,
     property: &PropertyRecord,
 ) -> Result<(), CodecError> {
-    if !drawing_property_type_matches(name, &property.type_name) {
+    if !carrier_type_matches(name, &property.type_name) {
         return Err(CodecError::malformed(format_args!(
             "drawing property {name} has runtime type {}, which is not its registered carrier",
             property.type_name
@@ -466,8 +458,26 @@ fn validate_drawing_property(
     Ok(())
 }
 
-fn drawing_property_type_matches(name: &str, type_name: &str) -> bool {
+/// The properties of an object of the type `object_type` that its drawing
+/// record reads. An annotation's property of another type than the reader's
+/// refuses nothing: its PMI record states it or names it as unstated.
+fn read_properties<'a>(object_type: &str, owned: &[&'a PropertyRecord]) -> Vec<&'a PropertyRecord> {
+    let annotation = crate::annotation::is_annotation_type(object_type);
+    owned
+        .iter()
+        .copied()
+        .filter(|property| !annotation || carrier_type_matches(&property.name, &property.type_name))
+        .collect()
+}
+
+/// Whether a drawing record reads the property `name` of the type
+/// `type_name`, or reads no property of that name.
+fn carrier_type_matches(name: &str, type_name: &str) -> bool {
     match name {
+        "Source" => is_link_carrier_type(type_name),
+        "XSource" => type_name == "App::PropertyXLinkList",
+        "Sources" => type_name == "App::PropertyLinkList",
+        "References2D" | "References3D" | "Source3d" => type_name == "App::PropertyLinkSubList",
         "X" | "Y" => matches!(
             type_name,
             "App::PropertyDistance" | "App::PropertyLength" | "App::PropertyFloat"
@@ -485,7 +495,7 @@ fn drawing_property_type_matches(name: &str, type_name: &str) -> bool {
             type_name == "App::PropertyEnumeration"
         }
         "LockPosition" | "Perspective" => type_name == "App::PropertyBool",
-        _ => false,
+        _ => true,
     }
 }
 
