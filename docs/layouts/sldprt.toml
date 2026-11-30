@@ -16572,6 +16572,321 @@ anchor = "which end with fourteen zero bytes after the version"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record]]
+name = "sheet_metal_allowance_form"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The sheet-metal allowance form is five bytes"
+size = 5
+endianness = "n/a"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+note = "Complete allowance form after the bend-table Unicode CString."
+
+[[record.field]]
+name = "form"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "`01 00 00 00 01` selects the dimensionless `D2` K-factor"
+note = "K-factor form; other forms retain the native allowance."
+
+[[record]]
+name = "sheet_metal_template_thickness_cells"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The object holds the thickness in metres in four f64 cells"
+size = 202
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/template_dimensions.rs"
+note = "The value cells of a sheet-metal template's thickness dimension object, from the first cell."
+
+[[record.field]]
+name = "cell_first"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 8
+size = 16
+note = "The specification states no field between the first and second cell."
+
+[[record.field]]
+name = "cell_second"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 32
+size = 138
+note = "The specification states no field between the second and third cell."
+
+[[record.field]]
+name = "cell_third"
+offset = 170
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record.gap]]
+offset = 178
+size = 16
+note = "The specification states no field between the third and fourth cell."
+
+[[record.field]]
+name = "cell_fourth"
+offset = 194
+type = "f64"
+source = "spec"
+anchor = "at +0, +24, +170 and +194 from the first cell"
+note = "Thickness in metres."
+
+[[record]]
+name = "sheet_metal_base_flange_closing_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The closing block of a base flange tail is 55 bytes"
+size = 55
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/base_flanges.rs"
+note = "The last block of a sheet-metal base flange object; the next object follows it."
+
+[[record.field]]
+name = "first_flag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "first two words are flags with the value `0` or `1`"
+note = "Equals the second flag, except that it is 0 where the second flag is 1."
+
+[[record.field]]
+name = "side_flag"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "The second flag selects"
+note = "1 places the thickness along the profile's oriented normal; 0 places it against the normal."
+
+[[record.field]]
+name = "one_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "The other two words are"
+value = 1
+
+[[record.field]]
+name = "one_second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "The other two words are"
+value = 1
+
+[[record.field]]
+name = "zero_run"
+offset = 16
+type = "bytes[5]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "first_gap"
+offset = 21
+type = "f64"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+
+[[record.field]]
+name = "gap_separator"
+offset = 29
+type = "bytes[2]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0]
+
+[[record.field]]
+name = "second_gap"
+offset = 31
+type = "f64"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+
+[[record.field]]
+name = "closing_zeros"
+offset = 39
+type = "bytes[16]"
+source = "spec"
+anchor = "words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+
+[[record]]
+name = "sheet_metal_edge_flange_bend_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The object stream of an edge flange holds one bend block"
+size = 68
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs"
+note = "The bend block of a sheet-metal edge flange, from its f64 angle to its height-datum word."
+
+[[record.field]]
+name = "angle"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "an f64 angle that is greater than zero and less than π and equals π minus `D4`"
+note = "Radians."
+
+[[record.field]]
+name = "constant"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "the f64 `0.5`"
+note = "The f64 0.5."
+
+[[record.field]]
+name = "length"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "an f64 length in metres that equals the child's `D8` and `D9`"
+
+[[record.field]]
+name = "length_repeat"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "the same f64 again"
+
+[[record.field]]
+name = "first_flag"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The word at +32 is `0` or `1`"
+
+[[record.field]]
+name = "zero_word"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "the word at +36 is `0`"
+value = 0
+
+[[record.field]]
+name = "bend_position"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "The word at +40 states where the bend lies against the picked edge"
+note = "1 is material inside the plane of the edge, 2 is material outside it."
+
+[[record.gap]]
+offset = 44
+size = 20
+note = "Five u32 words that the specification does not state."
+
+[[record.field]]
+name = "height_datum"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "The word at +64 states the datum of the flange length `D7`"
+note = "1 measures from the intersection of the outer faces, 0 from the intersection of the inner faces."
+
+[[record]]
+name = "sheet_metal_edge_flange_pick_points"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "From +76 of the class declaration of `moLinearEdgeGeom_c` the record holds three points"
+size = 72
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs"
+note = "The three points of the edge record of a sheet-metal edge flange, from +76 of the class declaration of its linear edge geometry."
+
+[[record.field]]
+name = "first_face_x"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "first_face_y"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "first_face_z"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "a point on one of the two faces beside the picked edge"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_x"
+offset = 24
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_y"
+offset = 32
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "second_face_z"
+offset = 40
+type = "f64"
+source = "spec"
+anchor = "a point on the other face"
+note = "Metres."
+
+[[record.field]]
+name = "edge_x"
+offset = 48
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+[[record.field]]
+name = "edge_y"
+offset = 56
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+[[record.field]]
+name = "edge_z"
+offset = 64
+type = "f64"
+source = "spec"
+anchor = "a point on the edge"
+note = "Metres."
+
+
+[[record]]
 name = "from_end_spec_stamped_start"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"

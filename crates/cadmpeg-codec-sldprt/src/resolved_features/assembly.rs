@@ -29,6 +29,7 @@ pub(crate) type AssembledLanes = (
     MarkSpans,
     ConfigurationMaps,
     WalkedPatterns,
+    Vec<(String, [u8; 5])>,
 );
 
 /// A lane's walked mark records, its `Config-N` class map, and its walked
@@ -37,6 +38,7 @@ type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
     Vec<crate::carchive::PatternSeeds>,
+    Vec<(String, [u8; 5])>,
 );
 
 pub(crate) fn is_supplemental_config_lane(lane: &FeatureInputLane) -> bool {
@@ -84,6 +86,7 @@ pub(crate) fn lanes(
     let mut mark_spans = MarkSpans::new();
     let mut configuration_maps = ConfigurationMaps::new();
     let mut walked_patterns = WalkedPatterns::new();
+    let mut sheet_allowances = Vec::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
             continue;
@@ -97,7 +100,7 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns) = type_scalars_from_archive(
+            let (marks, configuration, patterns, allowances) = type_scalars_from_archive(
                 ctx,
                 scan,
                 section,
@@ -106,6 +109,7 @@ pub(crate) fn lanes(
                 &mut exact,
                 losses,
             )?;
+            sheet_allowances.extend(allowances);
             mark_spans.insert(
                 lane.id.clone(),
                 marks
@@ -134,6 +138,7 @@ pub(crate) fn lanes(
         mark_spans,
         configuration_maps,
         walked_patterns,
+        sheet_allowances,
     ))
 }
 
@@ -155,7 +160,7 @@ fn type_scalars_from_archive(
     losses: &mut Vec<LossNote>,
 ) -> Result<ArchiveReadings, cadmpeg_core::CodecError> {
     let Some(config_name) = configuration_name(section) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((Vec::new(), None, Vec::new(), Vec::new()));
     };
     let Some(config) = scan.sections().find_map(|other| {
         other
@@ -163,24 +168,25 @@ fn type_scalars_from_archive(
             .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
             .map(|_| other.payload())
     }) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((Vec::new(), None, Vec::new(), Vec::new()));
     };
     let Some(count) = crate::archive::resolved_count(resolved) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((Vec::new(), None, Vec::new(), Vec::new()));
     };
     let Some(map) = crate::archive::class_index_map(config, count, resolved, ctx)? else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((Vec::new(), None, Vec::new(), Vec::new()));
     };
     let configuration = Some(ConfigurationMap::reconciled(count, &map));
     let Some(version) =
         crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
     else {
-        return Ok((Vec::new(), configuration, Vec::new()));
+        return Ok((Vec::new(), configuration, Vec::new(), Vec::new()));
     };
     let Some(mut walk) = crate::carchive::walk_configuration(ctx, &map, resolved, Some(version))?
     else {
-        return Ok((Vec::new(), configuration, Vec::new()));
+        return Ok((Vec::new(), configuration, Vec::new(), Vec::new()));
     };
+    let allowances = std::mem::take(&mut walk.sheet_allowances);
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     if walk.status == crate::carchive::Status::End {
@@ -195,13 +201,13 @@ fn type_scalars_from_archive(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((marks, configuration, patterns));
+        return Ok((marks, configuration, patterns, allowances));
     }
     let classes = scalar_archive_classes(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
-    Ok((marks, configuration, patterns))
+    Ok((marks, configuration, patterns, allowances))
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.

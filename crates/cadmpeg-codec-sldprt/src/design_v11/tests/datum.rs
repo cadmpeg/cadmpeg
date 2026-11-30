@@ -372,6 +372,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     ir.design.features = timeline.features;

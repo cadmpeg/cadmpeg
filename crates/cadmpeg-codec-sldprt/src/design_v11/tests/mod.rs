@@ -1066,6 +1066,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     for parameter in &parameters {
@@ -1295,6 +1296,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     let diameter = parameters
@@ -1495,6 +1497,7 @@ fn assert_sketch_stated(
             driven: typed.references.clone(),
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     parameters.extend(typed.sketches.driven.iter().cloned());

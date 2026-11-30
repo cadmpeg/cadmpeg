@@ -16,8 +16,10 @@
 //! holds a sketch: that `Group` is its one root, its bodies are unproduced,
 //! and no configuration has a stated state.
 
+mod base_flange;
 mod configurations;
 mod driven;
+mod edge_flange;
 mod equations;
 mod names;
 mod native_values;
@@ -27,6 +29,7 @@ mod order;
 pub(crate) mod parameters;
 pub(crate) mod profile_check;
 mod read;
+mod sheet_metal;
 mod sketch;
 pub(crate) mod states;
 mod swept;
@@ -104,6 +107,7 @@ pub(crate) struct Part<'a> {
     pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
     /// The `Config-N` class map each lane continues, by lane id.
     pub(crate) configuration_maps: &'a ConfigurationMaps,
+    pub(crate) sheet_allowances: &'a [(String, [u8; 5])],
     /// The bodies of the current geometry: those of the active
     /// configuration.
     pub(crate) bodies: Vec<BodyId>,
@@ -192,6 +196,7 @@ pub(crate) fn project(
         datums,
         configuration_datums,
         configuration_maps,
+        sheet_allowances,
         mut bodies,
         persistent,
         length,
@@ -222,6 +227,23 @@ pub(crate) fn project(
             skipped.count()
         )));
     }
+    for feature in timeline
+        .features
+        .iter()
+        .filter(|feature| sheet_metal::is_flat(feature))
+    {
+        losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(
+            "feature {}: the flat-pattern fixed face is not resolved.",
+            feature.id
+        )));
+    }
+    for folder in &timeline.folders {
+        if sheet_metal::folder_has_flat(&timeline, folder) {
+            losses.push(SldprtLossCode::DesignFlatPatternFolderSplit.note(
+                "A display folder spans the folded and flat timelines; its grouping is not stated.",
+            ));
+        }
+    }
     let listed = !timeline.features.is_empty();
     let definition = root_definition();
     let mut configurations =
@@ -237,6 +259,8 @@ pub(crate) fn project(
     let joins = sources
         .as_ref()
         .map(|sources| states::between::joins(sources, &timeline.features));
+    let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
+    let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
     if !listed
         && read.sketches.is_empty()
         && read.spatial_sketches.is_empty()
@@ -258,7 +282,17 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
+    readings.exact = sheet_metal::exact_lengths(histories, lanes, &timeline, &entries);
     entries.hold(&readings);
+    let sheet_metal_rules = sheet_metal::rules(
+        histories,
+        &timeline,
+        &entries,
+        &definition,
+        sheet_allowances,
+        losses,
+    );
+    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
     let mut configured = Vec::new();
     for (configuration, lane) in
         configuration_lane_assignments(read.configurations.iter().map(Configuration::slot), lanes)
@@ -314,6 +348,13 @@ pub(crate) fn project(
         linear: ir.tolerances.linear.get(),
         configured: &configured,
         active: configurations.active.as_ref(),
+        sheet: sheet_metal::Inputs {
+            base_flanges: &base_flanges,
+            edge_flanges: &edge_flanges,
+            rules: &sheet_metal_rules,
+            templates: &templates,
+            model_features: &ir.model.features,
+        },
     };
     let state = |timeline: &mut tree::Timeline| {
         let tessellations = &ir.model.tessellations;
@@ -343,6 +384,9 @@ pub(crate) fn project(
     losses.extend(typed.sketch_notes);
     losses.extend(typed.operations);
     let mut sketches = typed.sketches;
+    ir.model
+        .feature_input_topologies
+        .extend(typed.flange_inputs);
     let names = typed.names;
     let inferred = typed.inferred;
     let group = group(std::mem::take(&mut sketches.outside));
@@ -412,10 +456,11 @@ pub(crate) fn project(
     ));
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
-        let members = timeline.members();
+        let members = sheet_metal::folded_members(&timeline);
         let (mut rollback, mut at) = match stated(&timeline.features, rollback) {
             Ok((built, None)) => {
-                let (rollback, at) = built_through(&id, &members, built);
+                let (rollback, at) =
+                    built_through(&id, &members, sheet_metal::folded_count(&timeline, built));
                 (Some(rollback), at)
             }
             Ok((_, Some(unread))) | Err(unread) => {
@@ -494,7 +539,7 @@ pub(crate) fn project(
             id,
             kind: OrderedKind::Timeline,
             members,
-            folders: timeline.folders,
+            folders: sheet_metal::folded_folders(&timeline),
             rollback,
             placement: None,
         };
@@ -533,6 +578,14 @@ pub(crate) fn project(
             states::between::Between::default(),
         )
     };
+    if let Some(flat) = sheet_metal::flat_timeline(&timeline) {
+        containers.push(flat);
+    }
+    let split = timeline
+        .folders
+        .iter()
+        .map(|folder| sheet_metal::folder_has_flat(&timeline, folder))
+        .collect::<Vec<_>>();
     let mut features = timeline.features;
     if let Some((group, members)) = group {
         containers.push(group);
@@ -556,6 +609,7 @@ pub(crate) fn project(
         + sketches.constraints.len()
         + spatial
         + parameters.len()
+        + sheet_metal_rules.len()
         + configurations.records.len()
         + table.len()
         + states.evaluations.len()
@@ -587,6 +641,7 @@ pub(crate) fn project(
             .spatial_sketch_constraints
             .extend(restated.constraints);
     }
+    ir.design.sheet_metal_rules.extend(sheet_metal_rules);
     ir.design.parameters.extend(parameters);
     ir.design.configurations.extend(configurations.records);
     ir.design.evaluations.extend(states.evaluations);
@@ -596,12 +651,17 @@ pub(crate) fn project(
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;
     }
-    let folders = timeline.folder_records.into_iter();
+    let folders = timeline
+        .folder_records
+        .into_iter()
+        .zip(timeline.folder_children)
+        .zip(split)
+        .filter_map(|(folder, split)| (!split).then_some(folder));
     Ok(Projection {
         added,
         retired: states.retired,
         restating: Restating {
-            folders: folders.zip(timeline.folder_children).collect(),
+            folders: folders.collect(),
             coincidences: sketches.coincidences,
             parameter_cuts,
         },

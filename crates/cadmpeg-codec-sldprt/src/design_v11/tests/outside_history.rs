@@ -83,6 +83,7 @@ pub(in crate::design_v11) fn project_from(
             witnessed: super::witnessed(),
             datums: &crate::resolved_features::datums::Datums::default(),
             configuration_datums: &[],
+            sheet_allowances: &[],
             configuration_maps: &maps,
             bodies,
             persistent: super::super::Persistent {

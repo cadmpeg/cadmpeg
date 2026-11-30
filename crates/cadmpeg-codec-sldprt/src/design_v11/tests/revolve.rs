@@ -475,6 +475,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     ir.design.features = timeline.features;

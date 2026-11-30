@@ -17,7 +17,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::features::FeatureId;
 
 use crate::classification::TreeNodeRole;
@@ -49,15 +48,6 @@ pub(super) struct Timeline {
     /// restates: members of the scope's root `Group`, which own their
     /// dimensions.
     pub(super) grouped: HashSet<FeatureId>,
-}
-
-impl Timeline {
-    pub(super) fn members(&self) -> Vec<Member> {
-        self.features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect()
-    }
 }
 
 /// One step of the depth-first walk over a history's tree.

@@ -13,6 +13,7 @@ use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -25,7 +26,7 @@ use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{ops, sketch, swept};
+use super::{ops, sheet_metal, sketch, swept};
 use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
@@ -63,6 +64,8 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
+    /// The input topology of each typed edge flange.
+    pub(super) flange_inputs: Vec<FeatureInputTopology>,
 }
 
 /// The scope the typed records belong to, and what the decoder read of
@@ -78,6 +81,8 @@ pub(super) struct Scope<'a> {
     /// The lane of each configuration, and what is read from it.
     pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
     pub(super) active: Option<&'a ConfigurationId>,
+    /// What the sheet-metal features are typed from.
+    pub(super) sheet: sheet_metal::Inputs<'a>,
 }
 
 /// Type the sketches, then the other operations, of `timeline`.
@@ -144,7 +149,19 @@ pub(super) fn project<'a>(
         profiles: RefCell::default(),
     };
     let untyped = timeline.features.clone();
-    let operations = ops::project(&mut timeline.features, &context);
+    let mut operations = ops::project(&mut timeline.features, &context);
+    let sheet = sheet_metal::project(
+        &mut timeline.features,
+        &context,
+        stated,
+        scope.geometry,
+        &scope.sheet,
+    );
+    let walls = sheet
+        .bound
+        .into_iter()
+        .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
+    operations.bound.extend(walls);
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut active = Vec::new();
@@ -192,7 +209,8 @@ pub(super) fn project<'a>(
     let loss = loss(&sketches.unprojected);
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
-    let notes = operations.notes();
+    let mut notes = operations.notes();
+    notes.extend(sheet.notes);
     let sketch_notes = sketch_notes(&sketches);
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
@@ -214,6 +232,7 @@ pub(super) fn project<'a>(
         active,
         named,
         inferred: operations.inferred,
+        flange_inputs: sheet.inputs,
     })
 }
 

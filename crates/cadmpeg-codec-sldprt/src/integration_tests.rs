@@ -2,6 +2,7 @@
 //! End-to-end contracts over synthesized SLDPRT compound-document images.
 
 mod scan;
+mod sheet_metal;
 
 mod encode_sets;
 mod extrude_direction;

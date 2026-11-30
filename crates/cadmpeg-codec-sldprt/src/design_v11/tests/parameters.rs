@@ -332,6 +332,7 @@ fn parameters_with_scalars(
             driven: std::collections::HashSet::new(),
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     notes.extend(super::super::equations::bare_references(
@@ -1489,6 +1490,23 @@ fn parameters_with_manager(
     Vec<cadmpeg_ir::design::parameter::DesignParameter>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    parameters_with_records(keywords, manager, &[], confirmed, pmi, contested, places)
+}
+
+/// [`parameters_with_manager`], where the object stream also states the
+/// metres of `exact` (feature, dimension, metres) for dimensions.
+fn parameters_with_records(
+    keywords: &[u8],
+    manager: &[(&str, &str, f64)],
+    exact: &[(&str, &str, f64)],
+    confirmed: bool,
+    pmi: &[(&str, &str)],
+    contested: &[(&str, &str)],
+    places: Option<u32>,
+) -> (
+    Vec<cadmpeg_ir::design::parameter::DesignParameter>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     use crate::design_read::parameters::{Pmi, PmiDimensionSubtype};
 
     let ir = part_with_history(keywords, &[]);
@@ -1533,6 +1551,10 @@ fn parameters_with_manager(
         .iter()
         .map(|(feature, name, metres)| (read[position(feature, name)].id.clone(), *metres))
         .collect::<std::collections::HashMap<_, _>>();
+    let exact = exact
+        .iter()
+        .map(|(feature, name, metres)| (read[position(feature, name)].id.clone(), *metres))
+        .collect::<std::collections::HashMap<_, _>>();
     let confirmed = if confirmed {
         manager.keys().cloned().collect()
     } else {
@@ -1567,6 +1589,7 @@ fn parameters_with_manager(
             driven: std::collections::HashSet::new(),
             manager,
             confirmed,
+            exact,
         },
     );
     (parameters, notes)
@@ -1931,4 +1954,69 @@ fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
     ir.design.parameters = vec![design.clone()];
     let fields = super::restated::charge(&ir, "parameters", design.id.as_str());
     assert!(!fields.iter().any(|field| field == "value"), "{fields:?}");
+}
+
+#[test]
+fn a_length_the_object_stream_states_replaces_its_rounded_display() {
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+
+    let keywords = br#"<Keywords Name="Bracket">
+            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
+                <Dimension Name="D1">R2.54</Dimension>
+                <Dimension Name="D2">1.9</Dimension>
+            </Feature>
+        </Keywords>"#;
+    let (parameters, notes) = parameters_with_records(
+        keywords,
+        &[],
+        &[("Sketch1", "D1", 0.002_54), ("Sketch1", "D2", 0.001_897_38)],
+        false,
+        &[],
+        &[],
+        None,
+    );
+    let (kind, number) = kind_and_number(&parameters, "D2");
+    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert!((number.unwrap() - 1.897_38).abs() < 1e-9, "{number:?}");
+    let (kind, number) = kind_and_number(&parameters, "D1");
+    assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert!((number.unwrap() - 2.54).abs() < 1e-9, "{number:?}");
+    assert!(
+        !notes.iter().any(|note| note
+            .message
+            .contains("hold their dimension's displayed number")),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn a_stated_length_that_the_display_does_not_round_is_not_taken() {
+    use cadmpeg_ir::design::units::ValueKind;
+
+    let keywords = br#"<Keywords Name="Bracket">
+            <Feature Name="Sketch1" Type="ProfileFeature" id="7">
+                <Dimension Name="D1">1.9</Dimension>
+                <Dimension Name="D2">1.9</Dimension>
+            </Feature>
+        </Keywords>"#;
+    // D1 states 2.5 mm, which `1.9` shows neither in millimetres nor in
+    // inches. D2 states 1.9 inches, which `1.9` shows in inches only, and the
+    // part's length unit is the millimetre.
+    let (parameters, _) = parameters_with_records(
+        keywords,
+        &[],
+        &[("Sketch1", "D1", 0.0025), ("Sketch1", "D2", 0.001_9 * 25.4)],
+        false,
+        &[],
+        &[],
+        None,
+    );
+    for name in ["D1", "D2"] {
+        let (kind, number) = kind_and_number(&parameters, name);
+        assert!(
+            matches!(&kind, ValueKind::Native(kind) if kind.as_str() == "sldprt:dimension")
+                && number.is_none(),
+            "{name}: {kind:?} {number:?}"
+        );
+    }
 }

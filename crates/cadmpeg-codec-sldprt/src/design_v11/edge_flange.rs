@@ -1,0 +1,573 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The edge flange that grows from one edge of the sheet a base flange made
+//! (§6.6), typed as a `Flange`.
+//!
+//! The flange's height is its bend child's `D7`, measured from the datum the
+//! bend block states; its angle is the child's `D4`; its bend radius is the
+//! child's `D1`, or the rule's where the child holds none. Its edge is the
+//! edge of the base sheet that holds the pick point the edge record stores,
+//! with the two stored face points on the two faces beside it; the base
+//! sheet is the prism of the wall's profile. The flange stays native unless
+//! the edge is the one such edge, no feature that changes the sheet lies
+//! between the wall and the flange, and the final B-rep holds the flange's
+//! two bend faces over the whole edge.
+
+use std::collections::HashMap;
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::ops::sheet_metal::{
+    BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, NormalSide, RadiusSide,
+    SheetMetal, SheetMetalKind, SheetMetalRule,
+};
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks, Witness};
+use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalVertexId};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::UnitVector3;
+
+pub(super) use self::sheet::Brep;
+use self::sheet::{Sheet, Vec3};
+use super::sketch::{pick, selection};
+use super::sheet_metal::Inputs;
+use super::swept::Context;
+use crate::design_read::parameters::ParameterValue;
+use crate::design_read::DesignRead;
+use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::resolved_features::base_flanges::BaseFlange;
+use crate::resolved_features::edge_flanges::{Datum, EdgeFlange, Position};
+
+mod sheet;
+
+/// The millimetres in a metre.
+const MM_PER_M: f64 = 1000.0;
+/// The widest angle, in radians, of a flange.
+const ANGLE_CEILING: f64 = std::f64::consts::PI;
+
+/// The native kinds of features that make no geometry between a base flange
+/// and an edge flange: the template's sheet-metal records, the flat pattern's
+/// bookkeeping and the cut list.
+const NEUTRAL_KINDS: [&str; 5] = [
+    "sldprt:Sheet-Metal",
+    "sldprt:Flat-Pattern",
+    "sldprt:Sketch Transformation",
+    "sldprt:Cut-List-Item",
+    "sldprt:Quantity",
+];
+
+/// What typing the edge flanges states.
+#[derive(Default)]
+pub(super) struct EdgeFlanges {
+    /// The quantity of each parameter a flange binds.
+    pub(super) bound: HashMap<ParameterId, Quantity>,
+    /// The edge flanges left native, with the reason.
+    pub(super) unprojected: Vec<(FeatureId, &'static str)>,
+    /// The input topology of each typed flange: its picked edge.
+    pub(super) inputs: Vec<FeatureInputTopology>,
+}
+
+/// The history record of each feature, by native reference, with its object
+/// identifier.
+fn sources(context_histories: &[crate::records::FeatureHistory]) -> HashMap<&str, u32> {
+    context_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter_map(|feature| Some((feature.id.as_str(), feature.source_value()?)))
+        .collect()
+}
+
+/// The feature of the base flange that precedes `flange` in creation order:
+/// the regeneration order lists it first.
+fn producer(
+    features: &[Feature],
+    flange: &EdgeFlange,
+    bases: &[BaseFlange],
+    sources: &HashMap<&str, u32>,
+) -> Option<FeatureId> {
+    let source = flange.source?;
+    let base = bases
+        .iter()
+        .filter_map(|base| Some((sources.get(base.feature.as_str()).copied()?, base)))
+        .filter(|(base_source, _)| *base_source < source)
+        .max_by_key(|(base_source, _)| *base_source)
+        .map(|(_, base)| base)?;
+    features
+        .iter()
+        .find(|feature| feature.native_ref.as_deref() == Some(base.feature.as_str()))
+        .map(|feature| feature.id.clone())
+}
+
+/// The typed flange of one native edge flange.
+struct Built {
+    flange: Flange,
+    bound: Vec<(ParameterId, Quantity)>,
+    input: FeatureInputTopology,
+}
+
+/// Type each native edge flange of `features` whose edge, height, angle and
+/// bend the object stream and the final B-rep state.
+pub(super) fn project(
+    features: &mut [Feature],
+    context: &Context<'_>,
+    stated: &DesignRead,
+    brep: &Brep<'_>,
+    inputs: &Inputs<'_>,
+) -> EdgeFlanges {
+    let mut out = EdgeFlanges::default();
+    let sources = sources(context.read.histories);
+    for flange in inputs.edge_flanges {
+        let Some(at) = features
+            .iter()
+            .position(|feature| feature.native_ref.as_deref() == Some(flange.feature.as_str()))
+        else {
+            continue;
+        };
+        if !matches!(
+            features[at].definition.operation,
+            FeatureOperation::Native { .. }
+        ) {
+            continue;
+        }
+        if let Some(producer) = producer(features, flange, inputs.base_flanges, &sources) {
+            if producer != features[at].id {
+                context.name(&producer, &features[at].id);
+            }
+        }
+        match build(features, at, context, stated, brep, flange, inputs) {
+            Ok(built) => {
+                features[at].definition.operation =
+                    FeatureOperation::SheetMetal(Box::new(SheetMetal {
+                        kind: SheetMetalKind::Flange(built.flange),
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
+                    }));
+                out.bound.extend(built.bound);
+                out.inputs.push(built.input);
+            }
+            Err(reason) => out.unprojected.push((features[at].id.clone(), reason)),
+        }
+    }
+    out
+}
+
+/// The length in millimetres that the decoder's parameter `id` states.
+fn length_of(stated: &DesignRead, id: &ParameterId) -> Option<f64> {
+    match stated
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == id)?
+        .value
+        .as_ref()?
+    {
+        ParameterValue::Length(length) => Some(length.get()),
+        _ => None,
+    }
+}
+
+/// The angle in radians that the decoder's parameter `id` states.
+fn angle_of(stated: &DesignRead, id: &ParameterId) -> Option<f64> {
+    match stated
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == id)?
+        .value
+        .as_ref()?
+    {
+        ParameterValue::Angle(angle) => Some(angle.get()),
+        _ => None,
+    }
+}
+
+/// The corners, in millimetres, of the closed polygon that the line sketch
+/// `sketch` states as its one profile loop, and the unit normal of its plane.
+fn polygon(
+    context: &Context<'_>,
+    stated: &DesignRead,
+    sketch: &cadmpeg_ir::sketches::SketchId,
+) -> Option<(Vec<Vec3>, Vec3)> {
+    let record = stated
+        .sketches
+        .iter()
+        .find(|record| &record.id == sketch)?;
+    let (origin, normal, across) = record.placement.resolved()?;
+    let (origin, normal, across) = (origin.get(), normal.get(), across.get());
+    let origin = [origin.x, origin.y, origin.z];
+    let normal = sheet::unit([normal.x, normal.y, normal.z])?;
+    let across = sheet::unit([across.x, across.y, across.z])?;
+    let up = sheet::cross(normal, across);
+    let place = |u: f64, v: f64| {
+        sheet::add(
+            origin,
+            sheet::add(sheet::scale(across, u), sheet::scale(up, v)),
+        )
+    };
+    let curves = super::profile_check::curves(sketch, context.entities).ok()?;
+    let [profile] = record.profiles.as_slice() else {
+        return None;
+    };
+    let mut ring: Vec<Vec3> = Vec::new();
+    let mut previous_end: Option<Vec3> = None;
+    for usage in profile {
+        let cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { start, end } =
+            curves.get(&usage.entity)?
+        else {
+            return None;
+        };
+        let (start, end) = (start.get(), end.get());
+        let (mut first, mut second) = (place(start.u, start.v), place(end.u, end.v));
+        if usage.reversed {
+            std::mem::swap(&mut first, &mut second);
+        }
+        if let Some(previous) = previous_end {
+            let gap = sheet::sub(first, previous);
+            if sheet::dot(gap, gap).sqrt() > sheet::PICK_TOLERANCE {
+                return None;
+            }
+        }
+        ring.push(first);
+        previous_end = Some(second);
+    }
+    let closing = sheet::sub(*ring.first()?, previous_end?);
+    (sheet::dot(closing, closing).sqrt() <= sheet::PICK_TOLERANCE).then_some((ring, normal))
+}
+
+/// The sketch that the wall `kind` takes as its one profile.
+fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::sketches::SketchId> {
+    let SheetMetalKind::Wall { profile, .. } = kind else {
+        return None;
+    };
+    let Picks::Named(members) = &profile.picks else {
+        return None;
+    };
+    match members.as_slice() {
+        [only] => match &only.target {
+            PickTarget::Sketch(sketch) => Some(sketch),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether the feature `feature` makes no change to the sheet.
+fn leaves_sheet(feature: &Feature) -> bool {
+    let operation = &feature.definition.operation;
+    operation.cannot_change_state()
+        || match operation {
+            FeatureOperation::Native { kind, .. } => {
+                NEUTRAL_KINDS.iter().any(|known| *known == kind.as_str())
+            }
+            FeatureOperation::SheetMetal(sheet) => {
+                matches!(sheet.kind, SheetMetalKind::FlatPattern { .. })
+            }
+            _ => false,
+        }
+}
+
+fn point3(point: Vec3) -> Option<FinitePoint3> {
+    FinitePoint3::new(Point3::new(point[0], point[1], point[2]))
+}
+
+/// The edge of the base sheet that the flange names, with the wall that
+/// makes the sheet and the sheet's thickness.
+struct PickedEdge {
+    start: Vec3,
+    end: Vec3,
+    thickness: f64,
+    rule: SheetMetalRule,
+}
+
+/// The one edge, of the sheets of the walls that precede the flange in
+/// creation order, that holds the flange's pick points.
+fn picked_edge(
+    features: &[Feature],
+    context: &Context<'_>,
+    stated: &DesignRead,
+    flange: &EdgeFlange,
+    inputs: &Inputs<'_>,
+) -> Result<PickedEdge, &'static str> {
+    let picks = flange
+        .picks
+        .ok_or("the flange has no single edge record with pick points")?;
+    let source = flange
+        .source
+        .ok_or("the flange's object identifier is not read")?;
+    let sources = sources(context.read.histories);
+    let source_of = |feature: &Feature| {
+        feature
+            .native_ref
+            .as_deref()
+            .and_then(|native| sources.get(native))
+            .copied()
+    };
+    let metres = |point: [f64; 3]| point.map(|value| value * MM_PER_M);
+    let faces = [metres(picks.faces[0]), metres(picks.faces[1])];
+    let on_edge = metres(picks.edge);
+    let mut found: Option<PickedEdge> = None;
+    for wall in features {
+        let FeatureOperation::SheetMetal(sheet_metal) = &wall.definition.operation else {
+            continue;
+        };
+        let SheetMetalKind::Wall {
+            side: Some(side),
+            rule: Some(rule),
+            ..
+        } = &sheet_metal.kind
+        else {
+            continue;
+        };
+        let Some(wall_source) = source_of(wall).filter(|wall_source| *wall_source < source) else {
+            continue;
+        };
+        let Some(sketch) = wall_sketch(&sheet_metal.kind) else {
+            continue;
+        };
+        let Some(rule) = inputs.rules.iter().find(|candidate| &candidate.id == rule) else {
+            continue;
+        };
+        let Some(thickness) = rule
+            .native_ref
+            .as_deref()
+            .and_then(|template| {
+                inputs
+                    .templates
+                    .iter()
+                    .find(|item| item.feature == template)
+            })
+            .and_then(|template| template.thickness)
+            .map(|metres| metres * MM_PER_M)
+        else {
+            continue;
+        };
+        let along = match side {
+            NormalSide::Along => thickness,
+            NormalSide::Against => -thickness,
+            NormalSide::Symmetric => continue,
+        };
+        let Some((ring, normal)) = polygon(context, stated, sketch) else {
+            continue;
+        };
+        let Some(prism) = Sheet::new(&ring, sheet::scale(normal, along)) else {
+            continue;
+        };
+        let touched = prism.picked(faces, on_edge);
+        let [edge] = touched.as_slice() else {
+            if touched.is_empty() {
+                continue;
+            }
+            return Err("the flange's pick points lie on more than one edge of the sheet");
+        };
+        if edge.is_vertical() {
+            return Err("the flange's picked edge joins the two faces of the sheet's thickness");
+        }
+        if found.is_some() {
+            return Err("the flange's pick points lie on the sheets of more than one wall");
+        }
+        if !features.iter().all(|between| {
+            source_of(between).is_none_or(|between_source| {
+                between_source <= wall_source || between_source >= source || leaves_sheet(between)
+            })
+        }) {
+            return Err("a feature that changes the sheet lies between the wall and the flange");
+        }
+        found = Some(PickedEdge {
+            start: edge.start,
+            end: edge.end,
+            thickness,
+            rule: rule.clone(),
+        });
+    }
+    found.ok_or("no edge of a base flange's sheet holds the flange's pick points")
+}
+
+fn build(
+    features: &[Feature],
+    at: usize,
+    context: &Context<'_>,
+    stated: &DesignRead,
+    brep: &Brep<'_>,
+    flange: &EdgeFlange,
+    inputs: &Inputs<'_>,
+) -> Result<Built, &'static str> {
+    let feature = &features[at];
+    let form = flange.form.ok_or("the flange's bend block is not read")?;
+    let position = match form
+        .position
+        .ok_or("the bend block states no bend position the decoder reads")?
+    {
+        Position::MaterialInside => BendPosition::MaterialInside,
+        Position::MaterialOutside => BendPosition::MaterialOutside,
+    };
+    let datum = match form
+        .datum
+        .ok_or("the bend block states no height datum the decoder reads")?
+    {
+        Datum::OuterSharp => HeightDatum::OuterSharp,
+        Datum::InnerSharp => HeightDatum::InnerSharp,
+    };
+    let bend_record = flange
+        .bend
+        .as_deref()
+        .ok_or("the flange has no single bend child")?;
+    let bend = features
+        .iter()
+        .find(|candidate| candidate.native_ref.as_deref() == Some(bend_record))
+        .ok_or("the flange's bend child is no member of the timeline")?;
+    let height = context
+        .entries
+        .owned(&bend.id, "D7")
+        .ok_or("the bend child states no flange length")?;
+    let angle = context
+        .entries
+        .owned(&bend.id, "D4")
+        .ok_or("the bend child states no flange angle")?;
+    if !length_of(stated, height).is_some_and(|value| value > 0.0) {
+        return Err("the flange length is not a stored positive length");
+    }
+    if !angle_of(stated, angle).is_some_and(|value| value > 0.0 && value <= ANGLE_CEILING) {
+        return Err("the flange angle is not a stored angle in (0, 180] degrees");
+    }
+    let picked = picked_edge(features, context, stated, flange, inputs)?;
+    let own_radius = context.entries.owned(&bend.id, "D1");
+    let template_radius = inputs
+        .templates
+        .iter()
+        .find(|item| Some(item.feature.as_str()) == picked.rule.native_ref.as_deref())
+        .and_then(|item| item.radius)
+        .map(|metres| metres * MM_PER_M);
+    let radius = match own_radius {
+        Some(id) => length_of(stated, id),
+        None => template_radius,
+    }
+    .filter(|value| *value > 0.0)
+    .ok_or("the flange's bend radius is not stored")?;
+    if !sheet::bend_spans_edge(brep, picked.start, picked.end, radius, picked.thickness) {
+        return Err("the final body holds no bend of that radius over the whole picked edge");
+    }
+    let radius_dimension = match own_radius {
+        Some(id) => Some(Dimension::Parameter(id.clone())),
+        None => picked.rule.bend.radius.clone(),
+    }
+    .ok_or("the flange's bend radius has no parameter")?;
+    let model_feature = inputs
+        .model_features
+        .iter()
+        .find(|candidate| candidate.native_ref.as_deref() == feature.native_ref.as_deref())
+        .ok_or("the flange has no model feature")?;
+    let (input, edge_pick) = input_topology(&model_feature.id, picked.start, picked.end)
+        .ok_or("the picked edge has no valid input topology")?;
+    let edges = selection(vec![edge_pick])?;
+    let mut bound = vec![
+        (height.clone(), Quantity::LENGTH),
+        (angle.clone(), Quantity::ANGLE),
+    ];
+    if let Some(id) = own_radius {
+        bound.push((id.clone(), Quantity::LENGTH));
+    }
+    Ok(Built {
+        flange: Flange {
+            edges,
+            height: Some(FlangeHeight::Distance(Dimension::Parameter(height.clone()))),
+            angle: Some(Dimension::Parameter(angle.clone())),
+            width: Some(FlangeWidth::Full),
+            bend: BendSpec {
+                radius: Some(radius_dimension),
+                radius_side: Some(RadiusSide::Inside),
+                relief: None,
+            },
+            rule: Some(picked.rule.id),
+            height_datum: Some(datum),
+            position: Some(position),
+            outline: None,
+        },
+        bound,
+        input,
+    })
+}
+
+/// The input topology of the flange `feature`, which holds the one picked
+/// edge from `start` to `end`, and the pick that names it.
+fn input_topology(
+    feature: &FeatureId,
+    start: Vec3,
+    end: Vec3,
+) -> Option<(FeatureInputTopology, cadmpeg_ir::design::selection::Picked)> {
+    let key = feature
+        .as_str()
+        .rsplit_once('#')
+        .map_or(feature.as_str(), |(_, key)| key);
+    let edge = HistoricalEdgeId::mint(format!("sldprt:model:input-edge#{key}:0")).ok()?;
+    let ends = [
+        HistoricalVertexId::mint(format!("sldprt:model:input-vertex#{key}:start")).ok()?,
+        HistoricalVertexId::mint(format!("sldprt:model:input-vertex#{key}:end")).ok()?,
+    ];
+    let direction = sheet::unit(sheet::sub(end, start))?;
+    let sample = HistoricalEdgeGeometry {
+        edge: edge.clone(),
+        interior: point3(sheet::midpoint(start, end))?,
+        tangent: UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2])),
+        start: point3(start),
+        end: point3(end),
+        faces: DistinctMembers::default(),
+        carrier: None,
+        supports: Vec::new(),
+    };
+    let mut picked = pick(PickTarget::Native {
+        within: Some(NativeOwner::Feature(feature.clone())),
+    });
+    picked.native = Some(NativeName {
+        codec: cadmpeg_ir::codec_id!("sldprt"),
+        value: NativeNameValue::Text(NonBlankString::new(edge.as_str())?),
+    });
+    picked.witness = Some(Witness {
+        point: Some(sample.interior),
+        direction: sample.tangent,
+        endpoints: sample.start.zip(sample.end).map(|(start, end)| [start, end]),
+        ..Witness::default()
+    });
+    let input = FeatureInputTopology {
+        id: FeatureInputTopologyId::mint(format!("sldprt:model:feature-input#{key}")).ok()?,
+        input_of: feature.clone(),
+        bodies: DistinctMembers::default(),
+        faces: DistinctMembers::default(),
+        edges: vec![edge].try_into().ok()?,
+        vertices: Vec::from(ends).try_into().ok()?,
+        edge_geometry: vec![sample],
+        face_owners: Vec::new(),
+        face_geometry: Vec::new(),
+        body_writers: Vec::new(),
+        native_ref: None,
+    };
+    Some((input, picked))
+}
+
+/// The note naming the edge flanges that stay native, with why.
+pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+    if unprojected.is_empty() {
+        return None;
+    }
+    let shown = unprojected
+        .iter()
+        .take(NAMED_INSTANCES_PER_NOTE)
+        .map(|(feature, why)| format!("{} ({why})", feature.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match unprojected.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
+        Some(rest) if rest > 0 => format!(", and {rest} more"),
+        _ => String::new(),
+    };
+    Some(SldprtLossCode::DesignSheetFlangeUnread.note(format!(
+        "{} sheet-metal edge flanges stay native: {shown}{more}",
+        unprojected.len()
+    )))
+}
+
+#[cfg(test)]
+mod tests;

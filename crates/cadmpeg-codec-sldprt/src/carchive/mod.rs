@@ -44,6 +44,7 @@ pub(crate) struct Walk {
     pub(crate) marks: Vec<reader::MarkOwner>,
     /// The seed lists of the feature patterns read, by name.
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
+    pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// Top-level pointers read.
     #[cfg(test)]
     pub(crate) tops: usize,
@@ -200,6 +201,7 @@ pub(crate) fn walk<'b>(
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
+        sheet_allowances: r.sheet_allowances,
         parameters: r.parameters,
         marks: r.marks,
         #[cfg(test)]

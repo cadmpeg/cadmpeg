@@ -393,6 +393,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) positions: HashMap<u32, usize>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
+    pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The object the latest refused read was in; cleared when a later
     /// object reads or a speculative read is undone.
     pub(crate) stop_site: Option<StopSite>,
@@ -446,6 +447,7 @@ pub(crate) struct Snapshot {
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
     pattern_seeds: usize,
+    sheet_allowances: usize,
 }
 
 impl<'b> Reader<'b> {
@@ -479,6 +481,7 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             positions: HashMap::new(),
             pattern_seeds: Vec::new(),
+            sheet_allowances: Vec::new(),
             stop_site: None,
             last_tag: None,
         }
@@ -503,6 +506,7 @@ impl<'b> Reader<'b> {
             names: self.names.clone(),
             marks: self.marks.clone(),
             pattern_seeds: self.pattern_seeds.len(),
+            sheet_allowances: self.sheet_allowances.len(),
         }
     }
 
@@ -526,6 +530,7 @@ impl<'b> Reader<'b> {
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
+        self.sheet_allowances.truncate(snapshot.sheet_allowances);
         self.stop_site = None;
     }
 
