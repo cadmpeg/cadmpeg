@@ -14,9 +14,10 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 use crate::history::bind_snapshot_revision_ids;
 use crate::history::body_selections::{
-    body_revision_without_topology_change, combine_recipe_family_tool_slots, historical_body_slot,
-    pattern_combine_tool_slots, singleton_body_revision_across_state_chain,
-    singleton_revised_input_body_across_state_chain, TopologyStableBodyRevision,
+    body_revision_without_topology_change, body_set_revision_across_state_chain,
+    combine_recipe_family_tool_slots, historical_body_slot, pattern_combine_tool_slots,
+    singleton_body_revision_across_state_chain, singleton_revised_input_body_across_state_chain,
+    TopologyStableBodyRevision,
 };
 use crate::history::face_resolution::active_brep_face_matches_source;
 use crate::history::face_resolution::grouped_reference_face_candidate;
@@ -577,6 +578,66 @@ fn body_selection_proofs_distinguish_stable_and_topology_changing_operations() {
         body_revision_without_topology_change(&topology_changing.states()[0]),
         None
     );
+}
+
+#[test]
+fn body_set_revision_requires_the_exact_set_of_revised_bodies() {
+    let state = |state_id, versions: &[(i64, i64)]| {
+        (
+            AsmDeltaState {
+                id: format!("state-{state_id}"),
+                parent: "history".into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref: None,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(AsmHistoricalTopology {
+                bodies: vec![7, 8, 9],
+                ..Default::default()
+            }),
+            versions
+                .iter()
+                .map(|&(entity_ref, record_ref)| AsmEntityVersion {
+                    entity_ref,
+                    record_ref,
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let history =
+        |states| crate::test_support::history::history("history".into(), 0, None, false, states);
+    let moved = history(vec![
+        state(11, &[(7, 2), (8, 2), (9, 1)]),
+        state(10, &[(7, 1), (8, 1), (9, 1)]),
+    ]);
+    let states = moved
+        .states()
+        .iter()
+        .map(|state| (state.state_id, Some(state)))
+        .collect();
+    assert_eq!(
+        body_revision_without_topology_change(&moved.states()[0]),
+        None
+    );
+    assert_eq!(
+        body_set_revision_across_state_chain(&moved, &moved.states()[0], 10, &states, 2),
+        Some(vec![7, 8])
+    );
+    for expected in [1, 3] {
+        assert_eq!(
+            body_set_revision_across_state_chain(&moved, &moved.states()[0], 10, &states, expected),
+            None
+        );
+    }
 }
 
 #[test]

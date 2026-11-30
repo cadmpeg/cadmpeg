@@ -5,6 +5,7 @@ use super::{guid_text, parse_frame, DesignExternalDerive};
 const ASSET: &str = "11111111-2222-3333-4444-555555555555";
 const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
+const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 
 fn utf16(text: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -79,8 +80,25 @@ fn derive_record_names_its_source_asset_scope_and_elements() {
             result_count: 1,
             source_targets: vec![275],
             body_targets: vec![275],
+            sketch_targets: Vec::new(),
         }
     );
+}
+
+#[test]
+fn derive_record_splits_its_source_elements_by_type() {
+    let mut bytes = frame(202, &[232]);
+    let at = bytes
+        .windows(4)
+        .position(|window| window == [0xff; 4])
+        .unwrap();
+    let mut tail = bytes.split_off(at);
+    bytes.extend_from_slice(&external(276, 77, SKETCH_TYPE));
+    bytes.append(&mut tail);
+    let derive = parse_frame(&bytes, 202).unwrap();
+    assert_eq!(derive.source_targets, vec![275, 276]);
+    assert_eq!(derive.body_targets, vec![275]);
+    assert_eq!(derive.sketch_targets, vec![276]);
 }
 
 #[test]

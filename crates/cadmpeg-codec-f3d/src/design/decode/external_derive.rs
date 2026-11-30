@@ -15,11 +15,13 @@ use cadmpeg_core::CodecError;
 use super::meta::metadata_for_bulk_stream;
 
 /// Type GUID of the record that holds a derive operation.
-const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
+pub(crate) const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
 /// Record version of the derive record.
 const EXTERNAL_DERIVE_VERSION: u32 = 4;
 /// Type GUID of a source body element.
 const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
+/// Type GUID of a source sketch element.
+const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 /// Kind string that distinguishes a derive record from the other records of
 /// its type.
 const KIND: &str = "ExternalDerived";
@@ -58,6 +60,9 @@ pub(crate) struct DesignExternalDerive {
     /// Record indices, in the source document, of the source elements that
     /// are bodies, in order.
     pub(crate) body_targets: Vec<u64>,
+    /// Record indices, in the source document, of the source elements that
+    /// are sketches, in order.
+    pub(crate) sketch_targets: Vec<u64>,
 }
 
 /// Decodes every derive record of every Design stream in `scan`.
@@ -148,6 +153,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
     let mut scope_records = Vec::new();
     let mut source_targets = Vec::new();
     let mut body_targets = Vec::new();
+    let mut sketch_targets = Vec::new();
     let mut derived_name = None;
     while at < frame.len() {
         if source_targets.is_empty() {
@@ -161,6 +167,8 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
             source_targets.push(target);
             if type_guid.eq_ignore_ascii_case(BODY_TYPE) {
                 body_targets.push(target);
+            } else if type_guid.eq_ignore_ascii_case(SKETCH_TYPE) {
+                sketch_targets.push(target);
             }
             at = at.checked_add(element::LEN)?;
             continue;
@@ -184,6 +192,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
         result_count: count,
         source_targets,
         body_targets,
+        sketch_targets,
     })
 }
 

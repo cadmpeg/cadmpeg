@@ -11444,6 +11444,16 @@ pub(crate) mod derived_instance_prefix {
     pub(crate) const REFERENCE_MARKER: usize = 21;
 }
 
+/// Byte offsets for the `derived_instance_prefix_flagged` record.
+///
+/// Spec §3.1. Record length 40 B.
+pub(crate) mod derived_instance_prefix_flagged {
+    /// Offset of `extension_flag` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION_FLAG: usize = 20;
+    /// Offset of `reference_marker` (`u8`). Spec §3.1.
+    pub(crate) const REFERENCE_MARKER: usize = 25;
+}
+
 /// Byte offsets for the `derived_instance_source_entry_prefix` record.
 ///
 /// Spec §3.1. Record length 12 B.

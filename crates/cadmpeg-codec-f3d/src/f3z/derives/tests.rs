@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{apply, link_features, source_selection, Followed};
+use super::{apply, link_features, link_timeline_item, source_selection, Followed};
 use crate::design::decode::external_derive::DesignExternalDerive;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::design::feature::{
     Feature, FeatureDefinition, FeatureOperation, OperationFamily, StoredOrigin,
 };
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picks};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::sketches::SketchId;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
 const OTHER: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#20";
@@ -107,7 +109,7 @@ fn derive_scope_without_a_scope_row_links_nothing() {
 #[test]
 fn derive_link_states_the_selected_source_elements_instead_of_the_document() {
     let targets = [276, 275];
-    let selection = source_selection(&targets, &definition()).unwrap();
+    let selection = source_selection(&targets, &[], &definition()).unwrap();
     assert_eq!(selection.at, Anchor::Current);
     let Picks::Named(picks) = &selection.picks else {
         panic!("the derive names its source elements");
@@ -120,8 +122,8 @@ fn derive_link_states_the_selected_source_elements_instead_of_the_document() {
         };
         assert_eq!(context.definition, definition());
     }
-    assert!(source_selection(&[], &definition()).is_none());
-    assert!(source_selection(&[275, 275], &definition()).is_none());
+    assert!(source_selection(&[], &[], &definition()).is_none());
+    assert!(source_selection(&[275, 275], &[], &definition()).is_none());
 
     let scope = SCOPE.to_owned();
     let mut features = vec![feature(0, stored(StoredOrigin::Base {}), Some(SCOPE))];
@@ -177,6 +179,7 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
         result_count: 1,
         source_targets: vec![3, 275, 276],
         body_targets: vec![275, 276],
+        sketch_targets: Vec::new(),
     };
     let mut followed = Followed {
         root: "Host.f3d".into(),
@@ -220,4 +223,68 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     assert!(losses.is_empty());
     assert_eq!(notes.len(), 1);
     assert!(notes[0].contains("1 stored feature(s) linked") && notes[0].contains("external"));
+}
+
+#[test]
+fn a_selection_names_source_sketches_beside_bodies() {
+    let sketch = SketchId::mint("f3d:derive-0@model:sketch#example@275").unwrap();
+    let selection = source_selection(&[300], std::slice::from_ref(&sketch), &definition()).unwrap();
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("the derive names its source elements");
+    };
+    assert_eq!(picks.as_slice().len(), 2);
+    assert!(picks
+        .as_slice()
+        .iter()
+        .any(|pick| pick.target == PickTarget::Sketch(sketch.clone())));
+    assert!(source_selection(&[], std::slice::from_ref(&sketch), &definition()).is_some());
+    assert!(source_selection(&[], &[sketch.clone(), sketch], &definition()).is_none());
+}
+
+#[test]
+fn the_timeline_item_of_a_sketch_only_derive_becomes_its_link() {
+    let derive_kind = format!(
+        "f3d:{}",
+        crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE
+    );
+    let native = |index: usize, kind: &str, suffix: &str| {
+        let mut feature = feature(
+            index,
+            FeatureOperation::Native {
+                kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).unwrap(),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            },
+            Some(SCOPE),
+        );
+        feature.id = FeatureId::mint(format!("f3d:design:timeline-item#{index}:{suffix}")).unwrap();
+        feature
+    };
+    let name = derive_kind.strip_prefix("f3d:").unwrap().to_owned();
+    let mut features = vec![
+        native(0, "other-kind", "202"),
+        native(1, &name, "203"),
+        native(2, &name, "202"),
+    ];
+    let selection = source_selection(&[275], &[], &definition()).unwrap();
+    assert!(link_timeline_item(&mut features, 202, &selection));
+    assert!(matches!(
+        &features[0].definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    assert!(matches!(
+        &features[1].definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let FeatureOperation::Stored {
+        bodies,
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &features[2].definition.operation
+    else {
+        panic!("the derive record's timeline item is linked");
+    };
+    assert!(bodies.is_none());
+    assert_eq!(link.source.as_ref(), Some(&selection));
+    assert!(!link_timeline_item(&mut features, 999, &selection));
 }

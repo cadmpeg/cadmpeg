@@ -375,7 +375,11 @@ pub(crate) fn bind_feature_body_selections_with_refusals(
                 let Some(group) = matching_groups.next() else {
                     break 'feature_edit;
                 };
-                if matching_groups.next().is_some() || group.members().len() != 1 {
+                let member_count = group.members().len();
+                if matching_groups.next().is_some()
+                    || member_count == 0
+                    || (member_count != 1 && proof != BodySelectionProof::TopologyStableRevision)
+                {
                     break 'feature_edit;
                 }
                 let (Some(state_id), Some(previous_state_id)) =
@@ -401,7 +405,16 @@ pub(crate) fn bind_feature_body_selections_with_refusals(
                     break 'feature_edit;
                 };
                 let history_states = unique_feature_history_states(history);
-                let body = match proof {
+                let revised = match proof {
+                    BodySelectionProof::TopologyStableRevision if member_count != 1 => {
+                        body_set_revision_across_state_chain(
+                            history,
+                            state,
+                            previous_state_id,
+                            &history_states,
+                            member_count,
+                        )
+                    }
                     BodySelectionProof::TopologyStableRevision => {
                         singleton_body_revision_across_state_chain(
                             history,
@@ -409,6 +422,7 @@ pub(crate) fn bind_feature_body_selections_with_refusals(
                             previous_state_id,
                             &history_states,
                         )
+                        .map(|body| vec![body])
                     }
                     BodySelectionProof::RevisedInput => {
                         singleton_revised_input_body_across_state_chain(
@@ -417,16 +431,19 @@ pub(crate) fn bind_feature_body_selections_with_refusals(
                             previous_state_id,
                             &history_states,
                         )
+                        .map(|body| vec![body])
                     }
                 };
-                let Some(body) = body else {
+                let Some(revised) = revised else {
                     break 'feature_edit;
                 };
                 let prefix = crate::ids::feature_input_prefix(feature_id, previous_state_id);
                 let state_id = crate::ids::history_input_state_id(&prefix);
-                let body_id = crate::ids::history_input_body_id(&prefix, body);
                 let native = group_id.to_owned();
-                let selected = vec![body_id];
+                let selected = revised
+                    .iter()
+                    .map(|body| crate::ids::history_input_body_id(&prefix, *body))
+                    .collect::<Vec<_>>();
                 if let Ok(historical) =
                     cadmpeg_ir::features::selections::BodySelection::historical(state_id, selected, native)
                 {
@@ -1179,6 +1196,43 @@ pub(super) fn singleton_body_revision_across_state_chain<'a>(
         .then_some(body)
 }
 
+/// The bodies that every state from `state` back to `previous_state_id` revises
+/// without changing topology, in increasing order, when exactly `expected`
+/// bodies are revised and each lies in both the result and the input topology.
+pub(super) fn body_set_revision_across_state_chain<'a>(
+    history: &AsmHistory,
+    state: &'a AsmDeltaState,
+    previous_state_id: i64,
+    states: &HashMap<i64, Option<&'a AsmDeltaState>>,
+    expected: usize,
+) -> Option<Vec<i64>> {
+    let result_topology = history.topology(state)?;
+    let mut current = state;
+    let mut visited = HashSet::new();
+    let mut selected = BTreeSet::new();
+    while current.state_id != previous_state_id {
+        if !visited.insert(current.state_id) {
+            return None;
+        }
+        selected.extend(topology_stable_updated_bodies(current)?.iter().copied());
+        let previous = current
+            .transition
+            .as_ref()
+            .and_then(|transition| transition.previous_state_id)?;
+        let Some(Some(previous)) = states.get(&previous) else {
+            return None;
+        };
+        current = previous;
+    }
+    let input_topology = history.topology(current)?;
+    let bodies = selected.into_iter().collect::<Vec<_>>();
+    (bodies.len() == expected
+        && bodies.iter().all(|body| {
+            result_topology.bodies.contains(body) && input_topology.bodies.contains(body)
+        }))
+    .then_some(bodies)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TopologyStableBodyRevision {
     Unchanged,
@@ -1188,13 +1242,19 @@ pub(super) enum TopologyStableBodyRevision {
 pub(super) fn body_revision_without_topology_change(
     current: &AsmDeltaState,
 ) -> Option<TopologyStableBodyRevision> {
+    match topology_stable_updated_bodies(current)? {
+        [] => Some(TopologyStableBodyRevision::Unchanged),
+        [body] => Some(TopologyStableBodyRevision::Revised(*body)),
+        _ => None,
+    }
+}
+
+/// The bodies a state updates, when it inserts or deletes no body and changes
+/// no topology below the body.
+fn topology_stable_updated_bodies(current: &AsmDeltaState) -> Option<&[i64]> {
     let transition = current.transition.as_ref()?;
     let delta = &transition.topology;
-    let body = match delta.bodies.updated.as_slice() {
-        [] => TopologyStableBodyRevision::Unchanged,
-        [body] => TopologyStableBodyRevision::Revised(*body),
-        _ => return None,
-    };
+    let body = delta.bodies.updated.as_slice();
     if !delta.bodies.inserted.is_empty()
         || !delta.bodies.deleted.is_empty()
         || [

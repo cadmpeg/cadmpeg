@@ -16,10 +16,13 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::sketches::SketchId;
 use serde::Deserialize;
 
 use super::F3zSession;
-use crate::design::decode::external_derive::{decode_external_derives, DesignExternalDerive};
+use crate::design::decode::external_derive::{
+    decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
+};
 use crate::loss::F3dLossCode;
 
 /// The derive records of one archive member and the members its Redirections
@@ -202,22 +205,40 @@ fn scope_ids(
     Ok(scopes)
 }
 
-/// The selection of the source elements `targets` of the document
-/// `definition`, one native pick per element named by its record index in that
-/// document, or `None` when the record lists none or lists one twice.
-fn source_selection(targets: &[u64], definition: &ProductDefinitionId) -> Option<SetSelection> {
-    let mut picks = Vec::with_capacity(targets.len());
-    for target in targets {
+/// The selection of the source elements of the document `definition`: one
+/// native pick for each body record index in `bodies`, named by its record
+/// index in that document, and one sketch pick for each sketch of `sketches`.
+/// `None` when the derive names none or names one twice.
+fn source_selection(
+    bodies: &[u64],
+    sketches: &[SketchId],
+    definition: &ProductDefinitionId,
+) -> Option<SetSelection> {
+    let context = || {
+        Some(PickContext::Definition(DefinitionRef {
+            definition: definition.clone(),
+            configuration: None,
+        }))
+    };
+    let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
+    for target in bodies {
         picks.push(Picked {
             target: PickTarget::Native { within: None },
-            context: Some(PickContext::Definition(DefinitionRef {
-                definition: definition.clone(),
-                configuration: None,
-            })),
+            context: context(),
             native: Some(NativeName {
                 codec: cadmpeg_ir::codec_id!("f3d"),
                 value: NativeNameValue::Integers(vec![i64::try_from(*target).ok()?]),
             }),
+            domain: None,
+            witness: None,
+            resolved: None,
+        });
+    }
+    for sketch in sketches {
+        picks.push(Picked {
+            target: PickTarget::Sketch(sketch.clone()),
+            context: context(),
+            native: None,
             domain: None,
             witness: None,
             resolved: None,
@@ -231,6 +252,70 @@ fn source_selection(targets: &[u64], definition: &ProductDefinitionId) -> Option
         picks: Picks::Named(Members::new(picks).ok()?),
         native: None,
     })
+}
+
+/// The sketches that the merge read from the member scope `scope` and that
+/// the records `targets` of that member name.
+fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<SketchId> {
+    let mut found = Vec::new();
+    for target in targets {
+        let suffix = format!("@{target}");
+        let mut matching = ir.design.sketches.iter().filter(|sketch| {
+            sketch.id.as_str().ends_with(&suffix)
+                && sketch
+                    .native_ref
+                    .as_deref()
+                    .and_then(crate::ids::member_key)
+                    == Some(scope)
+        });
+        if let (Some(sketch), None) = (matching.next(), matching.next()) {
+            found.push(sketch.id.clone());
+        }
+    }
+    found
+}
+
+/// Gives the native timeline item of the derive record `record_index` the
+/// stored operation of a derive link, and returns whether it did.
+fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetSelection) -> bool {
+    let suffix = format!(":{record_index}");
+    for feature in features {
+        if !feature.id.as_str().ends_with(&suffix) {
+            continue;
+        }
+        let FeatureOperation::Native {
+            kind,
+            native_options,
+            source_settings,
+        } = &feature.definition.operation
+        else {
+            continue;
+        };
+        if !kind
+            .as_str()
+            .strip_prefix("f3d:")
+            .is_some_and(|name| name.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE))
+        {
+            continue;
+        }
+        feature.definition.operation = FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Linked(Box::new(Link {
+                source: Some(source.clone()),
+                document: None,
+                transform: None,
+                scale: None,
+                associative: Some(true),
+                state: None,
+                native_ref: feature.native_ref.clone(),
+            })),
+            native_options: native_options.clone(),
+            source_settings: source_settings.clone(),
+        };
+        return true;
+    }
+    false
 }
 
 /// Gives each stored feature of `features` whose native record is in `wanted`
@@ -331,13 +416,28 @@ pub(super) fn apply(
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            let selection = source_selection(&derive.body_targets, definition);
-            let linked = link_features(
+            let sketches = followed
+                .merged
+                .get(to)
+                .map(|(_, scope)| merged_sketches(ir, scope, &derive.sketch_targets))
+                .unwrap_or_default();
+            let selection = source_selection(&derive.body_targets, &sketches, definition);
+            let mut linked = link_features(
                 &mut ir.design.features,
                 &wanted,
                 definition,
                 selection.as_ref(),
             );
+            if linked.is_empty() {
+                if let Some(selection) = selection.as_ref() {
+                    if link_timeline_item(&mut ir.design.features, derive.record_index, selection) {
+                        linked.push(format!(
+                            "timeline item of derive record {}",
+                            derive.record_index
+                        ));
+                    }
+                }
+            }
             for native_ref in &linked {
                 losses.retain(|loss| {
                     loss.code != F3dLossCode::FeatureDerivedBaseUnresolved.kind()

@@ -12946,6 +12946,27 @@ Unstated regions:
 - `11..21` (10 B): Ten zero bytes follow the indexed header.
 - `30..32` (2 B): Six zero bytes follow the prologue record index.
 
+## `derived_instance_prefix_flagged`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | has an eleven-byte indexed header, nine zero bytes |
+| 20 | 1 | `extension_flag` | `u8` | little | spec | `u8 1` at offset 20 · value `1` |
+| 25 | 1 | `reference_marker` | `u8` | little | spec | the marked prologue reference at offset 25 · value `1` |
+| 26 | 8 | `reference_target` | `u64` | little | spec | names the `ExternalDerived` record |
+| 36 | 4 | `source_count` | `u32` | little | spec | the source-placement count follows that reference at offset 36 |
+
+Unstated regions:
+
+- `11..20` (9 B): Nine zero bytes follow the indexed header.
+- `21..25` (4 B): Four zero bytes follow the extension flag.
+- `34..36` (2 B): Two zero segment flags follow the prologue record index.
+
 ## `derived_instance_source_entry_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 12 B

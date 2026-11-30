@@ -44850,6 +44850,66 @@ source = "spec"
 anchor = "at offset 32 with plain references"
 
 [[record]]
+name = "derived_instance_prefix_flagged"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A flagged `DerivedInstance` prefix"
+size = 40
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "has an eleven-byte indexed header, nine zero bytes"
+
+[[record.gap]]
+offset = 11
+size = 9
+note = "Nine zero bytes follow the indexed header."
+
+[[record.field]]
+name = "extension_flag"
+offset = 20
+type = "u8"
+value = 1
+source = "spec"
+anchor = "`u8 1` at offset 20"
+
+[[record.gap]]
+offset = 21
+size = 4
+note = "Four zero bytes follow the extension flag."
+
+[[record.field]]
+name = "reference_marker"
+offset = 25
+type = "u8"
+value = 1
+source = "spec"
+anchor = "the marked prologue reference at offset 25"
+
+[[record.field]]
+name = "reference_target"
+offset = 26
+type = "u64"
+source = "spec"
+anchor = "names the `ExternalDerived` record"
+
+[[record.gap]]
+offset = 34
+size = 2
+note = "Two zero segment flags follow the prologue record index."
+
+[[record.field]]
+name = "source_count"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "the source-placement count follows that reference at offset 36"
+
+[[record]]
 name = "derived_instance_source_entry_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs"
 kind = "byte"
