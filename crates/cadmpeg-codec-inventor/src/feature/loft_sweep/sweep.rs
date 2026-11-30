@@ -256,25 +256,15 @@ pub(super) fn project(
         path.endpoints,
     )
     .ok_or(NativeReason::ResultTopology)?;
-    Ok(FeatureOperation::Sweep {
-        shape: SweepShape::Solid {
-            op: SolidSweepOperation::NewBody,
-            section: SweepSection::Profile(profile),
-            sections: Vec::new(),
-        },
-        path: Some(path.reference),
-        orientation: None,
-        transition: None,
-        transformation: None,
-        path_tangent: false,
-        linearize: false,
-        twist: None,
-        path_extent: None,
-        guide_rail: None,
-        taper: None,
-        scale: None,
-        allow_multi_profile_faces: None,
-    })
+    let path_read =
+        super::super::operation::Operation::path_of(&path.reference).ok_or(NativeReason::Path)?;
+    let operation = super::super::operation::Operation::Sweep {
+        profile,
+        path: path_read,
+    };
+    let arena = operation.arena().ok_or(NativeReason::Path)?;
+    index.note_operation(&source.id(), operation);
+    Ok(arena)
 }
 
 pub(crate) fn validates<'a>(

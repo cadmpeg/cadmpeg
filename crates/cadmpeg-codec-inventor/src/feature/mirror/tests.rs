@@ -6,6 +6,7 @@ use crate::feature::{parse_pattern_feature, MIRROR_FEATURE_TYPE, WORK_PLANE_TYPE
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::mirror::{pattern, property, seed, supplied_form, Fixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
+use cadmpeg_ir::features::patterns::PatternSeed;
 
 #[test]
 fn mirrors_keep_ordered_feature_seeds_and_reflect_about_the_offset_plane() {

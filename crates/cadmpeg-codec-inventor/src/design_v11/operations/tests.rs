@@ -19,6 +19,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::feature::{maps, operation};
 
 /// The production v11 validation of a projected part.
 fn validate(ir: &CadIr) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
@@ -65,11 +66,106 @@ fn extrude() -> LegacyOperation {
     )
 }
 
+const SELECTION: &str = "inventor:pmdc:selection#synthetic";
+const PROFILE_NAME: &str = "inventor:pmdc:profile#synthetic";
+
+fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FeatureDirection3 {
+    cadmpeg_ir::features::geometry::FeatureDirection3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+        .expect("direction")
+}
+
+fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
+    cadmpeg_ir::units::UnitVector3::normalized_nonzero(
+        cadmpeg_ir::features::geometry::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+            .expect("vector"),
+    )
+    .expect("unit")
+}
+
+fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FiniteVector3 {
+    cadmpeg_ir::features::geometry::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+        .expect("vector")
+}
+
+fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FinitePoint3 {
+    cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z))
+        .expect("point")
+}
+
+fn feature_id(name: &str) -> FeatureId {
+    FeatureId::mint(name).expect("id")
+}
+
+fn blind(value: f64) -> operation::Side {
+    operation::Side {
+        termination: operation::Termination::Blind(
+            cadmpeg_ir::scalar::NonZeroLength::new(value).expect("length"),
+        ),
+        draft: None,
+    }
+}
+
+fn native_profile(name: &str) -> maps::ProfileRead {
+    maps::ProfileRead::Native(name.to_owned())
+}
+
+fn body_name(name: &str) -> maps::BodyOperand {
+    maps::BodyOperand::one(name.to_owned())
+}
+
+fn extrude_record() -> operation::Operation {
+    operation::Operation::Extrude {
+        profile: native_profile(PROFILE_NAME),
+        direction: unit(0.0, 0.0, -2.0),
+        origin: operation::ExtrudeOrigin::ProfilePlane,
+        extent: Box::new(operation::Extent::Two {
+            first: blind(8.0),
+            second: blind(3.0),
+        }),
+        op: operation::BodyBoolean::Cut,
+        solid: true,
+    }
+}
+
+fn admit(operation: &operation::Operation) -> FeatureOperation {
+    let (stated, reason, partial) = recorded::stated(operation, selections::SketchData::default());
+    assert!(reason.is_none(), "{}", reason.unwrap_or("reason"));
+    assert!(!partial);
+    let wire = json::to_value(&stated).expect("v11 wire");
+    let decoded: FeatureOperation = json::from_value(wire).expect("admitted v11 operation");
+    assert_eq!(stated, decoded);
+    stated
+}
+
+fn project_with(
+    ir: &mut CadIr,
+    operations: &BTreeMap<String, operation::Operation>,
+) -> Vec<LossNote> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
+    let original = ir.model.clone();
+    let mut losses = Vec::new();
+    let reads = super::super::Reads {
+        operations,
+        ..super::super::Reads::EMPTY
+    };
+    project(&ctx, ir, &[], &[], reads, &mut losses).expect("operations");
+    assert_eq!(ir.model, original);
+    losses
+}
+
+fn project_noted(ir: &mut CadIr, recorded: operation::Operation) -> Vec<LossNote> {
+    let key = ir.model.features[0].native_ref.clone().expect("native ref");
+    let mut operations = BTreeMap::new();
+    operations.insert(key, recorded);
+    project_with(ir, &operations)
+}
+
 #[test]
 fn extrude_keeps_direction_sides_and_output() {
-    let FeatureOperation::Extrude(value) =
-        typed(&extrude(), selections::SketchData::default(), &[]).expect("extrude")
-    else {
+    let FeatureOperation::Extrude(value) = admit(&extrude_record()) else {
         panic!("extrude");
     };
     assert_eq!(value.output.body, Some(BodyForm::Solid));
@@ -99,21 +195,12 @@ fn extrude_keeps_direction_sides_and_output() {
 
 #[test]
 fn symmetric_extrude_keeps_total_travel() {
-    let mut operation = extrude();
-    let LegacyOperation::Extrude { extent, .. } = &mut operation else {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *extent = cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric {
-        side: cadmpeg_ir::features::extents::ExtrudeSide {
-            termination: cadmpeg_ir::features::extents::LinearTermination::Blind {
-                length: cadmpeg_ir::scalar::NonZeroLength::new(6.0).expect("length"),
-            },
-            draft: None,
-        },
-    };
-    let FeatureOperation::Extrude(value) =
-        typed(&operation, selections::SketchData::default(), &[]).expect("extrude")
-    else {
+    **extent = operation::Extent::Symmetric(blind(6.0));
+    let FeatureOperation::Extrude(value) = admit(&recorded) else {
         panic!("extrude");
     };
     assert_eq!(
@@ -127,10 +214,14 @@ fn symmetric_extrude_keeps_total_travel() {
 
 #[test]
 fn revolve_keeps_axis_angles_and_output() {
-    let result = project_value(
-        "revolve",
-        json!({"construction":{"kind":"resolved","value":{"profile":profile(),"axis":{"origin":[1.0,2.0,3.0],"direction":[0.0,-4.0,0.0]},"extent":{"kind":"two_sided","first":{"kind":"angle","angle":1.2},"second":{"kind":"angle","angle":0.4}},"solid":true}},"op":"new_body"}),
-    );
+    let result = admit(&operation::Operation::Revolve {
+        profile: native_profile(PROFILE_NAME),
+        origin: point(1.0, 2.0, 3.0),
+        direction: direction(0.0, -4.0, 0.0),
+        angle: cadmpeg_ir::scalar::PositiveAngle::new(1.2).expect("angle"),
+        op: operation::BodyBoolean::NewBody,
+        unread_control: false,
+    });
     let FeatureOperation::Revolve(value) = result else {
         panic!("revolve");
     };
@@ -148,12 +239,7 @@ fn revolve_keeps_axis_angles_and_output() {
     let Some(Span::Between { start, end }) = value.span else {
         panic!("span");
     };
-    assert_eq!(
-        *start,
-        Limit::Amount(Dimension::Literal(
-            cadmpeg_ir::scalar::Angle::new(0.4).expect("angle")
-        ))
-    );
+    assert_eq!(*start, Limit::AtOrigin);
     assert_eq!(
         *end,
         Limit::Amount(Dimension::Literal(
@@ -331,17 +417,21 @@ fn thicken_keeps_side_thickness_and_boolean_targets() {
 
 #[test]
 fn sweep_and_loft_keep_profiles_paths_and_outputs() {
-    let FeatureOperation::Sweep(sweep) = project_value(
-        "sweep",
-        json!({"shape":{"kind":"solid","op":"new_body","section":{"kind":"profile","value":profile()},"sections":[]},"path":{"kind":"native","value":"inventor:pmdc:path#synthetic"},"path_tangent":false,"linearize":false}),
-    ) else {
+    let FeatureOperation::Sweep(sweep) = admit(&operation::Operation::Sweep {
+        profile: native_profile(PROFILE_NAME),
+        path: operation::PathRead::Native("inventor:pmdc:path#synthetic".to_owned()),
+    }) else {
         panic!("sweep");
     };
     assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
-    let FeatureOperation::Loft(loft) = project_value(
-        "loft",
-        json!({"sections":[{"kind":"profile","value":{"kind":"planar","value":profile()}},{"kind":"profile","value":{"kind":"planar","value":{"kind":"native","value":"inventor:pmdc:profile#second"}}}],"guidance":{"kind":"guides","value":[]},"op":"new_body","closed":false,"solid":true,"ruled":false,"linearize":false}),
-    ) else {
+    let FeatureOperation::Loft(loft) = admit(&operation::Operation::Loft {
+        sections: vec![
+            native_profile(PROFILE_NAME),
+            native_profile("inventor:pmdc:profile#second"),
+        ],
+        op: operation::BodyBoolean::NewBody,
+        solid: true,
+    }) else {
         panic!("loft");
     };
     assert_eq!(loft.sections.len(), 2);
@@ -350,10 +440,24 @@ fn sweep_and_loft_keep_profiles_paths_and_outputs() {
 
 #[test]
 fn rectangular_pattern_keeps_grid_counts_spacing_and_omissions() {
-    let FeatureOperation::Pattern(value) = project_value(
-        "pattern",
-        json!({"seeds":[{"kind":"feature","value":"inventor:design:feature#seed"}],"pattern":{"kind":"linear","direction":[-1.0,0.0,0.0],"spacing":3.0,"count":4,"second":{"direction":[0.0,1.0,0.0],"spacing":5.0,"count":2,"symmetric":false},"omitted_instances":[[2,1]],"symmetric":false}}),
-    ) else {
+    let FeatureOperation::Pattern(value) = admit(&operation::Operation::Pattern {
+        seeds: vec![operation::Seed::Feature(feature_id(
+            "inventor:design:feature#seed",
+        ))],
+        law: operation::PatternLaw::Linear {
+            direction: Some(direction(-1.0, 0.0, 0.0)),
+            spacing: positive(3.0),
+            count: 4,
+            symmetric: false,
+            second: Some(operation::LinearAxis {
+                direction: direction(0.0, 1.0, 0.0),
+                spacing: positive(5.0),
+                count: 2,
+                symmetric: false,
+            }),
+            omitted: vec![[2, 1]],
+        },
+    }) else {
         panic!("pattern");
     };
     let PatternLayout::Linear(LinearLayout {
@@ -409,16 +513,21 @@ fn mirror_keeps_unresolved_disposition_native() {
 #[test]
 fn body_operations_keep_tools_motion_and_healing() {
     assert!(matches!(
-        project_value(
-            "split_body",
-            json!({"targets":native_selection(),"tool":{"kind":"plane","value":{"plane":"inventor:design:feature#plane"}}})
-        ),
+        admit(&operation::Operation::SplitBody {
+            targets: body_name(SELECTION),
+            tool: operation::SplitTool::Plane {
+                plane: feature_id("inventor:design:feature#plane"),
+            },
+            extend: None,
+        }),
         FeatureOperation::Split(_)
     ));
-    let FeatureOperation::TransformBodies(value) = project_value(
-        "move_body",
-        json!({"bodies":native_selection(),"translation":[2.0,-3.0,4.0],"copies":2}),
-    ) else {
+    let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
+        bodies: body_name(SELECTION),
+        translation: vector(2.0, -3.0, 4.0),
+        rotation: None,
+        copies: 2,
+    }) else {
         panic!("move");
     };
     assert_eq!(
@@ -484,15 +593,7 @@ fn part(operation: LegacyOperation) -> CadIr {
 }
 
 fn project_part(ir: &mut CadIr) -> Vec<LossNote> {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
-    let original = ir.model.clone();
-    let mut losses = Vec::new();
-    project(&ctx, ir, &[], &[], &mut losses).expect("operations");
-    assert_eq!(ir.model, original);
-    losses
+    project_with(ir, &operation::NO_OPERATIONS)
 }
 
 #[test]
@@ -511,7 +612,21 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
     let mut losses = Vec::new();
-    project(&ctx, &mut ir, &[record], &[first, second], &mut losses).expect("operations");
+    let mut operations = BTreeMap::new();
+    operations.insert(record.id(), extrude_record());
+    let reads = super::super::Reads {
+        operations: &operations,
+        ..super::super::Reads::EMPTY
+    };
+    project(
+        &ctx,
+        &mut ir,
+        &[record],
+        &[first, second],
+        reads,
+        &mut losses,
+    )
+    .expect("operations");
     assert!(losses.is_empty());
     let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
         panic!("extrude")
@@ -556,7 +671,15 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
     super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
     let mut raw: Vec<_> = pairs.iter().map(|(p, _)| p.clone()).collect();
     raw.push(raw[3].clone());
-    project(&ctx, &mut ir, &[record], &raw, &mut Vec::new()).expect("operations");
+    project(
+        &ctx,
+        &mut ir,
+        &[record],
+        &raw,
+        super::super::Reads::EMPTY,
+        &mut Vec::new(),
+    )
+    .expect("operations");
     let FeatureOperation::Hole(hole) = &ir.design.features[0].definition.operation else {
         panic!("hole")
     };
@@ -705,7 +828,7 @@ fn unfold_and_refold_keep_typed_operands_when_one_field_has_no_home() {
 #[test]
 fn typed_projection_keeps_v10_and_stored_outputs() {
     let mut ir = part(extrude());
-    assert!(project_part(&mut ir).is_empty());
+    assert!(project_noted(&mut ir, extrude_record()).is_empty());
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Extrude(_)
@@ -776,10 +899,12 @@ fn attached_plate_and_bend_keep_native_attachment_and_controls() {
 
 #[test]
 fn combine_keeps_target_tools_operation_and_retention() {
-    let FeatureOperation::Combine(value) = project_value(
-        "combine",
-        json!({"operands":{"target":native_selection(),"tools":{"kind":"native","value":"inventor:pmdc:selection#tool"}},"op":"cut","keep_tools":true,"destination":"target_component"}),
-    ) else {
+    let FeatureOperation::Combine(value) = admit(&operation::Operation::Combine {
+        target: body_name(SELECTION),
+        tools: body_name("inventor:pmdc:selection#tool"),
+        op: operation::CombineOp::Cut,
+        keep_tools: true,
+    }) else {
         panic!("combine");
     };
     assert!(value.target.is_some());
@@ -792,24 +917,14 @@ fn combine_keeps_target_tools_operation_and_retention() {
 
 #[test]
 fn stitch_keeps_operand_elements_tolerance_and_output() {
-    use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
     let names = vec![
         "inventor:wrapper#a".to_owned(),
         "inventor:wrapper#b".to_owned(),
     ];
-    let bodies = old::SewBodySelection::try_from(BodySelection::NativeSet(
-        NativeSelections::try_from(names).expect("distinct operands"),
-    ))
-    .expect("sew operands");
-    let operation = typed(
-        &LegacyOperation::SewBodies {
-            bodies,
-            gap_tolerance: Some(positive(2.5)),
-        },
-        selections::SketchData::default(),
-        &[],
-    )
-    .expect("typed knit");
+    let operation = admit(&operation::Operation::Stitch {
+        bodies: maps::BodyOperand::set(names),
+        gap: Some(positive(2.5)),
+    });
     let wire = json::to_value(&operation).expect("v11 wire");
     let decoded: FeatureOperation = json::from_value(wire).expect("admitted v11 operation");
     assert_eq!(operation, decoded);
@@ -833,14 +948,15 @@ fn stitch_keeps_operand_elements_tolerance_and_output() {
 #[test]
 fn trim_keeps_unknown_and_reverse_sides() {
     for (side, expected) in [
-        ("unresolved", None),
-        ("forward", Some(false)),
-        ("reverse", Some(true)),
+        (operation::TrimSide::Unread, None),
+        (operation::TrimSide::Forward, Some(false)),
+        (operation::TrimSide::Reverse, Some(true)),
     ] {
-        let FeatureOperation::Split(value) = project_value(
-            "trim_bodies_at_plane",
-            json!({"targets":native_selection(),"plane":"inventor:design:feature#plane","keep":side}),
-        ) else {
+        let FeatureOperation::Split(value) = admit(&operation::Operation::TrimAtPlane {
+            targets: body_name(SELECTION),
+            plane: feature_id("inventor:design:feature#plane"),
+            keep: side,
+        }) else {
             panic!("split");
         };
         let body_ops::SplitMode::ByTools { kept, .. } = value.mode else {
@@ -898,10 +1014,10 @@ fn unresolved_and_reversing_operands_take_the_native_gate() {
 
 #[test]
 fn split_face_and_surface_trim_keep_every_selection() {
-    let FeatureOperation::Split(value) = project_value(
-        "split_face",
-        json!({"targets":native_selection(),"tool":{"kind":"plane","value":{"plane":"inventor:design:feature#plane"}},"method":cadmpeg_core::serde_erase::json::to_value(cadmpeg_ir::features::surfaces::SplitFaceMethod::default()).expect("method")}),
-    ) else {
+    let FeatureOperation::Split(value) = admit(&operation::Operation::SplitFace {
+        targets: SELECTION.to_owned(),
+        plane: feature_id("inventor:design:feature#plane"),
+    }) else {
         panic!("split face");
     };
     assert!(matches!(
@@ -914,10 +1030,11 @@ fn split_face_and_surface_trim_keep_every_selection() {
             ..
         }
     ));
-    let FeatureOperation::Split(value) = project_value(
-        "trim_bodies",
-        json!({"operands":{"targets":native_selection(),"tools":{"kind":"native","value":"inventor:pmdc:selection#tool"}},"keep":"unresolved"}),
-    ) else {
+    let FeatureOperation::Split(value) = admit(&operation::Operation::Trim {
+        targets: body_name(SELECTION),
+        tools: body_name("inventor:pmdc:selection#tool"),
+        keep: operation::TrimSide::Unread,
+    }) else {
         panic!("trim bodies");
     };
     assert!(matches!(
@@ -938,10 +1055,13 @@ fn split_body_faces_keep_their_tool_extension() {
         (true, body_ops::ToolExtension::Extended { method: None }),
         (false, body_ops::ToolExtension::Off),
     ] {
-        let FeatureOperation::Split(value) = project_value(
-            "split_body",
-            json!({"targets":native_selection(),"tool":{"kind":"faces","value":native_selection()},"extend_tool":stored}),
-        ) else {
+        let FeatureOperation::Split(value) = admit(&operation::Operation::SplitBody {
+            targets: body_name(SELECTION),
+            tool: operation::SplitTool::Surface {
+                native: SELECTION.to_owned(),
+            },
+            extend: Some(stored),
+        }) else {
             panic!("split body");
         };
         let body_ops::SplitMode::ByTools {
@@ -1034,7 +1154,7 @@ fn cleanup_and_boolean_tolerance_survive_projection() {
                 positive(0.2),
             ),
         });
-    assert!(project_part(&mut ir).is_empty());
+    assert!(project_noted(&mut ir, extrude_record()).is_empty());
     assert_eq!(ir.design.features[0].definition.refine, Some(false));
     assert_eq!(
         ir.design.features[0].definition.fuzzy_tolerance,
@@ -1046,18 +1166,16 @@ fn cleanup_and_boolean_tolerance_survive_projection() {
 
 #[test]
 fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
-    let mut operation = extrude();
-    let LegacyOperation::Extrude { extent, .. } = &mut operation else {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *extent = cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-        side: cadmpeg_ir::features::extents::ExtrudeSide {
-            termination: cadmpeg_ir::features::extents::LinearTermination::ThroughNext {},
-            draft: None,
-        },
-    };
-    let mut ir = part(operation);
-    assert_eq!(project_part(&mut ir).len(), 1);
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::ThroughNext,
+        draft: None,
+    });
+    let mut ir = part(extrude());
+    assert_eq!(project_noted(&mut ir, recorded).len(), 1);
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Unresolved {
@@ -1069,10 +1187,16 @@ fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
 
 #[test]
 fn body_move_applies_rotation_before_translation() {
-    let FeatureOperation::TransformBodies(value) = project_value(
-        "move_body",
-        json!({"bodies":native_selection(),"translation":[1.0,0.0,0.0],"rotation":{"origin":[0.0,0.0,0.0],"direction":[0.0,0.0,1.0],"angle":0.5},"copies":0}),
-    ) else {
+    let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
+        bodies: body_name(SELECTION),
+        translation: vector(1.0, 0.0, 0.0),
+        rotation: Some(operation::Turn {
+            origin: point(0.0, 0.0, 0.0),
+            direction: direction(0.0, 0.0, 1.0),
+            angle: cadmpeg_ir::scalar::Angle::new(0.5).expect("angle"),
+        }),
+        copies: 0,
+    }) else {
         panic!("move");
     };
     assert!(matches!(
@@ -1086,10 +1210,16 @@ fn body_move_applies_rotation_before_translation() {
 
 #[test]
 fn body_move_without_translation_keeps_one_rotation() {
-    let FeatureOperation::TransformBodies(value) = project_value(
-        "move_body",
-        json!({"bodies":native_selection(),"translation":[0.0,0.0,0.0],"rotation":{"origin":[0.0,0.0,0.0],"direction":[0.0,0.0,1.0],"angle":0.5},"copies":0}),
-    ) else {
+    let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
+        bodies: body_name(SELECTION),
+        translation: cadmpeg_ir::features::geometry::FiniteVector3::ZERO,
+        rotation: Some(operation::Turn {
+            origin: point(0.0, 0.0, 0.0),
+            direction: direction(0.0, 0.0, 1.0),
+            angle: cadmpeg_ir::scalar::Angle::new(0.5).expect("angle"),
+        }),
+        copies: 0,
+    }) else {
         panic!("move");
     };
     assert!(matches!(
@@ -1103,12 +1233,24 @@ fn body_move_without_translation_keeps_one_rotation() {
 
 #[test]
 fn unsupported_symmetric_indices_stay_native() {
-    let symmetric = legacy(
+    let recorded = operation::Operation::Pattern {
+        seeds: vec![operation::Seed::Feature(feature_id(
+            "inventor:design:feature#seed",
+        ))],
+        law: operation::PatternLaw::Linear {
+            direction: Some(direction(1.0, 0.0, 0.0)),
+            spacing: positive(3.0),
+            count: 3,
+            symmetric: true,
+            second: None,
+            omitted: Vec::new(),
+        },
+    };
+    let mut ir = part(legacy(
         "pattern",
         json!({"seeds":[{"kind":"feature","value":"inventor:design:feature#seed"}],"pattern":{"kind":"linear","direction":[1.0,0.0,0.0],"spacing":3.0,"count":3,"omitted_instances":[],"symmetric":true}}),
-    );
-    let mut ir = part(symmetric);
-    assert_eq!(project_part(&mut ir).len(), 1);
+    ));
+    assert_eq!(project_noted(&mut ir, recorded).len(), 1);
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Unresolved {
@@ -1145,30 +1287,30 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
             .expect("profiles"),
         native_ref: None,
     };
-    let mut operation = extrude();
-    let LegacyOperation::Extrude { profile, .. } = &mut operation else {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { profile, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *profile = cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(
-            sketch.clone(),
-            vec![
-                cadmpeg_ir::features::profiles::SketchProfileRegion::loops(0, vec![1])
-                    .expect("region"),
-            ],
-        )
-        .expect("regions"),
-    );
-    let FeatureOperation::Extrude(value) = typed(
-        &operation,
+    *profile = maps::ProfileRead::Regions {
+        sketch: sketch.clone(),
+        regions: vec![maps::RegionRead::Loops {
+            outer: vec![ids[0].clone()],
+            holes: vec![vec![ids[1].clone()]],
+            table_outer: 0,
+            table_holes: vec![1],
+        }],
+    };
+    let (value, reason, partial) = recorded::stated(
+        &recorded,
         selections::SketchData {
             sketches: &[source],
             entities: &[],
             arrangements: None,
         },
-        &[],
-    )
-    .expect("profile projection") else {
+    );
+    assert!(reason.is_none(), "{}", reason.unwrap_or("reason"));
+    assert!(!partial);
+    let FeatureOperation::Extrude(value) = value else {
         panic!("extrude");
     };
     let cadmpeg_ir::design::selection::Picks::Named(picks) = value.profile.picks else {
@@ -1203,33 +1345,44 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
         .expect("interval"),
         reversed: true,
     };
-    let region =
-        cadmpeg_ir::features::profiles::SketchProfileRegion::trimmed(vec![boundary], Vec::new())
-            .expect("region");
-    let mut operation = extrude();
-    let LegacyOperation::Extrude { profile, .. } = &mut operation else {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { profile, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *profile = cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_regions(sketch, vec![region])
-            .expect("regions"),
-    );
+    *profile = maps::ProfileRead::Regions {
+        sketch,
+        regions: vec![maps::RegionRead::Trimmed {
+            outer: vec![maps::BoundaryPiece {
+                entity: boundary.entity,
+                parameter_range: boundary.parameter_range,
+                reversed: boundary.reversed,
+            }],
+            holes: Vec::new(),
+        }],
+    };
+    let operation = extrude();
     let mut ir = part(operation.clone());
-    assert_eq!(project_part(&mut ir).len(), 1);
+    assert_eq!(project_noted(&mut ir, recorded).len(), 1);
     assert_eq!(
         ir.design.features[0].definition.operation,
         super::super::operation(&operation).expect("family")
     );
 }
 
-fn contour_fixture(reversed: bool) -> (LegacyOperation, cadmpeg_ir::sketches::Sketch) {
+fn contour_fixture(
+    reversed: bool,
+) -> (
+    LegacyOperation,
+    operation::Operation,
+    cadmpeg_ir::sketches::Sketch,
+) {
     let sketch =
         cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
     let entity = cadmpeg_ir::sketches::SketchEntityId::mint("inventor:design:entity#synthetic")
         .expect("entity");
     let profile = cadmpeg_ir::features::profiles::PlanarProfileRef::sketch_entities(
         sketch.clone(),
-        vec![entity],
+        vec![entity.clone()],
     )
     .expect("profile");
     let operation = LegacyOperation::SheetMetalContourFlange {
@@ -1269,16 +1422,28 @@ fn contour_fixture(reversed: bool) -> (LegacyOperation, cadmpeg_ir::sketches::Sk
         profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
         native_ref: None,
     };
-    (operation, source)
+    let recorded = operation::Operation::Contour {
+        profile: maps::ProfileRead::Entities {
+            sketch: source.id.clone(),
+            entities: vec![entity],
+        },
+        direction: unit(0.0, 0.0, if reversed { -1.0 } else { 1.0 }),
+        distance: positive(6.0),
+        thickness: positive(2.0),
+        inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius"),
+        side: operation::ContourSide::Right,
+        neutral: None,
+    };
+    (operation, recorded, source)
 }
 
 #[test]
 fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
     for reversed in [false, true] {
-        let (operation, sketch) = contour_fixture(reversed);
+        let (operation, recorded, sketch) = contour_fixture(reversed);
         let mut ir = part(operation);
         ir.model.sketches.push(sketch);
-        assert!(project_part(&mut ir).is_empty());
+        assert!(project_noted(&mut ir, recorded).is_empty());
         let FeatureOperation::SheetMetal(value) = &ir.design.features[0].definition.operation
         else {
             panic!("sheet metal");
@@ -1322,14 +1487,14 @@ fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
 
 #[test]
 fn contour_flange_keeps_its_shape_when_neutral_factor_has_no_field() {
-    let (mut operation, sketch) = contour_fixture(true);
-    let LegacyOperation::SheetMetalContourFlange { construction } = &mut operation else {
+    let (operation, mut recorded, sketch) = contour_fixture(true);
+    let operation::Operation::Contour { neutral, .. } = &mut recorded else {
         panic!("contour")
     };
-    construction.neutral_factor = Some(cadmpeg_ir::scalar::FiniteReal::new(0.4).expect("factor"));
+    *neutral = Some(cadmpeg_ir::scalar::FiniteReal::new(0.4).expect("factor"));
     let mut ir = part(operation);
     ir.model.sketches.push(sketch);
-    let losses = project_part(&mut ir);
+    let losses = project_noted(&mut ir, recorded);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.contains("neutral factor"));
     let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
@@ -1343,24 +1508,23 @@ fn contour_flange_keeps_its_shape_when_neutral_factor_has_no_field() {
 #[test]
 fn contour_flange_oblique_direction_and_zero_radius_stay_native() {
     for oblique in [false, true] {
-        let (mut operation, sketch) = contour_fixture(false);
-        let LegacyOperation::SheetMetalContourFlange { construction } = &mut operation else {
+        let (operation, mut recorded, sketch) = contour_fixture(false);
+        let operation::Operation::Contour {
+            direction,
+            inside_radius,
+            ..
+        } = &mut recorded
+        else {
             panic!("contour");
         };
         if oblique {
-            construction.direction = Some(
-                cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("direction"),
-            );
+            *direction = unit(1.0, 0.0, 0.0);
         } else {
-            construction.inside_radius =
-                Some(cadmpeg_ir::scalar::NonNegativeLength::new(0.0).expect("radius"));
+            *inside_radius = cadmpeg_ir::scalar::NonNegativeLength::new(0.0).expect("radius");
         }
         let mut ir = part(operation);
         ir.model.sketches.push(sketch);
-        let losses = project_part(&mut ir);
+        let losses = project_noted(&mut ir, recorded);
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -1377,28 +1541,24 @@ fn extrude_plane_targets_keep_frames_native_names_and_source_modes() {
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
     )
     .expect("plane");
-    let mut operation = extrude();
-    let LegacyOperation::Extrude { start, extent, .. } = &mut operation else {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { origin, extent, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *start = cadmpeg_ir::features::extents::ExtrudeStart::FromPlane {
+    *origin = operation::ExtrudeOrigin::Plane(operation::PlaneTarget {
         plane,
         native: cadmpeg_core::nonblank_literal!("inventor:pmdc:plane#start"),
-        source: Some(cadmpeg_ir::features::extents::PlaneTargetSource::WorkPlane),
-    };
-    *extent = cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-        side: cadmpeg_ir::features::extents::ExtrudeSide {
-            termination: cadmpeg_ir::features::extents::LinearTermination::ToPlane {
-                plane,
-                native: cadmpeg_core::nonblank_literal!("inventor:pmdc:plane#end"),
-                source: Some(cadmpeg_ir::features::extents::PlaneTargetSource::FaceSurface),
-            },
-            draft: None,
-        },
-    };
-    let FeatureOperation::Extrude(value) =
-        typed(&operation, selections::SketchData::default(), &[]).expect("extrude")
-    else {
+        source: operation::PlaneSource::WorkPlane,
+    });
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::ToPlane(operation::PlaneTarget {
+            plane,
+            native: cadmpeg_core::nonblank_literal!("inventor:pmdc:plane#end"),
+            source: operation::PlaneSource::FaceSurface,
+        }),
+        draft: None,
+    });
+    let FeatureOperation::Extrude(value) = admit(&recorded) else {
         panic!("extrude");
     };
     let Some(cadmpeg_ir::design::ops::swept::ExtrudeOrigin::Plane(start)) = value.origin else {
@@ -1451,32 +1611,25 @@ fn split_face_path_keeps_native_projection_controls() {
 
 #[test]
 fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
-    let mut operation = extrude();
-    let LegacyOperation::Extrude { extent, .. } = &mut operation else {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
         panic!("extrude");
     };
-    *extent = cadmpeg_ir::features::extents::ExtrudeExtent::OneSided {
-        side: cadmpeg_ir::features::extents::ExtrudeSide {
-            termination: cadmpeg_ir::features::extents::LinearTermination::ToFace {
-                face: cadmpeg_ir::features::selections::FaceSelection::Native(
-                    "inventor:pmdc:selection#synthetic".into(),
-                ),
-                offset: None,
-            },
-            draft: None,
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::ToFace {
+            native: SELECTION.to_owned(),
         },
-    };
-    let FeatureOperation::Extrude(value) =
-        typed(&operation, selections::SketchData::default(), &[]).expect("extrude")
-    else {
+        draft: None,
+    });
+    let FeatureOperation::Extrude(value) = admit(&recorded) else {
         panic!("extrude");
     };
     let Some(Span::Between { end, .. }) = value.span else {
         panic!("span");
     };
     assert!(matches!(*end, Limit::ToGeometry { offset: None, .. }));
-    let mut ir = part(operation);
-    project_part(&mut ir);
+    let mut ir = part(extrude());
+    project_noted(&mut ir, recorded);
     assert!(validate(&ir).expect("v11 validation").is_empty());
     let neutral =
         cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).expect("neutral validation");

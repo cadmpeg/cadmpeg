@@ -8,7 +8,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed, PatternTransform};
+use cadmpeg_ir::features::patterns::{PatternKind, PatternTransform};
 use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::ids::FeatureResultTopologyId;
@@ -123,10 +123,12 @@ pub(crate) struct MirrorIndex<'a> {
     record_lengths: Option<HashMap<(&'a str, u32), Option<u64>>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
     bodies: Option<&'a HashMap<String, cadmpeg_ir::ids::BodyId>>,
+    noted: std::cell::RefCell<Vec<(String, super::operation::Operation)>>,
 }
 
 struct ResolvedMirror {
     definition: FeatureDefinition,
+    operation: Option<super::operation::Operation>,
     result_native: String,
     members: FeatureResultMembers,
 }
@@ -163,6 +165,7 @@ impl<'a> MirrorIndex<'a> {
             record_lengths: None,
             generated_nodes: None,
             bodies: None,
+            noted: std::cell::RefCell::new(Vec::new()),
             properties: unique_index(properties.iter().map(|r| {
                 (
                     (r.identity.segment_token.as_str(), r.identity.record_ordinal),
@@ -255,12 +258,12 @@ impl<'a> MirrorIndex<'a> {
 
     /// Source of a body-mode mirror: the surface-body wrappers that the
     /// object collection lists, grouped under the collection record.
-    fn body_source(
+    fn body_operand(
         &self,
         token: &str,
         collection: &PmDcFeatureProperty,
         items: &[PmDcReference],
-    ) -> Option<BodySelection> {
+    ) -> Option<super::maps::BodyOperand> {
         let mut wrappers = Vec::new();
         for reference in items {
             let wrapper = self.property(token, *reference)?;
@@ -269,7 +272,18 @@ impl<'a> MirrorIndex<'a> {
             }
             wrappers.push(wrapper.id());
         }
-        BodySelection::local(wrappers, collection.id()).ok()
+        let operand = super::maps::BodyOperand::local(collection.id(), wrappers);
+        operand.arena()?;
+        Some(operand)
+    }
+
+    fn body_source(
+        &self,
+        token: &str,
+        collection: &PmDcFeatureProperty,
+        items: &[PmDcReference],
+    ) -> Option<BodySelection> {
+        self.body_operand(token, collection, items)?.arena()
     }
 
     pub(crate) fn with_record_lengths(
@@ -513,6 +527,7 @@ impl<'a> MirrorIndex<'a> {
                     plane_normal: unit_normal,
                     plane_reference,
                 }),
+                operation: None,
                 result_native: collection.id(),
                 members,
             });
@@ -543,6 +558,7 @@ impl<'a> MirrorIndex<'a> {
                     plane_normal: unit_normal,
                     plane_reference,
                 }),
+                operation: None,
                 result_native: map.id(),
                 members,
             });
@@ -564,9 +580,9 @@ impl<'a> MirrorIndex<'a> {
             if !source.participants.references().is_empty() {
                 return None;
             }
-            vec![PatternSeed::Bodies(
-                self.body_source(token, collection, items.references())
-                    .unwrap_or_else(|| BodySelection::Native(collection.id())),
+            vec![super::operation::Seed::Bodies(
+                self.body_operand(token, collection, items.references())
+                    .unwrap_or_else(|| super::maps::BodyOperand::one(collection.id())),
             )]
         } else {
             if source.participants.references().is_empty() {
@@ -579,7 +595,7 @@ impl<'a> MirrorIndex<'a> {
                 if !seen.insert(ordinal) {
                     return None;
                 }
-                seeds.push(PatternSeed::Feature(seed_feature(ordinal)?));
+                seeds.push(super::operation::Seed::Feature(seed_feature(ordinal)?));
             }
             seeds
         };
@@ -588,8 +604,10 @@ impl<'a> MirrorIndex<'a> {
             plane_normal: normal,
         })
         .ok()?;
+        let operation = super::operation::Operation::pattern(seeds, &pattern)?;
         Some(ResolvedMirror {
-            definition: FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, pattern }),
+            definition: FeatureDefinition::Operation(operation.arena()?),
+            operation: Some(operation),
             result_native,
             members,
         })
@@ -624,6 +642,10 @@ impl<'a> MirrorIndex<'a> {
         }
     }
 
+    pub(crate) fn take_operations(&self) -> Vec<(String, super::operation::Operation)> {
+        self.noted.borrow_mut().drain(..).collect()
+    }
+
     pub(crate) fn project(
         &self,
         ctx: &DecodeContext<'_>,
@@ -636,6 +658,9 @@ impl<'a> MirrorIndex<'a> {
             .map(|resolved| {
                 let mut feature = native_feature(ctx, &source.identity, Some(label), source.id())?;
                 feature.source_tag = Some("mirror".into());
+                if let Some(operation) = resolved.operation {
+                    self.noted.borrow_mut().push((source.id(), operation));
+                }
                 feature.evaluation =
                     cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
                         resolved.definition,
