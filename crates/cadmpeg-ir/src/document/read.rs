@@ -256,8 +256,8 @@ struct Reader<'r, 'a> {
     part_entries: BTreeMap<usize, usize>,
     /// Each record the read gave up.
     lost: Vec<Lost>,
-    /// Each given-up record the read states in
-    /// its stand-in, by the path of its arena and its id.
+    /// Each given-up record the read states in its stand-in, by the path of
+    /// its arena and its id.
     stood_in: BTreeSet<(String, String)>,
     /// Each record that `lost` names, and each record the release of one
     /// dropped.

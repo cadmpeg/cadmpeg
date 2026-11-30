@@ -724,7 +724,7 @@ fn a_configuration_position_carries_the_same_model_ordinal() {
     ir.design.configurations.push(DesignConfiguration {
         id: id.clone(),
         scope: ProductDefinitionId::mint(SCOPE).unwrap(),
-        name: "Variant".to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new("Variant".to_owned()),
         position: Some(4),
         parent: None,
         comment: None,

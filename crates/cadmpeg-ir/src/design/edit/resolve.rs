@@ -104,7 +104,7 @@ impl Design {
                 else {
                     continue;
                 };
-                if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+                if !in_force.iter().any(|held| held.replaces(arrangement)) {
                     if arrangement.unstated.is_some() {
                         return Err(EditError::Unstated(id.as_str().to_owned()));
                     }

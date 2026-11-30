@@ -137,8 +137,8 @@ fn fixture() -> Value {
     design.arrangements.push(Arrangement {
         id: id("arrangement", "shown"),
         scope: id("definition", "part"),
-        name: NonBlankString::new("shown").unwrap(),
-        kind: ArrangementKind::Display,
+        name: NonBlankString::new("shown"),
+        kind: Some(ArrangementKind::Display),
         configuration: None,
         overrides: Overrides::default(),
         appearances: Vec::new(),
@@ -263,9 +263,7 @@ fn left(input: &Value, broken: &Value) -> Left {
     }
 }
 
-/// Each way a later release or damage makes a record one that the read does
-/// not read: an object it adds a member to, and a value it states otherwise,
-/// in the record at `path`.
+/// States at `path` of `record` a value that no member reads.
 fn breaks(record: &mut Value, path: &str) {
     *at(record, path) = json!([[7]]);
 }
@@ -384,8 +382,8 @@ fn a_record_with_a_stand_in_loses_nothing_else() {
             "moves",
             json!({
                 "id": "test:design:arrangement#shown", "scope": "test:design:definition#part",
-                "name": "shown", "kind": {"kind": "native", "value": UNREAD}, "overrides": none(),
-                "appearances": [], "moves": [], "nested": [], "unstated": "members"
+                "name": "shown", "overrides": none(), "appearances": [], "moves": [], "nested": [],
+                "unstated": "members"
             }),
         ),
         (

@@ -241,7 +241,12 @@ pub enum HoleDraft {
     /// straight.
     Angles {
         /// The angle toward the span's end.
-        end: Dimension<Angle>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_end"
+        )]
+        end: Option<Dimension<Angle>>,
         /// The angle toward the span's start.
         #[serde(
             default,
@@ -467,7 +472,12 @@ pub enum SectionShape {
     /// A circle.
     Circle {
         /// The outside diameter.
-        diameter: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_diameter"
+        )]
+        diameter: Option<Dimension<PositiveLength>>,
         /// The inner diameter of a hollow section.
         #[serde(
             default,
@@ -479,13 +489,23 @@ pub enum SectionShape {
     /// A square.
     Square {
         /// The side.
-        size: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_size"
+        )]
+        size: Option<Dimension<PositiveLength>>,
     },
     /// An equilateral triangle, which lies in the plane of the helix axis
     /// with one side parallel to that axis.
     Triangle {
         /// The altitude; the side is 2·size/√3.
-        size: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_size"
+        )]
+        size: Option<Dimension<PositiveLength>>,
         /// Which way the vertex opposite the side parallel to the axis
         /// points. Only a coil's helix axis gives it a meaning.
         #[serde(
@@ -845,7 +865,12 @@ pub enum HelixStart {
     /// On the placement's x axis rotated by `angle`.
     Radius {
         /// The radius.
-        radius: RadialDimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<RadialDimension<PositiveLength>>,
         /// The rotation of the start about the axis.
         #[serde(
             default,
@@ -1010,16 +1035,36 @@ pub enum SpiralLaw {
     /// End radius and turns.
     EndRadiusTurns {
         /// The end radius.
-        end: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_end"
+        )]
+        end: Option<Dimension<PositiveLength>>,
         /// The number of turns.
-        turns: Dimension<PositiveReal>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_turns"
+        )]
+        turns: Option<Dimension<PositiveReal>>,
     },
     /// End radius and pitch.
     EndRadiusPitch {
         /// The end radius.
-        end: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_end"
+        )]
+        end: Option<Dimension<PositiveLength>>,
         /// The radial growth per turn.
-        pitch: Dimension<NonZeroLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_pitch"
+        )]
+        pitch: Option<Dimension<NonZeroLength>>,
     },
 }
 
@@ -1239,7 +1284,7 @@ pub enum PrimitiveShape {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_latitudes"
         )]
-        latitudes: Option<[Dimension<Angle>; 2]>,
+        latitudes: Option<[Option<Dimension<Angle>>; 2]>,
         /// Sweep from +x about +z, right-handed, for a partial sphere.
         #[serde(
             default,
@@ -1258,7 +1303,7 @@ pub enum PrimitiveShape {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_latitudes"
         )]
-        latitudes: Option<[Dimension<Angle>; 2]>,
+        latitudes: Option<[Option<Dimension<Angle>>; 2]>,
         /// Sweep from +x about +z, right-handed, for a partial torus.
         #[serde(
             default,
@@ -1279,7 +1324,7 @@ pub enum PrimitiveShape {
             skip_serializing_if = "Option::is_none",
             deserialize_with = "deserialize_latitudes"
         )]
-        latitudes: Option<[Dimension<Angle>; 2]>,
+        latitudes: Option<[Option<Dimension<Angle>>; 2]>,
         /// The longitude that bounds it, as it bounds the sphere before the
         /// scaling.
         #[serde(
@@ -1329,7 +1374,7 @@ pub enum PrimitiveShape {
     /// frame's xy plane, a sheet.
     Plane {
         /// The sizes along x and y.
-        size: [Dimension<PositiveLength>; 2],
+        size: [Option<Dimension<PositiveLength>>; 2],
     },
     /// A source shape whose meaning is not established.
     Native(NonBlankString),
@@ -1593,11 +1638,26 @@ pub enum Spine {
 #[serde(deny_unknown_fields)]
 pub struct AreaStation {
     /// Where the station lies.
-    pub at: CenterlineAt,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_at"
+    )]
+    pub at: Option<CenterlineAt>,
     /// The area.
-    pub area: Dimension<PositiveArea>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_area"
+    )]
+    pub area: Option<Dimension<PositiveArea>>,
     /// `false` makes the area a cache of the area the loft has there.
-    pub driving: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_driving"
+    )]
+    pub driving: Option<bool>,
 }
 
 /// Where an area station lies on a centerline.
@@ -1910,6 +1970,11 @@ cadmpeg_core::named_optional_field!(deserialize_turn<T>, T, "turn");
 cadmpeg_core::named_optional_field!(deserialize_turns<T>, T, "turns");
 cadmpeg_core::named_optional_field!(deserialize_twist<T>, T, "twist");
 cadmpeg_core::named_optional_field!(deserialize_weight<T>, T, "weight");
+cadmpeg_core::named_optional_field!(deserialize_diameter<T>, T, "diameter");
+cadmpeg_core::named_optional_field!(deserialize_size<T>, T, "size");
+cadmpeg_core::named_optional_field!(deserialize_at<T>, T, "at");
+cadmpeg_core::named_optional_field!(deserialize_area<T>, T, "area");
+cadmpeg_core::named_optional_field!(deserialize_driving<T>, T, "driving");
 
 #[cfg(test)]
 mod tests;

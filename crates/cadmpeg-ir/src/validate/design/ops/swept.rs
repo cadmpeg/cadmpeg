@@ -300,7 +300,7 @@ fn check_section_shape(
             diameter,
             inner_diameter: Some(inner),
         } => site.bound(findings, |values| {
-            (values.get(inner)?.get() >= values.get(diameter)?.get()).then(|| {
+            (values.get(inner)?.get() >= values.get(diameter.as_ref()?)?.get()).then(|| {
                 "SectionShape::Circle.inner_diameter is not less than its diameter".to_owned()
             })
         }),
@@ -644,8 +644,8 @@ pub(super) fn check_loft(
         Some(Spine::Centerline { path, stations, .. }) => {
             options::check_path(site, "Spine::Centerline.path", path, findings);
             let mut seen: Vec<&CenterlineAt> = Vec::new();
-            for station in stations {
-                if seen.contains(&&station.at) {
+            for at in stations.iter().filter_map(|station| station.at.as_ref()) {
+                if seen.contains(&at) {
                     error(
                         findings,
                         site.entity,
@@ -655,8 +655,8 @@ pub(super) fn check_loft(
                         ),
                     );
                 }
-                seen.push(&station.at);
-                if let CenterlineAt::Fraction(fraction) = &station.at {
+                seen.push(at);
+                if let CenterlineAt::Fraction(fraction) = at {
                     site.bound(findings, |values| {
                         (!(0.0..=1.0).contains(&values.get(fraction)?.get()))
                             .then(|| "a Centerline station fraction lies outside [0, 1]".to_owned())

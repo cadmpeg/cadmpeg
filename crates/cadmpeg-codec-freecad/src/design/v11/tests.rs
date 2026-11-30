@@ -921,7 +921,7 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     };
     assert_eq!(
         factors.clone().map(|factor| match factor {
-            cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
             other => panic!("{other:?}"),
         }),
         [2.0, 3.0, 4.0]
@@ -998,7 +998,7 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     };
     assert_eq!(
         factors.clone().map(|factor| match factor {
-            cadmpeg_ir::design::dimension::Dimension::Literal(value) => value.get(),
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => value.get(),
             other => panic!("{other:?}"),
         }),
         [2.0, 3.0, 4.0]

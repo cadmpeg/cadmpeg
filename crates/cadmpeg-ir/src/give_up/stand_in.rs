@@ -7,7 +7,9 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{json, Value};
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json::to_value;
+use serde_json::Value;
 
 use crate::design::expr::ExpressionDialect;
 use crate::design::feature::OperationFamily;
@@ -22,8 +24,8 @@ pub(crate) enum Stated {
     Value(Value),
 }
 
-/// The members that the stand-in of a record of the arena at `arena` keeps, with what it states besides, or `None` where the type has no
-/// stand-in.
+/// The members that the stand-in of a record of the arena at `arena` keeps,
+/// with what it states besides, or `None` where the type has no stand-in.
 fn table(arena: &str) -> Option<(&'static [&'static str], Value)> {
     let entity = || {
         json!({
@@ -74,8 +76,8 @@ fn table(arena: &str) -> Option<(&'static [&'static str], Value)> {
         "design.arrangements" => (
             &["id", "scope", "name", "configuration"],
             json!({
-                "kind": {"kind": "native", "value": UNREAD}, "overrides": overrides(),
-                "appearances": [], "moves": [], "nested": [], "unstated": "members"
+                "overrides": overrides(), "appearances": [], "moves": [], "nested": [],
+                "unstated": "members"
             }),
         ),
         "design.parameters" => (
@@ -126,7 +128,7 @@ pub(crate) fn stand_in(arena: &str, stated: &mut dyn FnMut(&str) -> Stated) -> O
         "design.containers" => {
             let members = record.pointer_mut("/value/members")?;
             let set: BTreeSet<Member> = cadmpeg_core::serde_erase::from_json_value(members).ok()?;
-            *members = serde_json::to_value(set).ok()?;
+            *members = to_value(&set).ok()?;
         }
         "design.features" => {
             let kind = match stated("definition.operation.kind") {
@@ -152,8 +154,7 @@ pub(crate) fn stand_in(arena: &str, stated: &mut dyn FnMut(&str) -> Stated) -> O
         "design.parameters" => {
             let codec = record["id"].as_str()?.split(':').next()?;
             let dialect = ExpressionDialect::of_codec(codec)?;
-            record["definition"]["value"]["value"]["dialect"] =
-                serde_json::to_value(dialect).ok()?;
+            record["definition"]["value"]["value"]["dialect"] = to_value(&dialect).ok()?;
         }
         _ => {}
     }

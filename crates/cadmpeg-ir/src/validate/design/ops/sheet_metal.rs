@@ -312,7 +312,8 @@ pub(super) fn check_sheet_metal(
                         ),
                     );
                 }
-                if bend.radius.as_ref() == Some(&vertex_bend.radius)
+                if vertex_bend.radius.is_some()
+                    && bend.radius == vertex_bend.radius
                     && bend.radius_side == vertex_bend.radius_side
                 {
                     warning(

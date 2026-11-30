@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::source_fidelity::CodecDigests;
 use std::collections::HashSet;
 
 use cadmpeg_ir::document::CadIr;
@@ -84,7 +83,7 @@ fn judge_settled(
     written: &CadIr,
     settled: &HashSet<FeatureId>,
 ) -> ReadBack {
-    Judge::new(input, &CodecDigests::new(), &|_| None).judge(
+    Judge::new(input, &|_| None).judge(
         claims,
         &UnwrittenEdits::default(),
         ((source, &Document::of(source).unwrap()), &[], &[]),
@@ -541,7 +540,7 @@ fn a_difference_the_unedited_write_has_is_named_by_arena() {
         .unwrap();
     twin.suppressed = Some(!twin.suppressed.unwrap_or(false));
 
-    let read_back = Judge::new(&input, &CodecDigests::new(), &|_| None).judge(
+    let read_back = Judge::new(&input, &|_| None).judge(
         &claims,
         &UnwrittenEdits::default(),
         ((&source, &Document::of(&source).unwrap()), &[], &[]),

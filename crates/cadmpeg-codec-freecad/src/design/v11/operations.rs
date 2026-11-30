@@ -528,7 +528,7 @@ pub(super) fn project(
                 &mut dropped,
             ) {
                 Some(Limit::Amount(amount)) => Some(Span::Symmetric {
-                    amount,
+                    amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 }),
                 Some(Limit::ThroughAll) => Some(Span::Between {
@@ -787,7 +787,7 @@ fn revolve(
             &mut dropped,
         ) {
             Some(Limit::Amount(amount)) => Some(Span::Symmetric {
-                amount,
+                amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
             }),
             Some(limit) => Some(Span::Between {
@@ -1031,9 +1031,9 @@ fn dressup(
         Anchor::Current
     };
     let mut dropped = Vec::new();
-    let operation = match operation {
-        OldOperation::Fillet { groups } => {
-            FeatureOperation::Fillet(Box::new(Fillet {
+    let operation =
+        match operation {
+            OldOperation::Fillet { groups } => FeatureOperation::Fillet(Box::new(Fillet {
                 sets: groups
                     .iter()
                     .map(|group| {
@@ -1066,60 +1066,71 @@ fn dressup(
                 controls: controls(),
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-            }))
-        }
-        OldOperation::Chamfer {
-            groups,
-            flip_direction,
-        } => FeatureOperation::Chamfer(Box::new(Chamfer {
-            sets: groups
-                .iter()
-                .map(|group| {
-                    let size = match &group.spec {
-                        ChamferSpec::Distance { distance } => Some(ChamferSize::Distance(
-                            dimension(feature, parameters, "Size", *distance, distance.get()),
-                        )),
-                        ChamferSpec::TwoDistances { first, second } => {
-                            Some(ChamferSize::Distances {
-                                first: dimension(feature, parameters, "Size", *first, first.get()),
-                                second: dimension(
-                                    feature,
-                                    parameters,
-                                    "Size2",
-                                    *second,
-                                    second.get(),
-                                ),
-                            })
+            })),
+            OldOperation::Chamfer {
+                groups,
+                flip_direction,
+            } => FeatureOperation::Chamfer(Box::new(Chamfer {
+                sets: groups
+                    .iter()
+                    .map(|group| {
+                        let size = match &group.spec {
+                            ChamferSpec::Distance { distance } => Some(ChamferSize::Distance(
+                                dimension(feature, parameters, "Size", *distance, distance.get()),
+                            )),
+                            ChamferSpec::TwoDistances { first, second } => {
+                                Some(ChamferSize::Distances {
+                                    first: Some(dimension(
+                                        feature,
+                                        parameters,
+                                        "Size",
+                                        *first,
+                                        first.get(),
+                                    )),
+                                    second: Some(dimension(
+                                        feature,
+                                        parameters,
+                                        "Size2",
+                                        *second,
+                                        second.get(),
+                                    )),
+                                })
+                            }
+                            ChamferSpec::DistanceAngle { distance, angle } => {
+                                Some(ChamferSize::DistanceAngle {
+                                    distance: Some(dimension(
+                                        feature,
+                                        parameters,
+                                        "Size",
+                                        *distance,
+                                        distance.get(),
+                                    )),
+                                    angle: Some(dimension(
+                                        feature,
+                                        parameters,
+                                        "Angle",
+                                        *angle,
+                                        angle.get(),
+                                    )),
+                                })
+                            }
+                            ChamferSpec::Unresolved { .. } => None,
+                        };
+                        ChamferSet {
+                            edges: edges(&group.edges, feature, &anchor, context, &mut dropped),
+                            size,
+                            reference: None,
+                            flip: Some(Dimension::Literal(*flip_direction)),
+                            measure: None,
                         }
-                        ChamferSpec::DistanceAngle { distance, angle } => {
-                            Some(ChamferSize::DistanceAngle {
-                                distance: dimension(
-                                    feature,
-                                    parameters,
-                                    "Size",
-                                    *distance,
-                                    distance.get(),
-                                ),
-                                angle: dimension(feature, parameters, "Angle", *angle, angle.get()),
-                            })
-                        }
-                        ChamferSpec::Unresolved { .. } => None,
-                    };
-                    ChamferSet {
-                        edges: edges(&group.edges, feature, &anchor, context, &mut dropped),
-                        size,
-                        reference: None,
-                        flip: Some(Dimension::Literal(*flip_direction)),
-                        measure: None,
-                    }
-                })
-                .collect(),
-            controls: controls(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
-        _ => return None,
-    };
+                    })
+                    .collect(),
+                controls: controls(),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+            _ => return None,
+        };
     for operand in dropped {
         losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
             "{}: {operand} has no complete design projection",
@@ -1291,7 +1302,7 @@ fn primitive(
             longitude,
         } => PrimitiveShape::Sphere {
             radius: Some(RadialDimension::Radius(positive("Radius", radius)?)),
-            latitudes: Some([angle("Angle1", latitude1), angle("Angle2", latitude2)]),
+            latitudes: Some([Some(angle("Angle1", latitude1)), Some(angle("Angle2", latitude2))]),
             longitude: Some(angle("Angle3", longitude)),
         },
         Shape::Ellipsoid {
@@ -1315,7 +1326,7 @@ fn primitive(
                 }),
                 Some(positive("Radius1", z_radius)?),
             ],
-            latitudes: Some([angle("Angle1", latitude1), angle("Angle2", latitude2)]),
+            latitudes: Some([Some(angle("Angle1", latitude1)), Some(angle("Angle2", latitude2))]),
             longitude: Some(angle("Angle3", longitude)),
         },
         Shape::Torus {
@@ -1330,8 +1341,8 @@ fn primitive(
                 Some(RadialDimension::Radius(positive("Radius2", minor_radius)?)),
             ],
             latitudes: Some([
-                angle("Angle2", &latitude2.negated()),
-                angle("Angle1", &latitude1.negated()),
+                Some(angle("Angle2", &latitude2.negated())),
+                Some(angle("Angle1", &latitude1.negated())),
             ]),
             longitude: Some(angle("Angle3", longitude)),
         },

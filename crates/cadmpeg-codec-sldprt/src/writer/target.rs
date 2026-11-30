@@ -116,7 +116,7 @@ fn plan_with_source(
         Written::Semantic { read_back, .. } => read_back.take(),
         Written::Replayed | Written::Stored { .. } => None,
     };
-    Ok((finish(input, declined, &written, bytes, digests), read_back))
+    Ok((finish(input, declined, &written, bytes), read_back))
 }
 
 /// Write the file in the first path of §3.4 that writes it: replay, patch,
@@ -364,7 +364,6 @@ fn finish(
     declined: Option<String>,
     written: &Written,
     bytes: Vec<u8>,
-    digests: &CodecDigests,
 ) -> ExportBody {
     let write_path = written.path();
     let mut losses: Vec<_> = written
@@ -396,11 +395,7 @@ fn finish(
         let regenerated_brep = coverage.pcurves
             != cadmpeg_ir::codec::write::ArenaDisposition::Written
             && !super::requires_native_partition(input.ir);
-        losses.extend(super::accounting::losses(
-            input.ir,
-            (!matches!(write_path, WritePath::Synthesized { .. })).then_some(digests),
-            regenerated_brep,
-        ));
+        losses.extend(super::accounting::losses(input.ir, regenerated_brep));
         losses.extend(unwritten.notes());
     }
     if let Written::Stored { losses: stored } = written {

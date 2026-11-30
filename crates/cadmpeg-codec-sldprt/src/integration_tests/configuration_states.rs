@@ -26,7 +26,7 @@ fn two_configurations() -> Vec<u8> {
 fn two_configurations_of(mut source: Vec<u8>) -> Vec<u8> {
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket">
     <Configuration Name="First" SourceIndex="0"/>
     <Configuration Name="Second" SourceIndex="1"/>
@@ -261,7 +261,8 @@ fn a_part_written_without_its_source_holds_the_active_configuration_alone() {
             .filter(|configuration| {
                 Some(&configuration.id) == ir.design.scopes[0].active_configuration.as_ref()
             })
-            .map(|configuration| configuration.name.clone())
+            .filter_map(|configuration| configuration.name.as_ref())
+            .map(|name| name.as_str().to_owned())
             .collect::<Vec<_>>()
     };
     assert_eq!(name(ir), ["Second"]);
@@ -541,7 +542,7 @@ fn stored_producers(modified: bool) -> Vec<u8> {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket">
     <Configuration Name="First" SourceIndex="0"/>
     <Configuration Name="Second" SourceIndex="1"/>
