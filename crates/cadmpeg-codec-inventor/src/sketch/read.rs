@@ -9,25 +9,25 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
     SketchConstraint as DesignConstraint, SketchRelation,
 };
-use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::projection::sketch::{self, Loci};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::sketches::{
-    Sketch, SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
-    SketchConstraintId, SketchCoordinateAxis, SketchEntity, SketchEntityId, SketchId, SketchLocus,
-    SketchNativeOperand, SketchPlacement,
+    NativeOperandField, Sketch, SketchConstraint, SketchConstraintDefinition,
+    SketchConstraintDefinitionInput, SketchConstraintId, SketchCoordinateAxis, SketchEntity,
+    SketchEntityId, SketchId, SketchLocus, SketchNativeOperand, SketchPlacement,
 };
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
@@ -96,6 +96,8 @@ pub(crate) struct ReadEntity {
 #[derive(Clone)]
 pub(crate) struct ReadSketch {
     pub(crate) id: SketchId,
+    /// The history feature this sketch record owns.
+    pub(crate) owner: FeatureId,
     pub(crate) name: Option<String>,
     pub(crate) frame: Option<FrameValue>,
     pub(crate) native_ref: Option<String>,
@@ -147,6 +149,19 @@ pub(crate) fn line_decision(
     } else {
         LineDecision::Project
     }
+}
+
+/// One operand of a native relation, as the constraint record stores it.
+///
+/// `kind` is the operand family (`record_reference`). `field` is the record
+/// field that holds the reference. `index` is that reference's object index.
+/// `record` is the sketch-entity record the reference names, when it names one.
+#[derive(Clone)]
+pub(crate) struct NativeOperand {
+    pub(crate) kind: cadmpeg_core::text::NonBlankString,
+    pub(crate) field: cadmpeg_core::text::NonBlankString,
+    pub(crate) index: u32,
+    pub(crate) record: Option<String>,
 }
 
 /// The relation decided from one constraint record. The arena kind and the
@@ -209,7 +224,7 @@ pub(crate) enum RelationDecision {
         native_flags: Option<u64>,
         entities: Vec<SketchEntityId>,
         parameter: Option<ParameterId>,
-        operands: Vec<SketchNativeOperand>,
+        operands: Vec<NativeOperand>,
     },
 }
 
@@ -470,18 +485,16 @@ pub(crate) fn design_constraint(
     pending: &PendingConstraint,
     entities: &[ReadEntity],
     kinds: &BTreeMap<ParameterId, Quantity>,
-) -> Option<ReadConstraint> {
-    let kind = kind_of(&pending.decision)?;
-    let codec = cadmpeg_core::nonblank_literal!("inventor");
-    let mut native_options = sketch::native_options(&codec, &kind);
+) -> ReadConstraint {
+    let mut native_options = relation_options(&pending.decision);
     if let Some(value) = pending.orientation {
         native_options.insert(
             cadmpeg_ir::codec_name!("inventor:orientation"),
             NativeOption::Integer(Dimension::Literal(i64::from(value))),
         );
     }
-    let relation = design_relation(&pending.decision, &kind, entities, &pending.sketch, kinds);
-    Some(ReadConstraint {
+    let relation = design_relation(&pending.decision, entities, &pending.sketch, kinds);
+    ReadConstraint {
         design: DesignConstraint {
             id: pending.id.clone(),
             sketch: pending.sketch.clone(),
@@ -493,12 +506,11 @@ pub(crate) fn design_constraint(
             native_ref: Some(pending.native_ref.clone()),
         },
         loss: constraint_loss(&pending.decision, &pending.id, kinds),
-    })
+    }
 }
 
 fn design_relation(
     decision: &RelationDecision,
-    kind: &SketchConstraintDefinitionInput,
     entities: &[ReadEntity],
     sketch: &SketchId,
     kinds: &BTreeMap<ParameterId, Quantity>,
@@ -612,20 +624,159 @@ fn design_relation(
             a: entity(a),
             b: entity(b),
         },
-        RelationDecision::Native { .. } => {
-            let values = sketch::dimension_parameter(kind, |_, id| kinds.get(id).copied())
-                .and_then(|(id, quantity)| scalar_parameter(id, quantity))
+        RelationDecision::Native {
+            native_kind,
+            entities: named,
+            parameter,
+            operands,
+            ..
+        } => {
+            let mut stated = Vec::with_capacity(operands.len() + named.len());
+            for operand in operands {
+                stated.push(match recorded_entity(operand, entities, sketch) {
+                    Some(entity) => entity,
+                    None => model_operand(operand),
+                });
+            }
+            for id in named {
+                let operand = Operand::Entity(id.clone());
+                if !stated.contains(&operand) {
+                    stated.push(operand);
+                }
+            }
+            let values = parameter
+                .as_ref()
+                .and_then(|id| scalar_parameter(id, *kinds.get(id)?))
                 .into_iter()
                 .collect();
-            sketch::native_relation(
-                &cadmpeg_core::nonblank_literal!("inventor"),
-                kind,
+            SketchRelation::Native {
+                kind: relation_kind(native_kind),
+                operands: stated,
                 values,
-                &ReadLoci { entities, sketch },
-                &Anchor::Input,
-            )
+            }
         }
     }
+}
+
+/// `inventor:<kind>`, leaving a kind that already carries the codec prefix.
+fn relation_kind(
+    native_kind: &cadmpeg_core::text::NonBlankString,
+) -> cadmpeg_core::text::NonBlankString {
+    let codec = cadmpeg_core::nonblank_literal!("inventor");
+    match native_kind
+        .as_str()
+        .strip_prefix(codec.as_str())
+        .filter(|tail| tail.starts_with(':'))
+    {
+        Some(tail) => codec.with_suffix(tail),
+        None => codec.with_suffix(&format!(":{}", native_kind.as_str())),
+    }
+}
+
+/// The entity of this sketch whose record `operand` names, when exactly one
+/// entity carries that record.
+fn recorded_entity(
+    operand: &NativeOperand,
+    entities: &[ReadEntity],
+    sketch: &SketchId,
+) -> Option<Operand<Planar>> {
+    let native = operand.record.as_deref()?;
+    let mut named = entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch && entity.native_ref.as_deref() == Some(native));
+    match (named.next(), named.next()) {
+        (Some(entity), None) => Some(Operand::Entity(entity.id.clone())),
+        _ => None,
+    }
+}
+
+/// A model operand for a record this sketch does not hold. The pick names the
+/// record, or the object index when the operand names no record.
+fn model_operand(operand: &NativeOperand) -> Operand<Planar> {
+    let value = match operand
+        .record
+        .as_ref()
+        .and_then(|text| cadmpeg_core::text::NonBlankString::new(text.clone()))
+    {
+        Some(text) => NativeNameValue::Text(text),
+        None => NativeNameValue::Integers(vec![i64::from(operand.index)]),
+    };
+    let pick = cadmpeg_core::text::CodecId::new("inventor").map(|codec| Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: Some(NativeName { codec, value }),
+        domain: None,
+        witness: None,
+        resolved: None,
+    });
+    Operand::Model(Box::new(OrderedSelection {
+        at: Anchor::Input,
+        picks: pick
+            .and_then(|pick| Members::new(vec![pick]).ok())
+            .map_or(Picks::Unread, Picks::Named),
+        native: None,
+    }))
+}
+
+/// Native options read from a native decision: each operand's kind, field and
+/// index, then the record's state and flags. A flag that does not fit an i64
+/// is its decimal text.
+fn relation_options(decision: &RelationDecision) -> NativeOptions {
+    let mut options = NativeOptions::new();
+    let RelationDecision::Native {
+        native_state,
+        native_flags,
+        operands,
+        ..
+    } = decision
+    else {
+        return options;
+    };
+    let Some(codec) = cadmpeg_core::text::CodecId::new("inventor") else {
+        return options;
+    };
+    for (position, operand) in operands.iter().enumerate() {
+        let text = |value: &cadmpeg_core::text::NonBlankString| {
+            NativeOption::Text(Dimension::Literal(value.clone()))
+        };
+        for (name, value) in [
+            ("kind", text(&operand.kind)),
+            ("field", text(&operand.field)),
+        ] {
+            if let Some(key) = CodecName::new(&codec, &format!("operand.{position}.{name}")) {
+                options.insert(key, value);
+            }
+        }
+        if let Some(key) = CodecName::new(&codec, &format!("operand.{position}.index")) {
+            options.insert(
+                key,
+                NativeOption::Integer(Dimension::Literal(i64::from(operand.index))),
+            );
+        }
+    }
+    for (name, value) in [
+        ("native_state", *native_state),
+        ("native_flags", *native_flags),
+    ] {
+        if let Some((key, value)) = value.and_then(|value| native_integer(&codec, name, value)) {
+            options.insert(key, value);
+        }
+    }
+    options
+}
+
+fn native_integer(
+    codec: &cadmpeg_core::text::CodecId,
+    name: &str,
+    value: u64,
+) -> Option<(CodecName, NativeOption)> {
+    let value = match i64::try_from(value) {
+        Ok(value) => NativeOption::Integer(Dimension::Literal(value)),
+        Err(_) => NativeOption::Text(Dimension::Literal(cadmpeg_core::text::NonBlankString::new(
+            value.to_string(),
+        )?)),
+    };
+    Some((CodecName::new(codec, name)?, value))
 }
 
 fn constraint_loss(
@@ -797,36 +948,297 @@ fn kind_of(decision: &RelationDecision) -> Option<SketchConstraintDefinitionInpu
             native_properties: BTreeMap::new(),
             entities: entities.clone(),
             parameter: parameter.clone(),
-            operands: operands.clone(),
+            operands: operands.iter().map(arena_operand).collect(),
         },
     })
 }
 
-struct ReadLoci<'a> {
-    entities: &'a [ReadEntity],
-    sketch: &'a SketchId,
+/// The arena operand copied from the record operand.
+pub(super) fn arena_operand(operand: &NativeOperand) -> SketchNativeOperand {
+    SketchNativeOperand {
+        native_kind: operand.kind.clone(),
+        field: Some(NativeOperandField {
+            name: operand.field.clone(),
+            role: None,
+        }),
+        object_index: Some(operand.index),
+        native_ref: operand.record.clone(),
+    }
 }
 
-impl Loci for ReadLoci<'_> {
-    fn operand(&self, value: &SketchLocus) -> Option<Operand<Planar>> {
-        match value {
-            SketchLocus::Entity(id) => Some(Operand::Entity(id.clone())),
-            _ => None,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::construction::ScalarDimension;
+    use cadmpeg_ir::design::units::Quantity;
+
+    fn sketch() -> SketchId {
+        SketchId::mint("inventor:design:sketch#test").expect("sketch")
+    }
+
+    fn entity_id(name: &str) -> SketchEntityId {
+        SketchEntityId::mint(format!("inventor:design:entity#{name}")).expect("entity")
+    }
+
+    fn parameter(name: &str) -> ParameterId {
+        ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("parameter")
+    }
+
+    fn read_entity(name: &str, sketch: &SketchId) -> ReadEntity {
+        ReadEntity {
+            id: entity_id(name),
+            sketch: sketch.clone(),
+            curve: ReadCurve::native(cadmpeg_core::nonblank_literal!("point")),
+            construction: false,
+            native_ref: Some(format!("inventor:pmdc:entity#{name}")),
+            endpoint_refs: Vec::new(),
         }
     }
 
-    fn position(&self, _: &SketchLocus) -> Option<[f64; 2]> {
-        None
+    fn pending(decision: RelationDecision, orientation: Option<u32>) -> PendingConstraint {
+        PendingConstraint {
+            decision,
+            orientation,
+            id: SketchConstraintId::mint("inventor:design:sketch-constraint#stated").expect("id"),
+            sketch: sketch(),
+            native_ref: "inventor:pmdc:constraint#stated".into(),
+        }
     }
 
-    fn record(&self, operand: &SketchNativeOperand) -> Option<Operand<Planar>> {
-        let native = operand.native_ref.as_deref()?;
-        let mut named = self.entities.iter().filter(|entity| {
-            &entity.sketch == self.sketch && entity.native_ref.as_deref() == Some(native)
-        });
-        match (named.next(), named.next()) {
-            (Some(entity), None) => Some(Operand::Entity(entity.id.clone())),
-            _ => None,
+    fn operand(field: &str, index: u32, record: Option<&str>) -> NativeOperand {
+        NativeOperand {
+            kind: cadmpeg_core::nonblank_literal!("record_reference"),
+            field: cadmpeg_core::text::NonBlankString::new(field).expect("field"),
+            index,
+            record: record.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn radius_and_horizontal_state_the_decided_relation() {
+        let radius = parameter("radius");
+        let stated = design_constraint(
+            &pending(
+                RelationDecision::Radius {
+                    entity: entity_id("circle"),
+                    parameter: radius.clone(),
+                },
+                None,
+            ),
+            &[],
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            stated.design.relation,
+            SketchRelation::Radial {
+                of: entity_id("circle"),
+                measure: RadialMeasure::Radius,
+                value: Dimension::Parameter(radius),
+            }
+        );
+        assert!(stated.loss.is_none());
+
+        let horizontal = design_constraint(
+            &pending(RelationDecision::Horizontal(entity_id("line")), None),
+            &[],
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            horizontal.design.relation,
+            SketchRelation::Horizontal {
+                a: Operand::Entity(entity_id("line")),
+                b: None,
+            }
+        );
+        assert!(horizontal.design.native_options.is_empty());
+        assert!(horizontal.loss.is_none());
+    }
+
+    #[test]
+    fn native_relation_states_each_record_once_in_stored_order() {
+        let sketch = sketch();
+        let entities = vec![
+            read_entity("first", &sketch),
+            read_entity("second", &sketch),
+        ];
+        let stated = design_constraint(
+            &pending(
+                RelationDecision::Native {
+                    native_kind: cadmpeg_core::nonblank_literal!("spline_point"),
+                    native_state: Some(5),
+                    native_flags: Some(u64::MAX),
+                    entities: vec![entity_id("first"), entity_id("second")],
+                    parameter: None,
+                    operands: vec![
+                        operand("spline", 2, Some("inventor:pmdc:entity#second")),
+                        operand("point", 1, Some("inventor:pmdc:entity#first")),
+                    ],
+                },
+                Some(7),
+            ),
+            &entities,
+            &BTreeMap::new(),
+        );
+        let SketchRelation::Native {
+            kind,
+            operands,
+            values,
+        } = stated.design.relation
+        else {
+            panic!("native relation");
+        };
+        assert_eq!(kind.as_str(), "inventor:spline_point");
+        assert_eq!(
+            operands,
+            vec![
+                Operand::Entity(entity_id("second")),
+                Operand::Entity(entity_id("first")),
+            ]
+        );
+        assert!(values.is_empty());
+        assert_eq!(
+            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:operand.0.kind")],
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                "record_reference"
+            )))
+        );
+        assert_eq!(
+            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:operand.0.field")],
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                "spline"
+            )))
+        );
+        assert_eq!(
+            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:operand.0.index")],
+            NativeOption::Integer(Dimension::Literal(2))
+        );
+        assert_eq!(
+            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:native_state")],
+            NativeOption::Integer(Dimension::Literal(5))
+        );
+        assert_eq!(
+            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:native_flags")],
+            NativeOption::Text(Dimension::Literal(
+                cadmpeg_core::text::NonBlankString::new(u64::MAX.to_string()).expect("flags")
+            ))
+        );
+        assert_eq!(
+            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:orientation")],
+            NativeOption::Integer(Dimension::Literal(7))
+        );
+        assert!(!stated
+            .design
+            .native_options
+            .contains_key(&cadmpeg_ir::codec_name!("inventor:control")));
+        let loss = stated.loss.expect("native loss");
+        assert_eq!(
+            loss.code,
+            InventorLossCode::SketchDesignConstraintNative.kind()
+        );
+        assert!(loss.message.contains("Native relation semantics"));
+    }
+
+    #[test]
+    fn absent_record_states_a_native_model_operand() {
+        let sketch = sketch();
+        let entities = vec![read_entity("kept", &sketch)];
+        let stated = design_constraint(
+            &pending(
+                RelationDecision::Native {
+                    native_kind: cadmpeg_core::nonblank_literal!("spline_point"),
+                    native_state: None,
+                    native_flags: None,
+                    entities: vec![entity_id("kept")],
+                    parameter: None,
+                    operands: vec![
+                        operand("spline", 4, Some("inventor:pmdc:entity#missing")),
+                        operand("point", 0, None),
+                    ],
+                },
+                None,
+            ),
+            &entities,
+            &BTreeMap::new(),
+        );
+        let SketchRelation::Native { operands, .. } = stated.design.relation else {
+            panic!("native relation");
+        };
+        let Operand::Model(missing) = &operands[0] else {
+            panic!("missing record is a model operand");
+        };
+        let Picks::Named(members) = &missing.picks else {
+            panic!("named pick");
+        };
+        let pick = members.as_slice().first().expect("pick");
+        assert_eq!(
+            pick.native.as_ref().expect("name").value,
+            NativeNameValue::Text(cadmpeg_core::nonblank_literal!(
+                "inventor:pmdc:entity#missing"
+            ))
+        );
+        let Operand::Model(index_only) = &operands[1] else {
+            panic!("absent record is a model operand");
+        };
+        let Picks::Named(members) = &index_only.picks else {
+            panic!("named pick");
+        };
+        assert_eq!(
+            members
+                .as_slice()
+                .first()
+                .expect("pick")
+                .native
+                .as_ref()
+                .expect("name")
+                .value,
+            NativeNameValue::Integers(vec![0])
+        );
+        assert!(operands.contains(&Operand::Entity(entity_id("kept"))));
+    }
+
+    #[test]
+    fn native_parameter_follows_its_quantity_and_a_missing_quantity_is_omitted() {
+        let sketch = sketch();
+        let angle = parameter("angle");
+        let decision = RelationDecision::Native {
+            native_kind: cadmpeg_core::nonblank_literal!("angle_dimension"),
+            native_state: None,
+            native_flags: None,
+            entities: Vec::new(),
+            parameter: Some(angle.clone()),
+            operands: vec![operand("first", 1, None)],
+        };
+        let stated = design_constraint(
+            &pending(decision.clone(), None),
+            &[],
+            &BTreeMap::from([(angle.clone(), Quantity::ANGLE)]),
+        );
+        let SketchRelation::Native { values, .. } = &stated.design.relation else {
+            panic!("native relation");
+        };
+        assert_eq!(
+            values.as_slice(),
+            &[ScalarDimension::Angle(Dimension::Parameter(angle.clone()))]
+        );
+        assert!(stated
+            .loss
+            .expect("semantics")
+            .message
+            .contains("Native relation semantics"));
+
+        let omitted = design_constraint(&pending(decision, None), &[], &BTreeMap::new());
+        let SketchRelation::Native { values, .. } = &omitted.design.relation else {
+            panic!("native relation");
+        };
+        assert!(values.is_empty());
+        let loss = omitted.loss.expect("binding");
+        assert!(loss
+            .message
+            .contains("parameter binding is omitted because its quantity is not supported"));
+        assert_eq!(
+            InventorLossCode::SketchDesignConstraintNative.code(),
+            "sketch.design-constraint-native"
+        );
+        let _ = sketch;
     }
 }

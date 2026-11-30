@@ -2814,7 +2814,7 @@ fn validate_features_with_raw(
                     crate::feature::stitch::millimetres(raw)
                 },
             );
-            if expected.is_none_or(|(expected, _)| {
+            if expected.is_none_or(|(expected, _, _)| {
                 cadmpeg_ir::features::FeatureDefinition::Operation(expected) != *definition
             }) {
                 findings.push(finding(

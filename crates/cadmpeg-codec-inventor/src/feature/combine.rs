@@ -6,11 +6,8 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::operation_settings::BooleanKind;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, NativeSelections};
-use cadmpeg_ir::features::{
-    CombineOperands, Feature, FeatureContent, FeatureDefinition, FeatureOperation,
-};
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
@@ -26,6 +23,13 @@ pub(crate) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<FeatureDefinition> {
+    stated(source, resolve).map(|(definition, _)| definition)
+}
+
+pub(super) fn stated<'a>(
+    source: &PmDcFeature,
+    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<(FeatureDefinition, super::operation::Operation)> {
     let [target, tools, operation, keep_tools] = source.properties.references() else {
         return None;
     };
@@ -62,11 +66,11 @@ pub(crate) fn definition<'a>(
     if tools.iter().any(|tool| tool == &target) {
         return None;
     }
+    let target = super::maps::BodyOperand::one(target);
     let tools = match tools.as_slice() {
-        [one] => BodySelection::Native(one.clone()),
-        _ => BodySelection::NativeSet(NativeSelections::try_from(tools).ok()?),
+        [one] => super::maps::BodyOperand::one(one.clone()),
+        _ => super::maps::BodyOperand::set(tools),
     };
-    let operands = CombineOperands::new(BodySelection::Native(target), tools).ok()?;
     let PmDcFeaturePropertyKind::Enumeration {
         family: PmDcFeatureEnumFamily::PartOperation,
         type_value: 5,
@@ -76,9 +80,9 @@ pub(crate) fn definition<'a>(
         return None;
     };
     let op = match value {
-        2 => BooleanKind::Cut,
-        3 => BooleanKind::Join,
-        4 => BooleanKind::Intersect,
+        2 => super::operation::CombineOp::Cut,
+        3 => super::operation::CombineOp::Join,
+        4 => super::operation::CombineOp::Intersect,
         _ => return None,
     };
     let PmDcFeaturePropertyKind::Boolean {
@@ -87,13 +91,13 @@ pub(crate) fn definition<'a>(
     else {
         return None;
     };
-    Some(FeatureDefinition::Operation(FeatureOperation::Combine {
-        operands,
+    let operation = super::operation::Operation::Combine {
+        target,
+        tools,
         op,
         keep_tools,
-
-        destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-    }))
+    };
+    Some((FeatureDefinition::Operation(operation.arena()?), operation))
 }
 
 pub(super) fn project(
@@ -102,9 +106,10 @@ pub(super) fn project(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
-    let definition = definition(source, |reference| {
+    let (definition, operation) = stated(source, |reference| {
         super::resolve_property(source.identity.segment_token.as_str(), reference, index)
     })?;
+    index.note_operation(&source.id(), operation);
     let selector = super::slot_property(source, 0, index)?;
     let PmDcFeaturePropertyKind::References { items, .. } = &selector.kind else {
         return None;
