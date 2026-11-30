@@ -304,20 +304,17 @@ pub(super) fn check_length_span(
     }
 }
 
-/// Whether an angle is past `most` by more than its rounding: two angles that
-/// sum to a full turn in the source's unit do not in radians.
-fn past(angle: f64, most: f64) -> bool {
-    angle.abs() > most * 2.0f64.mul_add(f64::EPSILON, 1.0)
-}
-
 /// An angular span: its limits, two angles at most 2π in total, and a
-/// symmetric amount that is not zero and at most π per side or 2π in total.
+/// symmetric amount that is not zero and at most π per side or 2π in total,
+/// each within the angular tolerance.
 pub(super) fn check_angle_span(
+    index: &DesignRecords<'_>,
     site: Site<'_, '_>,
     field: &str,
     span: &Span<Angle>,
     findings: &mut Vec<Finding>,
 ) {
+    let past = |angle: f64, most: f64| angle.abs() - most > index.ir.tolerances.angular.get();
     match span {
         Span::Between { start, end } => {
             check_between(site, field, start, end, findings);
