@@ -17,6 +17,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
 
+use super::names::{Names, Persistent};
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
@@ -25,11 +26,14 @@ use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{dressup, extrude, ops, pattern, revolve, sketch, swept};
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::resolved_features::side_generators::SideGenerators;
 
 /// The sketch records, the quantity of each parameter a dimension binds, and
 /// the note of the features left `Unresolved`.
-pub(super) struct Typed {
+pub(super) struct Typed<'a> {
     pub(super) sketches: Sketches,
+    /// The names the persistent ids of the part state.
+    pub(super) names: Names<'a>,
     pub(super) bound: HashMap<ParameterId, Quantity>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     /// The tree parameters a reference dimension binds.
@@ -96,13 +100,14 @@ pub(super) struct Scope<'a> {
 }
 
 /// Type the sketches, then the extrudes and the revolves, of `timeline`.
-pub(super) fn project(
+pub(super) fn project<'a>(
     model: &Model,
     read: &Read<'_>,
     timeline: &mut Timeline,
     entries: &Entries<'_>,
     scope: &Scope<'_>,
-) -> Result<Typed, cadmpeg_core::decode::ResourceLimit> {
+    persistent: Persistent<'a>,
+) -> Result<Typed<'a>, cadmpeg_core::decode::ResourceLimit> {
     let supports = supports(&model.features, read, timeline);
     let mut sketches = sketch::project(
         &mut timeline.features,
@@ -122,10 +127,22 @@ pub(super) fn project(
         .iter()
         .map(|sketch| sketch.id.clone())
         .collect::<HashSet<_>>();
+    let designed = sketches
+        .entities
+        .iter()
+        .map(|entity| &entity.id)
+        .collect::<HashSet<_>>();
+    let names = Names::new(persistent, read.histories, &timeline.features_by_record)
+        .with_generators(
+            SideGenerators::derive(model, read.histories, read.lanes)
+                .into_stated(|id| designed.contains(id)),
+        );
     let context = swept::Context {
         model,
         read,
         entries,
+        names: &names,
+        features: &timeline.features_by_record,
         sketches: &stated,
         entities: &sketches.entities,
         outside_profile: scope.outside_profile,
@@ -262,6 +279,7 @@ pub(super) fn project(
             .filter_map(|(parameter, quantity)| Some((parameter, quantity?)))
             .collect(),
         sketches,
+        names,
         loss,
         assumed,
         draft_sense_unread,
