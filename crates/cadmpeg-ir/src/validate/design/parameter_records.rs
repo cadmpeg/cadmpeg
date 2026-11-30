@@ -138,6 +138,12 @@ fn owner_key(owner: &ParameterOwner) -> (&'static str, &str) {
     }
 }
 
+fn may_be_in(index: &DesignRecords<'_>, member: MemberKey<'_>, scope: &str) -> bool {
+    index
+        .scope_of(member)
+        .map_or_else(|| index.members_unstated(), |its_scope| its_scope == scope)
+}
+
 /// A parameter's owner is a feature or an ordered container of its scope, or
 /// a model attribute one of whose values names the parameter.
 fn check_owner(
@@ -160,7 +166,7 @@ fn check_owner(
                         "parameter's owner {feature} is no feature of the design"
                     ),
                 );
-            } else if index.scope_of(MemberKey::Feature(feature)) != Some(scope) {
+            } else if !may_be_in(index, MemberKey::Feature(feature), scope) {
                 super::error(
                     findings,
                     id,
@@ -191,7 +197,7 @@ fn check_owner(
                     ),
                 ),
                 Some(Container::Ordered { .. } | Container::Unstated { .. })
-                    if index.scope_of(MemberKey::Container(container)) != Some(scope) =>
+                    if !may_be_in(index, MemberKey::Container(container), scope) =>
                 {
                     super::error(
                         findings,

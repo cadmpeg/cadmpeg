@@ -242,8 +242,8 @@ pub(crate) enum CreoLossCode {
     FeatureRegenerationParentDropped,
     /// Typed history features retain an explicitly unresolved construction.
     FeatureConstructionUnresolved,
-    /// Parameters that hold a parameter the decoder resolved as their
-    /// dependency as text, or omit it, and state no dependency on it.
+    /// Parameters whose text names a parameter that closes a cycle of their
+    /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
     /// Declared section segment rows did not decode.
     SectionSegmentMissing,

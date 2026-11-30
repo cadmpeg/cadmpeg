@@ -130,18 +130,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "creo"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "1"
-                  }
-                ],
-                "unplaced": []
+                "measures": [],
+                "refs": [],
+                "text": "1[rad]"
               }
             }
           },
@@ -174,18 +167,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "creo"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "1"
-                  }
-                ],
-                "unplaced": []
+                "measures": [],
+                "refs": [],
+                "text": "1[rad]"
               }
             }
           },

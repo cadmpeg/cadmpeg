@@ -31,6 +31,7 @@ use crate::feature::definitions::ScalarLane;
 use crate::feature::rows::agreed_feature_affected_ids;
 use cadmpeg_ir::document::CadIr;
 
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::features::ParameterId;
@@ -38,7 +39,7 @@ use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, 
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchEntityId, SketchLocus};
+use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -1046,18 +1047,18 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
     assert_eq!(constraints.len(), 1);
     assert_eq!(constraints[0].0.active, Some(true));
     assert_eq!(
-        *(constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                SketchLocus::Start(
+        constraints[0].0.kind,
+        SectionRelationKind::SameCoordinate {
+            relation: crate::decode::section::relation::SameCoordinate::try_new(
+                SectionLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                SketchLocus::End(
+                SectionLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                cadmpeg_ir::sketches::SketchCoordinateAxis::V
+                crate::decode::sketch::axis::SectionAxis::V
             )
             .expect("valid test fixture")
         }
@@ -1086,18 +1087,18 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
             .expect("section_equation_same_coordinate_constraints admitted");
     assert_eq!(function_two_constraints.len(), 2);
     assert_eq!(
-        *(function_two_constraints[0].0.definition).kind(),
-        SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                SketchLocus::Start(
+        function_two_constraints[0].0.kind,
+        SectionRelationKind::SameCoordinate {
+            relation: crate::decode::section::relation::SameCoordinate::try_new(
+                SectionLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                SketchLocus::End(
+                SectionLocus::End(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#40:10",)
                         .expect("valid test fixture")
                 ),
-                cadmpeg_ir::sketches::SketchCoordinateAxis::U
+                crate::decode::sketch::axis::SectionAxis::U
             )
             .expect("valid test fixture")
         }
@@ -1226,14 +1227,14 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
         SketchEntityId::mint("synthetic:test:id#second".to_string()).expect("valid test fixture");
     let emitted = BTreeSet::from([first.clone()]);
 
-    let mut horizontal = SketchConstraintDefinitionInput::Horizontal {
+    let mut horizontal = SectionRelationKind::Horizontal {
         entity: first.clone(),
     };
     assert!(reconcile_constraint_entity_references(
         &mut horizontal,
         &emitted
     ));
-    let mut parallel = SketchConstraintDefinitionInput::Parallel {
+    let mut parallel = SectionRelationKind::Parallel {
         first: first.clone(),
         second: second.clone(),
     };
@@ -1241,9 +1242,9 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
         &mut parallel,
         &emitted
     ));
-    let mut distance = SketchConstraintDefinitionInput::DistanceLoci {
-        first: SketchLocus::Start(first.clone()),
-        second: SketchLocus::Center(second.clone()),
+    let mut distance = SectionRelationKind::DistanceLoci {
+        first: SectionLocus::Start(first.clone()),
+        second: SectionLocus::Center(second.clone()),
         parameter: ParameterId::mint("synthetic:test:id#distance".to_string())
             .expect("identity grammar"),
     };
@@ -1251,7 +1252,7 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
         &mut distance,
         &emitted
     ));
-    let mut native = SketchConstraintDefinitionInput::Native {
+    let mut native = SectionRelationKind::Native {
         native_kind: cadmpeg_core::text::NonBlankString::new("creo:test")
             .expect("nonempty native kind"),
         entities: vec![first.clone(), second],
@@ -1267,14 +1268,14 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
     ));
     assert!(matches!(
         native,
-        SketchConstraintDefinitionInput::Native { entities, .. }
+        SectionRelationKind::Native { entities, .. }
             if entities == vec![first]
     ));
 
     let parameter =
         ParameterId::mint("synthetic:test:id#distance".to_string()).expect("identity grammar");
     let parameters = BTreeSet::from([parameter.clone()]);
-    let mut radius = SketchConstraintDefinitionInput::Radius {
+    let mut radius = SectionRelationKind::Radius {
         entity: SketchEntityId::mint("synthetic:test:id#first".to_string())
             .expect("valid test fixture"),
         parameter: parameter.clone(),
@@ -1283,7 +1284,7 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
         &mut radius,
         &parameters
     ));
-    let mut missing_distance = SketchConstraintDefinitionInput::Distance {
+    let mut missing_distance = SectionRelationKind::Distance {
         entities: Vec::new(),
         parameter: ParameterId::mint("synthetic:test:id#missing".to_string())
             .expect("identity grammar"),
@@ -1292,7 +1293,7 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
         &mut missing_distance,
         &parameters
     ));
-    let mut native_parameter = SketchConstraintDefinitionInput::Native {
+    let mut native_parameter = SectionRelationKind::Native {
         native_kind: cadmpeg_core::text::NonBlankString::new("creo:test")
             .expect("nonempty native kind"),
         entities: Vec::new(),
@@ -1310,7 +1311,7 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
     ));
     assert!(matches!(
         native_parameter,
-        SketchConstraintDefinitionInput::Native {
+        SectionRelationKind::Native {
             parameter: None,
             ..
         }

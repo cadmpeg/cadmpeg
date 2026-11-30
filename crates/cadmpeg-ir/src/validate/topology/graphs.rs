@@ -21,6 +21,10 @@ enum RadialStatus {
     CrossesEdge,
 }
 
+/// Each coedge is in a ring of coedges of its edge that closes, and the two of
+/// a ring of two have opposite senses. A ring whose coedge is in a shell that
+/// is marked or holds a partial face may not state each use of its edge, so
+/// the senses are not checked.
 pub(in crate::validate) fn check_coedge_pairing(
     ir: &CadIr,
     findings: &mut Vec<Finding>,
@@ -30,6 +34,34 @@ pub(in crate::validate) fn check_coedge_pairing(
             add(coedge.id.as_str(), coedge);
         }
     });
+    let partial_shells: std::collections::HashSet<&str> = ir
+        .geometry
+        .shells
+        .iter()
+        .filter(|shell| shell.unstated.is_some())
+        .map(|shell| shell.id.as_str())
+        .chain(
+            ir.geometry
+                .faces
+                .iter()
+                .filter(|face| face.loops.is_partial())
+                .map(|face| face.shell.as_str()),
+        )
+        .collect();
+    let partial_faces: std::collections::HashSet<&str> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|face| partial_shells.contains(face.shell.as_str()))
+        .map(|face| face.id.as_str())
+        .collect();
+    let partial_loops: std::collections::HashSet<&str> = ir
+        .geometry
+        .loops
+        .iter()
+        .filter(|loop_| partial_faces.contains(loop_.face.as_str()))
+        .map(|loop_| loop_.id.as_str())
+        .collect();
     let mut statuses = BorrowedIdentities::new();
     for coedge in &ir.geometry.coedges {
         let start = coedge.id.as_str();
@@ -128,7 +160,10 @@ pub(in crate::validate) fn check_coedge_pairing(
             }
             RadialStatus::Closed(2) => {
                 if let Some(other) = by_id.get(coedge.radial_next.as_str()) {
-                    if other.sense == coedge.sense {
+                    let partial = [coedge, other]
+                        .iter()
+                        .any(|coedge| partial_loops.contains(coedge.owner_loop.as_str()));
+                    if other.sense == coedge.sense && !partial {
                         record_finding(
                             findings,
                             Check::CoedgePairing,
