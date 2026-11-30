@@ -784,13 +784,11 @@ fn configuration_manager_edits_keep_the_retained_tuple_at_the_writer_entry() {
         }
         let records = crate::source_records(&ir, &fidelity).unwrap();
         let mut written = Vec::new();
-        let output = crate::writer::write_semantic_with_records(
+        let output = crate::test_support::write_records(
             &ir,
-            &fidelity.annotations,
-            &fidelity.codec_digests,
+            &fidelity,
             &records,
-            &[],
-            &[],
+            &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut written,
         )
         .unwrap();
@@ -826,13 +824,11 @@ fn configuration_manager_edits_keep_the_retained_tuple_at_the_writer_entry() {
     }
     // With no retained record every metadata record is generated, and the
     // manager tuple has no generator.
-    let output = crate::writer::write_semantic_with_records(
+    let output = crate::test_support::write_records(
         &baseline,
-        &fidelity.annotations,
-        &fidelity.codec_digests,
+        &fidelity,
         &[],
-        &[],
-        &[],
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         &mut Vec::new(),
     )
     .unwrap();

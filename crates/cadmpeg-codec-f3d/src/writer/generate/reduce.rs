@@ -1839,8 +1839,7 @@ impl<'a> Reduction<'a> {
     }
 
     /// Write no design scope: every design scope, container, feature and
-    /// parameter is charged by name, also where the document's v10 design
-    /// records keep the export wrapper from charging the design arenas.
+    /// parameter is charged by name.
     fn drop_neutral_design(&mut self, reason: &str) -> bool {
         if !self.writes_neutral_design() {
             return false;

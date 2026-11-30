@@ -350,7 +350,7 @@ fn pmi(
 
 /// `SolidWorks` stores one active configuration. Where the document states none
 /// or several, the first by ordinal among the candidates is written active.
-fn active_configuration(ir: &mut CadIr) -> Option<LossNote> {
+pub(super) fn active_configuration(ir: &mut CadIr) -> Option<LossNote> {
     let configurations = &mut ir.model.configurations;
     let active = configurations
         .iter()

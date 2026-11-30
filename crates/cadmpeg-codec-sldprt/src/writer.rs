@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::num::NonZeroU16;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 mod accounting;
 mod body_drop;
@@ -18,8 +18,8 @@ mod materials;
 mod metadata_owners;
 pub(crate) mod native;
 mod ownership;
+pub(crate) mod patch;
 mod reduce;
-pub(crate) mod saved;
 mod stale;
 pub(crate) mod target;
 
@@ -28,7 +28,7 @@ pub(crate) use accounting::{Held, Unwritten, UnwrittenAttributes};
 use crate::native::SldprtNative;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
-use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext, ResourceLimits};
+use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
 use cadmpeg_ir::appearance::AppearanceTarget;
@@ -90,49 +90,19 @@ pub(crate) struct SemanticOutput {
     pub(crate) coverage: ArenaDispositions,
     /// The metadata attributes the write did not write, each with why.
     pub(crate) unwritten: UnwrittenAttributes,
-    /// The edits the native records cannot carry, kept as stored.
-    pub(crate) unwritten_edits: crate::history::write::edits::UnwrittenLosses,
-    /// Which edits `unwritten_edits` names: the stale-solid check reads no
-    /// edit of these as written.
-    pub(crate) written: crate::history::write::edits::UnwrittenEdits,
-    /// The construction edits of the written features and what the rest of
-    /// the document reads back as.
-    pub(crate) claims: crate::history::write::read_back::ReadBackClaims,
-    pub(crate) marked: BTreeSet<String>,
-    /// The retained source image decoded again, when the write compared the
-    /// document with it.
-    pub(crate) source: Option<Arc<RetainedSource>>,
+    /// The design the written part reads back as, where a design edit is
+    /// written.
+    pub(crate) expected: Option<patch::Expected>,
     /// The write's other losses.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// Lazy cache for the decoded SLDPRT native namespace across read-back retries.
-#[derive(Default)]
-pub(crate) enum CachedNative {
-    #[default]
-    Unloaded,
-    Loaded(Option<SldprtNative>),
-}
-
-/// The retained source image decoded again, and what the writes of one
-/// source fidelity derive from it: what every pass of those writes compares
-/// the caller's document with.
+/// The retained source image decoded again: what a write compares the
+/// document with.
 pub(crate) struct RetainedSource {
-    /// The caller's limits that `decoded` and each read-back decode under.
-    pub(crate) limits: ResourceLimits,
     pub(crate) decoded: cadmpeg_ir::codec::Decoded,
     pub(crate) native: Option<SldprtNative>,
     comparison: OnceLock<Result<cadmpeg_ir::codec::DecodeResult, SourceReadError>>,
-    /// The records of `decoded` as the read-back compares them, from the
-    /// first pass that reads back; `None` inside when they do not serialize.
-    pub(crate) records: OnceLock<Option<crate::history::write::read_back::document::Document>>,
-    /// What the write of `decoded` with no edit reads back as, from the first
-    /// pass that reads back a difference no edit explains.
-    pub(crate) unedited: OnceLock<Vec<crate::history::write::read_back::document::Difference>>,
-    /// The bytes of the first pass that writes no edit as edited, and the
-    /// part the read-back decoded from them: a pass of any write of this
-    /// source that writes the same bytes reads back the same part.
-    pub(crate) edit_free: OnceLock<(Vec<u8>, Arc<cadmpeg_ir::codec::DecodeResult>)>,
 }
 
 impl RetainedSource {
@@ -159,70 +129,6 @@ impl RetainedSource {
             .as_ref()
             .map_err(|error| error.clone().into())
     }
-
-    /// The written part `bytes` as the full decoder reads it back: the
-    /// edit-free part when `bytes` are its bytes, else decoded again. The
-    /// bytes of a pass that writes no edit as edited (`edit_free`) become the
-    /// edit-free part when there is none yet.
-    pub(crate) fn read_back(
-        &self,
-        bytes: &[u8],
-        edit_free: bool,
-    ) -> Result<Arc<cadmpeg_ir::codec::DecodeResult>, cadmpeg_ir::codec::DecodeFailure> {
-        if let Some((_, decoded)) = self.edit_free.get().filter(|(kept, _)| kept == bytes) {
-            return Ok(Arc::clone(decoded));
-        }
-        let decoded = Arc::new(crate::decode::decode_for_read_back(bytes, self.limits)?);
-        if edit_free {
-            self.edit_free
-                .get_or_init(|| (bytes.to_vec(), Arc::clone(&decoded)));
-        }
-        Ok(decoded)
-    }
-}
-
-/// Reusable decoded source baseline, native records, and stored saved
-/// properties across read-back retries of one semantic write.
-#[derive(Default)]
-pub(crate) struct SemanticWriteCache {
-    pub(crate) source_baseline: Option<Arc<RetainedSource>>,
-    pub(crate) native: CachedNative,
-    pub(crate) saved_properties: std::rc::Rc<default_properties::PropertyReads>,
-}
-
-impl SemanticWriteCache {
-    /// A write's cache that starts from the decoded source `source` holds,
-    /// when that source decoded under `limits`.
-    pub(crate) fn of_source(
-        source: Option<&OnceLock<Arc<RetainedSource>>>,
-        limits: ResourceLimits,
-    ) -> Self {
-        Self {
-            source_baseline: source
-                .and_then(OnceLock::get)
-                .filter(|source| source.limits == limits)
-                .cloned(),
-            native: CachedNative::Unloaded,
-            saved_properties: std::rc::Rc::default(),
-        }
-    }
-
-    /// Keeps the source this write decoded in `source`, unless it holds one.
-    pub(crate) fn keep_source(&self, source: Option<&OnceLock<Arc<RetainedSource>>>) {
-        if let (Some(source), Some(decoded)) = (source, &self.source_baseline) {
-            source.get_or_init(|| Arc::clone(decoded));
-        }
-    }
-}
-
-/// Per-pass withheld features and shaping edits for one semantic write, the
-/// encode session it reads in, and the retained source image it reads.
-#[derive(Clone, Copy)]
-pub(crate) struct SemanticWriteControls<'a> {
-    pub(crate) withheld: &'a [(cadmpeg_ir::features::FeatureId, String)],
-    pub(crate) shaped: &'a [crate::history::write::brep_agreement::ShapingEdit],
-    pub(crate) ctx: &'a DecodeContext<'a>,
-    pub(crate) source: Option<&'a RetainedImage<'a>>,
 }
 
 pub(crate) struct SourceInput<'a> {
@@ -263,10 +169,6 @@ impl<'a> SourceInput<'a> {
         }
     }
 
-    pub(crate) fn of(records: &[SourceRecord<'a>]) -> Option<Self> {
-        source_image(records).map(Self::new)
-    }
-
     pub(crate) fn bytes(&self) -> &'a [u8] {
         self.bytes
     }
@@ -288,10 +190,7 @@ impl<'a> SourceInput<'a> {
             .map_err(|error| error.clone().into())
     }
 
-    pub(crate) fn baseline(
-        &self,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<&Arc<RetainedSource>, CodecError> {
+    pub(crate) fn baseline(&self, ctx: &DecodeContext<'_>) -> Result<&RetainedSource, CodecError> {
         self.image(ctx)?.baseline(ctx)
     }
 }
@@ -299,7 +198,7 @@ impl<'a> SourceInput<'a> {
 pub(crate) struct RetainedImage<'a> {
     pub(crate) scan: crate::container::ContainerScan<'a>,
     partitions: std::cell::RefCell<HashMap<PartitionStreams, PartitionRead>>,
-    baseline: OnceCell<Result<Arc<RetainedSource>, SourceReadError>>,
+    baseline: OnceCell<Result<RetainedSource, SourceReadError>>,
     pub(crate) properties: crate::metadata::PropertyReads,
 }
 
@@ -349,7 +248,7 @@ impl RetainedImage<'_> {
             .map_err(Into::into)
     }
 
-    fn baseline(&self, ctx: &DecodeContext<'_>) -> Result<&Arc<RetainedSource>, CodecError> {
+    pub(crate) fn baseline(&self, ctx: &DecodeContext<'_>) -> Result<&RetainedSource, CodecError> {
         self.baseline
             .get_or_init(|| {
                 let arena = DecodeArena::new();
@@ -365,118 +264,42 @@ impl RetainedImage<'_> {
                     })
                     .transpose()
                     .map_err(CodecError::from)?;
-                Ok(Arc::new(RetainedSource {
-                    limits: ctx.policy().limits,
+                Ok(RetainedSource {
                     decoded,
                     native,
                     comparison: OnceLock::new(),
-                    records: OnceLock::new(),
-                    unedited: OnceLock::new(),
-                    edit_free: OnceLock::new(),
-                }))
+                })
             })
             .as_ref()
             .map_err(|error| error.clone().into())
     }
 }
 
-/// Writes a semantic document and returns the dialect and arena coverage it
-/// wrote. Each feature of `withheld` keeps its stored definition record, for
-/// the reason it is paired with. `digests` are the codec digests the decode
-/// recorded. The configuration of each edit in `shaped`, and of each edit the
-/// write finds to shape the solid against its retained source, takes the
-/// stale mark.
-#[cfg(test)]
+/// Writes a patched document onto its retained source records, or
+/// synthesizes it where there are none. `digests` are the codec digests the
+/// decode recorded, and `source_image` is the retained source image.
 pub(crate) fn write_semantic_with_records(
-    ir: &CadIr,
+    patch: patch::Patch,
     annotations: &Annotations,
     digests: &CodecDigests,
     retained_records: &[SourceRecord<'_>],
-    withheld: &[(cadmpeg_ir::features::FeatureId, String)],
-    shaped: &[crate::history::write::brep_agreement::ShapingEdit],
+    ctx: &DecodeContext<'_>,
+    source_image: Option<&RetainedImage<'_>>,
     writer: &mut dyn Write,
 ) -> Result<SemanticOutput, CodecError> {
-    let mut cache = SemanticWriteCache::default();
-    let arena = DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy {
-        limits: ResourceLimits::desktop(),
-    };
-    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Full);
-    let source = SourceInput::of(retained_records);
-    let source = source
-        .as_ref()
-        .map(|source| source.image(&ctx))
-        .transpose()?;
-    write_semantic_with_records_cached(
-        ir,
-        annotations,
-        digests,
-        retained_records,
-        SemanticWriteControls {
-            withheld,
-            shaped,
-            ctx: &ctx,
-            source,
-        },
-        &mut cache,
-        writer,
-    )
-}
-
-/// Writes a semantic document and returns the dialect and arena coverage it
-/// wrote. Each feature of `withheld` keeps its stored definition record, for
-/// the reason it is paired with. The configuration of each edit in `shaped`,
-/// and of each edit the write finds to shape the solid against its retained
-/// source, takes the stale mark. `cache` carries the decoded source baseline
-/// and native records across the read-back retries of one semantic write.
-pub(crate) fn write_semantic_with_records_cached(
-    ir: &CadIr,
-    annotations: &Annotations,
-    digests: &CodecDigests,
-    retained_records: &[SourceRecord<'_>],
-    controls: SemanticWriteControls<'_>,
-    cache: &mut SemanticWriteCache,
-    writer: &mut dyn Write,
-) -> Result<SemanticOutput, CodecError> {
-    let SemanticWriteControls {
-        withheld,
-        shaped,
-        ctx,
-        source: source_image,
-    } = controls;
-    let SemanticWriteCache {
-        source_baseline,
-        native: cached_native,
-        saved_properties,
-    } = cache;
     let synthesized = retained_records.is_empty();
-    let synthesis_input = synthesized.then(|| synthesis_input(ir));
-    let ir = synthesis_input.as_ref().unwrap_or(ir);
-    if matches!(cached_native, CachedNative::Unloaded) {
-        if let Some(baseline) = source_baseline.as_deref().filter(|baseline| {
-            baseline.limits == ctx.policy().limits
-                && ir.tolerances.linear == baseline.decoded.ir.tolerances.linear
-                && ir.native.namespace("sldprt") == baseline.decoded.ir.native.namespace("sldprt")
-        }) {
-            *cached_native = CachedNative::Loaded(baseline.native.clone());
-        } else {
-            let loaded = ir
-                .native
-                .namespace("sldprt")
-                .map(|namespace| {
-                    SldprtNative::load_in(ctx, namespace, ir.tolerances.linear)
-                        .map_err(CodecError::from)
-                })
-                .transpose()?;
-            *cached_native = CachedNative::Loaded(loaded);
-        }
-    }
-    let input_native = match &*cached_native {
-        CachedNative::Loaded(loaded) => loaded.as_ref(),
-        CachedNative::Unloaded => None,
-    };
-    let mut native = input_native.cloned();
-    let input_active_configuration = active_configuration_intent(ir);
+    let source = source_image.map(|image| image.baseline(ctx)).transpose()?;
+    let patch::Patch {
+        ir: patched,
+        mut native,
+        mut renames,
+        values: edited_parameters,
+        active_configuration: patch_active_configuration,
+        shaped,
+        expected,
+        losses: edit_losses,
+    } = patch;
+    let ir = &patched;
     let mut normalized = ir.clone();
     normalized.model.configurations = configurations_without_synthesized_snapshot(&normalized);
     sort_arenas(&mut normalized);
@@ -528,22 +351,18 @@ pub(crate) fn write_semantic_with_records_cached(
         None => (retained_records, annotations),
     };
     let mut unwritten = UnwrittenAttributes::default();
-    let mut losses = content_losses;
+    let mut losses = edit_losses;
+    losses.extend(content_losses);
     // `export:value.unwritable` entries: texts cut to their field's width.
     let mut cut = Vec::new();
+    fit_feature_input_renames(&mut renames, &mut cut);
+    let saved_properties = default_properties::PropertyReads::default();
     let stored = saved_properties.read(retained_records, annotations, source_image, ctx)?;
     for (id, held) in default_properties::unwritten(&normalized, &stored) {
         unwritten.record(&id, Unwritten::SavedProperty, held);
     }
     let retained_partition =
         retained_partition(&normalized, digests, source_scan, native.as_ref(), ctx)?;
-    if !normalized.model.configurations.is_empty()
-        || native
-            .as_ref()
-            .is_some_and(|native| !native.feature_histories.is_empty())
-    {
-        retained_source_baseline(source_baseline, ctx, source_image)?;
-    }
     let linear_resolution = precision::written_linear_resolution(normalized.tolerances.linear);
     // The IR stores canonical millimetres; Parasolid stores metres.
     let length_scale = 0.001;
@@ -565,56 +384,7 @@ pub(crate) fn write_semantic_with_records_cached(
     if !retain_native_brep {
         losses.extend(reduce::unwritable_carriers(&mut normalized, true)?);
     }
-    let source = source_baseline.clone();
-    let mut edits = crate::history::write::edits::SourceEdits::new(
-        ir,
-        native.as_ref(),
-        source
-            .as_deref()
-            .map(|source| (&source.decoded.ir, source.native.as_ref())),
-        withheld,
-        ctx,
-    )?;
-    let feature_input_renames = if synthesized {
-        Vec::new()
-    } else {
-        let prepared = prepare_history(
-            &mut normalized,
-            digests,
-            &mut native,
-            annotations,
-            source_image,
-            &mut cut,
-            &mut edits,
-        )?;
-        losses.extend(prepared.losses);
-        prepared.renames
-    };
-    let crate::history::write::edits::EditOutcome {
-        unwritten: mut unwritten_edits,
-        claims,
-        written,
-        edited_parameters,
-        source_lanes,
-    } = edits.into_parts();
-    let mut shaping = shaped.to_vec();
-    if let Some(baseline) = &source {
-        shaping.extend(
-            crate::history::write::brep_agreement::agreement(
-                ir,
-                digests,
-                input_native,
-                Some(crate::history::write::brep_agreement::Source::Decoded(
-                    &baseline.decoded.ir,
-                )),
-                &written,
-                &HashSet::new(),
-                ctx,
-            )?
-            .shaped,
-        );
-    }
-    let mut stale = stale::StaleStates::of(&normalized, &shaping);
+    let mut stale = stale::StaleStates::of(&normalized, &shaped);
     if let Some(native) = native.as_mut() {
         losses.extend(keywords_text::readable_keywords(&normalized, native));
     }
@@ -711,10 +481,9 @@ pub(crate) fn write_semantic_with_records_cached(
                 crate::codec_digests::baseline(digests, SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE);
             let material = swobjects_material_local_sha256(ctx, ir)?;
             if material_baseline != Some(material.as_str()) {
-                let baseline = retained_source_baseline(source_baseline, ctx, source_image)?;
                 losses.extend(materials::retained_materials_kept(
                     ir,
-                    baseline.map(|baseline| &baseline.decoded.ir),
+                    source.map(|source| &source.decoded.ir),
                 ));
             }
             members.written = patch_retained_swobjects_metadata(
@@ -727,17 +496,9 @@ pub(crate) fn write_semantic_with_records_cached(
             );
         }
         if !materials.omitted.is_empty() {
-            // A source that does not decode leaves the note saying the write
-            // cannot tell. A decode that the caller's limits refuse refuses
-            // the write.
-            let baseline = match retained_source_baseline(source_baseline, ctx, source_image) {
-                Ok(baseline) => baseline,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => None,
-            };
             losses.extend(materials::retained_materials_omitted(
                 ir,
-                baseline.map(|baseline| &baseline.decoded.ir),
+                source.map(|source| &source.decoded.ir),
             ));
         }
         for attribute in metadata_attributes(ir) {
@@ -785,9 +546,8 @@ pub(crate) fn write_semantic_with_records_cached(
         members.push(&mut sections, &mut unwritten, "Units".into(), units);
     }
     if !ir.model.tessellations.is_empty() {
-        let baseline = retained_source_baseline(source_baseline, ctx, source_image)?;
         if let Some(retained) =
-            retained_display_sections(ir, baseline.map(|baseline| &baseline.decoded), source_scan)
+            retained_display_sections(ir, source.map(|source| &source.decoded), source_scan)
         {
             for (section, payload) in retained {
                 members.push(&mut sections, &mut unwritten, section, payload);
@@ -851,9 +611,8 @@ pub(crate) fn write_semantic_with_records_cached(
         .as_ref()
         .is_some_and(|native| !native.feature_histories.is_empty())
     {
-        let baseline = retained_source_baseline(source_baseline, ctx, source_image)?;
-        match (baseline, source_scan) {
-            (Some(baseline), Some(scan)) => retained_history_sections(baseline, scan)?,
+        match (source, source_scan) {
+            (Some(source), Some(scan)) => retained_history_sections(source, scan)?,
             _ => Vec::new(),
         }
     } else {
@@ -905,6 +664,12 @@ pub(crate) fn write_semantic_with_records_cached(
         }
         members.push(&mut sections, &mut unwritten, section, payload);
     }
+    let source_lanes = source
+        .and_then(|source| source.native.as_ref())
+        .into_iter()
+        .flat_map(|native| &native.feature_input_lanes)
+        .map(|lane| (lane.id.as_str(), lane))
+        .collect::<HashMap<_, _>>();
     for lane in native.iter().flat_map(|native| &native.feature_input_lanes) {
         let section = lane_section(lane, annotations);
         let histories = native
@@ -918,20 +683,12 @@ pub(crate) fn write_semantic_with_records_cached(
                 lane,
                 source_lanes.get(lane.id.as_str()).copied(),
                 histories,
-                &feature_input_renames,
+                &renames,
                 ctx,
                 ir.tolerances.linear,
             )?,
         );
     }
-    let patch_active_configuration = if input_active_configuration.is_some() {
-        let baseline = retained_source_baseline(source_baseline, ctx, source_image)?;
-        baseline.is_none_or(|baseline| {
-            active_configuration_intent(&baseline.decoded.ir) != input_active_configuration
-        })
-    } else {
-        false
-    };
     let mut emitted_sections = HashMap::<String, usize>::new();
     for (name, _) in &sections {
         *emitted_sections.entry(name.clone()).or_default() += 1;
@@ -946,17 +703,14 @@ pub(crate) fn write_semantic_with_records_cached(
         RetainedBlockPatches {
             active_configuration: patch_active_configuration,
             edited_parameters: &edited_parameters,
-            native: match &cache.native {
-                CachedNative::Loaded(loaded) => loaded.as_ref(),
-                CachedNative::Unloaded => None,
-            },
+            native: native.as_ref(),
             stale: &stale.configurations,
             source: source_image,
-            member_reads: &cache.saved_properties,
+            member_reads: &saved_properties,
             ctx,
         },
     )?;
-    unwritten_edits.extend(opaque.kept_edits);
+    losses.extend(opaque.kept_edits);
     let mut marked = opaque.marked;
     let document_envelope = crate::container::first_solidworks_envelope(
         ctx,
@@ -1062,23 +816,9 @@ pub(crate) fn write_semantic_with_records_cached(
         dialect: written_dialect,
         coverage,
         unwritten,
-        unwritten_edits,
-        written,
-        claims,
-        marked,
-        source: source_baseline.clone(),
+        expected,
         losses,
     })
-}
-
-/// What a write without retained records is made from: `ir` without the
-/// records of a `SolidWorks` part and without the arenas the CADIR wire omits,
-/// so that a document and its CADIR make one part.
-fn synthesis_input(ir: &CadIr) -> CadIr {
-    let mut input = ir.clone();
-    input.native.0.remove("sldprt");
-    input.model.adopt_omitted_arenas(&CadIr::empty().model);
-    input
 }
 
 /// The streams of the native object structure of a generated part and the
@@ -1618,13 +1358,6 @@ fn member_records<'a>(
     Ok(Some((records, annotations)))
 }
 
-fn source_image<'a>(records: &[SourceRecord<'a>]) -> Option<&'a [u8]> {
-    records
-        .iter()
-        .find(|record| record.id.as_str() == "sldprt:file:source-image#0")?
-        .data
-}
-
 /// The retained Parasolid partition to replay, when the decoded B-rep is
 /// untouched since the decode that recorded its baseline.
 ///
@@ -2149,7 +1882,7 @@ struct RetainedBlockPatches<'a> {
     active_configuration: bool,
     /// The PMI records of these parameters; other records keep their bytes.
     edited_parameters: &'a HashSet<cadmpeg_ir::features::ParameterId>,
-    /// Pre-loaded SLDPRT native namespace for `ir`, when already decoded by the caller.
+    /// The native records of the output.
     native: Option<&'a SldprtNative>,
     /// The configurations, by name, whose stale mark the write sets.
     stale: &'a BTreeSet<String>,
@@ -2170,21 +1903,7 @@ fn opaque_blocks(
     retain_native_brep: bool,
     patches: RetainedBlockPatches<'_>,
 ) -> Result<OpaqueBlocks, CodecError> {
-    let loaded_native;
-    let native = match patches.native {
-        Some(native) => Some(native),
-        None => {
-            loaded_native = ir
-                .native
-                .namespace("sldprt")
-                .map(|namespace| {
-                    SldprtNative::load_in(patches.ctx, namespace, ir.tolerances.linear)
-                })
-                .transpose()
-                .map_err(CodecError::from)?;
-            loaded_native.as_ref()
-        }
-    };
+    let native = patches.native;
     let active_name = match ir
         .model
         .configurations
@@ -2258,16 +1977,11 @@ fn opaque_blocks(
             )?);
         }
         if let Some(active_name) = active_name {
-            match patch_active_configuration_xml(patches.ctx, &payload, active_name)? {
-                Ok(Some(patched)) => payload = patched,
-                Ok(None) => {}
-                Err(reason) => kept_edits.push(edit_dropped_note(
-                    EntityKind::Configuration,
-                    format!(
-                        "SLDPRT member {section} keeps its stored active configuration: {reason}, \
-                         so the active configuration {active_name} is not written there."
-                    ),
-                )),
+            // The patch writes no edit that a document refuses.
+            if let Ok(Some(patched)) =
+                patch_active_configuration_xml(patches.ctx, &payload, active_name)?
+            {
+                payload = patched;
             }
         }
         if !patches.stale.is_empty() {
@@ -2746,73 +2460,9 @@ pub(crate) const CAPACITY_FIELDS: &[TextCapacity] = &[
     crate::resolved_features::write_prepare::GENERATED_NAME,
 ];
 
-/// Synchronize the native history, sketches, parameters and configuration
-/// states with the document, and return the feature-input renames to write
-/// and the losses of the prepared features.
-fn prepare_history(
-    normalized: &mut CadIr,
-    digests: &CodecDigests,
-    native: &mut Option<SldprtNative>,
-    annotations: &Annotations,
-    source_image: Option<&RetainedImage<'_>>,
-    cut: &mut Vec<String>,
-    edits: &mut crate::history::write::edits::SourceEdits<'_>,
-) -> Result<crate::history::write::features::PreparedFeatures, CodecError> {
-    let ctx = edits.ctx();
-    let source_scan = source_image.map(|source| &source.scan);
-    let feature_name_changes =
-        crate::history::write::feature_name_changes(normalized, native.as_ref());
-    let feature_parameter_changes_authorized = !feature_name_changes.is_empty()
-        && crate::history::write::native_parameters_match_source(digests, native.as_ref(), ctx)?;
-    crate::history::write::apply_feature_name_changes(
-        &mut normalized.model.parameters,
-        &feature_name_changes,
-    );
-    let ir = &*normalized;
-    let mut prepared =
-        crate::history::write::prepare_features_for_write(ir, digests, native, edits)?;
-    fit_feature_input_renames(&mut prepared.renames, cut);
-    crate::resolved_features::write_prepare::prepare_sketches_for_write(
-        ir,
-        digests,
-        native,
-        edits,
-        source_scan,
-    )?;
-    crate::history::write::parameters::prepare_parameters_for_write(
-        ir,
-        digests,
-        native,
-        feature_parameter_changes_authorized,
-        edits,
-    )?;
-    // The configuration states are projected again with the profile bodies
-    // the decode bound, read from the retained source image.
-    prepared.losses.extend(
-        crate::history::write::configurations::prepare_configurations_for_write(
-            ir,
-            digests,
-            native,
-            annotations,
-            edits,
-            |lanes| {
-                source_scan
-                    .map(|scan| {
-                        crate::resolved_features::assembly::source_image_profiles(ctx, scan, lanes)
-                    })
-                    .transpose()
-            },
-        )?,
-    );
-    Ok(prepared)
-}
-
 /// Cut each rename to [`FEATURE_INPUT_OBJECT_NAME`]. A rename whose cut is
 /// blank is not written.
-fn fit_feature_input_renames(
-    renames: &mut Vec<crate::history::write::features::FeatureInputRename>,
-    cut: &mut Vec<String>,
-) {
+fn fit_feature_input_renames(renames: &mut Vec<patch::FeatureInputRename>, cut: &mut Vec<String>) {
     renames.retain_mut(|rename| {
         let fitted = FEATURE_INPUT_OBJECT_NAME.fit(rename.value.as_str());
         let Some(entry) = fitted.unwritable_entry(&format!(
@@ -2871,7 +2521,7 @@ fn lane_payload(
     lane: &crate::records::FeatureInputLane,
     stored: Option<&crate::records::FeatureInputLane>,
     histories: &[crate::records::FeatureHistory],
-    renames: &[crate::history::write::features::FeatureInputRename],
+    renames: &[patch::FeatureInputRename],
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
 ) -> Result<Vec<u8>, CodecError> {
@@ -2893,7 +2543,7 @@ fn lane_payload(
 fn resolved_feature_payload(
     lane: &crate::records::FeatureInputLane,
     histories: &[crate::records::FeatureHistory],
-    renames: &[crate::history::write::features::FeatureInputRename],
+    renames: &[patch::FeatureInputRename],
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
 ) -> Result<Vec<u8>, CodecError> {
@@ -3155,7 +2805,7 @@ fn resolved_feature_payload(
 fn splice_renamed_names(
     lane: &crate::records::FeatureInputLane,
     payload: &mut Vec<u8>,
-    renames: &[crate::history::write::features::FeatureInputRename],
+    renames: &[patch::FeatureInputRename],
 ) -> Result<(), CodecError> {
     let mut lane_renames = renames
         .iter()
@@ -3517,37 +3167,6 @@ pub(crate) fn swobjects_metadata_identity_local_sha256(
         .map(|attribute| (&attribute.id, attribute.name.as_str()))
         .collect::<Vec<_>>();
     Ok(cadmpeg_ir::hash::canonical_json_sha256(ctx, &identities)?)
-}
-
-type ActiveConfigurationIntent<'a> = (&'a str, Option<&'a str>, Option<u32>, Option<&'a str>);
-
-fn active_configuration_intent(ir: &CadIr) -> Option<ActiveConfigurationIntent<'_>> {
-    ir.model
-        .configurations
-        .iter()
-        .find(|configuration| configuration.active)
-        .map(|configuration| {
-            (
-                configuration.id.as_str(),
-                configuration.name.as_deref(),
-                configuration.source_index,
-                configuration.native_ref.as_deref(),
-            )
-        })
-}
-
-fn retained_source_baseline<'a>(
-    baseline: &'a mut Option<Arc<RetainedSource>>,
-    ctx: &DecodeContext<'_>,
-    source: Option<&RetainedImage<'_>>,
-) -> Result<Option<&'a RetainedSource>, CodecError> {
-    if baseline.is_none() {
-        let Some(image) = source else {
-            return Ok(None);
-        };
-        *baseline = Some(Arc::clone(image.baseline(ctx)?));
-    }
-    Ok(baseline.as_deref())
 }
 
 /// The member that holds the display-list table.

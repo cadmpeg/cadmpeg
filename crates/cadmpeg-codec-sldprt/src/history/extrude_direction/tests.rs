@@ -80,6 +80,15 @@ fn set_direction(ir: &mut CadIr, travel: ExtrudeDirection) {
     });
 }
 
+fn contradicted_features(ir: &CadIr) -> HashSet<FeatureId> {
+    let work = WorkBudget::new(MAX_WITNESS_WORK);
+    witness(ir, &[], &work).map_or_else(HashSet::new, |witness| {
+        matching(&ir.model, &work, |feature| {
+            verdict(&ir.model, feature, &witness, &work) == Some(false)
+        })
+    })
+}
+
 #[test]
 fn opposite_caps_contradict_implicit_travel_with_mirrored_controls() {
     for (start, normal, contradicted) in [
@@ -94,8 +103,9 @@ fn opposite_caps_contradict_implicit_travel_with_mirrored_controls() {
             contradicted_features(&ir).contains(&ir.model.features[0].id),
             contradicted
         );
+        retain_contradicted_directions(&mut ir);
         assert_eq!(
-            retain_contradicted_directions(&mut ir).changed,
+            *ir.model.features[0].evaluation.definition() != original,
             contradicted
         );
         let FeatureOperation::Extrude { direction, .. } =
@@ -138,7 +148,6 @@ fn opposite_caps_contradict_reversed_travel() {
         assert_eq!(
             retained,
             Retained {
-                changed: contradicted,
                 reversals: if contradicted {
                     vec![label]
                 } else {
@@ -188,7 +197,9 @@ fn absent_caps_and_carrier_failures_preserve_travel() {
         let mut ir = model(10.0, 1.0);
         remove_cap(&mut ir.geometry, missing);
         assert!(contradicted_features(&ir).is_empty());
-        assert!(!retain_contradicted_directions(&mut ir).changed);
+        let original = ir.model.features.clone();
+        retain_contradicted_directions(&mut ir);
+        assert_eq!(ir.model.features, original);
     }
     let mut ir = model(10.0, 1.0);
     ir.model.sketches[0].placement = cadmpeg_ir::sketches::SketchPlacement::try_resolved(
@@ -305,7 +316,7 @@ fn active_state_retention_preserves_inactive_configuration_travel() {
             .insert(feature.id.clone(), feature.configuration_state());
         ir.model.configurations.push(configuration);
     }
-    assert!(retain_contradicted_directions(&mut ir).changed);
+    retain_contradicted_directions(&mut ir);
     for configuration in &ir.model.configurations {
         let state = &configuration.feature_states[&ir.model.features[0].id];
         let FeatureOperation::Extrude { direction, .. } = state.definition.operation() else {
@@ -517,7 +528,6 @@ fn end_caps_confirm_a_two_direction_reversal() {
         assert_eq!(
             retained,
             Retained {
-                changed: confirmed,
                 reversals: Vec::new(),
                 assumed: Vec::new(),
                 ..Retained::default()
