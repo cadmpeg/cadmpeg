@@ -13,6 +13,7 @@ use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::Exactness;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 const SETTINGS: u32 = 150;
@@ -405,6 +406,19 @@ fn a_resolved_bend_radius_replaces_the_stored_one() {
     let stated = flange_document(flange_scope(operation)).stated();
     assert!(stated.complete());
     assert_eq!(flange(&stated).bend.radius, length_mm(1.75));
+    let radius = json::to_value(length_mm(1.75)).unwrap();
+    assert_eq!(stated.inexact(), [(radius, Exactness::Derived)]);
+
+    let mut operation = flange_operation("full_edge", 2, &[]);
+    operation["resolved_bend_radius"] = cadmpeg_core::json!(1.75);
+    let named = flange_document(flange_scope(operation))
+        .parameter(
+            "BendRadius",
+            ValueKind::Quantity(Quantity::LENGTH),
+            ParameterValue::Number(real(2.0)),
+        )
+        .stated();
+    assert!(named.marks.is_empty());
 }
 
 #[test]
@@ -566,8 +580,11 @@ fn a_hem_states_the_form_that_its_owners_and_bends_show() {
         let stated = hem_of(owners(), Some(gap_form));
         assert!(stated.complete());
         assert_eq!(*form(&stated), expected);
+        let form = json::to_value(expected).unwrap();
+        assert_eq!(stated.inexact(), [(form, Exactness::Derived)]);
     }
     let stated = hem_of(owners(), None);
+    assert!(stated.marks.is_empty());
     assert!(stated.lost("a flat or an open hem") && stated.marked);
     assert!(matches!(form(&stated), HemForm::Native(_)));
     let options = &sheet(&stated).native_options;

@@ -38,6 +38,7 @@ pub(crate) mod configurations;
 mod datum;
 mod draft;
 mod emboss;
+pub(crate) mod exactness;
 mod extrude;
 mod hole;
 mod image;
@@ -105,11 +106,19 @@ pub(crate) struct Sources<'a> {
     pub(crate) fidelity: &'a SourceFidelity,
 }
 
+/// What the projection states beside the design.
+#[derive(Default)]
+pub(crate) struct Projected {
+    /// The native records that the evaluations reference and the document does
+    /// not hold.
+    pub(crate) carried: Vec<UnknownRecord>,
+    pub(crate) marks: Vec<exactness::Mark>,
+}
+
 /// Project the design of a decoded Fusion document into `ir.design`, beside
 /// its v10 records, and push what it leaves unstated to `losses`. The root
 /// definition is already stated. The stored states of the root scope's
-/// timeline are read from `sources`. Returns the native records that the
-/// evaluations reference and the document does not hold.
+/// timeline are read from `sources`.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -117,9 +126,10 @@ pub(crate) fn project(
     joint_roots: &joint::RootOperands,
     sources: Option<&Sources<'_>>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<UnknownRecord>, CodecError> {
+) -> Result<Projected, CodecError> {
+    let mut marks = Vec::new();
     if depth < DecodeDepth::Design {
-        return Ok(Vec::new());
+        return Ok(Projected::default());
     }
     let merged;
     let records = match (sources, ir.native.namespace("f3d")) {
@@ -128,7 +138,7 @@ pub(crate) fn project(
             merged = Records::load(ctx, namespace)?;
             &merged
         }
-        (None, None) => return Ok(Vec::new()),
+        (None, None) => return Ok(Projected::default()),
     };
     let timelines = &records.design_feature_timelines;
     if ir.model.sketches.is_empty()
@@ -142,7 +152,7 @@ pub(crate) fn project(
             .iter()
             .any(|feature| sketch::construction(feature.evaluation.definition().operation()))
     {
-        return Ok(Vec::new());
+        return Ok(Projected::default());
     }
     let scope_records = records.design_parameter_scopes.as_slice();
     let tail_flags: timeline::TailFlags<'_> = scope_records
@@ -418,7 +428,7 @@ pub(crate) fn project(
                 places: &component_places,
             },
         );
-        body::project(
+        marks.extend(body::project(
             ctx,
             &mut projected.features,
             &read,
@@ -426,7 +436,7 @@ pub(crate) fn project(
             scope_records,
             &places,
             losses,
-        )?;
+        )?);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
@@ -524,9 +534,10 @@ pub(crate) fn project(
             losses,
         );
     }
+    let mut carried = Vec::new();
     match (root, sources) {
         (Some(root), Some(sources)) => {
-            return states::project(ctx, ir, sources, &root, &tails, losses);
+            carried = states::project(ctx, ir, sources, &root, &tails, losses)?;
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -536,7 +547,7 @@ pub(crate) fn project(
         }
         _ => {}
     }
-    Ok(Vec::new())
+    Ok(Projected { carried, marks })
 }
 
 /// Reports built state-changing features outside the stored-state walk.

@@ -131,12 +131,27 @@ impl<'a> LimitGroups<'a> {
                 && ordinal.is_none_or(|ordinal| group.scope_reference_ordinal == ordinal)
         };
         let end = role(DesignExtrudeFaceRole::Termination);
+        let targeted = !matches!(
+            prologue.extent(),
+            Some(
+                DesignExtrudeExtent::OneSidedDistance
+                    | DesignExtrudeExtent::TwoSidedDistance
+                    | DesignExtrudeExtent::TwoSidedThroughAll
+                    | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                    | DesignExtrudeExtent::SymmetricDistance
+                    | DesignExtrudeExtent::SymmetricThroughAll
+                    | DesignExtrudeExtent::OneSidedThroughNext
+                    | DesignExtrudeExtent::OneSidedThroughAll
+            )
+        );
         Self {
             start: groups
                 .clone()
                 .filter(role(DesignExtrudeFaceRole::Start))
                 .collect(),
-            ends: groups.filter(|group| end(group) || shape(group)).collect(),
+            ends: groups
+                .filter(|group| targeted && (end(group) || shape(group)))
+                .collect(),
         }
     }
 

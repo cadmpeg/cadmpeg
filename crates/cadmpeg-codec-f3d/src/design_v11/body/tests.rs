@@ -18,6 +18,7 @@ use crate::records::topology::construction::{
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
 };
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances, PatternSeeds};
@@ -191,6 +192,7 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) operation: FeatureOperation,
     pub(in crate::design_v11) marked: bool,
     pub(in crate::design_v11) losses: Vec<LossNote>,
+    pub(in crate::design_v11) marks: Vec<Mark>,
 }
 
 impl Document {
@@ -350,7 +352,7 @@ impl Document {
             native_ref: Some(self.records.design_parameter_scopes[0].id.clone()),
         }];
         let mut losses = Vec::new();
-        crate::test_support::with_decode_context(|ctx| {
+        let marks = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,
@@ -367,11 +369,22 @@ impl Document {
             operation: feature.definition.operation,
             marked: feature.unstated == Some(Unstated::Members),
             losses,
+            marks,
         }
     }
 }
 
 impl Stated {
+    /// The value of each marked field of the operation, with its exactness.
+    pub(in crate::design_v11) fn inexact(&self) -> Vec<(serde_json::Value, Exactness)> {
+        let operation = json::to_value(&self.operation).unwrap();
+        let value = |mark: &Mark| {
+            let field = format!("/{}", mark.field.replace('.', "/"));
+            (operation.pointer(&field).unwrap().clone(), mark.exactness)
+        };
+        self.marks.iter().map(value).collect()
+    }
+
     pub(in crate::design_v11) fn complete(&self) -> bool {
         !self.marked && self.losses.is_empty()
     }

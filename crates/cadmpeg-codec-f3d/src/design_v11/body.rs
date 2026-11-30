@@ -36,7 +36,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
+use super::exactness::{self, Mark};
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
@@ -64,6 +66,7 @@ pub(super) struct Source<'a> {
     pub(super) component: Option<&'a ProductDefinitionId>,
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
+    derived: Vec<&'static str>,
 }
 
 impl<'a> Source<'a> {
@@ -76,6 +79,12 @@ impl<'a> Source<'a> {
     /// The source holds `operand` and the operation does not state it.
     pub(super) fn unstated(&mut self, operand: &'static str) {
         self.unstated.push(operand);
+    }
+
+    /// Other stored facts than the record of `field`, a path in the operation,
+    /// determine its value.
+    pub(super) fn derived(&mut self, field: &'static str) {
+        self.derived.push(field);
     }
 
     /// The selection of `picks`, unread where there are none.
@@ -289,7 +298,8 @@ pub(super) fn project(
     scopes: &[DesignParameterScope],
     places: &HashMap<String, OwnerPlace>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<Mark>, CodecError> {
+    let mut marks = Vec::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
         by_id
@@ -320,8 +330,23 @@ pub(super) fn project(
             component: feature.component.as_ref(),
             unread: Vec::new(),
             unstated: Vec::new(),
+            derived: Vec::new(),
         };
         let operation = operation(ctx, &mut source, losses)?;
+        if let Some(operation) = &operation {
+            let selected = exactness::selected(operation, read.groups(scope))?;
+            if selected.omitted {
+                source.unread.push("the entities that a group selects");
+            }
+            let derived = source.derived.iter().map(|field| (*field).to_owned());
+            let derived = derived.map(|field| (field, Exactness::Derived));
+            let mark = |(field, exactness)| Mark {
+                feature: feature.id.clone(),
+                field,
+                exactness,
+            };
+            marks.extend(selected.marks.into_iter().chain(derived).map(mark));
+        }
         let Source {
             unread, unstated, ..
         } = source;
@@ -363,7 +388,7 @@ pub(super) fn project(
         }
         feature.definition.operation = operation;
     }
-    Ok(())
+    Ok(marks)
 }
 
 /// A join of a solid with the empty state makes a new body.

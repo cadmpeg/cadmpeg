@@ -159,3 +159,17 @@ fn the_start_is_the_plane_an_offset_from_it_or_faces() {
         TravelStart::Unread
     );
 }
+
+/// A group of bodies with the role of a target is no limit of an extrusion
+/// that ends at none.
+#[test]
+fn an_extrusion_with_no_target_has_no_end_group() {
+    let role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
+    let bodies = group(7, 90, &[91], role);
+    let ends = |extent| {
+        let start = DesignExtrudeStart::ProfilePlane;
+        LimitGroups::read(prologue(extent, start), std::iter::once(&bodies)).ends
+    };
+    assert_eq!(ends(DesignExtrudeExtent::OneSidedToFace), [&bodies]);
+    assert!(ends(DesignExtrudeExtent::OneSidedThroughAll).is_empty());
+}

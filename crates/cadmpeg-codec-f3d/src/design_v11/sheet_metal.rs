@@ -538,6 +538,11 @@ pub(super) fn edge_flange(
             None
         }
     };
+    let resolved = matches!(stored.frame,
+        Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
+    if resolved && matches!(radius, Some(Dimension::Literal(_))) {
+        source.derived("value.kind.value.bend.radius");
+    }
     sheet_metal(
         SheetMetalKind::Flange(Flange {
             edges,
@@ -614,6 +619,9 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
             gap: value(gap_owner_record_index, "the gap"),
         },
     };
+    if matches!(form, HemForm::Flat { .. } | HemForm::Open { .. }) {
+        source.derived("value.kind.value.form");
+    }
     if let Some(radius) = positive(stored.bend_radius.get()) {
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:hem_rule_radius"),
