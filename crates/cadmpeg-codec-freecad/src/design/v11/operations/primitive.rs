@@ -11,7 +11,7 @@ use crate::design::primitive::{ReadPlane, ReadPrimitive, ReadSolid};
 
 use super::{
     stated_boolean, Angle, BodyForm, Boolean, Dimension, FeatureOperation, Length, LossNote,
-    SolidOutput, Stating,
+    NativeOption, SolidOutput, Stating,
 };
 
 /// The design primitive of `read`, and whether a stored operand is not in it.
@@ -124,6 +124,19 @@ pub(super) fn solid(
             ],
         },
     };
+    let mut native_options = BTreeMap::new();
+    if let Some(skew) = read.skew {
+        stating.note(&["primitive skew"], losses);
+        let names = [
+            ("FirstAngle", cadmpeg_ir::codec_name!("fcstd:FirstAngle")),
+            ("SecondAngle", cadmpeg_ir::codec_name!("fcstd:SecondAngle")),
+        ];
+        for ((name, key), value) in names.into_iter().zip(skew) {
+            if let Some(angle) = value.and_then(|value| angle(name, value)) {
+                native_options.insert(key, NativeOption::Angle(angle));
+            }
+        }
+    }
     let operation = FeatureOperation::Primitive(Box::new(Primitive {
         shape,
         placement: stating.frame(losses),
@@ -131,10 +144,10 @@ pub(super) fn solid(
             body: Some(BodyForm::Solid),
             boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
         },
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
     }));
-    (operation, false)
+    (operation, read.skew.is_some())
 }
 
 /// The design rectangle of `read`, and whether a stored operand is not in it.

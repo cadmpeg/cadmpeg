@@ -1520,6 +1520,31 @@ pub(super) fn anchor(
     holds.then(|| Anchor::Pinned(Position::After(Member::Feature((*latest).clone()))))
 }
 
+/// Whether no current state holds what a selection of `holder` picks where it
+/// picks `feature`. `current` holds the features whose own result is in the
+/// current state, which holds each feature that one of them depends on.
+pub(super) fn is_outside_current(
+    targets: &Targets,
+    current: &BTreeSet<FeatureId>,
+    holder: &FeatureId,
+    feature: &FeatureId,
+) -> bool {
+    let holds = |feature: &FeatureId| {
+        current.contains(feature)
+            || (targets.order.contains_key(feature) && !targets.unbuilt.contains(feature))
+    };
+    !current.is_empty() && !holds(holder) && !holds(feature) && !targets.stateless.contains(feature)
+}
+
+/// The own result of `feature`, where it is a member of the root `Group` that
+/// has one.
+pub(super) fn own_result(targets: &Targets, feature: &FeatureId) -> Option<Anchor> {
+    (targets.grouped.contains(feature)
+        && !targets.placing.contains(feature)
+        && !targets.stateless.contains(feature))
+    .then(|| Anchor::Pinned(Position::After(Member::Feature(feature.clone()))))
+}
+
 /// The anchor of a selection of the sketch `holder` that picks no feature:
 /// the current geometry for a member of the root `Group`, else the state
 /// entering it.

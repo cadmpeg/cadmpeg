@@ -17,6 +17,7 @@ mod revolve;
 mod shape_copy;
 mod surface;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -53,7 +54,9 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::sketches::{attachment, is_attached, leading_offset, pick, Attached};
+use super::sketches::{
+    attachment, is_attached, is_outside_current, leading_offset, own_result, pick, Attached,
+};
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::{
@@ -99,6 +102,18 @@ fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O>
         picks: Picks::Unread,
         native: native.and_then(|name| vec![name.to_owned()].try_into().ok()),
     }
+}
+
+/// An object by its name, or the sub-element `part` of it.
+fn name_pick(object: &str, part: Option<&str>) -> Option<Picked> {
+    let name = part.map_or_else(|| object.to_owned(), |part| format!("{object}.{part}"));
+    Some(pick(
+        PickTarget::Native { within: None },
+        Some(NativeName {
+            codec: cadmpeg_ir::codec_id!("fcstd"),
+            value: NativeNameValue::Text(NonBlankString::new(name)?),
+        }),
+    ))
 }
 
 /// The sub-element `name` of the shape of `owner`.
@@ -209,8 +224,9 @@ pub(super) fn project(
             Anchor::Current
         },
         context,
+        named_only: Cell::new(false),
     };
-    Some(match &feature.operation {
+    let stated = match &feature.operation {
         ReadOperation::Native(_)
         | ReadOperation::Sketch(_)
         | ReadOperation::Spreadsheet
@@ -246,7 +262,11 @@ pub(super) fn project(
         ReadOperation::Helix(read) => curve::helix(read, stating, losses),
         ReadOperation::Section(read) => curve::section(read, stating, losses),
         ReadOperation::Projection(read) => curve::projection(read, stating, losses),
-    })
+    };
+    if stating.named_only.get() {
+        stating.note(&["operand that no state holds"], losses);
+    }
+    Some(stated)
 }
 
 /// The feature a statement is for: what its dimensions bind to, and the
@@ -256,6 +276,8 @@ struct Stating<'a> {
     object: &'a str,
     anchor: Anchor,
     context: &'a Context<'a>,
+    /// A pick names an object that the state it is anchored in does not hold.
+    named_only: Cell<bool>,
 }
 
 impl Stating<'_> {
@@ -327,16 +349,67 @@ impl Stating<'_> {
             {
                 (picked(PickTarget::Sketch(id.clone()), &self.anchor), false)
             }
-            ReadProfile::Feature(id) => (
-                picked(PickTarget::FeatureResult(id.clone()), &self.anchor),
-                false,
-            ),
+            ReadProfile::Feature(id) => {
+                let at = self.place(&self.anchor, [id]);
+                let mut selection = picked(PickTarget::FeatureResult(id.clone()), &at);
+                if self.is_unheld(&at, id) {
+                    let named = self.name_of(id);
+                    selection.picks = named.map_or(Picks::Unread, |pick| {
+                        Picks::Named(Members::new(vec![pick]).unwrap_or_default())
+                    });
+                }
+                (selection, false)
+            }
             ReadProfile::Native(name) | ReadProfile::Elements { property: name, .. } => {
                 (unread(Some(name), &self.anchor), false)
             }
             ReadProfile::Unresolved(_) => (unread(None, &self.anchor), false),
             ReadProfile::Sketch(_) => (unread(None, &self.anchor), true),
         }
+    }
+
+    /// The state that a selection anchored at `anchor` picks `targets` in. The
+    /// only target is read after itself where the current state does not hold
+    /// it.
+    fn place<'b>(
+        &self,
+        anchor: &Anchor,
+        targets: impl IntoIterator<Item = &'b FeatureId>,
+    ) -> Anchor {
+        let targets = targets.into_iter().collect::<BTreeSet<_>>();
+        let own = match targets.first() {
+            Some(only) if targets.len() == 1 && *only != self.feature => self
+                .is_unheld(anchor, only)
+                .then(|| own_result(self.context.targets, only))
+                .flatten(),
+            _ => None,
+        };
+        own.unwrap_or_else(|| anchor.clone())
+    }
+
+    /// The state that a selection anchored at `anchor` picks the objects of
+    /// `selection` in.
+    fn place_of(&self, anchor: &Anchor, selection: &ReadSelection) -> Anchor {
+        let links = selection.links.iter().flatten();
+        let targets = links.filter_map(|link| link.target.as_ref());
+        self.place(anchor, targets.map(ReadTarget::feature))
+    }
+
+    /// Whether the state at `anchor` does not hold `target`.
+    fn is_unheld(&self, anchor: &Anchor, target: &FeatureId) -> bool {
+        let Context {
+            targets,
+            current_features,
+            ..
+        } = self.context;
+        *anchor == Anchor::Current
+            && is_outside_current(targets, current_features, self.feature, target)
+    }
+
+    /// The pick by name of the object of `feature`, which no state holds.
+    fn name_of(&self, feature: &FeatureId) -> Option<Picked> {
+        self.named_only.set(true);
+        name_pick(&self.context.features.get(feature)?.object, None)
     }
 
     /// The picks of [`Stating::named`].
@@ -374,9 +447,21 @@ impl Stating<'_> {
         selection: &ReadSelection,
         whole: impl Fn(&ReadLink) -> Option<PickTarget>,
     ) -> Option<Vec<Picked>> {
+        let at = self.place_of(&self.anchor, selection);
         let mut picks = Vec::new();
         for link in &selection.links {
             let link = link.as_ref()?;
+            let target = link.target.as_ref()?.feature();
+            if self.is_unheld(&at, target) {
+                self.named_only.set(true);
+                if link.subelements.is_empty() {
+                    picks.push(name_pick(&link.object, None)?);
+                }
+                for name in &link.subelements {
+                    picks.push(name_pick(&link.object, Some(name))?);
+                }
+                continue;
+            }
             if link.subelements.is_empty() {
                 picks.push(pick(whole(link)?, None));
             }
@@ -421,7 +506,7 @@ impl Stating<'_> {
             self.resolve(&read.selection, &mut picks, edges.collect());
             Members::new(picks).ok()
         });
-        self.selection(picks, &read.selection.property)
+        self.selection(picks, &read.selection)
     }
 
     /// The whole result of `feature`, where the design holds it.
@@ -468,12 +553,14 @@ impl Stating<'_> {
     fn selection<O: MemberOrder>(
         &self,
         picks: Option<Members<Picked, O>>,
-        property: &str,
+        read: &ReadSelection,
     ) -> Selection<O> {
-        let mut selection = unread(Some(property), &self.anchor);
-        if let Some(picks) = picks {
-            selection.picks = Picks::Named(picks);
-        }
+        let Some(picks) = picks else {
+            return unread(Some(&read.property), &self.anchor);
+        };
+        let at = self.place_of(&self.anchor, read);
+        let mut selection = unread(Some(&read.property), &at);
+        selection.picks = Picks::Named(picks);
         selection
     }
 

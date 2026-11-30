@@ -1510,3 +1510,275 @@ fn a_taper_of_nothing_is_off() {
     assert!(shape.get("law").is_some());
     assert_eq!(shape.get("taper"), None);
 }
+
+#[test]
+fn a_refinement_is_placed_after_it_is_refined() {
+    let refine = [link("Source", "Box"), placed("Placement", [7.0, 0.0, 0.0])].concat();
+    let ir = document(&[
+        ("Box", "Part::Box", &box_sizes()),
+        ("Refine", "Part::Refine", &refine),
+    ]);
+    let refine = feature(&ir, "Refine");
+    assert_eq!(refine.definition.refine, Some(true));
+    let frame = serde_erase::json::to_value(&refine.placement).unwrap();
+    assert_eq!(frame["resolved"]["origin"]["x"], json!(7.0));
+}
+
+#[test]
+fn a_primitive_is_typed_in_each_attachment_mode() {
+    let stored = [
+        box_sizes(),
+        integer("MapMode", "Enumeration", 2),
+        placed("Placement", [1.0, 2.0, 3.0]),
+    ]
+    .concat();
+    let ir = document(&[
+        SKETCH,
+        (
+            "Box",
+            "Part::Box",
+            &[
+                stored,
+                property(
+                    "AttachmentSupport",
+                    "LinkSubList",
+                    "<LinkSubList count=\"1\"><Link obj=\"Sketch\" sub=\"\"/></LinkSubList>",
+                ),
+            ]
+            .concat(),
+        ),
+    ]);
+    let primitive = operation(&ir, "Box");
+    assert_eq!(primitive["kind"], json!("primitive"));
+    assert_eq!(
+        primitive["value"]["placement"]["resolved"]["origin"]["z"],
+        json!(3.0)
+    );
+    let arena = ir
+        .model
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Box"));
+    let arena = serde_erase::json::to_value(arena.unwrap()).unwrap();
+    assert_eq!(arena["definition"]["value"]["kind"], json!("native"));
+}
+
+/// A document whose only current state is that of an empty Body, so that no
+/// state holds an object outside it.
+fn beside_a_body(objects: &[(&str, &str, &str)]) -> CadIr {
+    let group = linked_list("Group", &[]);
+    let body = ("Body", "PartDesign::Body", group.as_str());
+    document(&[&[body], objects].concat())
+}
+
+#[test]
+fn an_operand_with_no_stored_shape_is_read_after_itself() {
+    let mirror = [
+        link("Source", "Box"),
+        vector("Base", [0.0; 3]),
+        vector("Normal", [0.0, 0.0, 1.0]),
+    ]
+    .concat();
+    let section = [link("Base", "Box"), link("Tool", "Box")].concat();
+    let fillet = [
+        property(
+            "Base",
+            "LinkSub",
+            "<LinkSub value=\"Box\" count=\"1\"><Sub value=\"Edge1\"/></LinkSub>",
+        ),
+        float("Radius", "QuantityConstraint", 1.0),
+    ]
+    .concat();
+    let boxed = box_sizes();
+    let ir = beside_a_body(&[
+        ("Box", "Part::Box", &boxed),
+        ("Mirror", "Part::Mirroring", &mirror),
+        ("Section", "Part::Section", &section),
+        ("Fillet", "PartDesign::Fillet", &fillet),
+    ]);
+    let after = json!({
+        "kind": "pinned",
+        "value": {"kind": "after", "value": {"kind": "feature", "value": "fcstd:design:feature#Box"}}
+    });
+    let mirror = operation(&ir, "Mirror");
+    assert_eq!(mirror["value"]["seeds"]["bodies"]["at"], after);
+    let section = operation(&ir, "Section");
+    assert_eq!(
+        section["value"]["definition"]["value"]["first"]["at"],
+        after
+    );
+    let fillet = operation(&ir, "Fillet");
+    assert_eq!(fillet["value"]["sets"][0]["edges"]["at"], after);
+}
+
+#[test]
+fn operands_with_no_stored_shape_are_picked_by_name() {
+    let cut = [link("Base", "First"), link("Tool", "Second")].concat();
+    let fuse = property(
+        "Shapes",
+        "LinkList",
+        "<LinkList count=\"2\"><Link value=\"First\"/><Link value=\"Second\"/></LinkList>",
+    );
+    let seeds = [
+        linked_list("Originals", &["First", "Second"]),
+        linear(3, ""),
+    ]
+    .concat();
+    let boxed = box_sizes();
+    let ir = beside_a_body(&[
+        ("First", "Part::Box", &boxed),
+        ("Second", "Part::Box", &boxed),
+        ("Cut", "Part::Cut", &cut),
+        ("Fuse", "Part::MultiFuse", &fuse),
+        ("Pattern", "PartDesign::LinearPattern", &seeds),
+    ]);
+    let cut = operation(&ir, "Cut");
+    for role in ["target", "tools"] {
+        assert_eq!(cut["value"][role]["at"]["kind"], json!("pinned"), "{role}");
+    }
+    let fuse = operation(&ir, "Fuse");
+    let pattern = operation(&ir, "Pattern");
+    for selection in [
+        &fuse["value"]["tools"],
+        &pattern["value"]["seeds"]["features"],
+    ] {
+        let picks = selection["picks"]["value"].as_array().unwrap();
+        let name = |pick: &Value| pick["native"]["value"]["value"].clone();
+        assert_eq!(
+            picks.iter().map(name).collect::<Vec<_>>(),
+            [
+                json!("fcstd:native:object#First"),
+                json!("fcstd:native:object#Second"),
+            ]
+        );
+        assert_eq!(selection["at"], json!({"kind": "current"}));
+    }
+}
+
+#[test]
+fn the_angle_of_a_polar_pattern_is_an_angle() {
+    let stored = [
+        linked_list("Originals", &["Seed"]),
+        vector("Axis", [0.0, 0.0, 1.0]),
+        float("Angle", "Float", 180.0),
+        integer("Occurrences", "IntegerConstraint", 3),
+    ]
+    .concat();
+    let ir = document(&[
+        ("Seed", "PartDesign::AdditiveBox", &box_sizes()),
+        ("Pattern", "PartDesign::PolarPattern", &stored),
+    ]);
+    let pattern = operation(&ir, "Pattern");
+    assert_eq!(
+        pattern["value"]["layout"]["value"]["angular"]["spacing"]["value"]["span"],
+        json!({"kind": "parameter", "value": "fcstd:design:parameter#Pattern:Angle"})
+    );
+}
+
+#[test]
+fn the_skew_of_a_cylinder_and_a_prism_is_stated() {
+    let skew = |angle| {
+        [
+            float("Radius", "Length", 1.0),
+            float("Circumradius", "Length", 1.0),
+            integer("Polygon", "IntegerConstraint", 6),
+            float("Height", "Length", 10.0),
+            float("Angle", "Angle", 360.0),
+            float("FirstAngle", "Angle", angle),
+            float("SecondAngle", "Angle", 0.0),
+        ]
+        .concat()
+    };
+    for kind in ["Part::Cylinder", "Part::Prism"] {
+        let ir = document(&[("Skewed", kind, &skew(20.0)), ("Right", kind, &skew(0.0))]);
+        let options = operation(&ir, "Skewed")["value"]["native_options"].clone();
+        assert!(options["fcstd:FirstAngle"].is_object(), "{kind}");
+        assert!(options["fcstd:SecondAngle"].is_object(), "{kind}");
+        assert!(feature(&ir, "Skewed").unstated.is_some(), "{kind}");
+        assert_eq!(
+            operation(&ir, "Right")["value"]["native_options"],
+            json!({}),
+            "{kind}"
+        );
+        assert!(feature(&ir, "Right").unstated.is_none(), "{kind}");
+    }
+}
+
+#[test]
+fn the_placement_of_a_sub_shape_binder_moves_its_copy() {
+    let transform = |version: &str| {
+        let stored = [
+            property(
+                "Support",
+                "XLinkSubList",
+                "<XLinkSubList count=\"1\"><XLink name=\"Box\" sub=\"\"/></XLinkSubList>",
+            ),
+            placed("Placement", [5.0, 0.0, 0.0]),
+            version.to_owned(),
+        ]
+        .concat();
+        let ir = document(&[
+            ("Box", "Part::Box", &box_sizes()),
+            ("Binder", "PartDesign::SubShapeBinder", &stored),
+        ]);
+        operation(&ir, "Binder")["value"]["origin"]["transform"].clone()
+    };
+    assert!(transform(&integer("_Version", "Integer", 3))
+        .to_string()
+        .contains("5.0"));
+    assert!(transform("").is_null());
+}
+
+#[test]
+fn a_spacing_list_of_another_length_is_padded() {
+    let spacing = polar(1, 4, &[-1.0]);
+    assert_eq!(spacing["kind"], json!("pitch"));
+    let spacing = polar(1, 4, &[10.0]);
+    let gaps = spacing["value"].as_array().unwrap();
+    assert_eq!(gaps.len(), 3);
+    assert_eq!(gaps[0]["kind"], json!("literal"));
+    assert_eq!(gaps[1]["kind"], json!("parameter"));
+}
+
+#[test]
+fn a_polyline_states_the_closure_it_stores() {
+    let nodes = property("Nodes", "VectorList", "<VectorList file=\"Nodes\"/>");
+    let mut entry = 2_u32.to_le_bytes().to_vec();
+    for value in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0] {
+        entry.extend(value.to_le_bytes());
+    }
+    let ir = document_with(&[("Line", "Part::Polygon", &nodes)], &[("Nodes", &entry)]);
+    let options = operation(&ir, "Line")["value"]["native_options"].clone();
+    assert!(options["fcstd:Nodes"].is_object());
+    assert!(options.get("fcstd:Close").is_none());
+}
+
+#[test]
+fn a_cycle_of_parameters_leaves_the_resolved_faces() {
+    let bytes = rewrite_entry(CORE_OPERATIONS, "Document.xml", |data| {
+        let text = std::str::from_utf8(data).unwrap();
+        let (before, object) = text.split_once("<Object name=\"Thickness\">").unwrap();
+        let empty = "<ExpressionEngine count=\"0\">";
+        let stored = "<Property name=\"Faces\"";
+        assert!(object.contains("Count=\"13\"") && object.contains(empty));
+        let cycle = "<ExpressionEngine count=\"2\">\
+            <Expression path=\"Value\" expression=\"Length\"/>\
+            <Expression path=\"Length\" expression=\"Value\"/>";
+        let extra = float("Length", "Length", 1.0);
+        let object = object
+            .replacen("Count=\"13\"", "Count=\"14\"", 1)
+            .replacen(empty, cycle, 1)
+            .replacen(stored, &format!("{extra}{stored}"), 1);
+        format!("{before}<Object name=\"Thickness\">{object}").into_bytes()
+    });
+    let ir = decode(&bytes, DecodeDepth::Design);
+    let arena = ir
+        .model
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Thickness"))
+        .unwrap();
+    assert!(arena.dependencies.is_empty());
+    let removed = &operation(&ir, "Thickness")["value"]["removed"];
+    assert!(removed["picks"]["value"][0]["resolved"].is_array());
+}

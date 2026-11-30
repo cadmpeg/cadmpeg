@@ -867,7 +867,6 @@ fn feature(
                 )
                 | ReadOperation::Helix(_)
                 | ReadOperation::Import(_)
-                | ReadOperation::Refine(_)
                 | ReadOperation::Reverse(_)
         );
     Feature {

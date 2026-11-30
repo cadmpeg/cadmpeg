@@ -115,8 +115,11 @@ impl ReadSolid {
 pub(crate) struct ReadPrimitive {
     pub(super) solid: ReadSolid,
     pub(super) boolean: ReadBoolean,
-    /// The frame in the document, where the placements that make it are read.
-    pub(super) frame: Option<FeatureRigidPlacement>,
+    /// `FirstAngle` and `SecondAngle`, between the height and the axis of a
+    /// cylinder or prism, where one is not zero. `None` is a value not read.
+    pub(super) skew: Option<[Option<Angle>; 2]>,
+    /// The frame that the feature arena states.
+    pub(super) arena_frame: Option<FeatureRigidPlacement>,
 }
 
 impl ReadPrimitive {
@@ -218,7 +221,7 @@ impl ReadPrimitive {
         };
         Some(FeatureOperation::Primitive {
             solid: PrimitiveSolid::new(solid).ok()?,
-            placement: self.frame,
+            placement: self.arena_frame,
             op: self.boolean.arena(),
         })
     }
@@ -241,7 +244,7 @@ impl ReadPlane {
     }
 }
 
-/// The solid of class `kind`, with no frame.
+/// The solid of class `kind`, with no feature-arena frame.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -336,10 +339,23 @@ pub(super) fn read(
             None => ReadBoolean::NewBody,
         }
     };
+    let mut skew = None;
+    if kind.ends_with("Cylinder") || kind.ends_with("Prism") {
+        let mut angles = [Some(Angle::ZERO); 2];
+        for (read, name) in angles.iter_mut().zip(["FirstAngle", "SecondAngle"]) {
+            if super::property(properties, name).is_some() {
+                *read = angle(name)?;
+            }
+        }
+        if angles != [Some(Angle::ZERO); 2] {
+            skew = Some(angles);
+        }
+    }
     Ok(solid.encloses().then_some(ReadPrimitive {
         solid,
         boolean,
-        frame: None,
+        skew,
+        arena_frame: None,
     }))
 }
 

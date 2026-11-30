@@ -21,9 +21,9 @@ use crate::design::dressup::{
 use crate::design::operand::{ReadEdges, ReadFaces, ReadSelection};
 
 use super::{
-    kinds, named_pick, pick, unread, Construction, ConstructionInput, Dimension, EntityRef,
-    FeatureOperation, InputReference, LossNote, MemberOrder, Members, NameKind, NativeOption,
-    Picked, Picks, RuleTerm, Selection, SelectionRule, Stating,
+    kinds, name_pick, named_pick, pick, unread, Construction, ConstructionInput, Dimension,
+    EntityRef, FeatureOperation, InputReference, LossNote, MemberOrder, Members, NameKind,
+    NativeOption, Picked, Picks, RuleTerm, Selection, SelectionRule, Stating,
 };
 
 /// The design fillet of `read`, and whether a stored operand is not in it.
@@ -107,7 +107,7 @@ pub(super) fn thickness(
         (ThicknessClass::Part, [Some(link)]) => stating
             .target(link)
             .and_then(|target| Members::new(vec![pick(target, None)]).ok())
-            .map(|picks| stating.selection(Some(picks), &selection.property)),
+            .map(|picks| stating.selection(Some(picks), selection)),
         _ => None,
     };
     // A positive length is not bound to the negation of a parameter.
@@ -288,7 +288,7 @@ fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str
     if picks.is_none() {
         dropped.push("selected faces");
     }
-    stating.selection(picks, &selection.property)
+    stating.selection(picks, selection)
 }
 
 fn edges<O: MemberOrder>(
@@ -298,12 +298,18 @@ fn edges<O: MemberOrder>(
 ) -> Selection<O> {
     match read {
         ReadEdges::All(base) => {
-            let Some(picks) = base.as_ref().and_then(|base| all_edges(base, stating)) else {
+            let held = base.as_ref().and_then(|base| {
+                Some((
+                    stating.place_of(&stating.anchor, base),
+                    all_edges(base, stating)?,
+                ))
+            });
+            let Some((at, picks)) = held else {
                 dropped.push("all edges of base");
                 return unread(None, &stating.anchor);
             };
             Selection {
-                at: stating.anchor.clone(),
+                at,
                 picks,
                 native: None,
             }
@@ -330,7 +336,7 @@ fn edges<O: MemberOrder>(
             let mut names = vec![base.property.clone()];
             names.extend(numbers.map(|(property, _)| property.clone()));
             Selection {
-                at: stating.anchor.clone(),
+                at: stating.place_of(&stating.anchor, base),
                 picks: Picks::Named(picks),
                 native: names.try_into().ok(),
             }
@@ -343,7 +349,13 @@ fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Opt
     let [Some(link)] = base.links.as_slice() else {
         return None;
     };
-    let seed = pick(stating.result(link.target.as_ref()?.feature())?, None);
+    let target = link.target.as_ref()?.feature();
+    let at = stating.place_of(&stating.anchor, base);
+    let seed = if stating.is_unheld(&at, target) {
+        stating.name_of(target)?
+    } else {
+        pick(stating.result(target)?, None)
+    };
     Some(Picks::Rule {
         terms: vec![RuleTerm {
             rule: SelectionRule::Of {
@@ -364,10 +376,22 @@ fn named_edges(
     numbers: Option<&[i32]>,
     stating: &Stating<'_>,
 ) -> Option<Vec<Picked>> {
+    let at = stating.place_of(&stating.anchor, base);
     let mut picks = Vec::new();
     for link in &base.links {
         let link = link.as_ref()?;
         let owner = stating.owner(link)?;
+        let unheld = stating.is_unheld(&at, link.target.as_ref()?.feature());
+        if unheld {
+            stating.named_only.set(true);
+        }
+        let named = |name: &str| {
+            if unheld {
+                name_pick(&link.object, Some(name))
+            } else {
+                named_pick(owner.clone(), name)
+            }
+        };
         match numbers {
             Some(numbers) => {
                 if !link.subelements.is_empty() {
@@ -377,12 +401,12 @@ fn named_edges(
                     if *number <= 0 {
                         return None;
                     }
-                    picks.push(named_pick(owner.clone(), &format!("Edge{number}"))?);
+                    picks.push(named(&format!("Edge{number}"))?);
                 }
             }
             None => {
                 for name in &link.subelements {
-                    picks.push(named_pick(owner.clone(), name)?);
+                    picks.push(named(name)?);
                 }
             }
         }

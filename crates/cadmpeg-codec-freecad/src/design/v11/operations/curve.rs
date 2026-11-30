@@ -65,16 +65,16 @@ pub(super) fn state(
         }
         ReadCurve::Polyline { points, closed } => {
             let points = points.iter().copied().map(NativeOption::Point).collect();
-            let options = NativeOptions::from([
-                (
-                    cadmpeg_ir::codec_name!("fcstd:Nodes"),
-                    NativeOption::List(points),
-                ),
-                (
+            let mut options = NativeOptions::from([(
+                cadmpeg_ir::codec_name!("fcstd:Nodes"),
+                NativeOption::List(points),
+            )]);
+            if let Some(closed) = closed {
+                options.insert(
                     cadmpeg_ir::codec_name!("fcstd:Close"),
                     NativeOption::Bool(stating.flag("Close", *closed)),
-                ),
-            ]);
+                );
+            }
             return (unresolved(OperationFamily::Curve, options), false);
         }
         ReadCurve::Vertex(position) => CurveDefinition::Point(point(
@@ -375,7 +375,7 @@ pub(super) fn section(
         if picks.is_none() {
             dropped.push(name);
         }
-        stating.selection(picks, &selection.property)
+        stating.selection(picks, selection)
     };
     let definition = CurveDefinition::Intersection {
         first: operand(&read.base, "section base"),
@@ -404,7 +404,7 @@ pub(super) fn projection(
         if picks.is_none() {
             dropped.push(name);
         }
-        stating.selection(picks, &selection.property)
+        stating.selection(picks, selection)
     };
     let definition = CurveDefinition::Projection {
         source: operand(&read.sources, "projection sources"),

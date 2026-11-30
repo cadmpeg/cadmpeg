@@ -91,9 +91,19 @@ pub(super) struct ReadBinderResult {
 }
 
 /// What a sub-shape binder states beside its sources.
+/// What the `Placement` of a sub-shape binder does. From `_Version` 1 it moves
+/// the copy, and before it follows the support.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadBinderPlacement {
+    Follows,
+    Moves,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSubShape {
     pub(super) mode: ReadBindMode,
+    /// What `Placement` does to the copy.
+    pub(super) placement: ReadBinderPlacement,
     pub(super) relative: bool,
     pub(super) copy_on_change: ReadCopyOnChange,
     pub(super) claim_children: bool,
@@ -274,6 +284,10 @@ fn read_sub_shape(
             1 => ReadBindMode::Frozen,
             2 => ReadBindMode::Detached,
             _ => return Ok(None),
+        },
+        placement: match super::integer_property(ctx, properties, "_Version")? {
+            Some(1..) => ReadBinderPlacement::Moves,
+            _ => ReadBinderPlacement::Follows,
         },
         relative: required!(flag("Relative", true)?),
         copy_on_change: match required!(selector("BindCopyOnChange")?) {

@@ -31,7 +31,7 @@ pub(super) enum ReadFuzzy {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadArenaCopy {
     pub(super) operation: ReadOperation,
-    /// Whether it keeps the shape-cleanup controls.
+    /// Whether it keeps the shape-cleanup controls and the dependencies.
     pub(super) cleanup: bool,
 }
 
@@ -83,7 +83,9 @@ impl ReadFeature {
             }
         };
         let mut dependencies = DistinctMembers::default();
-        dependencies.extend(self.dependencies.iter().cloned());
+        if cleanup {
+            dependencies.extend(self.dependencies.iter().cloned());
+        }
         Ok(Feature {
             product_definition: None,
             id: self.id.clone(),
@@ -103,7 +105,8 @@ impl ReadFeature {
         })
     }
 
-    /// The loss of a feature kept native, or whose dependencies are.
+    /// The loss of a feature kept native, or whose feature-arena copy is
+    /// native with no dependencies.
     pub(super) fn native_loss(&self, cyclic: bool) -> Option<LossNote> {
         if !cyclic && !matches!(self.operation, ReadOperation::Native(_)) {
             return None;
@@ -111,7 +114,7 @@ impl ReadFeature {
         let (code, suffix) = if cyclic {
             (
                 FreecadLossCode::FeatureCyclicHistory,
-                " keeps its dependencies natively because neutral dependency ordering is cycle-affected",
+                " is in a cycle of dependencies or parameters, and the feature arena keeps it native with no dependencies",
             )
         } else if super::is_revolution(&self.kind) {
             (

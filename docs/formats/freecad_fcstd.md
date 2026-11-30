@@ -1837,13 +1837,13 @@ The native namespace holds attachment records. Support links retain ordered obje
 subelement identity separately from the map mode. The persisted resolved `Placement` and local
 `AttachmentOffset` remain distinct matrices. The native `effective_frame` summary contains
 `Placement × AttachmentOffset` when both are present, and the sole present matrix otherwise.
-The neutral primitive frame uses the resolved `Placement`.
+The frame of a primitive is the resolved `Placement`.
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
 A primitive with `MapMode` can use `Support` in place of `AttachmentSupport`, with the same
-carrier grammar. Simultaneous support names retain the primitive natively and emit
-`feature.primitive-placement-unresolved`.
+carrier grammar. Simultaneous support names retain the primitive natively in the feature arena and
+emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `MapMode` is an
 `App::PropertyEnumeration` with one `Integer` value; its zero-based index selects, in order,
 `Deactivated`, `Translate`, `ObjectXY`, `ObjectXZ`, `ObjectYZ`, `FlatFace`, `TangentPlane`,
@@ -1934,12 +1934,14 @@ be ordered. Incomplete or invalid primitive definitions remain attributable nati
 The neutral primitive placement maps the primitive feature frame into the document model frame.
 `Placement` carries the resolved object frame. In attached modes this value includes the support
 frame and attachment-local `AttachmentOffset`. The offset is not multiplied into this frame again.
-`MapMode` indices 0, 1, and 5 admit the persisted resolved frame. Other indices retain the operation natively and emit
+The design operation is typed in each mode. The feature arena admits the persisted resolved frame at
+`MapMode` indices 0, 1, and 5; other indices retain its operation natively and emit
 `feature.primitive-placement-unresolved`. The native attachment record retains the support links,
 mode, placement and offset as distinct fields. The frame of each coordinate-system group that holds
 the object in turn premultiplies the member frame. A placement path requires finite rigid
-placements and no cycle. Missing frames and cyclic placement paths emit
-`feature.primitive-placement-unresolved`; no identity frame replaces a missing placement.
+placements and no cycle. Missing frames and cyclic placement paths retain the operation natively in
+the feature arena and emit `feature.primitive-placement-unresolved`; no identity frame replaces a
+missing placement.
 
 Part cut, fuse, common, multi-fuse, and multi-common objects transfer as neutral Boolean combine
 operations. Two-input forms retain distinct `Base` and `Tool` property identities. Multi-input
@@ -1961,9 +1963,11 @@ property carrier names it. Forward links have the same meaning as backward links
 inputs. A native dependency, parent, or expression graph can contain cycles.
 The dependency envelope has no neutral cycle ordinal or edge-discard field.
 CADIR decision: when acyclic admission cannot progress, the remaining cycle-affected objects receive
-ordinals in persisted object order for stable identity, but they have no neutral feature dependency,
-parent, or expression-derived parameter dependency. Their typed definitions are replaced by native
-definitions. The exact ObjectDeps, parent-membership, property-link, and expression records remain
+ordinals in persisted object order for stable identity, but the feature arena gives them no
+dependency, parent, or expression-derived parameter dependency and a native definition. A feature
+whose parameters depend on each other is kept the same way. The design operation of each is typed,
+and an operand of an object in a dependency cycle names its source with no resolved entity. The
+exact ObjectDeps, parent-membership, property-link, and expression records remain
 in the native graph, and each cycle-affected feature reports blocking loss
 `feature.cyclic-history`. The decoder does not choose a source-order cycle break or assign a
 producer recompute order.
@@ -2066,7 +2070,38 @@ with another runtime type, without exactly one direct value, with an invalid boo
 non-finite offset, or an unsupported enumeration index leaves the binder attributable and native.
 The offset controls are retained even when no offset is active.
 
-In a version 11 native binder, `fcstd:Support` is the ordered support selection and `fcstd:Context` is the context selection. Rule N(a) native options use the source property names `fcstd:TraceSupport`, `fcstd:BindMode`, `fcstd:Relative`, `fcstd:BindCopyOnChange`, `fcstd:ClaimChildren`, `fcstd:Fuse`, `fcstd:MakeFace`, `fcstd:PartialLoad`, `fcstd:Refine`, `fcstd:Offset`, `fcstd:OffsetJoinType`, `fcstd:OffsetFill`, `fcstd:OffsetOpenResult`, and `fcstd:OffsetIntersection` for the construction values not stated by the feature definition. An imported feature uses `fcstd:FileName` and `fcstd:format` for its source path and format. A derived feature uses `fcstd:BaseFeature` for its source selection; refine and reverse use `fcstd:Source`. Other native operation parameters and source properties use `fcstd:<property name>` in the same map.
+The design operations keep these native options and source settings. A key is `fcstd:` and the
+source property name. Case (a) is an option whose meaning is not established, and case (b) an
+option with no design meaning; a named field is the typed fact a key holds while its carrier has no
+place for the stored value.
+
+| Operation | Keys in `native_options` | Keys in `source_settings`, case (b) |
+| --- | --- | --- |
+| Extrusion | `FaceMakerClass` (field `loops`), `InnerWireTaper` (field `draft`) | |
+| Revolution, groove | `FaceMakerClass` (field `loops`), `FuseOrder` (a) | |
+| Loft | `AllowMultiFace` (a) | `Linearize` |
+| Pipe, sweep | `SpineTangent` (field `path`), `AllowMultiFace` (a), and where the operation is a loft `Transition` (a) | `Linearize`, `Transformation`, `Sections` |
+| Helical sweep | `AllowMultiFace` (a) | `Tolerance` |
+| Hole | `TaperedAngle` (field `taper`), `AllowMultiFace` (a), `CosmeticThread` (a), `CustomThreadClearance` (a), `ThreadSize` (field `size`) and `ThreadClass` and `ThreadFit` (field `class`) where the stored text is blank, and for a clearance hole `ModelThread`, `ThreadDirection`, `ThreadDepth`, `ThreadDepthType` (a) | |
+| Thickness | | `Mode`, `SelfIntersection` |
+| Offset of a solid or a face | `Fill` (a) | `Mode`, `SelfIntersection` |
+| Offset in a plane, an unresolved operation | `Source`, `Value`, `Join`, `Intersection`, `Fill`, `Mode`, `SelfIntersection` (the operands of the offset) | |
+| Cylinder, prism | `FirstAngle`, `SecondAngle` (a), where the side is not normal to the base | |
+| Scale with a reflection, an unresolved operation | `Base`, `XScale`, `YScale`, `ZScale` (the operands of the scale) | |
+| Ellipse | `MajorRadius`, `MinorRadius`, `Angle1`, `Angle2` (the operands of the curve) | |
+| Polygon | `Nodes`, `Close` (the operands of the curve) | |
+| Helix, spiral | `Style` (a), `SegmentLength` (a) | |
+| Section | `Approximation` (a) | |
+| Projection on a surface | `Mode`, `Height`, `Offset` (a) | |
+| Face | `FaceMakerClass` (field `loops`) | |
+| Datum | | `Length`, `Width`, `ResizeMode`, `MapMode` where the datum has no support |
+| Sketch | | `MapMode` where the sketch has no support, `sketch_name` where its name is not that of its feature |
+| Attachment in mode `MidPoint` | | `MapReversed` |
+| Sketch constraint | `orientation`, `value`, `metadata`, `alignment`, `alignment_index` (a) | `visible`, `virtual_space`, `label_distance`, `label_position` |
+| Parameter of a sketch constraint | `constraint_name` (a), where an earlier constraint of the sketch has the name | |
+
+The other keys of a native operation are `fcstd:<property name>` in `native_options`, one for each
+stored property that no field of the feature states.
 
 Part scale operations retain their source-shape selection and model-origin scale center. Uniform
 mode carries one factor; anisotropic mode carries independent x, y, and z factors. Finite nonzero
@@ -2185,7 +2220,8 @@ PartDesign linear and polar patterns retain both uniform and explicitly spaced i
 sequences. Explicit sequences are cumulative transforms beginning at the unchanged seed; per-gap
 values override defaults, while multi-value spacing patterns repeat cyclically for unspecified
 gaps. A second linear direction is an ordered Cartesian-product stage with its own direction,
-reversal, mode, occurrence count, and spacing sequence. Invalid counts, list cardinalities,
+reversal, mode, occurrence count, and spacing sequence. A `Spacings` list longer than the gaps is
+cut, and a shorter one is padded with the value that selects the default. Invalid counts,
 directions, and non-positive intervals leave the operation attributable and native. Axis and plane
 references use one scalar `PropertyLink` or `PropertyLinkSub` carrier, including their scalar
 runtime variants, with one target and at most one subelement selector. Link-list carriers,

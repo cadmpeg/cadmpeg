@@ -9,14 +9,15 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::SetSelection;
 
 use crate::design::binder::{
-    ReadBindMode, ReadBinder, ReadBinderForm, ReadBinderTarget, ReadCopyOnChange,
+    ReadBindMode, ReadBinder, ReadBinderForm, ReadBinderPlacement, ReadBinderTarget,
+    ReadCopyOnChange,
 };
 
 use super::super::sketches;
 use super::{
-    named_pick, pick, Anchor, FeatureId, FeatureOperation, FreecadLossCode, LossNote, Members,
-    NativeName, NativeNameValue, NativeOwner, NonBlankString, PickTarget, Picked, Picks,
-    ReadFeature, ReadSelection, ReadTarget, Selection, Stating,
+    name_pick, named_pick, pick, Anchor, FeatureId, FeatureOperation, FreecadLossCode, LossNote,
+    Members, NativeOwner, NonBlankString, PickTarget, Picked, Picks, ReadFeature, ReadSelection,
+    ReadTarget, Selection, Stating, Transform,
 };
 
 /// The design copy of `source`, the feature of another body a
@@ -146,6 +147,14 @@ pub(super) fn binder(
     if !read.sources.is_empty() && !matches!(linked, Some((_, true))) {
         omitted.push("binder support");
     }
+    let moved = match &read.form {
+        ReadBinderForm::SubShape(form) => form.placement == ReadBinderPlacement::Moves,
+        ReadBinderForm::Shape { .. } => false,
+    };
+    let placement = stating.placement().filter(|_| moved);
+    if moved && placement.is_none() {
+        omitted.push("Placement");
+    }
     let unstated = !omitted.is_empty();
     omitted.extend(others);
     let origin = if read.sources.is_empty() && mode == Some(ReadBindMode::Detached) {
@@ -155,7 +164,7 @@ pub(super) fn binder(
         StoredOrigin::Linked(Box::new(Link {
             source: linked.map(|(source, _)| source),
             document: None,
-            transform: None,
+            transform: placement.filter(|frame| *frame != Transform::identity()),
             scale: None,
             associative: mode
                 .filter(|_| stored.is_some())
@@ -266,23 +275,12 @@ fn unheld(
         ReadBinderTarget::External { object, .. } => object.to_string(),
         ReadBinderTarget::Native(reference) => reference.to_string(),
     };
-    let names = if subelements.is_empty() {
-        vec![name]
-    } else {
-        let named = |part: &NonBlankString| format!("{name}.{part}");
-        subelements.iter().map(named).collect()
-    };
-    names
-        .into_iter()
-        .map(|name| {
-            Some(pick(
-                PickTarget::Native { within: None },
-                Some(NativeName {
-                    codec: cadmpeg_ir::codec_id!("fcstd"),
-                    value: NativeNameValue::Text(NonBlankString::new(name)?),
-                }),
-            ))
-        })
+    if subelements.is_empty() {
+        return Some(vec![name_pick(&name, None)?]);
+    }
+    let parts = subelements.iter();
+    parts
+        .map(|part| name_pick(&name, Some(part.as_str())))
         .collect()
 }
 

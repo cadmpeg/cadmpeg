@@ -52,7 +52,8 @@ pub(crate) enum ReadCurve {
     },
     Polyline {
         points: Vec<FinitePoint3>,
-        closed: bool,
+        /// `Close`, where it is stored.
+        closed: Option<bool>,
     },
     RegularPolygon {
         sides: u32,
@@ -89,7 +90,7 @@ impl ReadCurve {
                 )?,
             },
             Self::Polyline { points, closed } => FeatureOperation::Polyline {
-                chain: FeaturePolyline::from_parts(points.clone(), *closed)?,
+                chain: FeaturePolyline::from_parts(points.clone(), closed.unwrap_or(false))?,
             },
             Self::RegularPolygon {
                 sides,
@@ -151,7 +152,7 @@ pub(super) fn read(
             points: required!(super::vector_list_property(
                 ctx, properties, "Nodes", entries
             )?),
-            closed: super::bool_property(ctx, properties, "Close")?.unwrap_or(false),
+            closed: super::bool_property(ctx, properties, "Close")?,
         },
         "Part::RegularPolygon" => ReadCurve::RegularPolygon {
             sides: required!(u32::try_from(required!(super::integer_property(

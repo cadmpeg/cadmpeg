@@ -47,9 +47,15 @@ pub(super) fn state(
             if held.is_none() {
                 dropped.push("pattern seed");
             }
-            let mut bodies = unread(None, &stating.anchor);
-            if let Some(target) = held {
-                bodies.picks = Picks::Named(Members::new(vec![pick(target, None)]).ok()?);
+            let at = stating.place(&stating.anchor, base);
+            let mut bodies = unread(None, &at);
+            if let (Some(base), Some(target)) = (base, held) {
+                let whole = if stating.is_unheld(&at, base) {
+                    stating.name_of(base)?
+                } else {
+                    pick(target, None)
+                };
+                bodies.picks = Picks::Named(Members::new(vec![whole]).ok()?);
             }
             let seeds = PatternSeeds::Bodies {
                 bodies,
@@ -100,6 +106,7 @@ fn features(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<(OrderedSelection, OrderedSelection)> {
+    let at = stating.place(&stating.anchor, seeds);
     let mut seen = BTreeSet::new();
     let mut picks = Vec::new();
     for seed in seeds {
@@ -107,7 +114,11 @@ fn features(
             stating.note(&["pattern seed"], losses);
             return None;
         }
-        picks.push(pick(PickTarget::FeatureResult(seed.clone()), None));
+        picks.push(if stating.is_unheld(&at, seed) {
+            stating.name_of(seed)?
+        } else {
+            pick(PickTarget::FeatureResult(seed.clone()), None)
+        });
     }
     let Some(first) = picks.first().cloned() else {
         losses.push(
@@ -118,7 +129,7 @@ fn features(
     };
     let selection = |picks| -> Option<OrderedSelection> {
         Some(Selection {
-            at: stating.anchor.clone(),
+            at: at.clone(),
             picks: Picks::Named(Members::new(picks).ok()?),
             native: None,
         })
@@ -318,7 +329,7 @@ impl Layout<'_> {
 
     /// The spacing of a run whose properties end with `suffix`. `extent` names
     /// the one that holds the whole extent.
-    fn spacing<Q>(
+    fn spacing<Q: Clone>(
         &mut self,
         read: Option<&ReadSpacing>,
         count: u32,
@@ -348,16 +359,19 @@ impl Layout<'_> {
                 count: stated(self),
                 pitch: Some(gap(self, gaps.offset.get())?),
             },
-            Some(ReadSpacing::Gaps(gaps)) => Spacing::List(
-                (0..usize::try_from(count).ok()?.checked_sub(1)?)
-                    .map(|index| {
-                        Some(Some(match gaps.stored(index) {
-                            Some(stored) => Dimension::Literal(value(stored.get())?),
-                            None => gap(self, gaps.offset.get())?,
-                        }))
-                    })
-                    .collect::<Option<Vec<_>>>()?,
-            ),
+            Some(ReadSpacing::Gaps(gaps)) => {
+                let offset = gap(self, gaps.offset.get())?;
+                Spacing::List(
+                    (0..usize::try_from(count).ok()?.checked_sub(1)?)
+                        .map(|index| {
+                            Some(Some(match gaps.stored(index) {
+                                Some(stored) => Dimension::Literal(value(stored.get())?),
+                                None => offset.clone(),
+                            }))
+                        })
+                        .collect::<Option<Vec<_>>>()?,
+                )
+            }
         })
     }
 

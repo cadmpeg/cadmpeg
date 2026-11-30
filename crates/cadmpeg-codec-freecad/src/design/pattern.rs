@@ -42,6 +42,9 @@ pub(super) struct ReadGaps {
     /// `SpacingPattern`, repeated over the gaps. Empty where it holds less
     /// than two values.
     pattern: Vec<FiniteReal>,
+    /// Whether `Spacings` is empty or has one value per gap. `FreeCAD` pads
+    /// and cuts another list, and the feature arena refuses it.
+    fits: bool,
 }
 
 impl ReadGaps {
@@ -64,6 +67,9 @@ impl ReadSpacing {
     /// The instance locations of the feature-arena copy. `None` where an
     /// interval is not positive.
     fn locations(&self, count: u32) -> Option<Locations> {
+        if matches!(self, Self::Gaps(gaps) if !gaps.fits) {
+            return None;
+        }
         let intervals = usize::try_from(count).ok()?.checked_sub(1)?;
         if intervals == 0 {
             return Some(Locations::seed());
@@ -670,9 +676,8 @@ pub(super) fn read_spacing(
                 spacings = required!(list(&name("Spacings"))?);
                 pattern = required!(list(&name("SpacingPattern"))?);
             }
-            if !spacings.is_empty() && spacings.len() != intervals {
-                return Ok(None);
-            }
+            let fits = spacings.is_empty() || spacings.len() == intervals;
+            spacings.truncate(intervals);
             if pattern.len() < 2 {
                 pattern.clear();
             }
@@ -684,6 +689,7 @@ pub(super) fn read_spacing(
                     .map(|value| (value.get() != -1.0).then_some(value))
                     .collect(),
                 pattern,
+                fits,
             })
         }
         _ => return Ok(None),
@@ -720,6 +726,7 @@ mod tests {
                 offset: finite(1.0),
                 spacings: values.map(|value| Some(finite(value))).to_vec(),
                 pattern: Vec::new(),
+                fits: true,
             })
         };
         assert_eq!(step(&gaps([1e-16, 2e-16]), 3), None);

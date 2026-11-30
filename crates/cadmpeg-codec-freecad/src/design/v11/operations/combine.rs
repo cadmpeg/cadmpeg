@@ -11,8 +11,8 @@ use crate::design::combine::{ReadCombine, ReadCombineOp, ReadOperands};
 use crate::design::operand::ReadSelection;
 
 use super::{
-    pick, unread, Anchor, BooleanOp, FeatureOperation, FreecadLossCode, LossNote, MemberOrder,
-    Members, NativeName, NativeNameValue, NonBlankString, PickTarget, Picks, Selection, Stating,
+    name_pick, pick, unread, Anchor, BooleanOp, FeatureOperation, FreecadLossCode, LossNote,
+    MemberOrder, Members, Picks, ReadTarget, Selection, Stating,
 };
 
 /// The design Boolean of `read`, and whether a stored operand is not in it. The
@@ -109,6 +109,7 @@ impl<'a> Reading<'a> {
         selection: &ReadSelection,
         anchor: &Anchor,
     ) -> Selection<O> {
+        let at = self.stating.place_of(anchor, selection);
         let mut picks = Vec::new();
         let mut seen = BTreeSet::new();
         let mut skipped = false;
@@ -124,24 +125,20 @@ impl<'a> Reading<'a> {
             let held = link
                 .target
                 .as_ref()
-                .and_then(|target| self.stating.result(target.feature()));
+                .map(ReadTarget::feature)
+                .filter(|target| !self.stating.is_unheld(&at, target))
+                .and_then(|target| self.stating.result(target));
             if let Some(target) = held {
                 picks.push(pick(target, None));
-            } else if let Some(name) = NonBlankString::new(link.object.clone()) {
+            } else if let Some(named) = name_pick(&link.object, None) {
                 self.dropped = true;
-                picks.push(pick(
-                    PickTarget::Native { within: None },
-                    Some(NativeName {
-                        codec: cadmpeg_ir::codec_id!("fcstd"),
-                        value: NativeNameValue::Text(name),
-                    }),
-                ));
+                picks.push(named);
             } else {
                 skipped = true;
             }
         }
         self.dropped |= skipped;
-        let mut stated = unread(Some(&selection.property), anchor);
+        let mut stated = unread(Some(&selection.property), &at);
         match Members::new(picks) {
             Ok(picks) if !picks.as_slice().is_empty() => {
                 stated.picks = Picks::Named(picks);

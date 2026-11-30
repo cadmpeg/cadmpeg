@@ -259,7 +259,7 @@ pub(crate) fn transfer(
             .or_default()
             .push(index);
     }
-    let (feature_ordinals, mut cycle_affected) = feature_ordinals(
+    let (feature_ordinals, cycle_affected) = feature_ordinals(
         objects,
         &properties_by_owner,
         &parent_by_member,
@@ -321,7 +321,7 @@ pub(crate) fn transfer(
             dependencies: &profile_dependencies,
             starts_body: starts_body.get(object.id().as_str()).copied(),
         };
-        let read = if is_spreadsheet(&object.type_name) {
+        let mut read = if is_spreadsheet(&object.type_name) {
             ir.model.spreadsheets.push(append_spreadsheet(
                 ctx,
                 &mut ir.model.parameters,
@@ -355,8 +355,22 @@ pub(crate) fn transfer(
             stored_sketches.externals.extend(decoded.externals);
             Some(ReadOperation::Sketch(sketch_id))
         } else {
-            read_operation(ctx, object, &owned, &links, &sources, &mut losses)?
+            read_operation(ctx, object, &owned, &links, &sources)?
         };
+        // The feature arena places a primitive in the document, and keeps one
+        // it cannot place as a native feature.
+        let mut unplaced = false;
+        if let Some(ReadOperation::Primitive(primitive)) = &mut read {
+            primitive.arena_frame =
+                primitive_placement::resolve(object, &parent_map, &properties_by_owner)?;
+            if primitive.arena_frame.is_none() {
+                losses.push(
+                    crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
+                        .note(format!("{} has no resolved primitive frame", object.id())),
+                );
+                unplaced = primitive_placement::carries_frame(&owned);
+            }
+        }
         let cyclic = cycle_affected.contains(object.id().as_str());
         let cleanup = feature::read_cleanup(ctx, &owned)?;
         let stored = keeps_stored_shape(object, &owned);
@@ -366,7 +380,7 @@ pub(crate) fn transfer(
             None if cleanup.is_some() && stored => ReadOperation::Stored,
             None => ReadOperation::Native(native_parameters(ctx, &owned)?),
         };
-        let arena_copy = if cyclic || operation.arena(&object.type_name).is_none() {
+        let arena_copy = if cyclic || unplaced || operation.arena(&object.type_name).is_none() {
             Some(ReadArenaCopy {
                 operation: if stored && !cyclic {
                     ReadOperation::Stored
@@ -503,11 +517,12 @@ pub(crate) fn transfer(
         properties,
         &initial_cycle_affected_features,
     )?;
+    let mut in_parameter_cycle = BTreeSet::new();
     for object in objects {
         if !parameter_cycle_features.contains(&feature_id(object)?) {
             continue;
         }
-        cycle_affected.insert(object.id().to_owned());
+        in_parameter_cycle.insert(object.id().to_owned());
         if let Some(feature) = features
             .iter_mut()
             .find(|feature| feature.object == *object.id())
@@ -522,12 +537,16 @@ pub(crate) fn transfer(
                 )?),
                 cleanup: false,
             });
-            feature.dependencies.clear();
         }
     }
     let mut native_losses = features
         .iter()
-        .filter_map(|feature| feature.native_loss(cycle_affected.contains(&feature.object)))
+        .filter_map(|feature| {
+            let cyclic = [&cycle_affected, &in_parameter_cycle]
+                .iter()
+                .any(|cycle| cycle.contains(&feature.object));
+            feature.native_loss(cyclic)
+        })
         .collect::<Vec<_>>();
     native_losses.extend(sketch_losses.entities);
     native_losses.extend(sketch_losses.constraints);
@@ -594,7 +613,6 @@ fn read_operation(
     owned: &[&PropertyRecord],
     links: &Links<'_>,
     sources: &OperationSources<'_, '_>,
-    losses: &mut Vec<LossNote>,
 ) -> Result<Option<ReadOperation>, CodecError> {
     use ReadOperation as Read;
     let OperationSources {
@@ -624,21 +642,7 @@ fn read_operation(
         }
         kind if is_parametric_helix(kind) => curve::read_helix(ctx, kind, owned)?.map(Read::Helix),
         kind if is_primitive(kind) => {
-            let Some(mut read) = primitive::read(ctx, kind, owned, links)? else {
-                return Ok(None);
-            };
-            read.frame =
-                primitive_placement::resolve(object, parent_map, references.properties_by_owner)?;
-            if read.frame.is_none() {
-                losses.push(
-                    crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
-                        .note(format!("{id} has no resolved primitive frame")),
-                );
-                if primitive_placement::carries_frame(owned) {
-                    return Ok(None);
-                }
-            }
-            Some(Read::Primitive(read))
+            primitive::read(ctx, kind, owned, links)?.map(Read::Primitive)
         }
         kind if is_boolean(kind) => combine::read(ctx, kind, owned, links)?.map(Read::Combine),
         kind if is_loft(kind) => loft::read(ctx, kind, id, owned, links)?.map(Read::Loft),
@@ -1612,6 +1616,12 @@ fn append_operation_parameters(
     Ok(())
 }
 
+/// Whether a class stores its `Angle` in degrees in a property that states no
+/// unit.
+pub(crate) fn has_real_angle(kind: &str) -> bool {
+    matches!(kind, "Part::Revolution" | "PartDesign::PolarPattern")
+}
+
 /// The parameter of scalar property `property` of `object`, owned by
 /// `owner`: its stored value `value`, a length or, for an angle carrier, an
 /// angle stored in degrees, and its expression `expression`, which the
@@ -1625,7 +1635,7 @@ fn property_parameter(
     engine: Option<String>,
 ) -> Result<StoredParameter, CodecError> {
     let is_angle = property.type_name.contains("Angle")
-        || (object.type_name == "Part::Revolution" && property.name == "Angle");
+        || (property.name == "Angle" && has_real_angle(&object.type_name));
     let mut retained = BTreeMap::new();
     if let Some(native_ref) = engine {
         retained.insert(

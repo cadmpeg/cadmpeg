@@ -73,7 +73,7 @@ pub(super) fn mirror(
     };
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
         seeds: PatternSeeds::Bodies {
-            bodies: stating.selection(picks, &read.source.property),
+            bodies: stating.selection(picks, &read.source),
             join: Some(false),
         },
         layout: PatternLayout::Mirror(MirrorLayout {
@@ -101,7 +101,7 @@ pub(super) fn scale(
     if picks.is_none() {
         stating.note(&["scale base"], losses);
     }
-    let bodies = stating.selection(picks, &read.base.property);
+    let bodies = stating.selection(picks, &read.base);
     let factors = match read.factors {
         ReadFactors::Uniform(factor) => {
             ScaleFactors::Uniform(stating.dimension("UniformScale", factor, factor.get()))
@@ -177,7 +177,7 @@ pub(super) fn offset(
     if picks.is_none() {
         stating.note(&["offset source"], losses);
     }
-    let source = stating.selection(picks, &read.source.property);
+    let source = stating.selection(picks, &read.source);
     let distance = Length::from(read.distance);
     let mut native_options = BTreeMap::new();
     if let Some(fill) = read.fill {

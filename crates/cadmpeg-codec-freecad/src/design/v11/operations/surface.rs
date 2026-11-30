@@ -29,7 +29,7 @@ pub(super) fn face(
     let class = NonBlankString::new(read.face_maker.clone())
         .map(|class| NativeOption::Text(Dimension::Literal(class)));
     let operation = FeatureOperation::Patch(Box::new(Patch {
-        bounds: PatchBounds::Profile(stating.selection(picks, &read.sources.property)),
+        bounds: PatchBounds::Profile(stating.selection(picks, &read.sources)),
         passing: None,
         planar: None,
         simplified: None,
@@ -73,7 +73,7 @@ pub(super) fn ruled(
                 stating.note(&["ruled surface curve"], losses);
             }
             Section {
-                form: SectionForm::Profile(stating.selection(picks, &curve.property)),
+                form: SectionForm::Profile(stating.selection(picks, curve)),
                 flip,
                 seam: None,
                 condition: None,
