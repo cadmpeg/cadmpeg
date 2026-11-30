@@ -23,6 +23,19 @@ pub(crate) enum Stop {
     Refused(ResourceLimit),
 }
 
+/// The object whose read the walk stopped in: the innermost object whose rule
+/// or class check refused its bytes, or, where no class was resolved, the last
+/// pointer tag read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StopSite {
+    /// The class of the object, `None` where the tag names no known class.
+    pub(crate) class: Option<Arc<str>>,
+    /// Where the object's tag or declaration starts.
+    pub(crate) at: usize,
+    /// The object's tag word.
+    pub(crate) tag: u16,
+}
+
 pub(crate) type Res<T> = Result<T, Stop>;
 
 /// A `Stop::Bad` with `message`.
@@ -341,6 +354,11 @@ pub(crate) struct Reader<'b> {
     pub(crate) positions: HashMap<u32, usize>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
+    /// The object the latest refused read was in; cleared when a later
+    /// object reads or a speculative read is undone.
+    pub(crate) stop_site: Option<StopSite>,
+    /// The position and tag word of the latest non-null pointer.
+    pub(crate) last_tag: Option<(usize, u16)>,
 }
 
 /// A feature pattern's seed list as the walk read it (sldprt.md §2.3).
@@ -422,6 +440,8 @@ impl<'b> Reader<'b> {
             marks: Vec::new(),
             positions: HashMap::new(),
             pattern_seeds: Vec::new(),
+            stop_site: None,
+            last_tag: None,
         }
     }
 
@@ -467,6 +487,7 @@ impl<'b> Reader<'b> {
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
+        self.stop_site = None;
     }
 
     pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
@@ -716,6 +737,7 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         let at = self.p - 2;
+        self.last_tag = Some((at, w));
         let class: Arc<str> = if w == 0xffff {
             self.u16()?;
             let n = usize::from(self.u16()?);
@@ -770,6 +792,24 @@ impl<'b> Reader<'b> {
         self.objs.insert(self.counter, class.clone());
         self.positions.insert(self.counter, at);
         self.bump_counter()?;
+        let outcome = self.open_object(class.clone(), at, want);
+        match &outcome {
+            Ok(_) => self.stop_site = None,
+            Err(_) if self.stop_site.is_none() => {
+                self.stop_site = Some(StopSite {
+                    class: Some(class),
+                    at,
+                    tag: w,
+                });
+            }
+            Err(_) => {}
+        }
+        outcome
+    }
+
+    /// Reads the body of an object of `class` whose tag was read: checks the
+    /// wanted classes and runs the class's rule.
+    fn open_object(&mut self, class: Arc<str>, at: usize, want: Option<&[&str]>) -> Res<Ptr> {
         if let Some(want) = want {
             if !want.contains(&&*class) {
                 return Err(bad(format!("{class} where {} expected", want.join("/"))));

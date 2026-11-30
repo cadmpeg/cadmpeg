@@ -190,10 +190,10 @@ fn type_scalars_from_archive(
     for scalar in &mut lane.scalars {
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }
-    if let crate::carchive::Status::Stop(_) = walk.status {
+    if let Some(stopped) = walk.stop_description() {
         losses.push(SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
-             scalars keep no parameter class"
+             scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
         return Ok((marks, configuration, patterns));
     }

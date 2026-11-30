@@ -4,7 +4,12 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
-use super::feature::{isclass, isver, objat, refblock, ver_or, M12345, UCS};
+use super::feature::{
+    before_named_string, is_handle_block_version, isclass, isver, objat, refblock, ver_or, M12345,
+    UCS,
+};
+use crate::layout::block_definition_identity as block_identity;
+use crate::layout::sketch_relation_head_before_10000 as relation_head;
 
 /// The rule state shared by the sketch rules.
 #[derive(Debug, Clone, Copy, Default)]
@@ -119,6 +124,9 @@ pub(crate) fn handle(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(slot))
 }
 
+/// The bytes of the f64 `-1` a curve record holds after its endpoint indices.
+const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
+
 /// `rhead`: the 64 bytes every sketch record starts with.
 fn rhead(r: &mut Reader<'_>) -> Res<V> {
     if !isattr(r, r.p) {
@@ -140,7 +148,10 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
     r.skip(9);
     r.f64()?;
     let w = r.pu16(r.p)?;
-    if r.eq(r.p, &[0, 0]) || w >= 0x100 {
+    // Before 11000 the endpoint indices, a u32 and the f64 `-1` follow at once; the f64 stands 8
+    // bytes on, where the later form holds its endpoint indices and u32.
+    let endpoints_first = r.eq(r.p + 8, &F64_MINUS_ONE);
+    if !endpoints_first && (r.eq(r.p, &[0, 0]) || w >= 0x100) {
         // Before 11000 the next word is the tag .
         r.expect_zeros(8, "record zeros 2")?;
     }
@@ -155,6 +166,34 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// Where a record's object pointer stands from the start of its attribute record.
+const RECORD_OBJECT_AT: usize = 35;
+
+/// The coordinate masks of a point record: two coordinates (`0x1e`, `0x1f`) or three (`0x0e`).
+const POINT_COORDINATE_MASKS: [u16; 3] = [0x001e, 0x001f, 0x000e];
+
+/// Whether the record at the reader's position, an attribute record that holds an object pointer
+/// at +35, is a point record projected from outside the sketch that stands among the curve
+/// records: a coordinate mask follows the head where a curve holds its endpoint indices, and the
+/// f64 `-1` of a curve is absent. The read position is unchanged.
+fn listed_point_follows(r: &mut Reader<'_>) -> Res<bool> {
+    if r.eq(r.p + RECORD_OBJECT_AT, &[0, 0]) {
+        return Ok(false);
+    }
+    let snapshot = r.snapshot();
+    let found = point_mask_after_head(r);
+    r.restore(snapshot);
+    found
+}
+
+/// Whether a coordinate mask and no curve ending follow the head of the record at the reader's
+/// position.
+fn point_mask_after_head(r: &mut Reader<'_>) -> Res<bool> {
+    rhead(r)?;
+    let mask = r.pu16(r.p)?;
+    Ok(POINT_COORDINATE_MASKS.contains(&mask) && !r.eq(r.p + 8, &F64_MINUS_ONE))
+}
+
 /// `line`: a curve record.
 fn line(reader: &mut Reader<'_>) -> Res<V> {
     let mut value = rhead(reader)?;
@@ -167,7 +206,7 @@ fn line(reader: &mut Reader<'_>) -> Res<V> {
     if i1 == 0xffff
         && first == 0xffff_fffe
         && reader.zeros(reader.p, 4)
-        && reader.eq(reader.p + 4, &[0, 0, 0, 0, 0, 0, 0xf0, 0xbf])
+        && reader.eq(reader.p + 4, &F64_MINUS_ONE)
     {
         reader.skip(4);
     }
@@ -490,15 +529,25 @@ fn core(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
         return Err(bad("relation -1"));
     }
     let ver = ver_or(r, 0);
-    let l = if ver >= 18000 { 17 } else { 16 };
-    if !r.zeros(r.p, l - 2) || !(r.eq(r.p + l - 2, &[0, 0]) || r.eq(r.p + l - 2, &[1, 0])) {
-        return Err(bad("relation 16 zero"));
+    if before_named_string(r) {
+        // Before 10000 the zero run is 14 bytes, no flag word leads the type, and the u16 before
+        // the last word is a u32.
+        r.expect_zeros(relation_head::ZEROS_VALUE.len(), "relation 14 zero")?;
+        r.u32()?;
+        r.u32()?;
+        r.u32()?;
+        r.u32()?;
+    } else {
+        let l = if ver >= 18000 { 17 } else { 16 };
+        if !r.zeros(r.p, l - 2) || !(r.eq(r.p + l - 2, &[0, 0]) || r.eq(r.p + l - 2, &[1, 0])) {
+            return Err(bad("relation 16 zero"));
+        }
+        r.skip(l);
+        r.u32()?;
+        r.u32()?;
+        r.u16()?;
+        r.u32()?;
     }
-    r.skip(l);
-    r.u32()?;
-    r.u32()?;
-    r.u16()?;
-    r.u32()?;
     let mut ops = 0;
     while ishandle(r)? {
         r.ptr(None)?;
@@ -687,7 +736,11 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     let mut lines: Vec<V> = Vec::new();
     loop {
         if isattr(reader, reader.p) {
-            lines.push(line(reader)?);
+            if listed_point_follows(reader)? {
+                record(reader)?;
+            } else {
+                lines.push(line(reader)?);
+            }
             continue;
         }
         if reader.eq(reader.p, &[0, 0])
@@ -1303,6 +1356,16 @@ fn iscomp(r: &Reader<'_>, q: usize) -> Res<bool> {
             .is_some_and(|c| &**c == "moContextChainComponent_c" || &**c == "moUnitComponent_c"))
 }
 
+/// Where the two i32 `-12345` of a handle block stand from the end of the component's reference, in a file whose
+/// `swVersion` is below 10000.
+const SHORT_BLOCK_PAIR_AT: usize = 82;
+
+/// Where the version word of such a handle block stands.
+const SHORT_BLOCK_VERSION_AT: usize = 94;
+
+/// The bytes that precede the block's leading u32, u16 and pointer in such a file.
+const SHORT_BLOCK_SKIP: usize = 54;
+
 /// `moSketchExtRef_w`, `moSingleFaceRef_w`, ... (`sketchextref`).
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
@@ -1413,9 +1476,20 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         && (iscomp(reader, at + 64)?
             || reader.eq(at + 66 + 20, &m3())
             || (reader.zeros(at + 66 + 32, 4) && isver(reader, at + 66 + 36))
-            || (reader.eq(at + 66 + 20, &M12345[..8]) && isver(reader, at + 66 + 32)))
+            || (reader.eq(at + 66 + 20, &M12345[..8])
+                && is_handle_block_version(reader, at + 66 + 32)))
     {
         reader.skip(58);
+        let kind = cseh_tail(reader, false)?;
+        return Ok(V::List(vec![V::from(entry), kind]));
+    }
+    // Before 10000 the handle block of a component with a name stands four bytes nearer.
+    if before_named_string(reader)
+        && reader.zeros(at, 64)
+        && reader.eq(at + SHORT_BLOCK_PAIR_AT, &M12345[..8])
+        && is_handle_block_version(reader, at + SHORT_BLOCK_VERSION_AT)
+    {
+        reader.skip(SHORT_BLOCK_SKIP);
         let kind = cseh_tail(reader, false)?;
         return Ok(V::List(vec![V::from(entry), kind]));
     }
@@ -1522,18 +1596,20 @@ fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         // `blk = r.b[r.p:r.p+58]`: its offsets below are `p + i`.
         let p = r.p;
         let two = r.eq(p + 20, &M12345[..8]) && r.zeros(p + 28, 4);
-        if two && isver(r, p + 32) && r.zeros(p + 36, 18) && r.eq(p + 54, &[0xff, 0xfe, 0xff]) {
+        // The version u32 of the block: zero, or a multiple of 100 from 4400.
+        let version_word = r.zeros(p + 32, 4) || is_handle_block_version(r, p + 32);
+        if two && version_word && r.zeros(p + 36, 18) && r.eq(p + 54, &[0xff, 0xfe, 0xff]) {
             r.skip(54);
             return Ok(V::List(vec![V::None, V::Str(r.cstring()?)]));
         }
-        if two && (isver(r, p + 32) || r.zeros(p + 32, 4)) && r.zeros(p + 36, 20) {
+        if two && version_word && r.zeros(p + 36, 20) {
             r.skip(56);
             if r.eq(r.p, &[0, 0, 0xff, 0xfe, 0xff]) {
                 r.skip(2);
                 return Ok(V::List(vec![V::None, V::Str(r.cstring()?)]));
             }
             return Ok(V::List(vec![V::None, V::None]));
-        } else if two && isver(r, p + 32) && r.zeros(p + 36, 16) && !r.zeros(p + 52, 4) {
+        } else if two && version_word && r.zeros(p + 36, 16) && !r.zeros(p + 52, 4) {
             r.skip(52);
             return Ok(V::List(vec![V::None, V::None]));
         }
@@ -1775,6 +1851,9 @@ pub(crate) fn planeframe(r: &mut Reader<'_>, short: bool) -> Res<V> {
     Ok(V::None)
 }
 
+/// The zero-byte counts that follow a block definition's identity.
+const BLOCK_DEFINITION_ZEROS: [usize; 2] = [6, 8];
+
 /// `planetrailer`.
 fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
     let at = reader.p;
@@ -1826,6 +1905,14 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
         for zeros_ in [0_usize, 2, 6, 8] {
             if zeros0(reader, reader.p, zeros_) && objat(reader, reader.p + zeros_) {
                 reader.skip(zeros_);
+                return Ok(());
+            }
+        }
+        // A block definition's identity (a 16-byte GUID and a u32) stands before the zero bytes.
+        for zeros_ in BLOCK_DEFINITION_ZEROS {
+            let at = reader.p + block_identity::LEN;
+            if zeros0(reader, at, zeros_) && objat(reader, at + zeros_) {
+                reader.skip(block_identity::LEN + zeros_);
                 return Ok(());
             }
         }
@@ -2508,3 +2595,6 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
         _ => Err(bad("reference axis geometry")),
     }
 }
+
+#[cfg(test)]
+mod tests;

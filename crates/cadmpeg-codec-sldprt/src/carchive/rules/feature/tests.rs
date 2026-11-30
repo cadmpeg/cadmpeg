@@ -1,11 +1,18 @@
 use super::{
-    at_cut_list_tail, axistail, cut_list_sort_head, favhandle, is_turn_block, scaled_bodies,
-    solidfolder, turn_block_after_zeros, weldment, M12345,
+    at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end, cut_item_lead,
+    cut_item_properties, cut_list_sort_head, cutlist, cutlistsort, declared_class_start,
+    detailcabinet, dimtol, display_object_at, displaydim, favhandle, featdimhandle, feature,
+    fromendspec, histitem, is_turn_block, named_object_has_id, named_object_start,
+    next_display_object, next_named_object, scaled_bodies, sheet_metal_flags, solidfolder,
+    turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
 };
 use crate::carchive::reader::Reader;
+use crate::carchive::reader::Stop;
 use crate::carchive::reader::V;
+use crate::test_support::carchive::{named_feature_object, AFTER_NAMED_OBJECT};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const LIST: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
 
@@ -200,13 +207,34 @@ fn a_scale_with_two_bodies_is_refused() {
 
 /// A cut-list folder tail whose word at +8 is `word`.
 fn cut_list_tail(word: u32) -> Vec<u8> {
+    cut_list_tail_with_flag(word, 1)
+}
+
+/// A cut-list folder tail whose word at +8 is `word` and whose u32 after the zero bytes is `flag`.
+fn cut_list_tail_with_flag(word: u32, flag: u32) -> Vec<u8> {
     let mut bytes = 1u32.to_le_bytes().to_vec();
     bytes.extend([0xff; 4]);
     bytes.extend(word.to_le_bytes());
     bytes.extend([0; 23]);
-    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(flag.to_le_bytes());
     bytes.extend(1u32.to_le_bytes());
     bytes
+}
+
+#[test]
+fn a_cut_list_tail_holds_u32_zero_or_one_after_its_zero_bytes() {
+    for flag in [0, 1] {
+        assert!(
+            with_reader(&cut_list_tail_with_flag(2, flag), at_cut_list_tail),
+            "flag {flag}"
+        );
+    }
+    for flag in [2, u32::MAX] {
+        assert!(
+            !with_reader(&cut_list_tail_with_flag(2, flag), at_cut_list_tail),
+            "flag {flag}"
+        );
+    }
 }
 
 #[test]
@@ -437,4 +465,1321 @@ fn a_swversion_13000_bit_7_tail_is_14_bytes_before_an_object_at_14() {
     assert_eq!(favhandle_end(&bytes, Some(13000)), end);
     let (bytes, end) = bit7_handle(12, &[0xff, 0xff, 1, 0]);
     assert_eq!(favhandle_end(&bytes, Some(13000)), end);
+}
+
+/// Reads the named feature object in `bytes` as a file of `version` and
+/// returns its name and the offset the read ended at.
+fn read_named_feature(bytes: &[u8], version: Option<u32>) -> Result<(String, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, version);
+    let object = feature(&mut reader, "moFtrFolder_c")?;
+    let name = object.get("name").as_str().expect("a name").to_owned();
+    Ok((name, reader.p))
+}
+
+#[test]
+fn a_named_object_before_10000_has_no_header_string_and_a_60_byte_tail() {
+    let bytes = named_feature_object(false, false);
+    let end = bytes.len() - AFTER_NAMED_OBJECT.len();
+    for version in [9000, 9500] {
+        assert_eq!(
+            read_named_feature(&bytes, Some(version)),
+            Ok(("A".to_owned(), end)),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn a_named_object_before_10000_reads_a_header_string_that_stands_there() {
+    let bytes = named_feature_object(true, false);
+    let end = bytes.len() - AFTER_NAMED_OBJECT.len();
+    assert_eq!(
+        read_named_feature(&bytes, Some(9000)),
+        Ok(("A".to_owned(), end))
+    );
+}
+
+#[test]
+fn a_named_object_from_10000_has_a_header_string_and_a_64_byte_tail() {
+    let bytes = named_feature_object(true, true);
+    let end = bytes.len() - AFTER_NAMED_OBJECT.len();
+    assert_eq!(
+        read_named_feature(&bytes, Some(10000)),
+        Ok(("A".to_owned(), end))
+    );
+}
+
+#[test]
+fn a_named_object_from_10000_without_a_header_string_stops() {
+    let bytes = named_feature_object(false, true);
+    for version in [Some(10000), Some(11000), None] {
+        assert!(
+            matches!(read_named_feature(&bytes, version), Err(Stop::Bad(_))),
+            "{version:?}"
+        );
+    }
+}
+
+/// Reads the object at the start of `bytes` with `read` as a file of
+/// `version`, with `moNodeName_c` at class index 1; returns the result and
+/// the offset the read ended at.
+fn read_object(
+    bytes: &[u8],
+    version: Option<u32>,
+    read: impl FnOnce(&mut Reader<'_>) -> Result<V, Stop>,
+) -> (Result<V, Stop>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, version);
+    let result = read(&mut reader);
+    (result, reader.p)
+}
+
+/// A `moHistoryFeatItemData_c` body: u16 `0`, four u32, the `CString` when
+/// `string`, and a null feature pointer.
+fn history_item(string: bool) -> Vec<u8> {
+    let mut bytes = vec![0, 0];
+    for word in [1_u32, 0x4000_0000, u32::MAX, 0] {
+        bytes.extend(word.to_le_bytes());
+    }
+    if string {
+        bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    }
+    bytes.extend([0, 0]);
+    bytes
+}
+
+#[test]
+fn a_history_item_before_10000_has_no_string() {
+    let bytes = history_item(false);
+    for version in [9000, 9500] {
+        let (result, end) = read_object(&bytes, Some(version), histitem);
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(end, bytes.len(), "{version}");
+    }
+}
+
+#[test]
+fn a_history_item_before_10000_reads_a_string_that_stands_there() {
+    let bytes = history_item(true);
+    let (result, end) = read_object(&bytes, Some(9000), histitem);
+    assert!(result.is_ok());
+    assert_eq!(end, bytes.len());
+}
+
+#[test]
+fn a_history_item_from_10000_has_a_string() {
+    let bytes = history_item(true);
+    for version in [Some(10000), Some(11000), None] {
+        let (result, end) = read_object(&bytes, version, histitem);
+        assert!(result.is_ok(), "{version:?}");
+        assert_eq!(end, bytes.len(), "{version:?}");
+    }
+}
+
+#[test]
+fn a_history_item_from_10000_without_a_string_stops() {
+    let bytes = history_item(false);
+    for version in [Some(10000), Some(11000), None] {
+        let (result, _) = read_object(&bytes, version, histitem);
+        assert!(matches!(result, Err(Stop::Bad(_))), "{version:?}");
+    }
+}
+
+/// A named feature object as a file of `version` writes it, without the
+/// bytes after it.
+fn feature_bytes(version: u32) -> Vec<u8> {
+    let mut bytes = if version < 10000 {
+        named_feature_object(false, false)
+    } else {
+        named_feature_object(true, true)
+    };
+    bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+    bytes
+}
+
+/// `LIST`, a declared object that follows a folder.
+fn next_object() -> Vec<u8> {
+    LIST.to_vec()
+}
+
+#[test]
+fn a_body_folder_before_10000_ends_in_ten_zero_bytes() {
+    let mut bytes = feature_bytes(9000);
+    let folder_end = bytes.len();
+    bytes.extend([0; 10]);
+    bytes.extend(next_object());
+    let (result, end) = read_object(&bytes, Some(9000), |reader| zero12(reader, None));
+    assert!(result.is_ok());
+    assert_eq!(end, folder_end + 10);
+}
+
+#[test]
+fn a_body_folder_before_10000_without_ten_zero_bytes_stops() {
+    let mut bytes = feature_bytes(9000);
+    bytes.extend([0; 9]);
+    bytes.extend([0x01, 0x00, 0xff, 0xff]);
+    let (result, _) = read_object(&bytes, Some(9000), |reader| zero12(reader, None));
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_body_folder_from_10000_ends_in_twelve_zero_bytes() {
+    let mut bytes = feature_bytes(10000);
+    let folder_end = bytes.len();
+    bytes.extend([0; 12]);
+    bytes.extend(next_object());
+    let (result, end) = read_object(&bytes, Some(10000), |reader| zero12(reader, None));
+    assert!(result.is_ok());
+    assert_eq!(end, folder_end + 12);
+}
+
+#[test]
+fn a_body_folder_from_10000_with_ten_zero_bytes_stops() {
+    let mut bytes = feature_bytes(10000);
+    bytes.extend([0; 10]);
+    bytes.extend([0x01, 0x00, 0xff, 0xff]);
+    let (result, _) = read_object(&bytes, Some(10000), |reader| zero12(reader, None));
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_solid_body_folder_before_10000_ends_in_ten_zero_bytes_and_a_word() {
+    let mut bytes = feature_bytes(9000);
+    bytes.extend([0; 10]);
+    bytes.extend(0x0098_u16.to_le_bytes());
+    let folder_end = bytes.len();
+    bytes.extend(next_object());
+    let (result, end) = read_object(&bytes, Some(9000), solidfolder);
+    assert!(result.is_ok());
+    assert_eq!(end, folder_end);
+}
+
+/// A cut-list folder of a file of `version`: the feature, `zeros` zero bytes, an empty body
+/// list and the folder tail.
+fn cut_list_folder(version: u32, zeros: usize) -> Vec<u8> {
+    let mut bytes = feature_bytes(version);
+    bytes.extend(std::iter::repeat_n(0, zeros));
+    bytes.extend(LIST);
+    bytes.extend([0, 0]);
+    bytes.extend(cut_list_tail(2));
+    bytes
+}
+
+#[test]
+fn a_cut_list_folder_before_10000_ends_its_header_in_ten_zero_bytes() {
+    let bytes = cut_list_folder(9000, 10);
+    let (result, end) = read_object(&bytes, Some(9000), cutlist);
+    assert!(result.is_ok());
+    assert_eq!(end, bytes.len());
+}
+
+#[test]
+fn a_cut_list_folder_before_10000_with_twelve_zero_bytes_stops() {
+    let bytes = cut_list_folder(9000, 12);
+    let (result, end) = read_object(&bytes, Some(9000), cutlist);
+    assert!(result.is_err());
+    assert!(end < bytes.len());
+}
+
+#[test]
+fn a_cut_list_folder_from_10000_ends_its_header_in_twelve_zero_bytes() {
+    let bytes = cut_list_folder(10000, 12);
+    let (result, end) = read_object(&bytes, Some(10000), cutlist);
+    assert!(result.is_ok());
+    assert_eq!(end, bytes.len());
+}
+
+#[test]
+fn a_cut_list_folder_from_10000_with_ten_zero_bytes_stops() {
+    let bytes = cut_list_folder(10000, 10);
+    let (result, _) = read_object(&bytes, Some(10000), cutlist);
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+/// A display dimension with one identifier and `gap` bytes between the identifier and the string: 151 bytes
+/// before the count, the identifier, the gap, an empty `CString`, 132 bytes and two null pointers.
+fn display_dimension(gap: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 151];
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(7u32.to_le_bytes());
+    bytes.resize(bytes.len() + gap, 0);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0; 132]);
+    bytes.extend([0; 4]);
+    bytes
+}
+
+#[test]
+fn a_display_dimension_before_11000_writes_105_bytes_before_its_string() {
+    for version in [9000, 10000] {
+        let bytes = display_dimension(105);
+        let (result, end) = read_object(&bytes, Some(version), displaydim);
+        assert!(result.is_ok());
+        assert_eq!(end, bytes.len());
+    }
+}
+
+#[test]
+fn a_display_dimension_from_11000_writes_109_bytes_before_its_string() {
+    for version in [11000, 13000] {
+        let bytes = display_dimension(109);
+        let (result, end) = read_object(&bytes, Some(version), displaydim);
+        assert!(result.is_ok());
+        assert_eq!(end, bytes.len());
+    }
+}
+
+#[test]
+fn a_display_dimension_with_the_gap_of_the_other_layout_stops() {
+    let (before, _) = read_object(&display_dimension(109), Some(10000), displaydim);
+    assert!(before.is_err());
+    let (after, _) = read_object(&display_dimension(105), Some(11000), displaydim);
+    assert!(after.is_err());
+}
+
+/// A `moDimTolerance_c` body up to its zero bytes: two u32, two f64, a byte `1`, three f64, two
+/// empty `CString` values, a byte, u32 `1`, a byte `1` and three f64.
+fn tolerance_body() -> Vec<u8> {
+    let mut bytes = vec![0; 8];
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.push(1);
+    for value in [1.0_f64, 1.0, 0.5] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x00]);
+    bytes.push(0);
+    bytes.extend(1u32.to_le_bytes());
+    bytes.push(1);
+    for value in [1.0_f64, 1.0, 0.5] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes
+}
+
+/// The identifier a parameter's trailer holds after its tolerance.
+const TOLERANCE_NEXT: [u8; 4] = [0x14, 0, 0, 0];
+
+#[test]
+fn a_tolerance_before_10000_ends_in_two_zero_bytes() {
+    let mut bytes = tolerance_body();
+    bytes.extend([0; 2]);
+    let body_end = bytes.len();
+    bytes.extend(TOLERANCE_NEXT);
+    let (result, end) = read_object(&bytes, Some(9000), dimtol);
+    assert!(result.is_ok());
+    assert_eq!(end, body_end);
+}
+
+#[test]
+fn a_tolerance_from_10000_ends_in_six_zero_bytes() {
+    for version in [10000, 11000] {
+        let mut bytes = tolerance_body();
+        bytes.extend([0; 6]);
+        let body_end = bytes.len();
+        bytes.extend(TOLERANCE_NEXT);
+        let (result, end) = read_object(&bytes, Some(version), dimtol);
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(end, body_end, "{version}");
+    }
+}
+
+#[test]
+fn a_tolerance_with_the_zero_run_of_the_other_layout_stops() {
+    let mut short = tolerance_body();
+    short.extend([0; 2]);
+    short.extend(TOLERANCE_NEXT);
+    let (result, _) = read_object(&short, Some(10000), dimtol);
+    assert!(result.is_err());
+    let mut long = tolerance_body();
+    long.extend([0; 6]);
+    long.extend(TOLERANCE_NEXT);
+    let (result, end) = read_object(&long, Some(9000), dimtol);
+    assert!(result.is_ok());
+    assert_ne!(end, long.len() - TOLERANCE_NEXT.len());
+}
+
+#[test]
+fn a_tolerance_followed_by_strings_reads_three_strings_and_a_u32() {
+    let mut bytes = tolerance_body();
+    bytes.extend([0; 6]);
+    for _ in 0..3 {
+        bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    }
+    bytes.extend([0; 4]);
+    let body_end = bytes.len();
+    bytes.extend(TOLERANCE_NEXT);
+    let (result, end) = read_object(&bytes, Some(17000), dimtol);
+    assert!(result.is_ok());
+    assert_eq!(end, body_end);
+}
+
+/// A detail cabinet before its own fields: `fields` is the bytes after the
+/// block, `version` the file's.
+fn detail_cabinet(version: u32, fields: &[u8]) -> Vec<u8> {
+    let mut bytes = feature_bytes(version);
+    bytes.extend(fields);
+    bytes
+}
+
+/// The cabinet's u16 `0` and its two f64.
+fn cabinet_scalars() -> Vec<u8> {
+    let mut bytes = vec![0, 0];
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_detail_cabinet_before_10000_ends_in_two_zero_bytes_a_link_word_and_the_next_object() {
+    for word in [0x0098_u16, 0x07f8, 0x7fff] {
+        let mut fields = cabinet_scalars();
+        fields.extend([0, 0]);
+        fields.extend(word.to_le_bytes());
+        let cabinet_end = detail_cabinet(9000, &fields).len();
+        let mut bytes = detail_cabinet(9000, &fields);
+        bytes.extend(next_object());
+        let (result, end) = read_object(&bytes, Some(9000), detailcabinet);
+        assert!(result.is_ok(), "{word:#x}");
+        assert_eq!(end, cabinet_end, "{word:#x}");
+    }
+}
+
+#[test]
+fn a_detail_cabinet_before_10000_with_a_zero_or_class_word_stops() {
+    for word in [0_u16, 0x8005] {
+        let mut fields = cabinet_scalars();
+        fields.extend([0, 0]);
+        fields.extend(word.to_le_bytes());
+        let mut bytes = detail_cabinet(9000, &fields);
+        bytes.extend(next_object());
+        let (result, _) = read_object(&bytes, Some(9000), detailcabinet);
+        assert!(matches!(result, Err(Stop::Bad(_))), "{word:#x}");
+    }
+}
+
+#[test]
+fn a_detail_cabinet_before_10000_with_a_word_and_no_next_object_stops() {
+    let mut fields = cabinet_scalars();
+    fields.extend([0, 0, 0x98, 0]);
+    let mut bytes = detail_cabinet(9000, &fields);
+    bytes.extend([0x01, 0x00, 0x01, 0x00]);
+    let (result, _) = read_object(&bytes, Some(9000), detailcabinet);
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_detail_cabinet_from_10000_ends_in_two_zero_bytes_and_the_next_object() {
+    let mut fields = cabinet_scalars();
+    fields.extend([0, 0]);
+    let cabinet_end = detail_cabinet(10000, &fields).len();
+    let mut bytes = detail_cabinet(10000, &fields);
+    bytes.extend(next_object());
+    let (result, end) = read_object(&bytes, Some(10000), detailcabinet);
+    assert!(result.is_ok());
+    assert_eq!(end, cabinet_end);
+}
+
+#[test]
+fn a_detail_cabinet_from_10000_does_not_read_a_link_word() {
+    let mut fields = cabinet_scalars();
+    fields.extend([0, 0, 0x98, 0]);
+    let mut bytes = detail_cabinet(10000, &fields);
+    bytes.extend(next_object());
+    let (result, _) = read_object(&bytes, Some(10000), detailcabinet);
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+/// A `moFromEndSpec_c` body that starts on the sketch plane: the start type `0`, `stamp`, the u32 flag when `flag`,
+/// an f64 offset and an i32.
+fn from_end_start(stamp: [u8; 16], flag: bool) -> Vec<u8> {
+    let mut bytes = vec![0; 4];
+    bytes.extend(stamp);
+    if flag {
+        bytes.extend(1u32.to_le_bytes());
+    }
+    bytes.extend(0.25_f64.to_le_bytes());
+    bytes.extend((-1_i32).to_le_bytes());
+    bytes
+}
+
+/// The offset a `moFromEndSpec_c` read of `bytes` as a file of `version` returns, and where the read ended.
+fn read_from_end(bytes: &[u8], version: u32) -> Result<(V, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    let offset = fromendspec(&mut reader)?;
+    Ok((offset, reader.p))
+}
+
+#[test]
+fn a_sketch_plane_start_holds_a_stamp_of_any_bytes() {
+    let stamps = [
+        [0; 16],
+        [1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8, 9, 10, 11, 12],
+        [1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 9, 10, 11, 12],
+        [0xff; 16],
+    ];
+    for stamp in stamps {
+        for (version, flag) in [(14000, false), (16000, true), (19000, true)] {
+            let bytes = from_end_start(stamp, flag);
+            assert_eq!(
+                read_from_end(&bytes, version),
+                Ok((V::from(0.25), bytes.len())),
+                "{stamp:?} {version}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sketch_plane_start_with_another_start_type_or_too_few_bytes_is_refused() {
+    let mut bytes = from_end_start([0; 16], true);
+    bytes[0] = 7;
+    assert!(read_from_end(&bytes, 16000).is_err());
+    let bytes = from_end_start([0; 16], true);
+    assert!(read_from_end(&bytes[..bytes.len() - 5], 16000).is_err());
+    assert!(read_from_end(&bytes[..10], 16000).is_err());
+}
+
+/// A cut-list sort-options body of `words` u16 after its u32 `1`, then a declared `suObList`.
+fn sort_options(words: &[u16]) -> Vec<u8> {
+    let mut bytes = 1u32.to_le_bytes().to_vec();
+    for word in words {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend(LIST);
+    bytes
+}
+
+fn read_sort_options(bytes: &[u8]) -> Result<usize, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    cutlistsort(&mut reader)?;
+    Ok(reader.p)
+}
+
+#[test]
+fn cut_list_sort_options_hold_two_or_three_u16_before_the_next_object() {
+    assert_eq!(read_sort_options(&sort_options(&[0, 0x31])), Ok(8));
+    assert_eq!(read_sort_options(&sort_options(&[0, 0x91, 0x31])), Ok(10));
+    assert_eq!(read_sort_options(&sort_options(&[0, 0, 0])), Ok(10));
+}
+
+#[test]
+fn cut_list_sort_options_cut_short_by_the_stream_end_are_refused() {
+    let bytes = sort_options(&[0, 0x31]);
+    assert!(read_sort_options(&bytes[..7]).is_err());
+    assert!(read_sort_options(&[1, 0, 0, 0, 0, 0, 0x31, 0, 0xaa]).is_err());
+}
+
+/// A cut-list item lead: `zeros` zero bytes, `words` as u32 and `after` zero bytes.
+fn item_lead(zeros: usize, words: &[u32], after: usize) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    for word in words {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.resize(bytes.len() + after, 0);
+    bytes
+}
+
+fn item_lead_is_read(bytes: &[u8]) -> Result<bool, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    cut_item_lead(&reader, bytes.len())
+}
+
+#[test]
+fn a_cut_list_item_lead_holds_a_count_identifiers_three_words_and_u32_one() {
+    let cases: [&[u32]; 5] = [
+        &[1, 0x65, u32::MAX, 0, 0, 1],
+        &[1, 0x67, 0x5e, 0x67, 0x5a, 1],
+        &[2, 0x68, 0x67, 0x5e, 0x68, 0x9a, 1],
+        &[3, 0x69, 0x68, 0x67, 0x5e, 0x69, 0x98, 1],
+        &[4, 0x6a, 0x69, 0x68, 0x67, 0x5e, 0x6a, 0x5a, 1],
+    ];
+    for words in cases {
+        for (zeros, after) in [(0, 0), (8, 12)] {
+            assert_eq!(
+                item_lead_is_read(&item_lead(zeros, words, after)),
+                Ok(true),
+                "{words:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cut_list_item_lead_with_an_i32_minus_one_anywhere_is_accepted() {
+    let mut bytes = vec![0x11; 9];
+    bytes.extend([0xff; 4]);
+    bytes.extend([0x22; 3]);
+    assert_eq!(item_lead_is_read(&bytes), Ok(true));
+}
+
+#[test]
+fn a_cut_list_item_lead_of_another_shape_is_refused() {
+    let cases: [&[u32]; 5] = [
+        &[0, 0x65, 1],
+        &[65, 0x65, 1],
+        &[1, 0x65, 0x5e, 0x66, 0x5a, 2],
+        &[2, 0x68, 0x67, 0x5e, 0x68, 0x9a],
+        &[2, 0x68, 0x67, 0x5e, 0x68],
+    ];
+    for words in cases {
+        assert_eq!(
+            item_lead_is_read(&item_lead(8, words, 4)),
+            Ok(false),
+            "{words:?}"
+        );
+    }
+    let mut bytes = item_lead(8, &[1, 0x65, 0x5e, 0x66, 0x5a, 1], 4);
+    let last = bytes.len() - 1;
+    bytes[last] = 1;
+    assert_eq!(item_lead_is_read(&bytes), Ok(false));
+    assert_eq!(item_lead_is_read(&item_lead(12, &[], 0)), Ok(false));
+}
+
+/// A framed UTF-16 `CString` of `text`.
+fn cut_string(text: &str) -> Vec<u8> {
+    let mut bytes = vec![
+        0xff,
+        0xfe,
+        0xff,
+        u8::try_from(text.len()).expect("short text"),
+    ];
+    for unit in text.encode_utf16() {
+        bytes.extend(unit.to_le_bytes());
+    }
+    bytes
+}
+
+/// A cut-list item with a property list: a lead of one identifier, ten zero bytes, the property count,
+/// `properties` properties and a component declaration.
+fn cut_item_with_properties(properties: u32) -> Vec<u8> {
+    let mut bytes = item_lead(4, &[1, 0x65, u32::MAX, 0, 0, 1], 10);
+    bytes.extend(properties.to_le_bytes());
+    for index in 0..properties {
+        bytes.extend(cut_string(&format!("n{index}")));
+        bytes.extend(cut_string("t"));
+        bytes.extend(cut_string("e"));
+        bytes.extend([0; 8]);
+        bytes.extend(cut_string("v"));
+        for word in [1_u32, 1, 0] {
+            bytes.extend(word.to_le_bytes());
+        }
+    }
+    bytes.extend(b"\xff\xff\x01\x00\x0f\x00moCompFeature_c");
+    bytes
+}
+
+fn read_item_properties(bytes: &[u8]) -> (Result<bool, Stop>, usize) {
+    let mut padded = bytes.to_vec();
+    padded.extend([0; 64]);
+    read_object_bool(&padded, cut_item_properties)
+}
+
+fn read_object_bool(
+    bytes: &[u8],
+    read: impl FnOnce(&mut Reader<'_>) -> Result<bool, Stop>,
+) -> (Result<bool, Stop>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    let result = read(&mut reader);
+    (result, reader.p)
+}
+
+#[test]
+fn a_cut_list_item_property_list_ends_at_the_component() {
+    for properties in [1_u32, 3, 17] {
+        let bytes = cut_item_with_properties(properties);
+        let component = bytes.len() - b"\xff\xff\x01\x00\x0f\x00moCompFeature_c".len();
+        assert_eq!(
+            read_item_properties(&bytes),
+            (Ok(true), component),
+            "{properties}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_list_item_property_list_without_a_component_is_refused() {
+    let mut bytes = cut_item_with_properties(2);
+    let cut = bytes.len() - b"\xff\xff\x01\x00\x0f\x00moCompFeature_c".len();
+    bytes.truncate(cut);
+    bytes.extend([0x11; 8]);
+    let (result, _) = read_item_properties(&bytes);
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+#[test]
+fn a_cut_list_item_without_a_property_count_or_with_another_lead_is_not_a_property_list() {
+    let mut no_count = item_lead(4, &[1, 0x65, u32::MAX, 0, 0, 1], 10);
+    no_count.extend(cut_string("a"));
+    assert_eq!(read_item_properties(&no_count).0, Ok(false));
+    let mut other_lead = item_lead(4, &[1, 0x65, u32::MAX, 0, 0, 2], 10);
+    other_lead.extend(1_u32.to_le_bytes());
+    other_lead.extend(cut_string("a"));
+    assert_eq!(read_item_properties(&other_lead).0, Ok(false));
+}
+
+/// The flag words of a sheet-metal feature, then four bytes that the read leaves.
+fn sheet_flag_words(flag: u32, zero: u32) -> Vec<u8> {
+    let mut bytes = flag.to_le_bytes().to_vec();
+    bytes.extend(zero.to_le_bytes());
+    bytes.extend([0xaa; 4]);
+    bytes
+}
+
+fn read_sheet_flags(bytes: &[u8]) -> Result<usize, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    sheet_metal_flags(&mut reader)?;
+    Ok(reader.p)
+}
+
+#[test]
+fn a_sheet_metal_flag_word_is_zero_or_one_before_u32_zero() {
+    for flag in [0, 1] {
+        assert_eq!(
+            read_sheet_flags(&sheet_flag_words(flag, 0)),
+            Ok(8),
+            "{flag}"
+        );
+    }
+    for (flag, zero) in [(2, 0), (0, 1), (1, 1), (u32::MAX, 0)] {
+        assert!(
+            read_sheet_flags(&sheet_flag_words(flag, zero)).is_err(),
+            "{flag} {zero}"
+        );
+    }
+    assert!(read_sheet_flags(&[1, 0, 0, 0, 0, 0]).is_err());
+}
+
+#[test]
+fn a_base_flange_tail_is_one_of_five_lengths() {
+    for length in [71, 74, 75, 77, 79] {
+        assert!(BASE_FLANGE_TAILS.contains(&length), "{length}");
+    }
+    for length in [0, 70, 72, 73, 76, 78, 80] {
+        assert!(!BASE_FLANGE_TAILS.contains(&length), "{length}");
+    }
+}
+
+/// The 67-byte trailer that ends a bend's block.
+fn bend_trailer() -> Vec<u8> {
+    let mut bytes = 1.0_f64.to_le_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend([0xff; 8]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 30]);
+    bytes.extend([0xff; 12]);
+    bytes
+}
+
+/// A bend's block of `length` bytes (a head, filler and the trailer), the flange's feature-object block (twelve zero
+/// bytes, 35 bytes and a block tail whose +55 string is empty), then `after` filler bytes.
+fn bend_block_and_flange_block(length: usize, after: usize) -> (Vec<u8>, usize) {
+    let trailer = bend_trailer();
+    let mut bytes = vec![0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 1];
+    bytes.resize(length - trailer.len(), 0x11);
+    bytes.extend(&trailer);
+    bytes.extend([0; 12]);
+    bytes.extend([0x22; 35]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    let string_end = bytes.len();
+    bytes.extend([0x00, 0xff, 0xff, 0x00, 0x00]);
+    bytes.resize(string_end + 54, 0x33);
+    bytes.extend([2, 0]);
+    bytes.resize(string_end + 64 + 142 + after, 0x44);
+    (bytes, string_end)
+}
+
+#[test]
+fn a_bend_trailer_is_found_within_the_window() {
+    let mut bytes = vec![0x11; 30];
+    bytes.extend(bend_trailer());
+    bytes.extend([0x11; 10]);
+    assert_eq!(
+        with_reader(&bytes, |r| bend_trailer_end(r, 0)),
+        Some(30 + 67)
+    );
+    assert_eq!(with_reader(&bytes, |r| bend_trailer_end(r, 31)), None);
+    let mut far = vec![0x11; 400];
+    far.extend(bend_trailer());
+    assert_eq!(with_reader(&far, |r| bend_trailer_end(r, 0)), None);
+    for byte in [0, 8, 9, 17, 21, 25, 54, 55, 66] {
+        let mut changed = bytes.clone();
+        changed[30 + byte] ^= 0x01;
+        assert_eq!(
+            with_reader(&changed, |r| bend_trailer_end(r, 0)),
+            None,
+            "{byte}"
+        );
+    }
+}
+
+#[test]
+fn the_displays_of_a_bend_begin_after_the_flange_block() {
+    for length in [215, 287] {
+        let (bytes, string_end) = bend_block_and_flange_block(length, 6);
+        assert_eq!(
+            with_reader(&bytes, |r| bend_displays_at(r, 0)),
+            Ok(Some(string_end + 64 + 142)),
+            "{length}"
+        );
+        assert_eq!(
+            with_reader(&bytes, |r| bend_displays_at(r, 20)),
+            Ok(Some(string_end + 64 + 142)),
+            "{length}"
+        );
+    }
+}
+
+#[test]
+fn a_bend_block_with_a_wrong_head_or_flange_block_has_no_later_form() {
+    let (good, string_end) = bend_block_and_flange_block(215, 6);
+    let mut head = good.clone();
+    head[4] = 9;
+    let mut zeros = good.clone();
+    zeros[215 + 5] = 1;
+    let mut tail = good.clone();
+    tail[string_end + 54] = 3;
+    let short = good[..string_end + 20].to_vec();
+    for (name, bytes) in [
+        ("head", head),
+        ("zeros", zeros),
+        ("tail", tail),
+        ("short", short),
+    ] {
+        assert_eq!(
+            with_reader(&bytes, |r| bend_displays_at(r, 0)),
+            Ok(None),
+            "{name}"
+        );
+    }
+    let (odd, _) = bend_block_and_flange_block(250, 0);
+    assert_eq!(with_reader(&odd, |r| bend_displays_at(r, 0)), Ok(None));
+}
+
+/// A class declaration of `name`.
+fn declaration(name: &str) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
+    bytes.extend(u16::try_from(name.len()).expect("length").to_le_bytes());
+    bytes.extend(name.as_bytes());
+    bytes
+}
+
+/// A name `CString` of `name`, the eight bytes after it and the object identifier `id`.
+fn name_and_id(name: &str, id: u32) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(name.len()).expect("length")];
+    for unit in name.encode_utf16() {
+        bytes.extend(unit.to_le_bytes());
+    }
+    bytes.extend([0, 0, 0, 0, 0, 0, 0, 0x40]);
+    bytes.extend(id.to_le_bytes());
+    bytes.extend([0; 4]);
+    bytes
+}
+
+/// The class map with `moNodeName_c` at index 4.
+fn node_name_known() -> HashMap<u32, Arc<str>> {
+    HashMap::from([(4, Arc::from("moNodeName_c")), (5, Arc::from("Other_c"))])
+}
+
+fn with_known_reader<T>(bytes: &[u8], read: impl FnOnce(&Reader<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, node_name_known(), 0, None);
+    read(&reader)
+}
+
+#[test]
+fn a_class_declaration_is_found_by_its_end() {
+    let mut bytes = vec![0x11; 5];
+    bytes.extend(declaration("moLongClassName_c"));
+    let end = bytes.len();
+    assert_eq!(
+        with_reader(&bytes, |r| declared_class_start(r, end)),
+        Ok(Some(5))
+    );
+    assert_eq!(
+        with_reader(&bytes, |r| declared_class_start(r, end - 1)),
+        Ok(None)
+    );
+    let mut wrong_length = bytes.clone();
+    wrong_length[9] += 1;
+    assert_eq!(
+        with_reader(&wrong_length, |r| declared_class_start(r, end)),
+        Ok(None)
+    );
+    let mut bad_name = bytes.clone();
+    bad_name[12] = b' ';
+    assert_eq!(
+        with_reader(&bad_name, |r| declared_class_start(r, end)),
+        Ok(None)
+    );
+}
+
+#[test]
+fn a_named_object_opens_with_a_known_class_or_a_declaration() {
+    let mut known = vec![0x11; 6];
+    known.extend([0x10, 0x80, 0x04, 0x80]);
+    let known_cursor = known.len();
+    known.extend(name_and_id("Bend1", 7));
+    let mut declared = vec![0x11; 6];
+    declared.extend(declaration("moExampleFeature_c"));
+    declared.extend([0x04, 0x80]);
+    let declared_cursor = declared.len();
+    declared.extend(name_and_id("Hem1", 8));
+    for with_declarations in [false, true] {
+        assert_eq!(
+            with_known_reader(&known, |r| named_object_start(
+                r,
+                known_cursor,
+                with_declarations
+            )),
+            Ok(Some(6)),
+            "{with_declarations}"
+        );
+    }
+    assert_eq!(
+        with_known_reader(&declared, |r| named_object_start(r, declared_cursor, false)),
+        Ok(None)
+    );
+    assert_eq!(
+        with_known_reader(&declared, |r| named_object_start(r, declared_cursor, true)),
+        Ok(Some(6))
+    );
+    let mut other = known.clone();
+    other[8] = 0x05;
+    assert_eq!(
+        with_known_reader(&other, |r| named_object_start(r, known_cursor, true)),
+        Ok(None)
+    );
+    assert_eq!(
+        with_known_reader(&known, |r| named_object_start(r, known_cursor + 1, true)),
+        Ok(None)
+    );
+}
+
+#[test]
+fn a_parameter_object_has_no_identifier() {
+    let mut bytes = vec![0x10, 0x80, 0x04, 0x80];
+    bytes.extend(name_and_id("D1", u32::MAX));
+    let cursor = 4;
+    assert!(!with_known_reader(&bytes, |r| named_object_has_id(
+        r, cursor
+    )));
+    let mut feature = vec![0x10, 0x80, 0x04, 0x80];
+    feature.extend(name_and_id("D1", 93));
+    assert!(with_known_reader(&feature, |r| named_object_has_id(
+        r, cursor
+    )));
+    assert!(!with_known_reader(&feature[..20], |r| named_object_has_id(
+        r, cursor
+    )));
+}
+
+#[test]
+fn the_next_named_object_after_a_bend_skips_parameter_objects() {
+    let mut bytes = vec![0x11; 7];
+    bytes.extend([0x46, 0x80, 0x04, 0x80]);
+    bytes.extend(name_and_id("D3", u32::MAX));
+    bytes.extend([0x11; 40]);
+    bytes.extend(declaration("moTemplateFlatPattern_c"));
+    let wanted = bytes.len() - declaration("moTemplateFlatPattern_c").len();
+    bytes.extend([0x04, 0x80]);
+    bytes.extend(name_and_id("Flat-Pattern", 93));
+    bytes.extend([0x11; 20]);
+    assert_eq!(
+        with_known_reader(&bytes, |r| next_named_object(r, 0, 1024, true)),
+        Ok(Some(wanted))
+    );
+    assert_eq!(
+        with_known_reader(&bytes, |r| next_named_object(r, 0, 60, true)),
+        Ok(None)
+    );
+    // The earlier form accepts the parameter object's known class tag and skips the declaration.
+    assert_eq!(
+        with_known_reader(&bytes, |r| next_named_object(r, 0, 1024, false)),
+        Ok(Some(7))
+    );
+}
+
+/// A `moFeatureDimHandle_c` body in a file of `swVersion` `version`: 42 bytes, the middle bytes of the version,
+/// the bytes before the i32 `-1`, six zero bytes and a null pointer.
+fn feature_dimension_handle(version: u32) -> Vec<u8> {
+    let mut bytes = vec![0x07; 42];
+    if version < 11000 {
+        bytes.extend([0; 14]);
+    } else {
+        bytes.extend([0xff; 16]);
+        bytes.extend([0; 20]);
+        bytes.extend([0; 2]);
+    }
+    bytes.extend([0x00, 0xff, 0xff, 0xff, 0xff]);
+    bytes.extend([0; 6]);
+    bytes.extend([0, 0]);
+    bytes
+}
+
+#[test]
+fn a_dimension_handle_before_11000_writes_fourteen_zero_bytes_after_its_first_42() {
+    for version in [9000, 10000] {
+        let bytes = feature_dimension_handle(version);
+        let (result, end) = read_object(&bytes, Some(version), featdimhandle);
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(end, bytes.len(), "{version}");
+    }
+}
+
+#[test]
+fn a_dimension_handle_from_11000_writes_sixteen_ff_bytes_after_its_first_42() {
+    let bytes = feature_dimension_handle(11000);
+    let (result, end) = read_object(&bytes, Some(11000), featdimhandle);
+    assert!(result.is_ok());
+    assert_eq!(end, bytes.len());
+}
+
+#[test]
+fn a_dimension_handle_of_the_other_layout_stops() {
+    let (before, _) = read_object(&feature_dimension_handle(11000), Some(10000), featdimhandle);
+    assert!(matches!(before, Err(Stop::Bad(_))));
+    let (after, _) = read_object(&feature_dimension_handle(10000), Some(11000), featdimhandle);
+    assert!(matches!(after, Err(Stop::Bad(_))));
+}
+
+/// A `moFavoriteHandle_c` body up to its tail: 206 bytes, four empty `CString` values, 92 bytes, two empty
+/// values, 12 bytes, an empty value, 40 bytes, `last` as the last value when it is `Some`, and a class
+/// declaration.
+fn favourite_handle(last: Option<&[u8]>) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut bytes = vec![0; 206];
+    for _ in 0..4 {
+        bytes.extend(empty);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(empty);
+    bytes.extend(empty);
+    bytes.extend([0; 12]);
+    bytes.extend(empty);
+    bytes.extend([0; 40]);
+    if let Some(last) = last {
+        bytes.extend(last);
+    }
+    bytes.extend(b"\xff\xff\x01\x00\x0f\x00moCompFeature_c");
+    bytes
+}
+
+#[test]
+fn a_favourite_handle_before_11000_writes_no_string_after_its_last_40_bytes() {
+    for version in [9000, 10000] {
+        let bytes = favourite_handle(None);
+        let end = bytes.len() - b"\xff\xff\x01\x00\x0f\x00moCompFeature_c".len();
+        let (result, at) = read_object(&bytes, Some(version), favhandle);
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(at, end, "{version}");
+    }
+}
+
+#[test]
+fn a_favourite_handle_from_11000_writes_a_string_after_its_last_40_bytes() {
+    let bytes = favourite_handle(Some(&[0xff, 0xfe, 0xff, 0x00]));
+    let end = bytes.len() - b"\xff\xff\x01\x00\x0f\x00moCompFeature_c".len();
+    let (result, at) = read_object(&bytes, Some(11000), favhandle);
+    assert!(result.is_ok());
+    assert_eq!(at, end);
+}
+
+#[test]
+fn a_favourite_handle_from_11000_without_a_string_after_its_last_40_bytes_stops() {
+    let (result, _) = read_object(&favourite_handle(None), Some(11000), favhandle);
+    assert!(matches!(result, Err(Stop::Bad(_))));
+}
+
+/// The class map with `moNodeName_c` at index 4 and a display class at index 6.
+fn display_known() -> HashMap<u32, Arc<str>> {
+    HashMap::from([
+        (4, Arc::from("moNodeName_c")),
+        (6, Arc::from("moDisplayRadialDim_c")),
+    ])
+}
+
+/// Runs `read` on a reader over `bytes` that holds a display class, at the depth of a display object inside a bend.
+fn with_display_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, display_known(), 0, None);
+    reader.depth = 2;
+    read(&mut reader)
+}
+
+/// A display object of the flange: its class tag, the lead (sixteen zero bytes and the marks), the rest of the 151
+/// bytes before the identifier count, a count of `0`, 261 bytes, an empty `CString`, 132 bytes and two null pointers.
+fn flange_display() -> Vec<u8> {
+    let mut bytes = vec![0x06, 0x80];
+    let mut head = vec![0_u8; 151];
+    head[16..25].copy_from_slice(&[0xff, 0xff, 0, 0, 3, 0xff, 0xff, 0xff, 0xff]);
+    bytes.extend(head);
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend([0; 261]);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes.extend([0; 132]);
+    bytes.extend([0; 4]);
+    bytes
+}
+
+#[test]
+fn a_display_object_has_a_lead_of_zero_bytes_and_marks_after_its_class() {
+    let display = flange_display();
+    assert_eq!(
+        with_display_reader(&display, |r| display_object_at(r, 0)),
+        Ok(true)
+    );
+    for byte in [2, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26] {
+        let mut changed = display.clone();
+        changed[byte] ^= 0x01;
+        assert_eq!(
+            with_display_reader(&changed, |r| display_object_at(r, 0)),
+            Ok(false),
+            "{byte}"
+        );
+    }
+    let mut other_class = display.clone();
+    other_class[0] = 0x05;
+    assert_eq!(
+        with_display_reader(&other_class, |r| display_object_at(r, 0)),
+        Ok(false)
+    );
+    let mut declared = declaration("moDisplayDistanceDim_c");
+    declared.extend(&display[2..]);
+    assert_eq!(
+        with_display_reader(&declared, |r| display_object_at(r, 0)),
+        Ok(true)
+    );
+    declared[40] = 1;
+    assert_eq!(
+        with_display_reader(&declared, |r| display_object_at(r, 0)),
+        Ok(false)
+    );
+}
+
+#[test]
+fn the_next_display_object_is_the_first_one_within_the_window() {
+    let mut bytes = vec![0x11; 30];
+    let start = bytes.len();
+    bytes.extend(flange_display());
+    bytes.extend([0x11; 8]);
+    assert_eq!(
+        with_display_reader(&bytes, |r| next_display_object(r, 0, 400)),
+        Ok(Some(start))
+    );
+    assert_eq!(
+        with_display_reader(&bytes, |r| next_display_object(r, start, 400)),
+        Ok(Some(start))
+    );
+    assert_eq!(
+        with_display_reader(&bytes, |r| next_display_object(r, 0, 30)),
+        Ok(None)
+    );
+    assert_eq!(
+        with_display_reader(&bytes, |r| next_display_object(r, start + 1, 400)),
+        Ok(None)
+    );
+}
+
+/// A bend's block and flange block, then three display objects (the first followed by 24 bytes of its favourite
+/// handle's view block, the second by 157 bytes, the third by 590 bytes of other data), and the next named object,
+/// which opens with a class declaration and has the object identifier `next_id`.
+fn bend_tail_with_gaps(next_id: u32) -> (Vec<u8>, usize) {
+    let (mut bytes, _) = bend_block_and_flange_block(215, 0);
+    bytes.extend(flange_display());
+    bytes.extend([0x11; 24]);
+    bytes.extend(flange_display());
+    bytes.extend([0x11; 157]);
+    bytes.extend(flange_display());
+    bytes.extend([0x22; 590]);
+    let wanted = bytes.len();
+    bytes.extend(declaration("moTemplateFlatPattern_c"));
+    bytes.extend([0x04, 0x80]);
+    bytes.extend(name_and_id("Flat-Pattern", next_id));
+    bytes.extend([0x11; 20]);
+    (bytes, wanted)
+}
+
+#[test]
+fn the_flange_displays_of_a_bend_are_read_across_the_view_blocks_between_them() {
+    let (bytes, wanted) = bend_tail_with_gaps(93);
+    let (end, read_at) = with_display_reader(&bytes, |r| {
+        let mut dims = Vec::new();
+        (bend_later_tail(r, &mut dims), (r.p, dims.len()))
+    });
+    assert_eq!(end, Ok(wanted));
+    // The three flange display objects were read, and the read stood after the third.
+    assert_eq!(read_at.1, 3);
+    assert_eq!(read_at.0, wanted - 590);
+}
+
+#[test]
+fn the_flange_displays_of_a_bend_stop_at_a_named_object() {
+    let (mut bytes, _) = bend_block_and_flange_block(215, 0);
+    bytes.extend(flange_display());
+    bytes.extend([0x11; 24]);
+    let named = bytes.len();
+    bytes.extend(declaration("moTemplateFlatPattern_c"));
+    bytes.extend([0x04, 0x80]);
+    bytes.extend(name_and_id("Flat-Pattern", 93));
+    bytes.extend([0x11; 10]);
+    bytes.extend(flange_display());
+    bytes.extend([0x11; 20]);
+    let (end, read_at) = with_display_reader(&bytes, |r| {
+        let mut dims = Vec::new();
+        (bend_later_tail(r, &mut dims), (r.p, dims.len()))
+    });
+    assert_eq!(end, Ok(named));
+    assert_eq!(read_at.1, 1);
+}
+
+#[test]
+fn a_bend_whose_next_named_object_is_a_parameter_object_has_no_later_tail() {
+    let (bytes, _) = bend_tail_with_gaps(u32::MAX);
+    let (end, _) = with_display_reader(&bytes, |r| {
+        let mut dims = Vec::new();
+        (bend_later_tail(r, &mut dims), r.p)
+    });
+    assert!(matches!(end, Err(Stop::Bad(_))));
+}
+
+/// The body of a favourite handle up to its flag word: 206 bytes, four empty `CString`s, 92 bytes, two empty
+/// `CString`s, 12 bytes, an empty `CString`, 40 bytes and an empty `CString`; then `flag`.
+fn favourite_handle_with_flag(flag: u32) -> Vec<u8> {
+    let empty = [0xff, 0xfe, 0xff, 0x00];
+    let mut bytes = vec![0_u8; 206];
+    for _ in 0..4 {
+        bytes.extend(empty);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(empty);
+    bytes.extend(empty);
+    bytes.extend([0; 12]);
+    bytes.extend(empty);
+    bytes.extend([0; 40]);
+    bytes.extend(empty);
+    bytes.extend(flag.to_le_bytes());
+    bytes
+}
+
+/// The position after the favourite handle `bytes` that `favhandle` reads.
+fn favourite_handle_end(bytes: &[u8]) -> Result<usize, Stop> {
+    with_display_reader(bytes, |r| favhandle(r).map(|_| r.p))
+}
+
+#[test]
+fn a_favourite_handle_with_the_view_flag_and_a_display_after_30_bytes_ends_at_the_display() {
+    for flag in [0x0001_0001_u32, 0x0001_0000, 0x0001_0080] {
+        let mut bytes = favourite_handle_with_flag(flag);
+        let flag_end = bytes.len();
+        bytes.extend([0; 30]);
+        bytes.extend(flange_display());
+        assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + 30), "{flag:#x}");
+    }
+}
+
+#[test]
+fn a_favourite_handle_with_the_view_flag_and_no_display_after_30_bytes_reads_its_view_fields() {
+    let mut bytes = favourite_handle_with_flag(0x0001_0001);
+    let flag_end = bytes.len();
+    bytes.extend([0; 85]);
+    bytes.extend(flange_display());
+    assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + 85));
+
+    let mut broken = favourite_handle_with_flag(0x0001_0001);
+    broken.extend([0; 30]);
+    let mut display = flange_display();
+    display[20] ^= 0x01;
+    broken.extend(display);
+    broken.extend([0; 85]);
+    assert_eq!(
+        favourite_handle_end(&broken),
+        Ok(favourite_handle_with_flag(0x0001_0001).len() + 85)
+    );
+}
+
+#[test]
+fn a_favourite_handle_without_the_view_flag_keeps_its_short_form() {
+    let mut bytes = favourite_handle_with_flag(1);
+    let flag_end = bytes.len();
+    bytes.extend([0; 30]);
+    bytes.extend(flange_display());
+    assert_eq!(favourite_handle_end(&bytes), Ok(flag_end + 30));
+}
+
+/// A plane by references: its class declaration, the 145 bytes of its plane data, a null first reference and `tail`,
+/// then a `moNodeName_c` tag and zero bytes.
+fn plane_by_references(tail: &[u8]) -> Vec<u8> {
+    let mut bytes = declaration("moPerLinePtRefPlnData_c");
+    bytes.extend([0; 48]);
+    bytes.push(0);
+    bytes.extend([0; 32]);
+    bytes.push(0);
+    bytes.extend([0; 32]);
+    bytes.extend([0; 6]);
+    bytes.extend([0; 9]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 12]);
+    bytes.extend([0, 0]);
+    bytes.extend(tail);
+    bytes.extend([0x04, 0x80]);
+    bytes.extend([0; 100]);
+    bytes
+}
+
+/// The position after the plane by references in `bytes`, read through its class declaration.
+fn read_plane_by_references(bytes: &[u8]) -> Result<usize, Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, node_name_known(), 0, None);
+    reader.ptr(None).map(|_| reader.p)
+}
+
+#[test]
+fn a_plane_by_references_ends_with_the_tail_of_a_reference_curve() {
+    let tail = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let bytes = plane_by_references(&tail);
+    let end = bytes.len() - 102;
+    assert_eq!(read_plane_by_references(&bytes), Ok(end));
+}
+
+#[test]
+fn a_plane_by_references_with_another_tail_is_refused() {
+    for changed in [4, 8, 13] {
+        let mut tail = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        tail[changed] = 2;
+        let bytes = plane_by_references(&tail);
+        assert!(
+            matches!(read_plane_by_references(&bytes), Err(Stop::Bad(_))),
+            "{changed}"
+        );
+    }
 }

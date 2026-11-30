@@ -2577,10 +2577,8 @@ pub(crate) mod cut_list_folder_tail {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
-    /// Offset of `one_after_zeros` (`u32`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const ONE_AFTER_ZEROS: usize = 35;
-    /// Stated value of `one_after_zeros` (`u32`). Spec §Extrusion feature objects.
-    pub(crate) const ONE_AFTER_ZEROS_VALUE: u32 = 0x0000_0001;
+    /// Offset of `flag_after_zeros` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG_AFTER_ZEROS: usize = 35;
     /// Offset of `one_last` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const ONE_LAST: usize = 39;
     /// Stated value of `one_last` (`u32`). Spec §Extrusion feature objects.
@@ -2603,6 +2601,38 @@ pub(crate) mod cut_list_sort_head {
     pub(crate) const ZEROS: usize = 4;
     /// Stated value of `zeros` (`bytes[6]`). Spec §Extrusion feature objects.
     pub(crate) const ZEROS_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `detail_cabinet_link_tail` record.
+///
+/// Spec §2.3. Record length 4 B.
+///
+/// ```text
+/// The bytes a detail cabinet writes after its two f64 in a file whose `swVersion` is below 10000, before the next object.
+/// ```
+pub(crate) mod detail_cabinet_link_tail {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 4;
+    /// Offset of `zeros` (`bytes[2]`). Spec §2.3.
+    pub(crate) const ZEROS: usize = 0;
+    /// Stated value of `zeros` (`bytes[2]`). Spec §2.3.
+    pub(crate) const ZEROS_VALUE: [u8; 2] = [0x00, 0x00];
+    /// Offset of `word` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const WORD: usize = 2;
+}
+
+/// Byte offsets for the `sketch_relation_head_before_10000` record.
+///
+/// Spec §Sketch objects. Record length 30 B.
+///
+/// ```text
+/// The bytes a sketch relation writes after its i32 `-1` in a file whose `swVersion` is below 10000, before its operand handles.
+/// ```
+pub(crate) mod sketch_relation_head_before_10000 {
+    /// Stated value of `zeros` (`bytes[14]`). Spec §Sketch objects.
+    pub(crate) const ZEROS_VALUE: [u8; 14] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
 }
 
 /// Byte offsets for the `weldment_feature_own_bytes` record.
@@ -4097,4 +4127,124 @@ pub(crate) mod profile_line_side_words {
     pub(crate) const NEXT_SIDE: usize = 84;
     /// Offset of `identity` (`u32`, little-endian). Spec §5.
     pub(crate) const IDENTITY: usize = 88;
+}
+
+/// Byte offsets for the `sketch_dimension_parameter_trailer` record.
+///
+/// Spec §Sketch objects. Record length 32 B.
+///
+/// ```text
+/// The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer.
+/// ```
+pub(crate) mod sketch_dimension_parameter_trailer {
+    /// Offset of `operand_count` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const OPERAND_COUNT: usize = 24;
+    /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const WORD: usize = 26;
+}
+
+/// Byte offsets for the `sketch_dimension_parameter_trailer_before_10000` record.
+///
+/// Spec §Sketch objects. Record length 32 B.
+///
+/// ```text
+/// The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer in a file whose swVersion is below 10000.
+/// ```
+pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
+    /// Offset of `operand_count` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const OPERAND_COUNT: usize = 22;
+    /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const WORD: usize = 24;
+}
+
+/// Byte offsets for the `from_end_spec_stamped_start` record.
+///
+/// Spec §Extrusion feature objects. Record length 20 B.
+pub(crate) mod from_end_spec_stamped_start {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `start_type` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const START_TYPE: usize = 0;
+    /// Stated value of `start_type` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const START_TYPE_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `sheet_metal_flag_words` record.
+///
+/// Spec §Extrusion feature objects. Record length 8 B.
+pub(crate) mod sheet_metal_flag_words {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 0;
+    /// Offset of `zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 4;
+    /// Stated value of `zero` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `bend_block_trailer` record.
+///
+/// Spec §Extrusion feature objects. Record length 67 B.
+pub(crate) mod bend_block_trailer {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 67;
+    /// Offset of `scale` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SCALE: usize = 0;
+    /// Stated value of `scale` (`f64`). Spec §Extrusion feature objects.
+    pub(crate) const SCALE_VALUE: f64 = 1.0;
+    /// Offset of `flag` (`u8`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 8;
+    /// Stated value of `flag` (`u8`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG_VALUE: u8 = 0;
+    /// Offset of `minus_ones` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONES: usize = 9;
+    /// Offset of `one_first` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ONE_FIRST: usize = 17;
+    /// Stated value of `one_first` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_FIRST_VALUE: u32 = 0x0000_0001;
+    /// Offset of `one_second` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ONE_SECOND: usize = 21;
+    /// Stated value of `one_second` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_SECOND_VALUE: u32 = 0x0000_0001;
+    /// Offset of `zeros` (`bytes[30]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 25;
+    /// Offset of `end_marks` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const END_MARKS: usize = 55;
+}
+
+/// Byte offsets for the `bend_flange_block_lead` record.
+///
+/// Spec §Extrusion feature objects. Record length 47 B.
+pub(crate) mod bend_flange_block_lead {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 47;
+    /// Offset of `zeros` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 0;
+    /// Offset of `body` (`bytes[35]`). Spec §Extrusion feature objects.
+    pub(crate) const BODY: usize = 12;
+}
+
+/// Byte offsets for the `block_definition_identity` record.
+///
+/// Spec §Extrusion feature objects. Record length 20 B.
+///
+/// ```text
+/// The identity a sketch block definition writes after the two zero counts of its plane trailer.
+/// ```
+pub(crate) mod block_definition_identity {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 20;
+}
+
+/// Byte offsets for the `display_object_lead` record.
+///
+/// Spec §Extrusion feature objects. Record length 25 B.
+pub(crate) mod display_object_lead {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `zeros` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 0;
+    /// Offset of `marks` (`bytes[9]`). Spec §Extrusion feature objects.
+    pub(crate) const MARKS: usize = 16;
 }

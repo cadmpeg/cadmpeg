@@ -3,8 +3,8 @@
 use super::reader::{Reader, Stop};
 use super::Status;
 use crate::test_support::carchive::{
-    config_object_stream, integer_parameter_body, real_parameter_body, resolved_features_stream,
-    toleranced_and_integer_parameters_stream,
+    config_object_stream, integer_parameter_body, named_feature_object, real_parameter_body,
+    resolved_features_stream, toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use std::collections::{BTreeMap, HashMap};
@@ -39,6 +39,51 @@ fn walk_with_known(bytes: &[u8], known: &BTreeMap<u32, String>) -> super::Walk {
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     super::walk(&ctx, known, bytes, Some(17000)).expect("the stream holds a count")
+}
+
+/// A walk of `bytes` as a file of `swVersion` `version`.
+fn walk_version(bytes: &[u8], version: u32) -> super::Walk {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    super::walk(&ctx, &known(), bytes, Some(version)).expect("the stream holds a count")
+}
+
+/// A stream of one declared folder object whose block has the layout of a
+/// file before `swVersion` 10000 when `before_10000`, and of one from
+/// 10000 otherwise, then a null pointer.
+fn folder_stream(before_10000: bool) -> Vec<u8> {
+    const FOLDER: &str = "moDocsFolder_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(FOLDER.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(FOLDER.as_bytes());
+    let mut named = named_feature_object(!before_10000, !before_10000);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend_from_slice(&[0, 0]);
+    stream(2, &object)
+}
+
+#[test]
+fn a_folder_of_a_file_before_10000_walks_to_the_end_of_the_stream() {
+    let walk = walk_version(&folder_stream(true), 9000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+    let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
+    assert_eq!(classes, ["moDocsFolder_c", NODE_NAME]);
+}
+
+#[test]
+fn a_folder_of_a_file_from_10000_walks_to_the_end_of_the_stream() {
+    let walk = walk_version(&folder_stream(false), 10000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+}
+
+#[test]
+fn a_folder_without_a_header_string_stops_the_walk_from_10000() {
+    let walk = walk_version(&folder_stream(true), 10000);
+    assert!(matches!(walk.status, Status::Stop(Stop::Bad(_))));
 }
 
 #[test]
@@ -95,6 +140,31 @@ fn an_unknown_inline_class_stops_the_walk() {
     let bytes = stream(2, &object);
     let walk = walk_with(&bytes, &DecodePolicy::desktop());
     assert!(matches!(walk.status, Status::Stop(Stop::Unknown(ref class)) if &**class == "xyz"));
+    assert_eq!(
+        walk.stop_description().as_deref(),
+        Some("an object of class xyz at offset 6: no rule for class xyz")
+    );
+}
+
+#[test]
+fn a_refused_body_names_the_innermost_object_and_the_check() {
+    let walk = walk_version(&folder_stream(true), 10000);
+    let description = walk.stop_description().expect("the walk stopped");
+    assert!(
+        description.starts_with("an object of class moDocsFolder_c at offset 6: a rule refused it"),
+        "{description}"
+    );
+    assert!(description.contains("no CString"), "{description}");
+}
+
+#[test]
+fn an_unresolved_class_tag_is_named_by_its_raw_word() {
+    let bytes = stream(2, &[0x09, 0x80]);
+    let walk = walk_with(&bytes, &DecodePolicy::desktop());
+    assert_eq!(
+        walk.stop_description().as_deref(),
+        Some("an object of tag 0x8009 at offset 6: a rule refused it: unknown class index 9 at 6")
+    );
 }
 
 #[test]

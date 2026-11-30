@@ -47,6 +47,38 @@ pub(crate) struct Walk {
     /// Top-level pointers read.
     #[cfg(test)]
     pub(crate) tops: usize,
+    /// The object the walk stopped in, where it stopped.
+    pub(crate) stop_site: Option<reader::StopSite>,
+    /// The read position at the stop.
+    pub(crate) stop_at: usize,
+}
+
+impl Walk {
+    /// What stopped the walk: the object's class (or its raw tag where the
+    /// tag names no class), its offset in the stream, and the check that
+    /// refused it. `None` for a walk that reached the end.
+    pub(crate) fn stop_description(&self) -> Option<String> {
+        let Status::Stop(stop) = &self.status else {
+            return None;
+        };
+        let (object, at) = match &self.stop_site {
+            Some(site) => (
+                site.class.as_ref().map_or_else(
+                    || format!("an object of tag {:#06x}", site.tag),
+                    |class| format!("an object of class {class}"),
+                ),
+                site.at,
+            ),
+            None => ("no object".to_owned(), self.stop_at),
+        };
+        let reason = match stop {
+            reader::Stop::Bad(message) => format!("a rule refused it: {message}"),
+            reader::Stop::Unknown(class) => format!("no rule for class {class}"),
+            reader::Stop::End(at) => format!("a read ran past the end of the stream at +{at}"),
+            reader::Stop::Refused(_) => "the decode limits refused it".to_owned(),
+        };
+        Some(format!("{object} at offset {at}: {reason}"))
+    }
 }
 
 /// A feature pattern's seeds, named through the map indices its seed list
@@ -155,7 +187,16 @@ pub(crate) fn walk<'b>(
             Err(stop) => break Status::Stop(stop),
         }
     };
+    let stop_site = r.stop_site.clone().or_else(|| {
+        r.last_tag.map(|(at, tag)| reader::StopSite {
+            class: None,
+            at,
+            tag,
+        })
+    });
     Some(Walk {
+        stop_site,
+        stop_at: r.p,
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
