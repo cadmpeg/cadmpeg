@@ -1022,10 +1022,10 @@ pub(crate) fn matches_selection(
 
 pub(crate) fn native_losses(
     inventory: &super::FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
-    operations: &Operations,
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut losses = empty_item_losses(inventory, features);
+    let operations = nodes.operations;
+    let mut losses = empty_item_losses(inventory, nodes);
     losses.extend(empty_set_losses(inventory, operations));
     losses.extend(historical::native_losses(operations));
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
@@ -1053,23 +1053,15 @@ fn collection_has_empty_item<'a>(
 
 fn empty_item_losses(
     inventory: &super::FeatureInventory,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
-
-    let native = unique_index(features.iter().filter_map(|feature| {
-        let family = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: NativeFeatureKind::Fillet,
-                ..
-            }) => super::PmDcFeatureReferenceFamily::FilletEdgeSets,
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: NativeFeatureKind::Chamfer,
-                ..
-            }) => super::PmDcFeatureReferenceFamily::EdgeCollection,
+    let native = unique_index(nodes.native().filter_map(|(node, family)| {
+        let family = match family {
+            "Fillet" => super::PmDcFeatureReferenceFamily::FilletEdgeSets,
+            "Chamfer" => super::PmDcFeatureReferenceFamily::EdgeCollection,
             _ => return None,
         };
-        Some((feature.native_ref.as_deref()?, family))
+        Some((node.record.as_str(), family))
     }));
     if native.is_empty() {
         return Vec::new();

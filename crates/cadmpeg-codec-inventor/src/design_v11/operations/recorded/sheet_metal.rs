@@ -7,7 +7,6 @@ use cadmpeg_ir::design::ops::sheet_metal as sheet;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::PlateSide;
@@ -86,14 +85,13 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
             return Err("the contour profile has no oriented sketch plane");
         }
     };
-    let (_, normal, _) = sketches
+    let normal = sketches
         .sketches
         .iter()
         .find(|item| &item.id == sketch)
-        .and_then(|item| item.placement.resolved())
-        .ok_or("the contour sketch plane is unresolved")?;
-    let normal =
-        UnitVector3::normalized_nonzero(normal).ok_or("the contour normal is degenerate")?;
+        .and_then(|item| item.frame.as_ref())
+        .ok_or("the contour sketch plane is unresolved")?
+        .z_axis;
     let travel = swept::direction(FeatureDirection3::from(*direction))?
         .resolved
         .ok_or("the contour direction is unresolved")?;

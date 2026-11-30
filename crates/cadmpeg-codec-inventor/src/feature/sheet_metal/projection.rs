@@ -9,9 +9,7 @@ use cadmpeg_core::{
 };
 use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureId};
 
 use super::{
     flange::Flange,
@@ -549,22 +547,16 @@ impl Refusals {
     /// One loss note for each plate that stays native in the final features.
     pub(in crate::feature) fn losses(
         &self,
-        features: &[Feature],
+        nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { .. })
-                )
-            })
-            .filter_map(|feature| {
-                let refusal = self.0.get(feature.native_ref.as_deref()?)?;
+        nodes
+            .native()
+            .filter_map(|(node, _)| {
+                let refusal = self.0.get(node.record.as_str())?;
                 Some(
                     crate::loss::InventorLossCode::FeatureSheetMetalPlateRefused.note(format!(
                         "Retained {} as native: the first refused attached-plate check is {}.",
-                        feature.id,
+                        node.id,
                         refusal.detail()
                     )),
                 )

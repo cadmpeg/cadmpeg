@@ -153,7 +153,11 @@ fn body_copy_refusals_emit_the_pinned_instance_map_loss() {
                 .is_none(),
             "{name}"
         );
-        let losses = super::super::native_losses(&[source], &[], &[refusal]);
+        let losses = super::super::native_losses(
+            &[source],
+            crate::test_support::records::read(&[]),
+            &[refusal],
+        );
         assert_eq!(losses.len(), 1, "{name}");
         assert_eq!(
             losses[0].code.local_code(),

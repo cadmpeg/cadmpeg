@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::test_support::root_part_ir;
+use crate::test_support::{records, root_part_ir};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::container::UnorderedKind;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureId, SketchFeatureBinding};
+use cadmpeg_ir::features::{
+    Feature as LegacyFeature, FeatureContent, FeatureId, FeatureOperation as LegacyOperation,
+    SketchFeatureBinding, UnresolvedFamily,
+};
 
 use super::*;
 
@@ -47,24 +51,14 @@ fn project_part(ir: &mut CadIr) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let flags = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| feature.suppressed.is_some())
-        .map(|feature| {
-            let suppressed = super::property(feature, "suppressed", "true");
-            (
-                feature.native_ref.clone().expect("native id"),
-                if suppressed {
-                    crate::feature::history::SUPPRESSED_FLAG
-                } else {
-                    0
-                },
-            )
-        })
-        .collect();
-    project_history(&ctx, ir, &flags, false).expect("projection");
+    let reads = Reads {
+        nodes: records::read_with(
+            &ir.model.features,
+            &crate::feature::operation::NO_OPERATIONS,
+        ),
+        ..Reads::EMPTY
+    };
+    project_history(&ctx, ir, reads, false).expect("projection");
     place_current_bodies(ir).expect("placement");
 }
 
@@ -205,90 +199,43 @@ fn flat_pattern_has_a_second_root_timeline() {
     assert_eq!(ir.design.scopes[0].current.len(), 1);
 }
 
+/// A node without read operands states the native family of its label class,
+/// and a sketch or work plane without a read frame states its family.
 #[test]
-fn operations_keep_the_family_and_native_class() {
-    assert_eq!(
-        operation(&LegacyOperation::Unresolved {
-            family: UnresolvedFamily::Extrude
-        })
-        .expect("family"),
-        FeatureOperation::unresolved(OperationFamily::Extrude)
+fn unread_nodes_state_their_family() {
+    let mut class = feature("class", 0);
+    class.evaluation = FeatureEvaluation::from_definition(
+        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Native {
+            kind: cadmpeg_ir::features::NativeFeatureKind::Other("CustomClass".to_owned()),
+            parameters: BTreeMap::default(),
+        }),
     );
-    let native_operation = LegacyOperation::Native {
-        kind: cadmpeg_ir::features::NativeFeatureKind::Other("CustomClass".to_owned()),
-        parameters: BTreeMap::default(),
-    };
-    assert_eq!(
-        operation(&native_operation).expect("native"),
-        native("CustomClass").expect("native")
+    let mut plane = class.clone();
+    plane.id = FeatureId::mint("inventor:design:feature#plane").expect("id");
+    plane.evaluation = FeatureEvaluation::from_definition(
+        cadmpeg_ir::features::FeatureDefinition::Operation(LegacyOperation::Native {
+            kind: cadmpeg_ir::features::NativeFeatureKind::Other(
+                crate::feature::work_plane::NATIVE_KIND.to_owned(),
+            ),
+            parameters: BTreeMap::default(),
+        }),
     );
-}
-
-#[test]
-fn native_header_flags_supply_suppression_for_unplaced_features() {
-    let mut raw = crate::feature::tests::test_feature(7, 0, &[]);
-    raw.edit(|payload| payload.header.flags = crate::feature::history::SUPPRESSED_FLAG);
-    let mut unplaced = feature("unplaced", 0);
-    unplaced.native_ref = Some(raw.id());
-    unplaced.suppressed = None;
-    let mut ir = part(vec![unplaced]);
-    let mut inventory = crate::feature::FeatureInventory::default();
-    inventory.features.push(raw);
-    let sketches = crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let mut losses = Vec::new();
-    project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &sketches,
-        crate::design_v11::ParameterRecords::default(),
-        Reads::EMPTY,
-        &mut losses,
-    )
-    .expect("projection");
-    assert_eq!(
-        ir.design.features[0].suppressed,
-        Some(Dimension::Literal(true))
-    );
-    assert_eq!(timeline(&ir).1, Some(&Rollback::End));
-}
-
-#[test]
-fn block_definitions_are_members_of_the_unordered_blocks_group() {
-    let mut block = feature("block", 0);
-    block.evaluation =
-        FeatureEvaluation::from_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
-            LegacyOperation::SketchBlockDefinition { sketch: None },
-        ));
-    let ordinary = feature("ordinary", 1);
-    let mut ir = part(vec![block.clone(), ordinary.clone()]);
+    let mut ir = part(vec![class, plane, feature("sketch", 2)]);
     project_part(&mut ir);
-    assert_eq!(timeline(&ir).0, &[Member::Feature(ordinary.id)]);
-    let group = ir
+    let stated = ir
         .design
-        .containers
+        .features
         .iter()
-        .find_map(|container| match container {
-            Container::Unordered {
-                kind: UnorderedKind::Group,
-                members,
-                ..
-            } => Some(members),
-            _ => None,
-        })
-        .expect("Blocks group");
-    assert_eq!(group, &BTreeSet::from([Member::Feature(block.id)]));
+        .map(|feature| feature.definition.operation.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        stated,
+        [
+            native("CustomClass").expect("native"),
+            FeatureOperation::unresolved(OperationFamily::Datum),
+            FeatureOperation::unresolved(OperationFamily::Sketch),
+        ]
+    );
 }
 
 fn extrude(key: &str, ordinal: u64) -> LegacyFeature {
@@ -335,12 +282,7 @@ fn a_state_changing_member_produces_every_owned_body() {
 
 #[test]
 fn stateless_members_leave_owned_bodies_unproduced() {
-    let mut block = feature("block", 1);
-    block.evaluation =
-        FeatureEvaluation::from_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
-            LegacyOperation::SketchBlockDefinition { sketch: None },
-        ));
-    let mut ir = with_bodies(part(vec![feature("sketch", 0), block]));
+    let mut ir = with_bodies(part(vec![feature("sketch", 0), feature("second", 1)]));
     project_part(&mut ir);
     let scope = &ir.design.scopes[0];
     assert!(scope.current[0].bodies.is_empty());
@@ -375,32 +317,6 @@ fn timeline_production_reads_only_ordered_containers() {
         members: BTreeSet::new(),
     };
     assert!(!timeline_produces(&ir, &group).expect("group"));
-}
-
-#[test]
-fn native_operation_does_not_serialize_internal_parameter_map() {
-    let parameters = BTreeMap::from([
-        (
-            cadmpeg_core::nonblank_literal!("control"),
-            "false".to_owned(),
-        ),
-        (cadmpeg_core::nonblank_literal!("empty"), String::new()),
-    ]);
-    let target = operation(&LegacyOperation::Native {
-        kind: cadmpeg_ir::features::NativeFeatureKind::Other("synthetic".into()),
-        parameters: parameters.clone(),
-    })
-    .expect("operation");
-    let FeatureOperation::Native {
-        kind,
-        native_options,
-        ..
-    } = target
-    else {
-        panic!("native operation");
-    };
-    assert_eq!(kind.as_str(), "inventor:synthetic");
-    assert!(native_options.is_empty());
 }
 
 #[test]

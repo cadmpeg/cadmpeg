@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::features::patterns::{PatternKind, PatternTransform};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId};
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -789,13 +789,24 @@ pub(super) fn native_loss() -> cadmpeg_ir::report::loss::LossNote {
 
 pub(super) fn native_losses(
     patterns: &[PmDcPatternFeature],
-    features: &[Feature],
+    nodes: super::node::Nodes<'_>,
     refusals: &[Option<Refusal>],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let neutral = features.iter().filter(|feature| {
-        matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::MirrorShape { .. }))
-            || matches!(feature.evaluation.definition(), FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) if matches!(pattern.definition(), PatternTransform::Mirror { .. }))
-    }).filter_map(|feature| feature.native_ref.as_deref()).collect::<HashSet<_>>();
+    use super::operation::PatternLaw;
+    let neutral = nodes
+        .stated()
+        .filter(|(_, operation)| {
+            matches!(
+                operation,
+                Operation::MirrorBodies { .. }
+                    | Operation::Pattern {
+                        law: PatternLaw::Mirror { .. },
+                        ..
+                    }
+            )
+        })
+        .map(|(node, _)| node.record.as_str())
+        .collect::<HashSet<_>>();
     patterns
         .iter()
         .enumerate()

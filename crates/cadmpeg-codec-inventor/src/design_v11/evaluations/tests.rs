@@ -12,7 +12,7 @@ use cadmpeg_ir::features::{
     Feature as LegacyFeature, FeatureContent, FeatureDefinition, FeatureOperation,
     SketchFeatureBinding, UnresolvedFamily,
 };
-use cadmpeg_ir::history_body::{BodyTopology, HistoryStateRef};
+use cadmpeg_ir::history_body::{BodyTopology, HistoryBody, HistoryStateRef};
 use cadmpeg_ir::topology::Body;
 
 use super::*;
@@ -199,18 +199,6 @@ fn project_part(ir: &mut CadIr, states: &BTreeMap<u32, StateRecords>) -> Vec<Los
     project_retaining(ir, states).0
 }
 
-fn no_sketches() -> crate::sketch::SketchInventory {
-    crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    }
-}
-
 /// Project `ir` and return the losses and the undecoded records that the
 /// stated states reference.
 fn project_retaining(
@@ -231,12 +219,35 @@ fn project_over(
     project_with_evidence(
         ir,
         Evidence {
+            bodies: &[],
             active: None,
             features: &[],
             states,
         },
         document,
     )
+}
+
+/// The held bodies that the history bodies of `ir` copy.
+fn held(ir: &CadIr) -> Vec<HeldBody> {
+    ir.model
+        .history_bodies
+        .iter()
+        .map(|nest| {
+            let (feature, role) = match (&nest.produced_by, &nest.consumed_by) {
+                (Some(feature), None) => (feature, Role::Base),
+                (None, Some(feature)) => (feature, Role::Split),
+                _ => panic!("one feature holds the body"),
+            };
+            HeldBody {
+                id: nest.id.clone(),
+                feature: feature.clone(),
+                role,
+                ordinal: nest.state.ordinal,
+                identifier: nest.state.identifier,
+            }
+        })
+        .collect()
 }
 
 fn project_with_evidence(
@@ -251,14 +262,13 @@ fn project_with_evidence(
     let mut losses = Vec::new();
     let operations = records(ir);
     let reads = super::super::Reads {
-        operations: &operations,
+        nodes: crate::test_support::records::read_with(&ir.model.features, &operations),
         ..super::super::Reads::EMPTY
     };
     super::super::project(
         &ctx,
         ir,
         &crate::feature::FeatureInventory::default(),
-        &no_sketches(),
         super::super::ParameterRecords::default(),
         reads,
         &mut losses,
@@ -268,6 +278,11 @@ fn project_with_evidence(
         .attach_native_unknown_records(ir, "inventor", document, &ctx)
         .expect("document records");
     let mut retained = Vec::new();
+    let bodies = held(ir);
+    let history = Evidence {
+        bodies: &bodies,
+        ..history
+    };
     super::project(&ctx, ir, history, &fidelity, &mut retained, &mut losses).expect("evaluations");
     (losses, retained)
 }
@@ -431,6 +446,7 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: Some(StateRef {
                 ordinal: 0,
                 state_id: 12,
@@ -472,6 +488,7 @@ fn a_rolled_back_split_enters_the_current_state() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: Some(StateRef {
                 ordinal: 0,
                 state_id: 12,
@@ -508,6 +525,7 @@ fn a_base_followed_only_by_sketches_holds_the_current_state() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: Some(StateRef {
                 ordinal: 0,
                 state_id: 12,
@@ -919,6 +937,7 @@ fn the_active_body_state_ref_survives_an_omitted_legacy_nest() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: Some(StateRef {
                 ordinal: u32::try_from(cap + 1).expect("ordinal"),
                 state_id: 33,
@@ -959,6 +978,7 @@ fn a_split_cannot_enter_a_state_older_than_its_predecessors_bound_result() {
     let (losses, _) = project_with_evidence(
         &mut ir,
         Evidence {
+            bodies: &[],
             active: None,
             features: &[
                 bound_history("a", "extrude", 1, None),

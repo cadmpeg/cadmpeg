@@ -953,6 +953,95 @@ impl Operation {
         )
     }
 
+    /// Whether an extrusion profile or a surface-loft section stays a native
+    /// selection.
+    pub(crate) fn has_native_section(&self) -> bool {
+        let native = |profile: &ProfileRead| matches!(profile, ProfileRead::Native(_));
+        match self {
+            Self::Extrude { profile, .. } => native(profile),
+            Self::Loft {
+                sections,
+                solid: false,
+                ..
+            } => sections.iter().any(native),
+            _ => false,
+        }
+    }
+
+    /// The body operands of the record.
+    pub(crate) fn body_operands(&self) -> Vec<&BodyOperand> {
+        match self {
+            Self::Combine { target, tools, .. }
+            | Self::Trim {
+                targets: target,
+                tools,
+                ..
+            } => vec![target, tools],
+            Self::TrimAtPlane {
+                targets: bodies, ..
+            }
+            | Self::SplitBody {
+                targets: bodies, ..
+            }
+            | Self::MoveBody { bodies, .. }
+            | Self::MirrorBodies { source: bodies, .. }
+            | Self::Stitch { bodies, .. } => vec![bodies],
+            Self::Pattern { seeds, .. } => seeds
+                .iter()
+                .filter_map(|seed| match seed {
+                    Seed::Bodies(bodies) => Some(bodies),
+                    Seed::Feature(_) => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The kind of the operation, as the feature-history-state arena names it.
+    pub(crate) fn tag(&self, node: &super::node::Node) -> &'static str {
+        use super::history_states::{BASE_TAG, DERIVED_TAG, LOFT_TAG, SPLIT_TAG};
+        match self {
+            Self::Combine { .. } => "combine",
+            Self::Trim { .. } | Self::TrimAtPlane { .. } => "trim_bodies",
+            Self::SplitBody { .. } => SPLIT_TAG,
+            Self::SplitFace { .. } => "split_face",
+            Self::MoveBody { .. } => "move_body",
+            Self::MoveFaces { .. } => "move_face",
+            Self::Pattern {
+                law: PatternLaw::Linear { .. },
+                ..
+            } => "rectangular_pattern",
+            Self::Pattern {
+                law: PatternLaw::Mirror { .. },
+                ..
+            }
+            | Self::MirrorBodies { .. } => "mirror",
+            Self::Stitch { .. } => super::stitch::TAG,
+            Self::Extrude { .. } => "extrude",
+            Self::Revolve { .. } => "revolve",
+            Self::Sweep { .. } => "sweep",
+            Self::Loft { .. } => LOFT_TAG,
+            Self::Contour { .. } => "sheet_metal_contour_flange",
+            Self::Fillet { .. } => "fillet",
+            Self::Chamfer { .. } => "chamfer",
+            Self::Shell { .. } => "shell",
+            Self::Thicken { .. } | Self::OffsetFaces { .. } => "thicken",
+            Self::Hole(_) => "hole",
+            Self::Thread { .. } => "thread",
+            Self::Wall { .. } => "sheet_metal_face",
+            Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
+            Self::Bend(_) => "sheet_metal_bend",
+            Self::Corner { .. } => "sheet_metal_corner",
+            Self::Unfold { .. } => "sheet_metal_unfold",
+            Self::Refold => "sheet_metal_refold",
+            Self::Stored { .. } if node.is_of(super::composite::CLASS_ID) => {
+                super::composite::SOURCE_TAG
+            }
+            Self::Stored { .. } if node.is_of(super::derived::CLASS_ID) => DERIVED_TAG,
+            Self::Stored { .. } => BASE_TAG,
+        }
+    }
+
     pub(crate) fn is_combine(&self) -> bool {
         matches!(self, Self::Combine { .. })
     }

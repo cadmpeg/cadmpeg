@@ -342,7 +342,14 @@ fn build_with_budget(
         *chain,
         crate::feature::history_states::StateIndex::default(),
     );
-    let built = build(&ctx, &carrier, &closed, records, features).expect("build");
+    let built = build(
+        &ctx,
+        &carrier,
+        &closed,
+        records,
+        crate::test_support::records::read(features).nodes,
+    )
+    .expect("build");
     assert!(ctx.resource_refusal().is_none());
     built
 }

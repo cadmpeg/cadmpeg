@@ -2,23 +2,29 @@
 //! Operation records of synthetic features.
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferSpec, RadiusSpec};
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
+use cadmpeg_ir::features::patterns::{PatternSeed, PatternTransform};
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
+use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
 use cadmpeg_ir::features::sheet_metal_forms::SheetMetalThicknessSide;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
-use crate::feature::maps::ProfileRead;
+use crate::feature::maps::{BodyDecision, BodyForm, BodyOperand, ProfileRead};
+use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::operands::{
     Bend, BendRelief, ChamferSize, EdgeRead, FaceRead, FilletSet, GeneratedEdge, InputEdge,
     InputFace, PlateSide, UnreadChamfer,
 };
-use crate::feature::operation::{Operation, Operations};
+use crate::feature::operation::{
+    ContourSide, Operation, Operations, PatternLaw, Seed, SplitTool, TrimSide,
+};
 
 /// The source index at the end of a joined input id, which is
 /// `<segment token>-<source index>`.
@@ -277,8 +283,179 @@ fn record(operation: &FeatureOperation) -> Option<Operation> {
                 bends: native(&construction.bends)?,
             }
         }
+        FeatureOperation::TrimBodies { operands, .. } => Operation::Trim {
+            targets: body_operand(operands.targets()),
+            tools: body_operand(operands.tools()),
+            keep: TrimSide::Unread,
+        },
+        FeatureOperation::TrimBodiesAtPlane { targets, plane, .. } => Operation::TrimAtPlane {
+            targets: body_operand(targets),
+            plane: plane.clone(),
+            keep: TrimSide::Unread,
+        },
+        FeatureOperation::SplitBody { targets, .. } => Operation::SplitBody {
+            targets: body_operand(targets),
+            tool: SplitTool::Surface {
+                native: "tool".to_owned(),
+            },
+            extend: None,
+        },
+        FeatureOperation::MirrorShape { source, .. } => Operation::MirrorBodies {
+            source: body_operand(source),
+            origin: point(0.0),
+            normal: UnitVector3::X_AXIS,
+            plane: None,
+        },
+        FeatureOperation::Pattern { seeds, pattern } => Operation::Pattern {
+            seeds: seeds
+                .iter()
+                .filter_map(|seed| match seed {
+                    PatternSeed::Feature(feature) => Some(Seed::Feature(feature.clone())),
+                    PatternSeed::Bodies(bodies) => Some(Seed::Bodies(body_operand(bodies))),
+                    _ => None,
+                })
+                .collect(),
+            law: match pattern.definition() {
+                PatternTransform::Linear { .. } => PatternLaw::Linear {
+                    direction: None,
+                    spacing: PositiveLength::new(1.0).expect("spacing"),
+                    count: 2,
+                    symmetric: false,
+                    second: None,
+                    omitted: Vec::new(),
+                },
+                _ => PatternLaw::Mirror {
+                    origin: point(0.0),
+                    normal: FeatureDirection3::from(UnitVector3::X_AXIS),
+                },
+            },
+        },
+        FeatureOperation::SheetMetalContourFlange { .. } => Operation::Contour {
+            profile: ProfileRead::Native("profile".to_owned()),
+            direction: UnitVector3::Z_AXIS,
+            distance: PositiveLength::new(1.0).expect("distance"),
+            thickness: PositiveLength::new(1.0).expect("thickness"),
+            inside_radius: NonNegativeLength::new(1.0).expect("radius"),
+            side: ContourSide::Centered,
+            neutral: None,
+        },
         _ => return None,
     })
+}
+
+fn body_operand(selection: &BodySelection) -> BodyOperand {
+    match selection {
+        BodySelection::Native(native) => BodyOperand::one(native.clone()),
+        BodySelection::NativeSet(names) => {
+            BodyOperand::set(names.iter().map(ToString::to_string).collect())
+        }
+        BodySelection::Resolved { bodies, native } => BodyOperand {
+            form: BodyForm::One(native.clone()),
+            decision: BodyDecision::Named {
+                native: native.clone(),
+                bodies: bodies.iter().cloned().collect(),
+            },
+        },
+        BodySelection::Local { native, bodies } => BodyOperand::local(
+            native.to_string(),
+            bodies.iter().map(ToString::to_string).collect(),
+        ),
+        other => panic!("body operand of no record: {other:?}"),
+    }
+}
+
+/// The history nodes of the features.
+fn nodes(features: &[Feature]) -> Vec<Node> {
+    let held = |feature: &Feature, key: &str, value: &str| {
+        feature
+            .source_properties
+            .iter()
+            .any(|(name, text)| name.as_str() == key && text == value)
+    };
+    features
+        .iter()
+        .map(|feature| {
+            let kind = match feature.evaluation.definition().operation() {
+                FeatureOperation::Native { kind, .. } => match kind.as_str() {
+                    crate::design::scope::FLAT_PATTERN_KIND => NodeKind::FlatPattern,
+                    crate::feature::work_plane::NATIVE_KIND => NodeKind::WorkPlane(None),
+                    kind => NodeKind::Feature(kind.to_owned()),
+                },
+                FeatureOperation::Sketch { .. } => NodeKind::Sketch,
+                FeatureOperation::DatumPlane { frame } => {
+                    let unit = |direction| UnitVector3::normalized_nonzero(direction);
+                    NodeKind::WorkPlane(Some(PlaneValue {
+                        origin: frame.origin(),
+                        normal: unit(frame.normal().into()).expect("normal"),
+                        x_axis: unit(frame.u_axis().into()).expect("axis"),
+                    }))
+                }
+                _ => NodeKind::Feature("InventorFeature".to_owned()),
+            };
+            Node {
+                id: feature.id.clone(),
+                record: feature
+                    .native_ref
+                    .clone()
+                    .unwrap_or_else(|| feature.id.to_string()),
+                ordinal: feature.ordinal,
+                name: feature.name.clone(),
+                suppressed: feature
+                    .suppressed
+                    .map(|_| held(feature, "suppressed", "true")),
+                below_end: held(feature, "end_of_part", "below"),
+                flat_pattern: kind == NodeKind::FlatPattern
+                    || feature.source_tag.as_deref() == Some("flat_pattern")
+                    || held(feature, "history", "flat_pattern"),
+                kind,
+            }
+        })
+        .collect()
+}
+
+/// The nodes of the features, with `operations` as their records.
+pub(crate) fn read_with(features: &[Feature], operations: &Operations) -> Nodes<'static> {
+    Nodes {
+        nodes: Box::leak(nodes(features).into_boxed_slice()),
+        operations: Box::leak(Box::new(operations.clone())),
+    }
+}
+
+/// The nodes of the features and the records built from their operations.
+pub(crate) fn read(features: &[Feature]) -> Nodes<'static> {
+    read_with(features, &records(features))
+}
+
+/// The parameter reads the arena parameters copy.
+pub(crate) fn read_parameters(
+    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+) -> Vec<crate::design::ReadParameter> {
+    use crate::design::PmDcUnitDimension as Dimension;
+    use cadmpeg_ir::features::parameters::ParameterValue;
+    parameters
+        .iter()
+        .map(|parameter| {
+            let (dimension, number) = match parameter.value.as_ref().expect("value") {
+                ParameterValue::Length(value) => (Dimension::Length, value.get()),
+                ParameterValue::Angle(value) => (Dimension::Angle, value.get()),
+                ParameterValue::Real(value) => (Dimension::Dimensionless, value.get()),
+                other => panic!("parameter of no record: {other:?}"),
+            };
+            crate::design::ReadParameter {
+                id: parameter.id.clone(),
+                owner: parameter.owner.clone(),
+                source_ordinal: parameter.ordinal,
+                closure_ordinal: parameter.ordinal,
+                name: parameter.name.clone(),
+                expression: parameter.expression.clone(),
+                dependencies: parameter.dependencies.iter().cloned().collect(),
+                dimension,
+                number: cadmpeg_ir::scalar::FiniteReal::new(number),
+                symbol: None,
+                native_ref: parameter.native_ref.clone().expect("native ref"),
+            }
+        })
+        .collect()
 }
 
 /// The records of the features, keyed by the record id of each feature.

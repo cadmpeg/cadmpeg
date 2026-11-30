@@ -251,28 +251,19 @@ fn attached_plate(parent: Flange) -> CadIr {
     inventory.features.push(source);
     inventory.properties = properties;
     inventory.sheet_metal_flanges.push(parent);
-    let sketches = crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let reads = crate::design_v11::Reads {
+        nodes: crate::test_support::records::read_with(&ir.model.features, &operations),
+        ..crate::design_v11::Reads::EMPTY
+    };
     crate::design_v11::project(
         &ctx,
         &mut ir,
         &inventory,
-        &sketches,
         crate::design_v11::ParameterRecords::default(),
-        crate::design_v11::Reads {
-            operations: &operations,
-            ..crate::design_v11::Reads::EMPTY
-        },
+        reads,
         &mut Vec::new(),
     )
     .expect("projection");

@@ -56,6 +56,7 @@ pub(crate) mod loft_sweep;
 pub(crate) mod maps;
 pub(crate) mod mirror;
 pub(crate) mod motion;
+pub(crate) mod node;
 pub(crate) mod operation;
 pub(crate) mod pattern;
 pub(crate) mod profile;
@@ -252,6 +253,8 @@ pub(crate) struct FeatureProjection {
     pub(crate) added_profiles: HashMap<String, Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>>,
     /// Operation records, before the body map resolves their operands.
     pub(crate) operations: BTreeMap<String, operation::Operation>,
+    /// The history nodes, in history order.
+    pub(crate) nodes: Vec<node::Node>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2341,7 +2344,12 @@ pub(crate) fn project(
                 })
                 .into_iter()
                 .collect(),
-            mirror_losses: mirror::native_losses(&inventory.pattern_features, &[], &[]),
+            mirror_losses: mirror::native_losses(
+                &inventory.pattern_features,
+                node::Nodes::EMPTY,
+                &[],
+            ),
+            nodes: Vec::new(),
             added_profiles: HashMap::new(),
             operations: BTreeMap::new(),
         });
@@ -2707,10 +2715,22 @@ pub(crate) fn project(
         match value {
             Some((projected_feature, result)) => {
                 neutral += 1;
+                let mut node = node::Node::feature(
+                    &feature.identity,
+                    feature.id(),
+                    feature.header.flags,
+                    label,
+                )?;
+                // A contour flange without a name takes the name of its plate.
+                node.name = node.name.or_else(|| {
+                    label_of(feature.identity.record_ordinal)
+                        .and_then(|label| label.name())
+                        .map(str::to_owned)
+                });
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
                     kind: history::HistoryNodeKind::Feature,
-                    flags: feature.header.flags,
+                    node,
                     label,
                     feature: projected_feature,
                     result,
@@ -2776,7 +2796,12 @@ pub(crate) fn project(
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
                     kind: history::HistoryNodeKind::Feature,
-                    flags: feature.header.flags,
+                    node: node::Node::feature(
+                        &feature.identity,
+                        feature.id(),
+                        feature.header.flags,
+                        label,
+                    )?,
                     label,
                     feature: native_feature(ctx, &feature.identity, label, feature.id())?,
                     result: None,
@@ -2864,7 +2889,12 @@ pub(crate) fn project(
         projected.push(HistoryItem {
             record: pattern.identity.record_ordinal,
             kind: history::HistoryNodeKind::Pattern,
-            flags: pattern.header.flags,
+            node: node::Node::feature(
+                &pattern.identity,
+                pattern.id(),
+                pattern.header.flags,
+                label,
+            )?,
             label,
             neutral: result.is_some(),
             feature,
@@ -2882,7 +2912,13 @@ pub(crate) fn project(
         projected.push(HistoryItem {
             record: record.identity.record_ordinal,
             kind: history::HistoryNodeKind::Sketch,
-            flags: record.header.flags,
+            node: node::Node::new(
+                &record.identity,
+                record.id(),
+                record.header.flags,
+                label,
+                node::NodeKind::Sketch,
+            )?,
             label,
             feature: sketch_feature(ctx, record, label, &index)?,
             result: None,
@@ -2900,7 +2936,13 @@ pub(crate) fn project(
         projected.push(HistoryItem {
             record: record.identity.record_ordinal,
             kind: history::HistoryNodeKind::WorkPlane,
-            flags: record.header.flags,
+            node: node::Node::new(
+                &record.identity,
+                record.id(),
+                record.header.flags,
+                label,
+                node::NodeKind::WorkPlane(work_plane::plane(record)),
+            )?,
             label,
             feature: work_plane::project(ctx, record, label)?,
             result: None,
@@ -2913,7 +2955,7 @@ pub(crate) fn project(
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
         .count();
-    let ordinal_counts = projected.iter().map(|item| item.feature.ordinal).fold(
+    let ordinal_counts = projected.iter().map(|item| item.node.ordinal).fold(
         HashMap::<u64, usize>::new(),
         |mut counts, ordinal| {
             *counts.entry(ordinal).or_default() += 1;
@@ -2925,7 +2967,7 @@ pub(crate) fn project(
         .filter_map(|(ordinal, count)| (count > 1).then_some(ordinal))
         .collect::<HashSet<_>>();
     projected.retain(|item| {
-        let keep = !duplicate_ordinals.contains(&item.feature.ordinal);
+        let keep = !duplicate_ordinals.contains(&item.node.ordinal);
         if !keep && item.neutral {
             neutral -= 1;
         }
@@ -2972,7 +3014,7 @@ pub(crate) fn project(
         }
     }
     neutral += sheet_metal::corner::project(&mut projected, &mut operations, &index, inventory)?;
-    projected.sort_unstable_by_key(|item| item.feature.ordinal);
+    projected.sort_unstable_by_key(|item| item.node.ordinal);
     // A record counts only where its feature is still the one it states.
     let stated = projected
         .iter()
@@ -2980,9 +3022,11 @@ pub(crate) fn project(
         .filter_map(|item| item.feature.native_ref.clone())
         .collect::<HashSet<_>>();
     operations.retain(|record, _| stated.contains(record));
+    let mut nodes = Vec::new();
     let mut features = Vec::new();
     let mut result_topologies = Vec::new();
     for item in projected {
+        nodes.push(item.node);
         features.push(item.feature);
         if let Some(result) = item.result {
             result_topologies.push(result);
@@ -3012,17 +3056,19 @@ pub(crate) fn project(
         |source, slot| length_parameter(source, slot, &index),
     )?);
     // The orientation notes follow the final sizes, after the joins above.
-    let unread_chamfers = features
-        .iter()
-        .filter_map(
-            |feature| match operations.get(feature.native_ref.as_deref()?)? {
-                Operation::Chamfer {
-                    size: ChamferSize::Unread(form),
-                    ..
-                } => Some(*form),
-                _ => None,
-            },
-        )
+    let read = node::Nodes {
+        nodes: &nodes,
+        operations: &operations,
+    };
+    let unread_chamfers = read
+        .stated()
+        .filter_map(|(_, operation)| match operation {
+            Operation::Chamfer {
+                size: ChamferSize::Unread(form),
+                ..
+            } => Some(*form),
+            _ => None,
+        })
         .collect::<Vec<_>>();
     edge_treatment_losses.extend(
         unread_chamfers
@@ -3030,12 +3076,9 @@ pub(crate) fn project(
             .copied()
             .map(chamfer::orientation_loss),
     );
-    let native_operand_features = features
-        .iter()
-        .filter(|feature| {
-            extrusion::has_native_profile(feature.evaluation.definition())
-                || loft_sweep::controls::has_native_section(feature.evaluation.definition())
-        })
+    let native_operand_features = read
+        .stated()
+        .filter(|(_, operation)| operation.has_native_section())
         .count();
     Ok(FeatureProjection {
         unresolved_features: total
@@ -3054,31 +3097,24 @@ pub(crate) fn project(
         split_losses,
         thicken_losses,
         plate_losses: plate_refusals
-            .losses(&features)
+            .losses(read)
             .into_iter()
-            .chain(contour_refusals.losses(&features))
-            .chain(fold_refusals.losses(&features))
-            .chain(sheet_metal::face_losses(&face_refusals, &features))
-            .chain(sheet_metal::unexplained_losses(
-                inventory,
-                &features,
-                |id| {
-                    plate_refusals.contains(id)
-                        || contour_refusals.contains(id)
-                        || face_refusals.contains_key(id)
-                },
-            ))
+            .chain(contour_refusals.losses(read))
+            .chain(fold_refusals.losses(read))
+            .chain(sheet_metal::face_losses(&face_refusals, read))
+            .chain(sheet_metal::unexplained_losses(inventory, read, |id| {
+                plate_refusals.contains(id)
+                    || contour_refusals.contains(id)
+                    || face_refusals.contains_key(id)
+            }))
             .collect(),
-        mirror_losses: mirror::native_losses(
-            &inventory.pattern_features,
-            &features,
-            &mirror_refusals,
-        ),
+        mirror_losses: mirror::native_losses(&inventory.pattern_features, read, &mirror_refusals),
         features,
         result_topologies,
         input_topologies,
         added_profiles: index.profiles.into_added_profiles(),
         operations,
+        nodes,
     })
 }
 
@@ -3086,7 +3122,7 @@ pub(crate) fn project(
 struct HistoryItem<'a> {
     record: u32,
     kind: history::HistoryNodeKind,
-    flags: u32,
+    node: node::Node,
     label: Option<&'a PmDcFeatureLabel>,
     feature: Feature,
     result: Option<FeatureResultTopology>,
@@ -3122,7 +3158,8 @@ fn apply_history(
     let mut next = history.next_ordinal;
     for (_, _, position) in unplaced {
         if let Some(item) = projected.get_mut(position) {
-            item.feature.ordinal = next;
+            item.node.ordinal = next;
+            item.feature.ordinal = item.node.ordinal;
             next = next
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
@@ -3144,8 +3181,11 @@ fn apply_history(
         let Some(placement) = history.placement(item.record) else {
             continue;
         };
-        item.feature.ordinal = placement.ordinal;
-        let flagged = item.flags & history::SUPPRESSED_FLAG != 0;
+        item.node.ordinal = placement.ordinal;
+        item.node.below_end = placement.below_end_of_part;
+        item.node.flat_pattern = !placement.model_history;
+        item.feature.ordinal = item.node.ordinal;
+        let flagged = item.node.suppressed == Some(true);
         item.feature.suppressed = Some(flagged || placement.below_end_of_part);
         if flagged {
             insert_history_property(&mut item.feature, "suppressed", "true")?;
@@ -3307,21 +3347,14 @@ fn sketch_feature(
 /// One note for each feature-label class with no recognized family, with the
 /// number of its native features.
 pub(crate) fn unrecognized_class_losses(
-    features: &[Feature],
+    nodes: node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::features::NativeFeatureKind;
     let derived = format!("InventorClass:{}", derived::CLASS_ID);
     let mut classes = BTreeMap::<&str, usize>::new();
-    for feature in features {
-        if let FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Other(kind),
-            ..
-        }) = feature.evaluation.definition()
-        {
-            if let Some(class) = kind.strip_prefix("InventorClass:") {
-                if *kind != derived {
-                    *classes.entry(class).or_default() += 1;
-                }
+    for (_, family) in nodes.native() {
+        if let Some(class) = family.strip_prefix("InventorClass:") {
+            if family != derived {
+                *classes.entry(class).or_default() += 1;
             }
         }
     }
@@ -4699,29 +4732,19 @@ fn project_hole(
     )))
 }
 
-pub(crate) fn thicken_operand_losses<'a>(
-    features: impl IntoIterator<Item = &'a Feature>,
-    operations: &operation::Operations,
+pub(crate) fn thicken_operand_losses(
+    nodes: node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = features
-        .into_iter()
-        .filter(|feature| {
-            let operation = feature
-                .native_ref
-                .as_deref()
-                .and_then(|record| operations.get(record));
-            match operation {
-                Some(Operation::Thicken { .. }) => true,
-                Some(Operation::OffsetFaces { faces, .. }) => {
-                    !matches!(faces, FaceRead::Historical { .. })
-                }
-                Some(_) => false,
-                None => matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { kind, .. })
-                        if kind.as_str() == "Thicken"
-                ),
+    let count = nodes
+        .nodes
+        .iter()
+        .filter(|node| match node.operation(nodes.operations) {
+            Some(Operation::Thicken { .. }) => true,
+            Some(Operation::OffsetFaces { faces, .. }) => {
+                !matches!(faces, FaceRead::Historical { .. })
             }
+            Some(_) => false,
+            None => node.native(nodes.operations) == Some("Thicken"),
         })
         .count();
     if count == 0 {

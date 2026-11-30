@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use cadmpeg_ir::features::evaluation::{
@@ -9,7 +9,9 @@ use cadmpeg_ir::features::evaluation::{
     HistoricalEdgeGeometry,
 };
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureDefinition, FeatureId};
+use cadmpeg_ir::features::{
+    Feature as LegacyFeature, FeatureContent, FeatureDefinition, FeatureId,
+};
 use cadmpeg_ir::ids::{
     FeatureInputTopologyId, FeatureResultTopologyId, HistoricalBodyId, HistoricalEdgeId,
 };
@@ -132,31 +134,30 @@ fn part(input: FeatureInputTopology, operation: &Operation) -> CadIr {
 
 const RECORD: &str = "inventor:pmdc:feature#fillet";
 
+/// The nodes of the part's features, with `operations` as their records.
+fn reads(
+    ir: &CadIr,
+    operations: &crate::feature::operation::Operations,
+) -> super::super::Reads<'static> {
+    super::super::Reads {
+        nodes: crate::test_support::records::read_with(&ir.model.features, operations),
+        ..super::super::Reads::EMPTY
+    }
+}
+
 fn project_part(ir: &mut CadIr, operation: Operation) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let operations = BTreeMap::from([(RECORD.to_owned(), operation)]);
-    let sketches = crate::sketch::SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
     let mut losses = Vec::new();
+    let reads = reads(ir, &operations);
     super::super::project(
         &ctx,
         ir,
         &crate::feature::FeatureInventory::default(),
-        &sketches,
         super::super::ParameterRecords::default(),
-        super::super::Reads {
-            operations: &operations,
-            ..super::super::Reads::EMPTY
-        },
+        reads,
         &mut losses,
     )
     .expect("projection");
@@ -251,21 +252,15 @@ fn a_native_operation_leaves_its_input_state_omitted() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
-    super::super::operations::project(
-        &ctx,
-        &mut ir,
-        &[],
-        &[],
-        super::super::Reads::EMPTY,
-        &mut Vec::new(),
-    )
-    .expect("operations");
+    let reads = reads(&ir, &BTreeMap::new());
+    super::super::project_history(&ctx, &mut ir, reads, false).expect("history");
+    super::super::operations::project(&ctx, &mut ir, &[], &[], reads, &mut Vec::new())
+        .expect("operations");
     assert!(matches!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Unresolved { .. }
+        FeatureOperation::Native { .. }
     ));
-    restate(&ctx, &mut ir, &BTreeSet::new()).expect("restate");
+    restate(&mut ir, reads.nodes, &BTreeSet::new());
     assert!(ir.model.restated().get(STATE).is_none());
     let omitted = omitted(&ir);
     assert!(
@@ -331,26 +326,17 @@ fn restate_part(ir: &mut CadIr, properties: &[&str]) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
     let operations = BTreeMap::from([(RECORD.to_owned(), generated_fillet())]);
-    super::super::operations::project(
-        &ctx,
-        ir,
-        &[],
-        &[],
-        super::super::Reads {
-            operations: &operations,
-            ..super::super::Reads::EMPTY
-        },
-        &mut Vec::new(),
-    )
-    .expect("operations");
+    let reads = reads(ir, &operations);
+    super::super::project_history(&ctx, ir, reads, false).expect("history");
+    super::super::operations::project(&ctx, ir, &[], &[], reads, &mut Vec::new())
+        .expect("operations");
     assert!(matches!(
         ir.design.features[1].definition.operation,
         FeatureOperation::Fillet(_)
     ));
     let properties = properties.iter().map(|id| (*id).to_owned()).collect();
-    restate(&ctx, ir, &properties).expect("restate");
+    restate(ir, reads.nodes, &properties);
 }
 
 /// The native property records hold the body wrapper and the output slot,

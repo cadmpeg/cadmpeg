@@ -97,21 +97,26 @@ fn admit(operation: &operation::Operation) -> FeatureOperation {
     stated
 }
 
-fn project_with(
+/// The projection of the part's features over `reads`, whose nodes are the
+/// features with `operations` as their records.
+fn project_over(
     ir: &mut CadIr,
+    records: &[crate::feature::PmDcFeature],
+    parameters: &[crate::design::PmDcParameter],
     operations: &BTreeMap<String, operation::Operation>,
+    reads: super::super::Reads<'_>,
 ) -> Vec<LossNote> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
+    let reads = super::super::Reads {
+        nodes: crate::test_support::records::read_with(&ir.model.features, operations),
+        ..reads
+    };
+    super::super::project_history(&ctx, ir, reads, false).expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
-    let reads = super::super::Reads {
-        operations,
-        ..super::super::Reads::EMPTY
-    };
-    project(&ctx, ir, &[], &[], reads, &mut losses).expect("operations");
+    project(&ctx, ir, records, parameters, reads, &mut losses).expect("operations");
     assert_eq!(ir.model, original);
     losses
 }
@@ -148,10 +153,37 @@ fn validate(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
 }
 
 fn project_noted(ir: &mut CadIr, recorded: operation::Operation) -> Vec<LossNote> {
+    project_sketched(ir, recorded, Vec::new())
+}
+
+fn project_sketched(
+    ir: &mut CadIr,
+    recorded: operation::Operation,
+    sketches: Vec<crate::sketch::read::ReadSketch>,
+) -> Vec<LossNote> {
     let key = ir.model.features[0].native_ref.clone().expect("native ref");
-    let mut operations = BTreeMap::new();
-    operations.insert(key, recorded);
-    project_with(ir, &operations)
+    let sketches = crate::sketch::read::SketchReads {
+        sketches,
+        entities: Vec::new(),
+        constraints: Vec::new(),
+    };
+    let reads = super::super::Reads {
+        sketches: &sketches,
+        ..super::super::Reads::EMPTY
+    };
+    project_over(ir, &[], &[], &BTreeMap::from([(key, recorded)]), reads)
+}
+
+/// The read of the sketch `synthetic`, with no read frame.
+fn sketch_read() -> crate::sketch::read::ReadSketch {
+    crate::sketch::read::ReadSketch {
+        id: cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#synthetic")
+            .expect("sketch"),
+        owner: feature_id("inventor:design:feature#sketch"),
+        name: None,
+        frame: None,
+        native_ref: None,
+    }
 }
 
 #[test]
@@ -673,27 +705,14 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
         crate::feature::fillet::tests::parameter(71, ParameterValue::Length(length(3.0)));
     let mut ir = part(&extrude_record());
     ir.model.features[0].native_ref = Some(record.id());
-    ir.model.parameters = vec![first_value.clone(), second_value.clone()];
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
-    let mut losses = Vec::new();
-    let mut operations = BTreeMap::new();
-    operations.insert(record.id(), extrude_record());
+    let read =
+        crate::test_support::records::read_parameters(&[first_value.clone(), second_value.clone()]);
+    let operations = BTreeMap::from([(record.id(), extrude_record())]);
     let reads = super::super::Reads {
-        operations: &operations,
+        parameters: &read,
         ..super::super::Reads::EMPTY
     };
-    project(
-        &ctx,
-        &mut ir,
-        &[record],
-        &[first, second],
-        reads,
-        &mut losses,
-    )
-    .expect("operations");
+    let losses = project_over(&mut ir, &[record], &[first, second], &operations, reads);
     assert!(losses.is_empty());
     let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
         panic!("extrude")
@@ -727,27 +746,16 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
         .collect();
     let mut ir = part(&hole_record());
     ir.model.features[0].native_ref = Some(record.id());
-    ir.model.features[0].source_tag = Some("hole".into());
-    ir.model.parameters = pairs.iter().map(|(_, p)| p.clone()).collect();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
+    let values = pairs.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>();
+    let read = crate::test_support::records::read_parameters(&values);
     let mut raw: Vec<_> = pairs.iter().map(|(p, _)| p.clone()).collect();
     raw.push(raw[3].clone());
     let operations = BTreeMap::from([(record.id(), hole_record())]);
-    project(
-        &ctx,
-        &mut ir,
-        &[record],
-        &raw,
-        super::super::Reads {
-            operations: &operations,
-            ..super::super::Reads::EMPTY
-        },
-        &mut Vec::new(),
-    )
-    .expect("operations");
+    let reads = super::super::Reads {
+        parameters: &read,
+        ..super::super::Reads::EMPTY
+    };
+    project_over(&mut ir, &[record], &raw, &operations, reads);
     let FeatureOperation::Hole(hole) = &ir.design.features[0].definition.operation else {
         panic!("hole")
     };
@@ -778,9 +786,9 @@ fn shell_wall_and_thicken_bind_their_thickness() {
     use cadmpeg_ir::design::options::Thickness;
     let id =
         cadmpeg_ir::features::ParameterId::mint("inventor:design:parameter#thickness").expect("id");
-    let bound = |recorded: &operation::Operation, tag, thickness_slot| {
+    let bound = |recorded: &operation::Operation, thickness_slot| {
         let (mut stated, _, _) = recorded::stated(recorded, selections::SketchData::default());
-        bind_operands(&mut stated, Some(tag), &|slot| {
+        bind_operands(&mut stated, recorded, &|slot| {
             (slot == thickness_slot).then(|| id.clone())
         });
         stated
@@ -789,13 +797,13 @@ fn shell_wall_and_thicken_bind_their_thickness() {
         removed: operands::FaceRead::Empty,
         thickness: positive(2.0),
     };
-    let FeatureOperation::Shell(shell) = bound(&shell, "shell", 3) else {
+    let FeatureOperation::Shell(shell) = bound(&shell, 3) else {
         panic!("shell")
     };
     assert!(
         matches!(shell.thickness, Some(Thickness::OneSide { value: Some(Dimension::Parameter(ref p)), .. }) if p == &id)
     );
-    let FeatureOperation::SheetMetal(wall) = bound(&wall_record(), "sheet_metal_face", 3) else {
+    let FeatureOperation::SheetMetal(wall) = bound(&wall_record(), 3) else {
         panic!("wall")
     };
     assert!(
@@ -805,7 +813,7 @@ fn shell_wall_and_thicken_bind_their_thickness() {
         faces: faces(),
         thickness: positive(2.0),
     };
-    let FeatureOperation::Thicken(thicken) = bound(&thicken, "thicken", 6) else {
+    let FeatureOperation::Thicken(thicken) = bound(&thicken, 6) else {
         panic!("thicken")
     };
     assert!(
@@ -1245,25 +1253,6 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
         cadmpeg_ir::sketches::SketchEntityId::mint(format!("inventor:design:entity#{key}"))
             .expect("entity")
     });
-    let source = cadmpeg_ir::sketches::Sketch {
-        id: sketch.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-        profiles: ids
-            .iter()
-            .map(|id| {
-                vec![cadmpeg_ir::sketches::SketchEntityUse {
-                    entity: id.clone(),
-                    reversed: false,
-                }]
-            })
-            .collect::<Vec<_>>()
-            .try_into()
-            .expect("profiles"),
-        native_ref: None,
-    };
     let mut recorded = extrude_record();
     let operation::Operation::Extrude { profile, .. } = &mut recorded else {
         panic!("extrude");
@@ -1280,7 +1269,7 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
     let (value, reason, partial) = recorded::stated(
         &recorded,
         selections::SketchData {
-            sketches: &[source],
+            sketches: &[sketch_read()],
             entities: &[],
             arrangements: None,
         },
@@ -1348,24 +1337,21 @@ fn trimmed_profile_intervals_keep_native_operation_and_loss() {
     ));
 }
 
-fn contour_fixture(reversed: bool) -> (operation::Operation, cadmpeg_ir::sketches::Sketch) {
-    let sketch =
-        cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
+fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read::ReadSketch) {
     let entity = cadmpeg_ir::sketches::SketchEntityId::mint("inventor:design:entity#synthetic")
         .expect("entity");
-    let source = cadmpeg_ir::sketches::Sketch {
-        id: sketch,
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+    let source = crate::sketch::read::ReadSketch {
+        frame: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
             cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
         )
-        .expect("placement"),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: None,
+        .expect("placement")
+        .resolved()
+        .and_then(|(origin, normal, u_axis)| {
+            crate::sketch::read::frame_value(origin, normal, u_axis)
+        }),
+        ..sketch_read()
     };
     let recorded = operation::Operation::Contour {
         profile: maps::ProfileRead::Entities {
@@ -1387,8 +1373,7 @@ fn contour_flange_direction_gates_signed_span_and_keeps_bend_operands() {
     for reversed in [false, true] {
         let (recorded, sketch) = contour_fixture(reversed);
         let mut ir = part(&recorded);
-        ir.model.sketches.push(sketch);
-        assert!(project_noted(&mut ir, recorded).is_empty());
+        assert!(project_sketched(&mut ir, recorded, vec![sketch]).is_empty());
         let FeatureOperation::SheetMetal(value) = &ir.design.features[0].definition.operation
         else {
             panic!("sheet metal");
@@ -1438,8 +1423,7 @@ fn contour_flange_keeps_its_shape_when_neutral_factor_has_no_field() {
     };
     *neutral = Some(cadmpeg_ir::scalar::FiniteReal::new(0.4).expect("factor"));
     let mut ir = part(&recorded);
-    ir.model.sketches.push(sketch);
-    let losses = project_noted(&mut ir, recorded);
+    let losses = project_sketched(&mut ir, recorded, vec![sketch]);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.contains("neutral factor"));
     let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
@@ -1468,8 +1452,7 @@ fn contour_flange_oblique_direction_and_zero_radius_stay_native() {
             *inside_radius = cadmpeg_ir::scalar::NonNegativeLength::new(0.0).expect("radius");
         }
         let mut ir = part(&recorded);
-        ir.model.sketches.push(sketch);
-        let losses = project_noted(&mut ir, recorded);
+        let losses = project_sketched(&mut ir, recorded, vec![sketch]);
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,

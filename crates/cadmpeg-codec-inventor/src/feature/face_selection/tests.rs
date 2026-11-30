@@ -6,11 +6,9 @@ use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 
 fn thicken_losses(feature: &Feature) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let features = std::slice::from_ref(feature);
-    crate::feature::thicken_operand_losses(
-        features,
-        &crate::test_support::records::records(features),
-    )
+    crate::feature::thicken_operand_losses(crate::test_support::records::read(
+        std::slice::from_ref(feature),
+    ))
 }
 
 /// Join the faces of features whose records are built from their operations.

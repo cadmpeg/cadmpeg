@@ -5,20 +5,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureOperation as LegacyOperation, UnresolvedFamily,
-};
 use cadmpeg_ir::CadIr;
 
+use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::feature::operation::Operation;
+
 pub(crate) mod assembly;
-mod datums;
 pub(crate) mod evaluations;
 mod operations;
 mod parameters;
@@ -33,7 +34,8 @@ pub(crate) struct ParameterRecords<'a> {
     pub(crate) tables: &'a [crate::design::scope::PmDcParameterTable],
 }
 
-/// Parameters and sketches just read from the part's records.
+/// Parameters, sketches, history nodes, and operations just read from the
+/// part's records.
 ///
 /// The old arenas are filled from this same read. Design does not read them
 /// back.
@@ -41,17 +43,16 @@ pub(crate) struct ParameterRecords<'a> {
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
     pub(crate) sketches: &'a crate::sketch::read::SketchReads,
-    /// Operation records, keyed by the feature record id.
-    pub(crate) operations:
-        &'a std::collections::BTreeMap<String, crate::feature::operation::Operation>,
+    /// The history nodes, and the operation records keyed by their record id.
+    pub(crate) nodes: Nodes<'a>,
 }
 
 impl Reads<'static> {
-    /// No parameters and no sketches. A test that builds neither passes this.
+    /// Nothing read. A test that builds nothing passes this.
     pub(crate) const EMPTY: Self = Self {
         parameters: &[],
         sketches: &crate::sketch::read::SketchReads::EMPTY,
-        operations: &crate::feature::operation::NO_OPERATIONS,
+        nodes: Nodes::EMPTY,
     };
 }
 
@@ -59,46 +60,16 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     features: &crate::feature::FeatureInventory,
-    sketches: &crate::sketch::SketchInventory,
     records: ParameterRecords<'_>,
     reads: Reads<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let parameters = records.parameters;
-    let flags = record_flags(features, sketches);
-    project_history(ctx, ir, &flags, !features.sheet_metal_styles.is_empty())?;
+    let has_rules = !features.sheet_metal_styles.is_empty();
+    project_history(ctx, ir, reads, has_rules)?;
     parameters::project(ctx, ir, reads.parameters, records)?;
-    losses.extend(sketches::project(ctx, ir, reads.sketches)?);
+    losses.extend(sketches::project(ctx, ir, reads)?);
     finish(ctx, ir, features, parameters, reads, losses)
-}
-
-fn record_flags(
-    features: &crate::feature::FeatureInventory,
-    sketches: &crate::sketch::SketchInventory,
-) -> BTreeMap<String, u32> {
-    features
-        .features
-        .iter()
-        .map(|record| (record.id(), record.header.flags))
-        .chain(
-            features
-                .pattern_features
-                .iter()
-                .map(|record| (record.id(), record.header.flags)),
-        )
-        .chain(
-            features
-                .work_planes
-                .iter()
-                .map(|record| (record.id(), record.header.flags)),
-        )
-        .chain(
-            sketches
-                .sketches
-                .iter()
-                .map(|record| (record.id(), record.header.flags)),
-        )
-        .collect()
 }
 
 fn finish(
@@ -109,18 +80,22 @@ fn finish(
     reads: Reads<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    datums::project(ctx, ir)?;
-    sheet_metal::project(ctx, ir, features, parameters, losses)?;
+    sheet_metal::project(ctx, ir, features, parameters, reads.parameters, losses)?;
     operations::project(ctx, ir, &features.features, parameters, reads, losses)?;
-    sheet_metal::attachments::project(ir, features, reads.operations)?;
-    losses.extend(sheet_metal::feature_reliefs(ir, features, parameters));
+    sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
+    losses.extend(sheet_metal::feature_reliefs(
+        ir,
+        features,
+        parameters,
+        reads.parameters,
+    ));
     place_current_bodies(ir)?;
     let properties = features
         .properties
         .iter()
         .map(crate::record_identity::Located::id)
         .collect();
-    topologies::restate(ctx, ir, &properties)?;
+    topologies::restate(ir, reads.nodes, &properties);
     Ok(())
 }
 
@@ -223,12 +198,12 @@ pub(crate) fn validate_states(
 fn project_history(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    flags: &BTreeMap<String, u32>,
+    reads: Reads<'_>,
     has_rules: bool,
 ) -> Result<(), CodecError> {
     // A part without features, parameters, or sheet-metal rules has no
     // design history, so it gets no scope or timeline.
-    if ir.model.features.is_empty() && ir.model.parameters.is_empty() && !has_rules {
+    if reads.nodes.nodes.is_empty() && reads.parameters.is_empty() && !has_rules {
         return Ok(());
     }
     let Some(part) = ir.model.product_definitions.first() else {
@@ -236,8 +211,8 @@ fn project_history(
     };
     let definition = part.id.clone();
     let owned_bodies = part.bodies.iter().collect::<BTreeSet<_>>();
-    let mut ordered = ir.model.features.iter().collect::<Vec<_>>();
-    ordered.sort_by_key(|feature| (feature.ordinal, &feature.id));
+    let mut ordered = reads.nodes.nodes.iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|node| (node.ordinal, &node.id));
     let mut owned = ir
         .geometry
         .bodies
@@ -252,7 +227,7 @@ fn project_history(
         let history = ordered
             .iter()
             .copied()
-            .filter(|feature| is_flat_pattern(feature) == flat && !is_block_definition(feature))
+            .filter(|node| node.flat_pattern == flat)
             .collect::<Vec<_>>();
         if flat && history.is_empty() {
             continue;
@@ -262,11 +237,9 @@ fn project_history(
             .map_err(CodecError::malformed)?;
         let members = history
             .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
+            .map(|node| Member::Feature(node.id.clone()))
             .collect::<Vec<_>>();
-        let before = history
-            .iter()
-            .position(|feature| property(feature, "end_of_part", "below"));
+        let before = history.iter().position(|node| node.below_end);
         let rollback = before.map_or(Rollback::End, |index| {
             Rollback::Before(members[index].clone())
         });
@@ -294,44 +267,22 @@ fn project_history(
             placement: None,
         });
     }
-    let blocks = ordered
-        .iter()
-        .filter(|feature| is_block_definition(feature))
-        .map(|feature| Member::Feature(feature.id.clone()))
-        .collect::<BTreeSet<_>>();
-    if !blocks.is_empty() {
-        ctx.charge_entities(1, "project Inventor Blocks group")?;
-        let id =
-            ContainerId::mint("inventor:document:group#blocks").map_err(CodecError::malformed)?;
-        roots.push(id.clone());
-        ir.design.containers.push(Container::Unordered {
-            id,
-            kind: UnorderedKind::Group,
-            members: blocks,
-        });
-    }
-    for feature in ordered {
+    for node in ordered {
         ctx.charge_entities(1, "project Inventor v11 feature")?;
         ir.design.features.push(Feature {
             unstated: None,
-            id: feature.id.clone(),
-            name: feature.name.clone(),
-            suppressed: feature
-                .native_ref
-                .as_ref()
-                .and_then(|id| flags.get(id))
-                .map(|flags| {
-                    Dimension::Literal(flags & crate::feature::history::SUPPRESSED_FLAG != 0)
-                }),
+            id: node.id.clone(),
+            name: node.name.clone(),
+            suppressed: node.suppressed.map(Dimension::Literal),
             definition: FeatureDefinition {
-                operation: operation(feature.evaluation.definition().operation())?,
+                operation: node_operation(node, reads.nodes)?,
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
             },
             placement: None,
             component: None,
-            native_ref: feature.native_ref.clone(),
+            native_ref: Some(node.record.clone()),
         });
     }
     ctx.charge_entities(1, "project Inventor v11 scope")?;
@@ -391,191 +342,43 @@ fn timeline_of<'ir>(ir: &'ir CadIr, at: &Position) -> Option<&'ir Container> {
     }
 }
 
-fn is_block_definition(feature: &LegacyFeature) -> bool {
-    matches!(
-        feature.evaluation.definition().operation(),
-        LegacyOperation::SketchBlockDefinition { .. }
-    )
-}
-
-fn is_flat_pattern(feature: &LegacyFeature) -> bool {
-    property(feature, "history", "flat_pattern")
-        || feature.source_tag.as_deref() == Some("flat_pattern")
-}
-
-fn property(feature: &LegacyFeature, key: &str, value: &str) -> bool {
-    feature
-        .source_properties
-        .iter()
-        .any(|(name, text)| name.as_str() == key && text == value)
-}
-
 fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
-    native_with_options(kind, BTreeMap::default())
-}
-
-fn native_with_options(
-    kind: &str,
-    native_options: cadmpeg_ir::design::options::NativeOptions,
-) -> Result<FeatureOperation, CodecError> {
     Ok(FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("inventor"), kind)
             .ok_or_else(|| CodecError::malformed("Inventor v11 operation kind is blank"))?,
-        native_options,
+        native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })
 }
 
-fn operation(operation: &LegacyOperation) -> Result<FeatureOperation, CodecError> {
-    let family = match operation {
-        LegacyOperation::TreeNode { .. } => return native("tree_node"),
-        LegacyOperation::BaseFeature { .. } => return native("base_feature"),
-        LegacyOperation::MeshImport { .. } => OperationFamily::Mesh,
-        LegacyOperation::MeshGenerateFaceGroups { .. } => OperationFamily::Mesh,
-        LegacyOperation::MeshCombineFaceGroups { .. } => OperationFamily::Mesh,
-        LegacyOperation::MeshSection { .. } => OperationFamily::Mesh,
-        LegacyOperation::MeshModify { .. } => OperationFamily::Mesh,
-        LegacyOperation::MeshConvert(..) => OperationFamily::Mesh,
-        LegacyOperation::InsertBodies { .. } => return native("insert_bodies"),
-        LegacyOperation::InsertComponent { .. } => OperationFamily::Place,
-        LegacyOperation::InsertComponents { .. } => OperationFamily::PlaceSet,
-        LegacyOperation::ComponentTransfer { .. } => return native("component_transfer"),
-        LegacyOperation::CapturedComponentPositions { .. } => {
-            return native("captured_component_positions")
-        }
-        LegacyOperation::AssemblyJoint { .. } => OperationFamily::Joint,
-        LegacyOperation::Form(..) => OperationFamily::Form,
-        LegacyOperation::CosmeticThread { .. } => OperationFamily::Thread,
-        LegacyOperation::ReferenceImage { .. } => return native("reference_image"),
-        LegacyOperation::Decal { .. } => OperationFamily::Decal,
-        LegacyOperation::DatumPrincipalPlane { .. } => OperationFamily::Datum,
-        LegacyOperation::DatumPlane { .. } => OperationFamily::Datum,
-        LegacyOperation::DatumThreePointPlane { .. } => OperationFamily::Datum,
-        LegacyOperation::DatumOffsetPlane { .. } => OperationFamily::Datum,
-        LegacyOperation::DatumAxis { .. } => OperationFamily::Datum,
-        LegacyOperation::DatumPoint { .. } => OperationFamily::Datum,
-        LegacyOperation::PointGeometry { .. } => OperationFamily::Datum,
-        LegacyOperation::LineSegment { .. } => OperationFamily::Curve,
-        LegacyOperation::CircularArc { .. } => OperationFamily::Curve,
-        LegacyOperation::EllipticArc { .. } => OperationFamily::Curve,
-        LegacyOperation::Polyline { .. } => OperationFamily::Curve,
-        LegacyOperation::RegularPolygonCurve { .. } => OperationFamily::Curve,
-        LegacyOperation::PlanarPatch { .. } => OperationFamily::Patch,
-        LegacyOperation::FaceFromShapes { .. } => OperationFamily::Patch,
-        LegacyOperation::DatumCoordinateSystem { .. } => OperationFamily::Datum,
-        LegacyOperation::Block { .. } => OperationFamily::Primitive,
-        LegacyOperation::EquationCurve { .. } => OperationFamily::Curve,
-        LegacyOperation::ProjectedCurve { .. } => OperationFamily::Curve,
-        LegacyOperation::ProjectOnSurface { .. } => OperationFamily::Curve,
-        LegacyOperation::CompositeCurve { .. } => OperationFamily::Curve,
-        LegacyOperation::Helix { .. } => OperationFamily::Curve,
-        LegacyOperation::HelixNativeAxis { .. } => OperationFamily::Curve,
-        LegacyOperation::Coil { .. } => OperationFamily::HelicalSweep,
-        LegacyOperation::Sphere { .. } => OperationFamily::Primitive,
-        LegacyOperation::Torus { .. } => OperationFamily::Primitive,
-        LegacyOperation::Wrap { .. } => return native("wrap"),
-        LegacyOperation::Sketch { .. } => OperationFamily::Sketch,
-        LegacyOperation::SpatialSketch { .. } => OperationFamily::SpatialSketch,
-        LegacyOperation::SketchBlockDefinition { .. } => OperationFamily::Sketch,
-        LegacyOperation::SketchBlockInstance { .. } => OperationFamily::Sketch,
-        LegacyOperation::StoredGeometry { .. } => return native("stored_geometry"),
-        LegacyOperation::ExtractBody { .. } => OperationFamily::Extract,
-        LegacyOperation::DerivedGeometry { .. } => return native("derived_geometry"),
-        LegacyOperation::ImportedGeometry { .. } => return native("imported_geometry"),
-        LegacyOperation::Primitive { .. } => OperationFamily::Primitive,
-        LegacyOperation::Revolve { .. } => OperationFamily::Revolve,
-        LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
-        LegacyOperation::HelicalSweep { .. } => OperationFamily::HelicalSweep,
-        LegacyOperation::Binder { .. } => return native("binder"),
-        LegacyOperation::Rib { .. } => OperationFamily::Rib,
-        LegacyOperation::SheetMetalBaseFlange { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalAttachedPlate { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalBend { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalContourFlange { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalUnfold { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalRefold { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalBendLines { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalCorner { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalEdgeFlange(..) => OperationFamily::SheetMetal,
-        LegacyOperation::SheetMetalHem { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::Fillet { .. } => OperationFamily::Fillet,
-        LegacyOperation::FullRoundFillet { .. } => OperationFamily::Fillet,
-        LegacyOperation::FaceBlend { .. } => OperationFamily::Fillet,
-        LegacyOperation::Chamfer { .. } => OperationFamily::Chamfer,
-        LegacyOperation::Shell { .. } => OperationFamily::Shell,
-        LegacyOperation::OffsetShape { .. } => OperationFamily::Offset,
-        LegacyOperation::Compound { .. } => return native("compound"),
-        LegacyOperation::RefineShape { .. } => return native("refine_shape"),
-        LegacyOperation::ReverseShape { .. } => return native("reverse_shape"),
-        LegacyOperation::RuledBetweenCurves { .. } => OperationFamily::ImplicitSweep,
-        LegacyOperation::SectionShape { .. } => OperationFamily::Curve,
-        LegacyOperation::MirrorShape { .. } => OperationFamily::Pattern,
-        LegacyOperation::Thicken { .. } => OperationFamily::Thicken,
-        LegacyOperation::OffsetSurface { .. } => OperationFamily::Offset,
-        LegacyOperation::KnitSurface { .. } => OperationFamily::Knit,
-        LegacyOperation::SewBodies { .. } => OperationFamily::Knit,
-        LegacyOperation::UnstitchFaces { .. } => OperationFamily::UnsewFaces,
-        LegacyOperation::FilledSurface { .. } => OperationFamily::Patch,
-        LegacyOperation::TrimSurface { .. } => OperationFamily::Split,
-        LegacyOperation::ExtendSurface { .. } => OperationFamily::Extend,
-        LegacyOperation::UntrimSurface { .. } => OperationFamily::Extend,
-        LegacyOperation::RuledSurface { .. } => OperationFamily::ImplicitSweep,
-        LegacyOperation::Draft { .. } => OperationFamily::Draft,
-        LegacyOperation::Combine { .. } => OperationFamily::Combine,
-        LegacyOperation::BoundaryFill { .. } => OperationFamily::BoundaryFill,
-        LegacyOperation::CutWithSurface { .. } => OperationFamily::Split,
-        LegacyOperation::TrimBodies { .. } => OperationFamily::Split,
-        LegacyOperation::TrimBodiesAtPlane { .. } => OperationFamily::Split,
-        LegacyOperation::SplitBody { .. } => OperationFamily::Split,
-        LegacyOperation::SilhouetteSplit { .. } => OperationFamily::Split,
-        LegacyOperation::SplitFace { .. } => OperationFamily::Split,
-        LegacyOperation::DeleteBody { .. } => OperationFamily::DeleteBodies,
-        LegacyOperation::DeleteFace { .. } => OperationFamily::DeleteFaces,
-        LegacyOperation::ReplaceFace { .. } => OperationFamily::ReplaceFaces,
-        LegacyOperation::MoveFace { .. } => OperationFamily::MoveFaces,
-        LegacyOperation::MoveBody { .. } => OperationFamily::TransformBodies,
-        LegacyOperation::Dome { .. } => OperationFamily::Dome,
-        LegacyOperation::Flex { .. } => OperationFamily::Flex,
-        LegacyOperation::Scale { .. } => OperationFamily::TransformBodies,
-        LegacyOperation::Hole { .. } => OperationFamily::Hole,
-        LegacyOperation::Pattern { .. } => OperationFamily::Pattern,
-        LegacyOperation::Unresolved { family } => match family {
-            UnresolvedFamily::DatumPlane => OperationFamily::Datum,
-            UnresolvedFamily::DatumAxis => OperationFamily::Datum,
-            UnresolvedFamily::DatumPoint => OperationFamily::Datum,
-            UnresolvedFamily::DatumCoordinateSystem => OperationFamily::Datum,
-            UnresolvedFamily::BridgeCurve => OperationFamily::Curve,
-            UnresolvedFamily::Brep => return native("brep"),
-            UnresolvedFamily::Cylinder => OperationFamily::Primitive,
-            UnresolvedFamily::Cone => OperationFamily::Primitive,
-            UnresolvedFamily::Sphere => OperationFamily::Primitive,
-            UnresolvedFamily::Thread => OperationFamily::Thread,
-            UnresolvedFamily::DetailedThread => OperationFamily::Thread,
-            UnresolvedFamily::Loft => OperationFamily::Loft,
-            UnresolvedFamily::ThroughCurveMesh => OperationFamily::Loft,
-            UnresolvedFamily::FreeformSurface => OperationFamily::Patch,
-            UnresolvedFamily::Extrude => OperationFamily::Extrude,
-            UnresolvedFamily::Revolve => OperationFamily::Revolve,
-            UnresolvedFamily::Combine => OperationFamily::Combine,
-            UnresolvedFamily::Fillet => OperationFamily::Fillet,
-            UnresolvedFamily::ExtractFace => OperationFamily::Extract,
-            UnresolvedFamily::CopyFace => OperationFamily::Extract,
-            UnresolvedFamily::LinkedFace => OperationFamily::Extract,
-            UnresolvedFamily::FillHole => OperationFamily::Patch,
-            UnresolvedFamily::BoundarySurface => OperationFamily::Patch,
-            UnresolvedFamily::Draft => OperationFamily::Draft,
-            UnresolvedFamily::DeleteFace => OperationFamily::DeleteFaces,
-            UnresolvedFamily::MoveFace => OperationFamily::MoveFaces,
-            UnresolvedFamily::MirrorFace => OperationFamily::Pattern,
-            UnresolvedFamily::SubdivisionBody => OperationFamily::Form,
-            UnresolvedFamily::TopologyOptimization => return native("topology_optimization"),
-            UnresolvedFamily::MoveObject => OperationFamily::TransformBodies,
-        },
-        LegacyOperation::Native { kind, .. } => return native(kind.as_str()),
-        LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
-        LegacyOperation::Loft { .. } => OperationFamily::Loft,
-    };
-    Ok(FeatureOperation::unresolved(family))
+/// The operation of a history node that its own record states: a work plane,
+/// or the native family of a record without read operands. A sketch takes its
+/// statement from the sketch read, and a feature with an operation record from
+/// that record.
+fn node_operation(node: &Node, nodes: Nodes<'_>) -> Result<FeatureOperation, CodecError> {
+    let recorded = node.operation(nodes.operations);
+    if let Some(family) = recorded.and_then(Operation::family) {
+        return Ok(FeatureOperation::unresolved(family));
+    }
+    match &node.kind {
+        NodeKind::Sketch => Ok(FeatureOperation::unresolved(OperationFamily::Sketch)),
+        NodeKind::WorkPlane(Some(plane)) => Ok(FeatureOperation::Datum(Box::new(Datum {
+            element: DatumElement::Plane(Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(plane.clone()),
+                resolved_in: BTreeMap::default(),
+            }),
+            link: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+        }))),
+        NodeKind::WorkPlane(None) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::Feature(family) => native(family),
+        NodeKind::FlatPattern => native(crate::design::scope::FLAT_PATTERN_KIND),
+    }
 }
 
 #[cfg(test)]

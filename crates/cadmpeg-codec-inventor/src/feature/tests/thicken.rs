@@ -3,8 +3,7 @@ use cadmpeg_core::serde_erase::json;
 
 use super::*;
 use crate::feature as owner;
-use crate::feature::operation::Operations;
-use crate::test_support::records::records;
+use crate::test_support::records::read;
 
 #[test]
 fn parses_versioned_thicken_selection_lists_exactly() {
@@ -519,9 +518,12 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
         }),
     );
     native.native_ref = Some("inventor:pmdc:feature#native".into());
-    let operations = records(std::slice::from_ref(&partial));
-    for features in [&[&native][..], &[&partial][..], &[&native, &partial][..]] {
-        let losses = owner::thicken_operand_losses(features.iter().copied(), &operations);
+    for features in [
+        &[native.clone()][..],
+        &[partial.clone()][..],
+        &[native.clone(), partial][..],
+    ] {
+        let losses = owner::thicken_operand_losses(read(features));
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,
@@ -540,8 +542,8 @@ fn thicken_native_and_partial_definitions_emit_the_pinned_operand_loss() {
             parameters: BTreeMap::new(),
         }),
     );
-    assert!(owner::thicken_operand_losses([&native], &Operations::new()).is_empty());
-    assert!(owner::thicken_operand_losses([], &Operations::new()).is_empty());
+    assert!(owner::thicken_operand_losses(read(&[native])).is_empty());
+    assert!(owner::thicken_operand_losses(read(&[])).is_empty());
 }
 
 #[test]
@@ -560,9 +562,7 @@ fn retained_offset_selection_loss_requires_a_thicken_source() {
             },
         }),
     );
-    assert!(owner::thicken_operand_losses([&feature], &Operations::new()).is_empty());
-    let operations = records(std::slice::from_ref(&feature));
-    let losses = owner::thicken_operand_losses([&feature], &operations);
+    let losses = owner::thicken_operand_losses(read(&[feature]));
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

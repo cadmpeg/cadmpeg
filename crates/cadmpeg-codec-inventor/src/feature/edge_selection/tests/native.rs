@@ -13,11 +13,7 @@ fn native_losses(
     inventory: &FeatureInventory,
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    super::super::native_losses(
-        inventory,
-        features,
-        &crate::test_support::records::records(features),
-    )
+    super::super::native_losses(inventory, crate::test_support::records::read(features))
 }
 
 fn fixture(

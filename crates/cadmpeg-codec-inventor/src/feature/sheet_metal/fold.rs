@@ -8,7 +8,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::{Feature, FeatureContent};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::operands::{boolean, enumeration};
@@ -261,22 +261,16 @@ impl Refusals {
     /// features.
     pub(in crate::feature) fn losses(
         &self,
-        features: &[Feature],
+        nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { .. })
-                )
-            })
-            .filter_map(|feature| {
-                let refusal = self.0.get(feature.native_ref.as_deref()?)?;
+        nodes
+            .native()
+            .filter_map(|(node, _)| {
+                let refusal = self.0.get(node.record.as_str())?;
                 Some(
                     crate::loss::InventorLossCode::FeatureSheetMetalFoldRefused.note(format!(
                         "Retained {} as native: the first refused unfold or refold check is {}.",
-                        feature.id,
+                        node.id,
                         refusal.detail()
                     )),
                 )

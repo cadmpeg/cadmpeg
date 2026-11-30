@@ -29,6 +29,7 @@ use crate::container::InventorContainer;
 use crate::database::{RevisionPayload, VersionTuple};
 use crate::dialect::{dialect_loss, kernel_dialect_loss, DialectRecovery};
 use crate::external_reference::UfrxState;
+use crate::feature::node::Nodes;
 use crate::feature::operation::Operation;
 use crate::kernel::ActiveCarrierState;
 use crate::loss::InventorLossCode;
@@ -645,6 +646,7 @@ fn decode_container<'a>(
     let mut carrier_given_up = false;
     let mut history_chain = None;
     let mut decoded_states = std::collections::BTreeMap::new();
+    let mut held_bodies = Vec::new();
     let mut feature_history_states = Vec::new();
     let mut state_unknowns = Vec::new();
     let mut empty_kernel_stream = false;
@@ -889,11 +891,15 @@ fn decode_container<'a>(
                     &history_read,
                     &crate::feature::history_states::Inputs {
                         features: &feature_inventory.features,
-                        model_features: &ir.model.features,
+                        nodes: Nodes {
+                            nodes: projected
+                                .as_ref()
+                                .map_or(&[][..], |projected| projected.nodes.as_slice()),
+                            operations: &projected_operations,
+                        },
                         kernel_links: &feature_inventory.kernel_entity_links,
                         wrapper_links: &links,
                         properties: &feature_inventory.properties,
-                        operations: &projected_operations,
                     },
                 )?;
                 if !history.records.is_empty() {
@@ -935,6 +941,7 @@ fn decode_container<'a>(
                     }
                 }
                 feature_history_states = history.records;
+                held_bodies = history.bodies.held;
                 ir.model.history_bodies = history.bodies.bodies;
                 decoded_states = history.bodies.states;
                 crate::feature::body_selection::name_states(
@@ -944,7 +951,9 @@ fn decode_container<'a>(
                 );
             }
             losses.extend(crate::feature::body_selection::native_losses(
-                &ir.model, &joined,
+                &ir.model.feature_result_topologies,
+                &projected_operations,
+                &joined,
             ));
         }
     }
@@ -1195,14 +1204,18 @@ fn decode_container<'a>(
             &feature_inventory.labels,
         ));
         losses.extend(crate::feature::tagging::native_losses(&feature_inventory));
+        let read = Nodes {
+            nodes: projected
+                .as_ref()
+                .map_or(&[][..], |projected| projected.nodes.as_slice()),
+            operations: &projected_operations,
+        };
         losses.extend(crate::feature::coil::native_losses(
             &feature_inventory,
-            &ir.model.features,
+            read,
         ));
         losses.extend(composite_losses);
-        losses.extend(crate::feature::unrecognized_class_losses(
-            &ir.model.features,
-        ));
+        losses.extend(crate::feature::unrecognized_class_losses(read));
         losses.extend(crate::feature::stitch::losses(
             projected_operations
                 .values()
@@ -1211,12 +1224,11 @@ fn decode_container<'a>(
         ));
         losses.extend(crate::feature::sheet_metal::native_kind_losses(
             &feature_inventory,
-            &ir.model.features,
+            read,
         ));
         losses.extend(crate::feature::edge_selection::native_losses(
             &feature_inventory,
-            &ir.model.features,
-            &projected_operations,
+            read,
         ));
         losses.extend(crate::feature::face_selection::native_losses(
             &projected_operations,
@@ -1225,14 +1237,12 @@ fn decode_container<'a>(
             &projected_operations,
             &feature_inventory,
         ));
-        losses.extend(crate::feature::sheet_metal::retained_control_losses(
-            ir.model.features.iter(),
-        ));
+        losses.extend(crate::feature::sheet_metal::retained_control_losses(read));
         losses.extend(unresolved.extrusion_losses);
         losses.extend(unresolved.revolve_losses);
         losses.extend(crate::feature::delete_face::native_losses(
             &feature_inventory,
-            &ir.model.features,
+            read,
         ));
         losses.extend(unresolved.edge_treatment_losses);
         losses.extend(unresolved.loft_losses);
@@ -1240,23 +1250,15 @@ fn decode_container<'a>(
         losses.extend(unresolved.thicken_losses);
         losses.extend(unresolved.plate_losses);
         losses.extend(unresolved.mirror_losses);
-        losses.extend(crate::feature::work_plane::native_losses(
-            &feature_inventory.work_planes,
-            &ir.model.features,
-        ));
+        losses.extend(crate::feature::work_plane::native_losses(read.nodes));
         if delivered >= DecodeDepth::Design {
             losses.extend(crate::feature::pattern::native_losses(
                 feature_inventory.pattern_features.iter(),
-                &ir.model.features,
+                read,
             ));
         }
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
-            ir.model.features.iter().map(|feature| {
-                (
-                    feature.evaluation.definition(),
-                    feature.native_ref.as_deref(),
-                )
-            }),
+            read,
             &unresolved.refused_surface_lofts,
         ));
         let partial_threads = projected_operations
@@ -1266,10 +1268,7 @@ fn decode_container<'a>(
         if let Some(loss) = crate::feature::thread::partial_loss(partial_threads) {
             losses.push(loss);
         }
-        losses.extend(crate::feature::thicken_operand_losses(
-            &ir.model.features,
-            &projected_operations,
-        ));
+        losses.extend(crate::feature::thicken_operand_losses(read));
         let partial_shells = projected_operations
             .values()
             .filter(|operation| matches!(operation, Operation::Shell { .. }))
@@ -1789,7 +1788,10 @@ fn decode_container<'a>(
             Some(projected) => crate::design_v11::Reads {
                 parameters: projected.parameters.as_slice(),
                 sketches: &projected.sketches.reads,
-                operations: &projected_operations,
+                nodes: Nodes {
+                    nodes: &projected.nodes,
+                    operations: &projected_operations,
+                },
             },
             // A container delivery never ran the record read. Design then
             // states no parameters and no sketches.
@@ -1800,7 +1802,6 @@ fn decode_container<'a>(
                 ctx,
                 ir,
                 &feature_inventory,
-                &sketch_inventory,
                 crate::design_v11::ParameterRecords {
                     parameters: &design_inventory.parameters,
                     tables: &design_inventory.parameter_tables,
@@ -1817,6 +1818,7 @@ fn decode_container<'a>(
                     } else {
                         None
                     },
+                    bodies: &held_bodies,
                     features: &feature_history_states,
                     states: &decoded_states,
                 },
@@ -1906,6 +1908,7 @@ struct ProjectedDesign {
     parameters: Vec<crate::design::ReadParameter>,
     sketches: crate::sketch::SketchProjection,
     operations: crate::feature::operation::Operations,
+    nodes: Vec<crate::feature::node::Node>,
 }
 
 /// Projects the design inventories into the document's design arenas and
@@ -1959,21 +1962,26 @@ fn project_design(
     ir.model.feature_result_topologies = features.result_topologies;
     ir.model.feature_input_topologies = features.input_topologies;
     // Flat-pattern models follow every projected document feature.
-    let first_model_ordinal = ir
-        .model
-        .features
+    let first_model_ordinal = features
+        .nodes
         .iter()
-        .map(|feature| feature.ordinal)
+        .map(|node| node.ordinal)
         .max()
         .map_or(Some(0), |ordinal| ordinal.checked_add(1))
         .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
-    let model_features = crate::design::scope::project_model_features(
+    let model_nodes = crate::design::scope::project_model_nodes(
         ctx,
         &design.model_roots,
         &design.brep_segments,
         first_model_ordinal,
     )?;
-    ir.model.features.extend(model_features);
+    ir.model.features.extend(
+        model_nodes
+            .iter()
+            .map(crate::design::scope::arena_model_feature),
+    );
+    let mut nodes = features.nodes;
+    nodes.extend(model_nodes);
     Ok(ProjectedDesign {
         unresolved: UnresolvedDesign {
             parameters: parameters.unresolved,
@@ -2006,6 +2014,7 @@ fn project_design(
         parameters: parameters.reads,
         sketches,
         operations: features.operations,
+        nodes,
     })
 }
 

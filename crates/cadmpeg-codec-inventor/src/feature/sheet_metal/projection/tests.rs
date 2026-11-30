@@ -6,6 +6,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
 use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::sketches::SketchId;
 
@@ -70,6 +71,12 @@ fn bend_of(fixture: &Fixture, plate: &Feature) -> Option<Operation> {
         fixture.values(),
         |reference| fixture.property(reference),
     )
+}
+
+/// The history node of the fixture's feature record `ordinal`.
+fn node(ordinal: u32) -> crate::feature::node::Node {
+    let record = crate::test_support::sheet_metal::feature(ordinal, &[]);
+    crate::feature::node::Node::feature(&record.identity, record.id(), 0, None).expect("node")
 }
 
 /// The records of the features, keyed as the projection keys them.
@@ -142,13 +149,15 @@ fn projected_features_each_report_their_retained_controls() {
     let fixture = Fixture::new();
     let plate = attached(&fixture);
     let mut bend = plate.clone();
+    bend.native_ref = Some(fixture.bend.id());
     bend.evaluation = FeatureEvaluation::from_definition(
         bend_of(&fixture, &plate)
             .expect("bend")
             .definition()
             .expect("definition"),
     );
-    let losses = super::super::retained_control_losses([&plate, &bend]);
+    let losses =
+        super::super::retained_control_losses(crate::test_support::records::read(&[plate, bend]));
     assert_eq!(losses.len(), 3);
     let text = json::to_string(&losses).expect("losses");
     assert!(text.contains("feature.sheet-metal-attachment-controls-retained"));
@@ -277,7 +286,7 @@ fn a_generated_attachment_requires_a_preceding_projected_result() {
         HistoryItem {
             record: 90,
             kind: crate::feature::history::HistoryNodeKind::Feature,
-            flags: 0,
+            node: node(90),
             label: None,
             feature: producer,
             result: None,
@@ -286,7 +295,7 @@ fn a_generated_attachment_requires_a_preceding_projected_result() {
         HistoryItem {
             record: 100,
             kind: crate::feature::history::HistoryNodeKind::Feature,
-            flags: 0,
+            node: node(100),
             label: None,
             feature: plate,
             result: None,
@@ -308,7 +317,9 @@ fn a_generated_attachment_requires_a_preceding_projected_result() {
         1
     );
     assert!(operations.is_empty());
-    let notes = refusals.losses(&[items[1].feature.clone()]);
+    let notes = refusals.losses(crate::test_support::records::read(&[items[1]
+        .feature
+        .clone()]));
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
@@ -340,7 +351,7 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     let item = |feature: Feature, record| HistoryItem {
         record,
         kind: crate::feature::history::HistoryNodeKind::Feature,
-        flags: 0,
+        node: node(record),
         label: None,
         feature,
         result: None,
@@ -367,7 +378,9 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
         0
     );
     assert!(refusals
-        .losses(&items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>())
+        .losses(crate::test_support::records::read(
+            &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>(),
+        ))
         .is_empty());
     for missing in [0, 1] {
         let mut items = complete();
@@ -380,7 +393,9 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
             1
         );
         // Only a plate carries a refusal; a refused bend is counted by its own loss.
-        let notes = refusals.losses(&items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>());
+        let notes = refusals.losses(crate::test_support::records::read(
+            &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>(),
+        ));
         assert_eq!(notes.len(), missing);
         if missing == 1 {
             assert!(json::to_string(&notes)
@@ -394,7 +409,9 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
             )));
         let losses = super::super::native_kind_losses(
             &inventory,
-            &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>(),
+            crate::test_support::records::read(
+                &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>(),
+            ),
         );
         assert_eq!(losses.len(), 2);
         let wire = json::to_string(&losses).expect("losses");
@@ -412,7 +429,9 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     );
     assert_eq!(
         refusals
-            .losses(&items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>())
+            .losses(crate::test_support::records::read(
+                &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>()
+            ))
             .len(),
         1
     );
@@ -447,16 +466,21 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
     let mut item = HistoryItem {
         record: 100,
         kind: crate::feature::history::HistoryNodeKind::Feature,
-        flags: 0,
+        node: node(100),
         label: None,
         feature: plate,
         result: None,
         neutral: true,
     };
     // A projected plate has no note; the same plate retained natively has one.
-    assert!(refusals.losses(&[item.feature.clone()]).is_empty());
+    assert!(refusals
+        .losses(crate::test_support::records::read(&[item.feature.clone()]))
+        .is_empty());
     retain_native(&ctx, &mut item, &mut operations, &inventory).expect("native");
-    let notes = refusals.losses(&[item.feature.clone(), other]);
+    let notes = refusals.losses(crate::test_support::records::read(&[
+        item.feature.clone(),
+        other,
+    ]));
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
@@ -477,7 +501,7 @@ fn a_native_plate_reports_the_first_direction_refusal() {
             .expect("native plate");
     let mut refusals = Refusals::default();
     refusals.insert(fixture.plate.id(), PlateRefusal::FirstDirection);
-    let notes = refusals.losses(&[feature]);
+    let notes = refusals.losses(crate::test_support::records::read(&[feature]));
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
@@ -946,7 +970,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
             HistoryItem {
                 record: 90,
                 kind: crate::feature::history::HistoryNodeKind::Feature,
-                flags: 0,
+                node: node(90),
                 label: None,
                 feature: producer.clone(),
                 result: neutral.then(|| result.clone()),
@@ -955,7 +979,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
             HistoryItem {
                 record: 100,
                 kind: crate::feature::history::HistoryNodeKind::Feature,
-                flags: 0,
+                node: node(100),
                 label: None,
                 feature: plate.clone(),
                 result: None,
@@ -1004,7 +1028,10 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         1
     );
     assert!(!rejected[1].neutral);
-    let wire = json::to_string(&refusals.losses(&[rejected[1].feature.clone()])).expect("notes");
+    let wire = json::to_string(&refusals.losses(crate::test_support::records::read(&[
+        rejected[1].feature.clone(),
+    ])))
+    .expect("notes");
     assert!(wire.contains("input-producer"));
     // A generator that names no feature record of the segment leaves it native.
     inventory

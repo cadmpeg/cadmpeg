@@ -9,7 +9,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::features::profiles::SketchProfileBoundaryUse;
 use cadmpeg_ir::features::selections::NonEmptyMembers;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityId};
+use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId};
 
 use super::Projected;
 
@@ -18,13 +18,13 @@ use cadmpeg_ir::design::regions;
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::maps::{BodyDecision, BodyOperand, BoundaryPiece, ProfileRead, RegionRead};
 use crate::feature::operation::operands::{EdgeRead, FaceRead};
+use crate::sketch::read::ReadSketch;
 
-/// The planar sketches of the feature layer and their entities, and the
-/// arrangements built from them so far. Without a cache, each use builds its
-/// own.
+/// The sketches read from the part and their entities, and the arrangements
+/// built from them so far. Without a cache, each use builds its own.
 #[derive(Clone, Copy, Default)]
 pub(super) struct SketchData<'a> {
-    pub(super) sketches: &'a [Sketch],
+    pub(super) sketches: &'a [ReadSketch],
     pub(super) entities: &'a [SketchEntity],
     pub(super) arrangements: Option<&'a regions::Arrangements>,
 }

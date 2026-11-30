@@ -5,6 +5,7 @@ use crate::record_identity::RecordTypeId;
 use crate::test_support::sheet_metal::{feature, list, property};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::selections::FaceSelection;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 /// An admitted fold record and its properties, with invented indexes.
 struct FoldFixture {
@@ -306,10 +307,12 @@ fn fold_losses_name_retained_controls_the_unresolved_source_and_refusals() {
     let unfold = fold_feature(FoldKind::Unfold, "unfold", 2);
     let refold = fold_feature(FoldKind::Refold, "refold", 5);
     let codes = |feature: &Feature| {
-        super::super::retained_control_losses([feature])
-            .into_iter()
-            .map(|note| json::to_string(&note).expect("note"))
-            .collect::<Vec<_>>()
+        super::super::retained_control_losses(crate::test_support::records::read(
+            std::slice::from_ref(feature),
+        ))
+        .into_iter()
+        .map(|note| json::to_string(&note).expect("note"))
+        .collect::<Vec<_>>()
     };
     let unfold_notes = codes(&unfold);
     assert_eq!(unfold_notes.len(), 1);
@@ -326,12 +329,13 @@ fn fold_losses_name_retained_controls_the_unresolved_source_and_refusals() {
             parameters: BTreeMap::new(),
         },
     ));
+    native.native_ref = Some("inventor:pmdc:feature#native".to_owned());
     let mut refusals = Refusals::default();
     refusals.insert(
         native.native_ref.clone().expect("source"),
         FoldRefusal::Bends,
     );
-    let notes = refusals.losses(&[native, unfold]);
+    let notes = refusals.losses(crate::test_support::records::read(&[native, unfold]));
     assert_eq!(notes.len(), 1);
     let text = json::to_string(&notes[0]).expect("note");
     assert!(text.contains("feature.sheet-metal-fold-refused"));
