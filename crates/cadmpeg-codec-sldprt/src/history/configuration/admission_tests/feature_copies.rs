@@ -74,9 +74,12 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut ir,
         &[],
-        &[feature_input_lane("lane", Some("0"))],
-        &[],
-        None,
+        crate::history::configuration::ConfigurationSources {
+            histories: &[],
+            lanes: &[feature_input_lane("lane", Some("0"))],
+            pmi_dimensions: &[],
+            length_unit: None,
+        },
         None,
     )?;
     assert_eq!(ir.model.features, features);
@@ -120,9 +123,12 @@ fn run_sketch(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (losses, relation_points) = super::super::project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[feature_input_lane("lane", Some("0"))],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )?;

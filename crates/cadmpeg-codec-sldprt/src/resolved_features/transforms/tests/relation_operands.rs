@@ -1,6 +1,7 @@
 //! Unary, binary, axis, and line operand resolution tests.
 
 use super::marker;
+use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -15,7 +16,6 @@ use crate::resolved_features::typed_relations::line_endpoint_markers;
 use crate::resolved_features::typed_relations::marker_relation_contradicts_geometry;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
@@ -975,8 +975,7 @@ fn distance_fallback_requires_one_locus_in_the_complete_sketch() {
     };
     let known = point("synthetic:test:id#known", 0.0, 0.0);
     let candidate = point("synthetic:test:id#candidate", 3.0, 4.0);
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -984,7 +983,7 @@ fn distance_fallback_requires_one_locus_in_the_complete_sketch() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -1554,8 +1553,7 @@ fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
             })
             .collect(),
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -1563,7 +1561,7 @@ fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
         expression: "4mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -1656,8 +1654,7 @@ fn line_distance_repairs_distinct_operands_collapsed_to_one_marker() {
             })
             .collect(),
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -1665,7 +1662,7 @@ fn line_distance_repairs_distinct_operands_collapsed_to_one_marker() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -1760,8 +1757,7 @@ fn line_distance_uses_an_addressed_point_to_select_the_missing_line() {
             },
         ],
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -1769,7 +1765,7 @@ fn line_distance_uses_an_addressed_point_to_select_the_missing_line() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),

@@ -198,14 +198,14 @@ fn a_bare_display_is_no_cache() {
         </Keywords>"#,
         &[],
     );
-    let v10 = ir
+    let read = ir
         .model
         .parameters
         .iter()
         .find(|parameter| parameter.name == "D1")
         .unwrap();
     assert!(matches!(
-        v10.value,
+        read.value,
         Some(cadmpeg_ir::features::parameters::ParameterValue::Length(length)) if length.get() == 25.0
     ));
     let d1 = parameter_named(&ir, "D1");
@@ -224,7 +224,7 @@ fn parameters_with_readings(
     readings: &[(
         &str,
         &str,
-        cadmpeg_ir::features::parameters::ParameterValue,
+        crate::design_read::parameters::ParameterValue,
         Option<&str>,
     )],
     classes: &[(&str, crate::records::ArchiveParameterClass)],
@@ -250,7 +250,7 @@ fn parameters_with_scalars(
     readings: &[(
         &str,
         &str,
-        cadmpeg_ir::features::parameters::ParameterValue,
+        crate::design_read::parameters::ParameterValue,
         Option<&str>,
     )],
     classes: &[(&str, crate::records::ArchiveParameterClass)],
@@ -270,7 +270,7 @@ fn parameters_with_scalars(
         ir.tolerances.linear,
     )
     .unwrap();
-    let mut v10 = ir.model.parameters.clone();
+    let mut read = read_of(&ir).parameters;
     for (feature, name, value, scalar) in readings {
         let owner = &ir
             .model
@@ -279,7 +279,7 @@ fn parameters_with_scalars(
             .find(|candidate| candidate.name.as_deref() == Some(*feature))
             .unwrap()
             .id;
-        let parameter = v10
+        let parameter = read
             .iter_mut()
             .find(|parameter| parameter.owner.as_ref() == Some(owner) && parameter.name == *name)
             .unwrap();
@@ -287,7 +287,7 @@ fn parameters_with_scalars(
         parameter.native_ref = scalar.map(str::to_owned);
     }
     let decoded = super::super::parameters::Decoded {
-        parameters: v10
+        parameters: read
             .iter()
             .map(|parameter| (parameter.id.as_str(), parameter))
             .collect(),
@@ -352,13 +352,13 @@ fn note_of(
 
 #[test]
 fn a_dimension_caches_the_stored_value_not_its_display() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use crate::records::ArchiveParameterClass;
     use cadmpeg_ir::design::parameter::{DimensionDisplay, ParameterValue};
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::Length;
 
-    let length = |millimetres: f64| V10::Length(Length::new(millimetres).unwrap());
+    let length = |millimetres: f64| Stored::Length(Length::new(millimetres).unwrap());
     let (ir, parameters, notes) = parameters_with_readings(
         br#"<Keywords Name="Bracket">
             <Extrusion Name="Inch" Type="BossExtrude" id="7">
@@ -387,8 +387,8 @@ fn a_dimension_caches_the_stored_value_not_its_display() {
             ("Rounded", "D1", length(365.4552), Some("scalar-rounded")),
             ("Display", "D1", length(12.0), None),
             ("Round", "D1", length(6.35), None),
-            ("Pattern", "D1", V10::Integer(4), Some("scalar-count")),
-            ("Pattern", "D2", V10::Real(2.5.try_into().unwrap()), None),
+            ("Pattern", "D1", Stored::Integer(4), Some("scalar-count")),
+            ("Pattern", "D2", Stored::Real(2.5.try_into().unwrap()), None),
         ],
         &[
             ("scalar-rounded", ArchiveParameterClass::Length),
@@ -459,9 +459,9 @@ fn a_dimension_caches_the_stored_value_not_its_display() {
 
 #[test]
 fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
 
     let (_, parameters, notes) = parameters_with_readings(
         br#"<Keywords Name="Bracket">
@@ -475,11 +475,11 @@ fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
             (
                 "Pattern",
                 "D2",
-                V10::Real(0.0127.try_into().unwrap()),
+                Stored::Real(0.0127.try_into().unwrap()),
                 Some("scalar-spacing"),
             ),
-            ("Pattern", "D4", V10::Integer(3), Some("scalar-count")),
-            ("Pattern", "D5", V10::Integer(7), None),
+            ("Pattern", "D4", Stored::Integer(3), Some("scalar-count")),
+            ("Pattern", "D5", Stored::Integer(7), None),
         ],
         &[],
         Some(UnitSymbol::Mm),
@@ -529,13 +529,13 @@ fn an_unread_kind_keeps_the_number_its_bound_scalar_stores() {
 
 #[test]
 fn a_length_display_is_a_literal_in_the_part_length_unit() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use crate::records::ArchiveParameterClass;
     use cadmpeg_ir::design::parameter::{DimensionDisplay, ParameterValue};
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::Length;
 
-    let length = |millimetres: f64| V10::Length(Length::new(millimetres).unwrap());
+    let length = |millimetres: f64| Stored::Length(Length::new(millimetres).unwrap());
     let (ir, parameters, notes) = parameters_with_readings(
         br#"<Keywords Name="Bracket">
             <Extrusion Name="Stored" Type="BossExtrude" id="7">
@@ -559,7 +559,7 @@ fn a_length_display_is_a_literal_in_the_part_length_unit() {
             ("Rounded", "D1", length(365.4552), Some("scalar-rounded")),
             ("Display", "D1", length(12.0), None),
             ("Round", "D1", length(6.35), None),
-            ("Pattern", "D1", V10::Integer(4), Some("scalar-count")),
+            ("Pattern", "D1", Stored::Integer(4), Some("scalar-count")),
         ],
         &[
             ("scalar-rounded", ArchiveParameterClass::Length),
@@ -620,10 +620,10 @@ fn a_length_display_is_a_literal_in_the_part_length_unit() {
 #[test]
 fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
     use super::super::parameters::NamedScalar;
+    use crate::design_read::parameters::ParameterValue as Stored;
     use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::Angle;
 
     let keywords = br#"<Keywords Name="Bracket">
@@ -678,7 +678,7 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
     let mistyped = [(
         "Sketch1",
         "D8",
-        V10::Angle(Angle::from_assigned_real(0.24.try_into().unwrap())),
+        Stored::Angle(Angle::from_assigned_real(0.24.try_into().unwrap())),
         Some("scalar-d8"),
     )];
     let stated = [(
@@ -786,10 +786,10 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
 
 #[test]
 fn a_contested_bound_scalar_gives_no_value() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use crate::records::ArchiveParameterClass;
     use crate::resolved_features::parameter_classes::Statement;
     use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::{Angle, Length};
 
     // D1's earlier reading is an angle and D2's archive walk types its
@@ -805,13 +805,13 @@ fn a_contested_bound_scalar_gives_no_value() {
             (
                 "Sketch1",
                 "D1",
-                V10::Angle(Angle::from_assigned_real(0.007.try_into().unwrap())),
+                Stored::Angle(Angle::from_assigned_real(0.007.try_into().unwrap())),
                 Some("scalar-d1"),
             ),
             (
                 "Sketch1",
                 "D2",
-                V10::Length(Length::new(12.0).unwrap()),
+                Stored::Length(Length::new(12.0).unwrap()),
                 Some("scalar-d2"),
             ),
         ],
@@ -860,10 +860,10 @@ fn a_contested_bound_scalar_gives_no_value() {
 
 #[test]
 fn an_archive_class_that_differs_from_the_stated_class_gives_no_value() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use crate::records::ArchiveParameterClass;
     use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::Length;
 
     // The archive walk types both bound scalars as lengths. D1's record
@@ -879,13 +879,13 @@ fn an_archive_class_that_differs_from_the_stated_class_gives_no_value() {
             (
                 "Sketch1",
                 "D1",
-                V10::Length(Length::new(7.0).unwrap()),
+                Stored::Length(Length::new(7.0).unwrap()),
                 Some("scalar-d1"),
             ),
             (
                 "Sketch1",
                 "D2",
-                V10::Length(Length::new(12.0).unwrap()),
+                Stored::Length(Length::new(12.0).unwrap()),
                 Some("scalar-d2"),
             ),
         ],
@@ -1054,10 +1054,10 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
 
 #[test]
 fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
 
     let keywords = br#"<Keywords Name="Bracket">
             <Feature Name="Sketch1" Type="ProfileFeature" id="7">
@@ -1067,7 +1067,7 @@ fn a_bound_scalar_shows_a_bare_length_display_at_the_part_length_precision() {
         </Keywords>"#;
     // The decoder's values carry no length, so only the bound scalars'
     // records can make the dimensions lengths.
-    let real = || V10::Real(0.006_418_3.try_into().unwrap());
+    let real = || Stored::Real(0.006_418_3.try_into().unwrap());
     let bound = [
         ("Sketch1", "D1", real(), Some("scalar-d1")),
         ("Sketch1", "D2", real(), Some("scalar-d2")),
@@ -1181,10 +1181,10 @@ fn a_bare_reference_of_the_same_kind_is_a_neutral_link() {
 
 #[test]
 fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_or_text() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::{Angle, Length};
 
     let (_, parameters, losses) = parameters_with_readings(
@@ -1207,12 +1207,22 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
             </Feature>
         </Keywords>"#,
         &[
-            ("Boss", "D1", V10::Length(Length::new(5.0).unwrap()), None),
-            ("Boss", "D2", V10::Angle(Angle::new(0.1).unwrap()), None),
-            ("Boss", "D3", V10::Angle(Angle::new(0.1).unwrap()), None),
-            ("Boss", "D4", V10::Angle(Angle::new(0.1).unwrap()), None),
-            ("Boss", "D5", V10::Length(Length::new(5.0).unwrap()), None),
-            ("Pattern", "D6", V10::Integer(4), Some("scalar-count")),
+            (
+                "Boss",
+                "D1",
+                Stored::Length(Length::new(5.0).unwrap()),
+                None,
+            ),
+            ("Boss", "D2", Stored::Angle(Angle::new(0.1).unwrap()), None),
+            ("Boss", "D3", Stored::Angle(Angle::new(0.1).unwrap()), None),
+            ("Boss", "D4", Stored::Angle(Angle::new(0.1).unwrap()), None),
+            (
+                "Boss",
+                "D5",
+                Stored::Length(Length::new(5.0).unwrap()),
+                None,
+            ),
+            ("Pattern", "D6", Stored::Integer(4), Some("scalar-count")),
         ],
         &[(
             "scalar-count",
@@ -1325,8 +1335,8 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
 
 #[test]
 fn a_reference_in_an_inch_document_states_its_product_in_inches() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use cadmpeg_ir::design::units::UnitSymbol;
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::Length;
 
     let (_, parameters, losses) = parameters_with_readings(
@@ -1338,7 +1348,12 @@ fn a_reference_in_an_inch_document_states_its_product_in_inches() {
                 <Dimension Name="D1" Value="5in">"wall"</Dimension>
             </Extrusion>
         </Keywords>"#,
-        &[("Boss", "D1", V10::Length(Length::new(127.0).unwrap()), None)],
+        &[(
+            "Boss",
+            "D1",
+            Stored::Length(Length::new(127.0).unwrap()),
+            None,
+        )],
         &[],
         Some(UnitSymbol::In),
     );
@@ -1458,7 +1473,7 @@ fn parameters_with_manager(
     Vec<cadmpeg_ir::design::parameter::DesignParameter>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    use cadmpeg_ir::features::parameters::{ParameterPmi, PmiDimensionSubtype};
+    use crate::design_read::parameters::{Pmi, PmiDimensionSubtype};
 
     let ir = part_with_history(keywords, &[]);
     let native = crate::test_support::native::load_under(
@@ -1481,9 +1496,9 @@ fn parameters_with_manager(
             .position(|parameter| parameter.owner.as_ref() == Some(owner) && parameter.name == name)
             .unwrap()
     };
-    let mut v10 = ir.model.parameters.clone();
+    let mut read = read_of(&ir).parameters;
     for (feature, name) in pmi {
-        v10[position(feature, name)].pmi = Some(ParameterPmi {
+        read[position(feature, name)].pmi = Some(Pmi {
             subtype: PmiDimensionSubtype::Linear,
             precision: 2,
             display_text: None,
@@ -1494,13 +1509,13 @@ fn parameters_with_manager(
         });
     }
     for (feature, name) in contested {
-        let parameter = &mut v10[position(feature, name)];
+        let parameter = &mut read[position(feature, name)];
         parameter.value = None;
         parameter.native_ref = Some(format!("contested-{name}"));
     }
     let manager = manager
         .iter()
-        .map(|(feature, name, metres)| (v10[position(feature, name)].id.clone(), *metres))
+        .map(|(feature, name, metres)| (read[position(feature, name)].id.clone(), *metres))
         .collect::<std::collections::HashMap<_, _>>();
     let confirmed = if confirmed {
         manager.keys().cloned().collect()
@@ -1508,13 +1523,13 @@ fn parameters_with_manager(
         std::collections::HashSet::new()
     };
     let mut decoded = super::super::parameters::Decoded::new(
-        &v10,
+        &read,
         &[],
         &crate::resolved_features::assembly::ConfigurationMaps::new(),
     );
     for (feature, name) in contested {
         decoded.stated.insert(
-            v10[position(feature, name)].native_ref.as_deref().unwrap(),
+            read[position(feature, name)].native_ref.as_deref().unwrap(),
             crate::resolved_features::parameter_classes::Statement::Contested,
         );
     }
@@ -1662,9 +1677,9 @@ fn a_line_confirms_a_rounded_length_only_at_the_stored_precision() {
 #[test]
 fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
     use super::super::parameters::NamedScalar;
+    use crate::design_read::parameters::ParameterValue as Stored;
     use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
 
     // D1 and D2 are bound to scalars whose class a compound-file lane's own
     // declarations alone give and that the lane states, respectively. D3's
@@ -1678,7 +1693,7 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
                 <Dimension Name="D4">18</Dimension>
             </Feature>
         </Keywords>"#;
-    let real = |value: f64| V10::Real(value.try_into().unwrap());
+    let real = |value: f64| Stored::Real(value.try_into().unwrap());
     let readings = [
         ("Sketch1", "D1", real(0.012), Some("scalar-d1")),
         ("Sketch1", "D2", real(0.014), Some("scalar-d2")),
@@ -1849,9 +1864,9 @@ mod outside_timeline;
 /// the record's value.
 #[test]
 fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use crate::records::ArchiveParameterClass;
     use cadmpeg_ir::design::parameter::ParameterValue;
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::Angle;
 
     let stored = 0.785_398_163_397_446_7;
@@ -1866,7 +1881,7 @@ fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
         &[(
             "Chamfer",
             "D1",
-            V10::Angle(Angle::new(stored).unwrap()),
+            Stored::Angle(Angle::new(stored).unwrap()),
             Some("scalar-angle"),
         )],
         &[("scalar-angle", ArchiveParameterClass::Angle)],
@@ -1893,7 +1908,9 @@ fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
         .iter_mut()
         .find(|parameter| parameter.id == design.id)
         .unwrap();
-    model.value = Some(V10::Angle(Angle::new(stored).unwrap()));
+    model.value = Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+        Angle::new(stored).unwrap(),
+    ));
     model.native_ref = Some("scalar-angle".to_owned());
     ir.design.parameters = vec![design.clone()];
     let fields = super::restated::charge(&ir, "parameters", design.id.as_str());

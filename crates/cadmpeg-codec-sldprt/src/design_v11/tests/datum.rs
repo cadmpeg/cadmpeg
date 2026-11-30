@@ -87,6 +87,7 @@ impl Part {
         .unwrap();
         let typed = super::super::typed::project(
             &ir.model,
+            &super::read_of(ir),
             &super::super::read::Read::new(
                 &native.feature_histories,
                 &[],
@@ -309,7 +310,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &super::read_of(&ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),

@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The model arenas that the design layer replaces, filled from what the
+//! decode read.
+
+pub(crate) mod parameters;

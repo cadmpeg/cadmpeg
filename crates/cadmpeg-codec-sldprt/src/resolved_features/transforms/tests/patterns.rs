@@ -1,6 +1,7 @@
 //! Pattern input and line-reference binding tests.
 
 use super::marker;
+use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -22,7 +23,6 @@ use crate::resolved_features::relation_geometry::project_relation_solved_point_g
 use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::typed_relation_definition;
 use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed, PatternTransform};
 use cadmpeg_ir::features::profiles::PathRef;
 use cadmpeg_ir::features::sweeps::SweepMode;
@@ -1211,8 +1211,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         references: Vec::new(),
         sketch_entities: markers,
     };
-    let parameter = |id: &str, scalar: &str| DesignParameter {
-        product_definition: None,
+    let parameter = |id: &str, scalar: &str| Parameter {
         id: ParameterId::mint(id).expect("identity grammar"),
         owner: Some(feature.id.clone()),
         ordinal: 0,
@@ -1220,7 +1219,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some(scalar.into()),
@@ -1416,8 +1415,7 @@ fn roster_point_line_distance_materializes_one_solver_line() {
         references: Vec::new(),
         sketch_entities: markers,
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature.id.clone()),
         ordinal: 0,
@@ -1425,7 +1423,7 @@ fn roster_point_line_distance_materializes_one_solver_line() {
         expression: "30mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(30.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -1621,8 +1619,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         references: Vec::new(),
         sketch_entities: markers,
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature.id.clone()),
         ordinal: 0,
@@ -1630,7 +1627,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         expression: "15mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(15.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -1793,8 +1790,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
         references: Vec::new(),
         sketch_entities: vec![known_a, known_b, missing],
     };
-    let parameter = |id: &str, scalar: &str, distance: f64| DesignParameter {
-        product_definition: None,
+    let parameter = |id: &str, scalar: &str, distance: f64| Parameter {
         id: ParameterId::mint(id).expect("identity grammar"),
         owner: Some(feature.id.clone()),
         ordinal: 0,
@@ -1802,7 +1798,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
         expression: format!("{distance}mm"),
         display: None,
         value: Some(ParameterValue::Length(Length::new(distance).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some(scalar.into()),

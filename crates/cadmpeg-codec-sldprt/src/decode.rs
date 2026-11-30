@@ -33,6 +33,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{AppearanceId, ProductDefinitionId, UnknownId};
 
+use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -949,19 +950,26 @@ pub(crate) fn append_design_losses(
                     }))
         })
         .count();
+    let read = crate::arenas::parameters::values_read(&ir.model);
+    let configuration_values = ir
+        .model
+        .configurations
+        .iter()
+        .filter_map(|configuration| read.values.get(&configuration.id))
+        .collect::<Vec<_>>();
     let unresolved_parameter_references =
         crate::history::parameters::parameters_with_unresolved_references(
-            &ir.model.parameters,
+            &read.parameters,
             &feature_names,
             &global_parameter_owners,
         );
     let unevaluable_parameter_expressions =
         crate::history::parameters::parameters_with_unevaluable_expressions(
             ctx,
-            &ir.model.parameters,
+            &read.parameters,
             &feature_names,
             &global_parameter_owners,
-            &ir.model.configurations,
+            &configuration_values,
         )?;
     let feature_ordinals = ir
         .model
@@ -1003,17 +1011,17 @@ pub(crate) fn append_design_losses(
         .count();
     let incoherent_parameter_dependencies =
         crate::history::parameters::parameters_with_incoherent_dependencies(
-            &ir.model.parameters,
+            &read.parameters,
             &feature_names,
             &global_parameter_owners,
         );
     let incoherent_parameter_values =
         crate::history::parameters::parameters_with_incoherent_evaluated_values(
             ctx,
-            &ir.model.parameters,
+            &read.parameters,
             &feature_names,
             &global_parameter_owners,
-            &ir.model.configurations,
+            &configuration_values,
         )?;
     if incomplete_parameters > 0
         || unresolved_parameter_references > 0
@@ -2500,7 +2508,7 @@ fn unprojected_sketch_relation_records(ir: &CadIr, native: &crate::native::Sldpr
         .collect::<HashSet<_>>();
     let owned_instances = crate::resolved_features::relation_geometry::owned_relation_parameters(
         &ir.model.features,
-        &ir.model.parameters,
+        &crate::arenas::parameters::values_read(&ir.model).parameters,
         &native.feature_input_lanes,
     );
 
@@ -3971,7 +3979,7 @@ fn build_ir(
         linear,
     )?;
     let pmi_dimensions = crate::pmi::dimensions(ctx, scan, &mut annotations, &mut pmi_losses)?;
-    let design_history = project_design_history(
+    let mut design_history = project_design_history(
         ctx,
         &mut ir,
         DesignHistoryInput {
@@ -3989,32 +3997,36 @@ fn build_ir(
         &lanes,
         form_padding,
     );
+    let mut read = std::mem::take(&mut design_history.read);
     let refined_lengths = crate::pmi::apply_to_parameters(
-        &mut ir.model.parameters,
+        &mut read.parameters,
         &ir.model.features,
         &pmi_dimensions,
         length_unit,
         length_places,
     )?;
     crate::resolved_features::projections::bind_parameter_scalars(
-        &mut ir.model.parameters,
+        &mut read.parameters,
         &ir.model.features,
         &histories,
         parameter_identity_lanes(&lanes),
     )?;
     crate::resolved_features::projections::synthesize_display_relation_parameters(
-        &mut ir.model.parameters,
+        &mut read.parameters,
         &ir.model.features,
         lanes.iter().chain(supplemental_config_lanes.iter()),
     )?;
     crate::resolved_features::projections::type_display_relation_parameters(
-        &mut ir.model.parameters,
+        &mut read.parameters,
         &ir.model.features,
         &lanes,
     )?;
-    crate::history::configuration::convert_refined_configuration_values(&mut ir, &refined_lengths);
-    crate::history::configuration::align_configuration_parameter_kinds(&mut ir);
-    complete_resolved_configuration_parameter_snapshots(&mut ir)?;
+    crate::history::configuration::convert_refined_configuration_values(
+        &mut read,
+        &refined_lengths,
+    );
+    crate::history::configuration::align_configuration_parameter_kinds(&mut read);
+    complete_resolved_configuration_parameter_snapshots(&mut read);
     let mut sketch_streams_given_up = Vec::new();
     let crate::resolved_features::sketch_projection::ProjectedSketches {
         mut sketches,
@@ -4036,7 +4048,7 @@ fn build_ir(
             sketch_constraints: &mut sketch_constraints,
             annotations: &mut annotations,
         },
-        &ir.model.parameters,
+        &read.parameters,
         &histories,
         &lanes,
         &exact_profiles,
@@ -4153,14 +4165,14 @@ fn build_ir(
         &sketches,
         &brep.surfaces,
         &ir.model.features,
-        &ir.model.parameters,
+        &read.parameters,
         sketch_lanes,
     )?;
     crate::resolved_features::dimensions::project_marker_dimensioned_circles(
         &mut sketch_entities,
         &mut sketches,
         &ir.model.features,
-        &ir.model.parameters,
+        &read.parameters,
         sketch_lanes,
     )?;
     let mut relation_points =
@@ -4174,14 +4186,14 @@ fn build_ir(
     crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
         &mut sketch_entities,
         &ir.model.features,
-        &ir.model.parameters,
+        &read.parameters,
         sketch_lanes,
     )?;
     crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
         &mut sketch_entities,
         &sketches,
         &ir.model.features,
-        &ir.model.parameters,
+        &read.parameters,
         sketch_lanes,
     )?;
     crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
@@ -4189,7 +4201,7 @@ fn build_ir(
         &mut sketch_entities,
         &sketches,
         &ir.model.features,
-        &ir.model.parameters,
+        &read.parameters,
         sketch_lanes,
     )?;
     let crate::resolved_features::profiles::Finalized {
@@ -4206,7 +4218,7 @@ fn build_ir(
         &sketches,
         &ir.model.features,
         &sketch_entities,
-        &ir.model.parameters,
+        &read.parameters,
         crate::resolved_features::lane_cache::CachedLanes {
             lanes: sketch_lanes,
             context: crate::resolved_features::lane_cache::CachedLaneContext {
@@ -4220,7 +4232,7 @@ fn build_ir(
         &mut ir.model.spatial_sketch_entities,
         &ir.model.spatial_sketches,
         &ir.model.features,
-        &ir.model.parameters,
+        &read.parameters,
         sketch_lanes,
     );
     let mut carriers_given_up = Vec::new();
@@ -4384,7 +4396,7 @@ fn build_ir(
         &ir.model.sketches,
         &ir.model.features,
         &ir.model.sketch_entities,
-        &ir.model.parameters,
+        &read.parameters,
         crate::resolved_features::lane_cache::CachedLanes {
             lanes: &all_lanes,
             context: crate::resolved_features::lane_cache::CachedLaneContext {
@@ -4420,7 +4432,11 @@ fn build_ir(
         crate::history::configuration::project_configuration_sketch_states_with_cache(
             ctx,
             &mut ir,
-            &histories,
+            crate::history::configuration::ConfigurationSketchSources {
+                read: &read,
+                histories: &histories,
+                exact: &exact_profiles,
+            },
             crate::resolved_features::lane_cache::CachedLanes {
                 lanes: &all_lanes,
                 context: crate::resolved_features::lane_cache::CachedLaneContext {
@@ -4428,7 +4444,6 @@ fn build_ir(
                     plane_frames: None,
                 },
             },
-            &exact_profiles,
             &mut annotations,
             &mut plane_bindings,
         )?;
@@ -4508,6 +4523,7 @@ fn build_ir(
     if solid {
         assign_native_configuration_indices(&ir, &mut native);
     }
+    crate::arenas::parameters::fill(&mut ir.model, &read);
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         admitted_entities,
@@ -4852,6 +4868,7 @@ fn build_ir(
             ctx,
             &mut ir,
             crate::design_v11::Part {
+                read: &read,
                 histories: &native.feature_histories,
                 parameter_histories: &design_history.parameter_histories,
                 configuration_samples: &design_history.configuration_samples,
@@ -5598,6 +5615,7 @@ struct DesignHistoryInput<'a> {
 
 /// What the design reads of the history with the lanes.
 struct DesignHistory {
+    read: DesignRead,
     parameter_histories: Vec<crate::records::FeatureHistory>,
     configuration_samples: crate::history::configuration::ConfigurationSamples,
     datums: crate::resolved_features::datums::Datums,
@@ -5683,16 +5701,18 @@ fn project_design_history(
     crate::resolved_features::holes::
         enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
     crate::pmi::enrich_history_parameters(&mut parameter_projection, pmi_dimensions);
-    ir.model.parameters =
-        crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
+    let parameters = crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
     let projection = crate::history::configuration::project_configuration_design_states(
         ctx,
         ir,
-        histories,
-        lanes,
-        pmi_dimensions,
+        &parameters,
+        crate::history::configuration::ConfigurationSources {
+            histories,
+            lanes,
+            pmi_dimensions,
+            length_unit,
+        },
         form_padding,
-        length_unit,
     )?;
     if projection.unprojected > 0 {
         losses.push(
@@ -5715,6 +5735,10 @@ fn project_design_history(
         );
     }
     Ok(DesignHistory {
+        read: DesignRead {
+            parameters,
+            values: projection.values,
+        },
         parameter_histories: parameter_projection,
         configuration_samples: projection.observed,
         datums,
@@ -5743,27 +5767,20 @@ fn parameter_identity_lanes(
     selected
 }
 
-fn complete_resolved_configuration_parameter_snapshots(ir: &mut CadIr) -> Result<(), CodecError> {
-    for configuration in &mut ir.model.configurations {
-        if configuration.parameter_values.is_empty() && configuration.feature_states.is_empty() {
-            continue;
-        }
-        for parameter in &ir.model.parameters {
+/// Gives each configuration whose lane states values the value of each
+/// parameter that no other parameter drives.
+fn complete_resolved_configuration_parameter_snapshots(read: &mut DesignRead) {
+    for values in read.values.values_mut() {
+        for parameter in &read.parameters {
             let Some(value) = parameter.value.as_ref() else {
                 continue;
             };
-            if !parameter.dependencies.is_empty()
-                || configuration.parameter_values.contains_key(&parameter.id)
-            {
+            if !parameter.dependencies.is_empty() || values.contains_key(&parameter.id) {
                 continue;
             }
-            let id = cadmpeg_ir::features::ParameterId::mint(parameter.id.as_str().to_owned())
-                .map_err(CodecError::malformed)?;
-            let value = value.clone();
-            configuration.parameter_values.insert(id, value);
+            values.insert(parameter.id.clone(), value.clone());
         }
     }
-    Ok(())
 }
 
 fn mark_active_configuration(ir: &mut CadIr) {

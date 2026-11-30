@@ -25,6 +25,7 @@ use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{ops, sketch, swept};
+use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::resolved_features::side_generators::SideGenerators;
@@ -70,6 +71,7 @@ pub(super) struct Scope<'a> {
 /// Type the sketches, then the other operations, of `timeline`.
 pub(super) fn project<'a>(
     model: &Model,
+    stated: &DesignRead,
     read: &Read<'_>,
     timeline: &mut Timeline,
     entries: &Entries<'_>,
@@ -82,6 +84,7 @@ pub(super) fn project<'a>(
         &sketch::Context {
             ctx: scope.ctx,
             model,
+            stated,
             entries,
             scope: scope.definition,
             supports: &supports,

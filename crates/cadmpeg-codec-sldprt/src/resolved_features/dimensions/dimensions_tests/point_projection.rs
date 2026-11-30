@@ -1,23 +1,18 @@
 use super::super::project_relation_point_dimensioned_circles;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind,
     FeatureInputReference, FeatureInputRelationFamily, FeatureInputRelationInstance,
     SketchInputEntity, SketchInputKind,
 };
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
 use std::collections::BTreeMap;
 
-fn explicit_point_circle_input() -> (
-    Feature,
-    DesignParameter,
-    FeatureInputLane,
-    Vec<SketchEntity>,
-) {
+fn explicit_point_circle_input() -> (Feature, Parameter, FeatureInputLane, Vec<SketchEntity>) {
     let feature_id = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let relation = FeatureInputRelationInstance {
@@ -102,8 +97,7 @@ fn explicit_point_circle_input() -> (
         ),
         native_ref: Some("feature".into()),
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature_id),
         ordinal: 0,
@@ -111,7 +105,7 @@ fn explicit_point_circle_input() -> (
         expression: "<MOD-DIAM>4".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),

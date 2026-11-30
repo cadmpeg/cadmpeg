@@ -1,6 +1,7 @@
 //! Unique-translation profile join tests.
 
 use super::marker;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputKind, SketchInputLink, SketchRelationKind,
@@ -10,7 +11,6 @@ use crate::resolved_features::relation_loci::typed_relation_definition;
 use crate::resolved_features::relation_loci::unique_linked_endpoint_locus;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
@@ -591,8 +591,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
             })
             .collect(),
     };
-    let parameter = |id: &str, display| DesignParameter {
-        product_definition: None,
+    let parameter = |id: &str, display| Parameter {
         id: ParameterId::mint(id).expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -600,7 +599,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
         expression: String::new(),
         display,
         value: Some(ParameterValue::Length(Length::new(2.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,

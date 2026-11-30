@@ -1,6 +1,7 @@
 //! Sketch-frame, dimensioned-circle, and nested-profile tests.
 
 use super::marker;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -28,7 +29,6 @@ use crate::resolved_features::transforms::Axes;
 use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::ProfileAxis;
 use crate::resolved_features::transforms::Sign;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -190,8 +190,7 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
             },
         ],
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -199,7 +198,7 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
         expression: "5mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -370,8 +369,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         ),
         native_ref: Some("native-feature".into()),
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature.id.clone()),
         name: "D1".into(),
@@ -382,7 +380,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("existing-driver".into()),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
     };
     let scalar = FeatureInputScalar {
         id: "scalar".into(),
@@ -591,7 +589,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         .unwrap(),
         ..relation.clone()
     };
-    let driving_parameter = DesignParameter {
+    let driving_parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#driving-by-name-parameter")
             .expect("identity grammar"),
         name: "D".into(),
@@ -860,7 +858,7 @@ fn rotated_sketch_frame_projects_native_plane_coordinates() {
 struct DimensionedCircleFixture {
     entities: Vec<SketchEntity>,
     feature: Feature,
-    parameter: DesignParameter,
+    parameter: Parameter,
     lane: FeatureInputLane,
 }
 
@@ -955,8 +953,7 @@ fn dimensioned_circle_fixture() -> DimensionedCircleFixture {
         references: Vec::new(),
         sketch_entities: vec![horizontal, vertical, center],
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#diameter").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         name: "D1".into(),
@@ -967,7 +964,7 @@ fn dimensioned_circle_fixture() -> DimensionedCircleFixture {
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("circle-scalar".into()),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
     };
 
     DimensionedCircleFixture {
@@ -1337,8 +1334,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         ),
         native_ref: Some("feature-native".into()),
     }];
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#diameter").expect("identity grammar"),
         owner: Some(features[0].id.clone()),
         ordinal: 0,
@@ -1346,7 +1342,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         expression: "10".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(10.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("parameter-scalar".into()),

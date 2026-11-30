@@ -690,26 +690,26 @@ fn active_configuration_snapshots_final_neutral_design_state() {
 
 #[test]
 fn resolved_configuration_snapshots_inherit_only_independent_parameter_values() {
-    let mut ir = CadIr::empty();
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+
+    let mut read = crate::design_read::DesignRead::default();
     let independent = ParameterId::mint("synthetic:test:id#independent").expect("identity grammar");
     let overridden = ParameterId::mint("synthetic:test:id#overridden").expect("identity grammar");
     let dependent = ParameterId::mint("synthetic:test:id#dependent").expect("identity grammar");
-    let parameter = |id: ParameterId, value, dependencies: Vec<ParameterId>| DesignParameter {
-        product_definition: None,
+    let parameter = |id: ParameterId, value, dependencies: Vec<ParameterId>| Parameter {
         id,
         owner: None,
         ordinal: 0,
         name: "D1".into(),
         expression: "12mm".into(),
         value: Some(value),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::try_from(dependencies)
-            .unwrap(),
+        dependencies,
         display: None,
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     };
-    ir.model.parameters = vec![
+    read.parameters = vec![
         parameter(
             independent.clone(),
             ParameterValue::Length(Length::new(12.0).unwrap()),
@@ -726,35 +726,20 @@ fn resolved_configuration_snapshots_inherit_only_independent_parameter_values() 
             vec![independent.clone()],
         ),
     ];
-    let configuration = |id: &str, parameter_values| DesignConfiguration {
-        id: ConfigurationId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        active: false,
-        source_index: Some(0),
-        name: Some(id.to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values,
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: None,
-    };
-    ir.model.configurations = vec![
-        configuration(
-            "synthetic:test:id#resolved",
-            BTreeMap::from([(
-                overridden.clone(),
-                ParameterValue::Length(Length::new(25.0).unwrap()),
-            )]),
-        ),
-        configuration("synthetic:test:id#unresolved", BTreeMap::new()),
-    ];
+    let configuration =
+        ConfigurationId::mint("synthetic:test:id#resolved").expect("identity grammar");
+    read.values.insert(
+        configuration.clone(),
+        BTreeMap::from([(
+            overridden.clone(),
+            ParameterValue::Length(Length::new(25.0).unwrap()),
+        )]),
+    );
 
-    complete_resolved_configuration_parameter_snapshots(&mut ir).unwrap();
+    complete_resolved_configuration_parameter_snapshots(&mut read);
 
     assert_eq!(
-        ir.model.configurations[0].parameter_values,
+        read.values[&configuration],
         BTreeMap::from([
             (
                 independent,
@@ -766,8 +751,6 @@ fn resolved_configuration_snapshots_inherit_only_independent_parameter_values() 
             ),
         ])
     );
-    assert!(!ir.model.configurations[0]
-        .parameter_values
-        .contains_key(&dependent));
-    assert!(ir.model.configurations[1].parameter_values.is_empty());
+    assert!(!read.values[&configuration].contains_key(&dependent));
+    assert_eq!(read.values.len(), 1);
 }

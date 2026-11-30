@@ -64,9 +64,8 @@ use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
 use cadmpeg_ir::design::projection::fields::{Field, ModelSketchConstraintField};
 use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::projection::sketch::{
-    self as relation, curve_ends, driven_parameter, native_entity_kind, native_relation,
-    planar_curve, stored_frame, stored_quantity, stored_value, DimensionValue, Loci, LocusPoints,
-    StoredPoints,
+    self as relation, curve_ends, native_entity_kind, native_relation, planar_curve, stored_frame,
+    DimensionValue, Loci, LocusPoints, StoredPoints,
 };
 use cadmpeg_ir::design::projection::spatial_sketch;
 use cadmpeg_ir::design::selection::{
@@ -88,6 +87,8 @@ use cadmpeg_ir::sketches::{
 use super::parameters::Entries;
 use super::profile_check;
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
+use crate::design_read::parameters::Parameter;
+use crate::design_read::DesignRead;
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 
@@ -319,6 +320,7 @@ impl DimensionCircle {
 pub(super) struct Context<'a> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     pub(super) model: &'a cadmpeg_ir::document::Model,
+    pub(super) stated: &'a DesignRead,
     pub(super) entries: &'a Entries<'a>,
     pub(super) scope: &'a ProductDefinitionId,
     /// The datum feature of the built-in plane each sketch feature's profile
@@ -1492,7 +1494,8 @@ impl Relations<'_> {
                 false,
             );
         }
-        let Some((parameter, quantity)) = dimension_parameter(kind, &self.context.model.parameters)
+        let Some((parameter, quantity)) =
+            dimension_parameter(kind, &self.context.stated.parameters)
         else {
             return (
                 native_relation(&codec, kind, Vec::new(), self, self.at),
@@ -1503,7 +1506,9 @@ impl Relations<'_> {
         let binding = self.binding(parameter, quantity, constraint.driving, minted);
         let value = match &binding {
             Some((bound, _, _)) => Some(DimensionValue::Parameter(bound.clone())),
-            None => stored_value(&self.context.model.parameters, parameter, quantity),
+            None => stated(&self.context.stated.parameters, parameter)
+                .and_then(|source| source.stored(quantity))
+                .map(|value| DimensionValue::Stored(crate::arenas::parameters::value(value))),
         };
         let relation = value
             .as_ref()
@@ -1564,11 +1569,7 @@ impl Relations<'_> {
         if driving != Some(false) {
             return None;
         }
-        let model = self.context.model;
-        let source = model
-            .parameters
-            .iter()
-            .find(|candidate| &candidate.id == parameter);
+        let source = stated(&self.context.stated.parameters, parameter);
         let name = source
             .and_then(|source| NonBlankString::new(source.name.clone()))
             .filter(|name| {
@@ -1581,9 +1582,9 @@ impl Relations<'_> {
         Some((
             parameter.clone(),
             quantity,
-            Some(driven_parameter(
-                &model.parameters,
+            Some(super::driven::parameter(
                 parameter,
+                source,
                 quantity,
                 self.context.scope,
                 self.owner,
@@ -1658,11 +1659,17 @@ fn is_dimension(kind: &Kind) -> bool {
 /// parameter record stores.
 fn dimension_parameter<'k>(
     kind: &'k Kind,
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &[Parameter],
 ) -> Option<(&'k ParameterId, Quantity)> {
     relation::dimension_parameter(kind, |native_kind, parameter| {
-        native_quantity(native_kind).or_else(|| stored_quantity(parameters, parameter))
+        native_quantity(native_kind)
+            .or_else(|| stated(parameters, parameter).and_then(Parameter::quantity))
     })
+}
+
+/// The parameter `id` of `parameters`.
+fn stated<'a>(parameters: &'a [Parameter], id: &ParameterId) -> Option<&'a Parameter> {
+    parameters.iter().find(|parameter| parameter.id == *id)
 }
 
 /// The quantity a native dimension class states.

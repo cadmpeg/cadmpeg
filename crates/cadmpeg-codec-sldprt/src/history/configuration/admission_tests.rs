@@ -90,9 +90,12 @@ fn run(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (losses, relation_points) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[feature_input_lane("lane", Some("0"))],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )?;
@@ -255,7 +258,8 @@ fn configuration_datum_state_projection_refuses_nesting_limit() {
 }
 
 fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, ParameterValue};
+    use crate::design_read::parameters::ParameterValue;
+    use cadmpeg_ir::features::parameters::ConfigurationEvaluation;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
@@ -275,19 +279,22 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
     ir.model
         .configurations
         .push(design_configuration("design", 0, Some(0), None));
-    ir.model.parameters = super::project_parameters(&ctx, &histories)?;
-    super::project_configuration_design_states(
+    let parameters = super::project_parameters(&ctx, &histories)?;
+    let projection = super::project_configuration_design_states(
         &ctx,
         &mut ir,
-        &histories,
-        &[feature_input_lane("lane", Some("0"))],
-        &[],
-        None,
+        &parameters,
+        crate::history::configuration::ConfigurationSources {
+            histories: &histories,
+            lanes: &[feature_input_lane("lane", Some("0"))],
+            pmi_dimensions: &[],
+            length_unit: None,
+        },
         None,
     )?;
     let configuration = &ir.model.configurations[0];
     assert_eq!(
-        configuration.parameter_values,
+        projection.values[&configuration.id],
         std::collections::BTreeMap::from([(
             ParameterId::mint("sldprt:model:parameter#feature:0").unwrap(),
             ParameterValue::Length(cadmpeg_ir::scalar::Length::new(12.0).unwrap()),
@@ -341,9 +348,12 @@ fn run_unscoped_datum(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (losses, relation_points) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[],
-        &[],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )?;
@@ -425,9 +435,12 @@ fn run_spatial_ownership(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (losses, relation_points) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[feature_input_lane("lane", Some("0"))],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )?;
@@ -537,9 +550,12 @@ fn run_hole_construction(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (losses, relation_points) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[],
-        &[],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )?;
@@ -630,9 +646,12 @@ fn run_hole_operands(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (losses, relation_points) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[],
-        &[],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )?;
@@ -842,9 +861,12 @@ fn run_hole_profile_termination(policy: &DecodePolicy) -> Result<(), CodecError>
     let (losses, relation_points) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[],
-        &[],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )?;
@@ -855,16 +877,14 @@ fn run_hole_profile_termination(policy: &DecodePolicy) -> Result<(), CodecError>
 }
 
 fn run_parameter_overlay(policy: &DecodePolicy) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::parameters::{
-        DesignParameter, ParameterPmi, ParameterValue, PmiDimensionSubtype,
-    };
+    use crate::design_read::parameters::{Parameter, ParameterValue, Pmi, PmiDimensionSubtype};
     use cadmpeg_ir::features::ParameterId;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
     let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut read = crate::design_read::DesignRead::default();
     for index in 0..7 {
-        ir.model.parameters.push(DesignParameter {
-            product_definition: None,
+        read.parameters.push(Parameter {
             id: ParameterId::mint(format!("synthetic:test:id#parameter-{index}")).unwrap(),
             owner: None,
             ordinal: index,
@@ -873,18 +893,15 @@ fn run_parameter_overlay(policy: &DecodePolicy) -> Result<(), CodecError> {
             display: None,
             value: (index != 1).then(|| ParameterValue::String(format!("original value {index}"))),
             dependencies: if index == 0 {
-                cadmpeg_ir::features::selections::DistinctMembers::default()
+                Vec::new()
             } else {
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                    ParameterId::mint("synthetic:test:id#parameter-0").unwrap(),
-                ])
-                .unwrap()
+                vec![ParameterId::mint("synthetic:test:id#parameter-0").unwrap()]
             },
             properties: std::collections::BTreeMap::from([(
                 cadmpeg_core::nonblank_literal!("property"),
                 "retained property text".into(),
             )]),
-            pmi: Some(ParameterPmi {
+            pmi: Some(Pmi {
                 subtype: PmiDimensionSubtype::Linear,
                 precision: 3,
                 display_text: Some("retained PMI text".into()),
@@ -920,29 +937,34 @@ fn run_parameter_overlay(policy: &DecodePolicy) -> Result<(), CodecError> {
             ],
         ),
     ] {
-        let mut configuration =
+        let configuration =
             design_configuration(&format!("overlay-{index}"), index, Some(index), None);
-        for (ordinal, value) in values.into_iter().enumerate() {
-            configuration
-                .parameter_values
-                .insert(ir.model.parameters[ordinal].id.clone(), value);
-        }
+        read.values.insert(
+            configuration.id.clone(),
+            read.parameters
+                .iter()
+                .zip(values)
+                .map(|(parameter, value)| (parameter.id.clone(), value))
+                .collect(),
+        );
         ir.model.configurations.push(configuration);
     }
     let expected = ir.clone();
     let result = project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &read,
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[
             feature_input_lane("first", Some("0")),
             feature_input_lane("second", Some("1")),
         ],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     );
-    assert_eq!(ir.model.parameters, expected.model.parameters);
     let (losses, relation_points) = result?;
     assert!(losses.is_empty());
     assert_eq!(relation_points.into_notes().count(), 0);
@@ -1049,7 +1071,7 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
     base.model
         .configurations
         .push(design_configuration("second", 1, Some(1), None));
-    base.model.parameters = super::project_parameters(&ctx, &histories)?;
+    let parameters = super::project_parameters(&ctx, &histories)?;
     let sources = super::ConfigurationSources {
         histories: &histories,
         lanes: &lanes,
@@ -1061,6 +1083,7 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
     let projection = super::project_configuration_design_states_within(
         &ctx,
         &mut uncapped,
+        &parameters,
         sources,
         None,
         super::CONFIGURATION_PROJECTION_WORK,
@@ -1071,13 +1094,14 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
         .configurations
         .iter()
         .all(|configuration| configuration.feature_states.len() == 1
-            && configuration.parameter_values.len() == 1));
+            && projection.values[&configuration.id].len() == 1));
 
     let one_pass = super::configuration_history_units(&histories).unwrap();
     let mut capped = base.clone();
     let projection = super::project_configuration_design_states_within(
         &ctx,
         &mut capped,
+        &parameters,
         sources,
         None,
         one_pass,
@@ -1088,7 +1112,9 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
         uncapped.model.configurations[0]
     );
     assert!(capped.model.configurations[1].feature_states.is_empty());
-    assert!(capped.model.configurations[1].parameter_values.is_empty());
+    assert!(!projection
+        .values
+        .contains_key(&capped.model.configurations[1].id));
     let loss = super::configuration_projection_capped_loss(
         projection.unprojected,
         super::CONFIGURATION_PROJECTION_WORK,

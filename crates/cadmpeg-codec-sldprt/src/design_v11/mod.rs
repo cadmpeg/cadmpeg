@@ -17,6 +17,7 @@
 //! and no configuration has a stated state.
 
 mod configurations;
+mod driven;
 mod equations;
 mod names;
 mod native_values;
@@ -59,6 +60,7 @@ use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
+use crate::design_read::DesignRead;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
@@ -84,13 +86,14 @@ pub(crate) struct Witnessed<'a> {
 
 /// What a part's design is projected from.
 pub(crate) struct Part<'a> {
+    pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     /// The histories whose features also hold the parameters the decoder
     /// reads from `ResolvedFeatures` scalars, PMI dimensions, and Move Face
     /// translations; their ordinals give the parameters their ids.
     pub(crate) parameter_histories: &'a [FeatureHistory],
     pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
-    /// The `ResolvedFeatures` lanes whose scalars type the v10 parameters.
+    /// The `ResolvedFeatures` lanes whose scalars type the parameters.
     pub(crate) lanes: &'a [FeatureInputLane],
     /// The padding of the class records that the part's streams hold.
     pub(crate) form_padding: Option<usize>,
@@ -165,6 +168,7 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) -> Result<Projection, CodecError> {
     let Part {
+        read,
         histories,
         parameter_histories,
         configuration_samples,
@@ -229,9 +233,9 @@ pub(crate) fn project(
         return Ok(Projection::default());
     }
     let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
-    losses.extend(entries.outside(&ir.model.parameters));
+    losses.extend(entries.outside(&read.parameters));
     let mut readings = parameters::Readings::new(
-        parameters::Decoded::new(&ir.model.parameters, lanes, configuration_maps),
+        parameters::Decoded::new(&read.parameters, lanes, configuration_maps),
         length,
         length_places,
         equations::stored_values(&managers, active, &timeline.features, |feature, name| {
@@ -246,6 +250,7 @@ pub(crate) fn project(
         .collect();
     let typed = typed::project(
         &ir.model,
+        read,
         &read::Read::new(
             histories,
             lanes,
@@ -315,14 +320,14 @@ pub(crate) fn project(
         .map(|feature| &feature.id)
         .collect::<HashSet<_>>();
     losses.extend(parameters::references_unbound(
-        &ir.model.parameters,
+        &read.parameters,
         &mut parameters,
         &design_features,
         &definition,
     ));
     let (parameter_cuts, parameter_losses) = configurations::values::project(
         &mut configurations,
-        &ir.model.configurations,
+        &read.values,
         configuration_samples,
         &mut parameters,
         length,

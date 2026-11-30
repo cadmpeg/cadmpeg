@@ -3,15 +3,14 @@
 //! them keeps.
 
 use super::*;
+use crate::design_read::parameters::ParameterValue as Stored;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
-use cadmpeg_ir::features::parameters::{
-    DesignConfiguration as ModelConfiguration, ParameterValue as ModelValue,
-};
+use cadmpeg_ir::features::parameters::DesignConfiguration as ModelConfiguration;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::history::resolved_features_payload_with_names_relation_and_scalar;
@@ -238,8 +237,8 @@ fn a_configuration_storing_the_active_configurations_values_states_no_override()
     assert!(overrides.is_empty(), "{overrides:#?}");
 }
 
-fn length(value: f64) -> ModelValue {
-    ModelValue::Length(cadmpeg_ir::scalar::Length::new(value).unwrap())
+fn length(value: f64) -> Stored {
+    Stored::Length(cadmpeg_ir::scalar::Length::new(value).unwrap())
 }
 
 fn number(value: f64) -> ParameterValue {
@@ -254,7 +253,7 @@ fn millimetres(value: f64) -> Expression {
 
 fn project_samples(
     ir: &mut CadIr,
-    values: &[(&str, &[(&str, ModelValue)])],
+    values: &[(&str, &[(&str, Stored)])],
 ) -> (
     DesignConfiguration,
     bool,
@@ -262,6 +261,7 @@ fn project_samples(
 ) {
     use super::super::configurations::{values::project, Configurations};
 
+    let mut read = crate::design_read::ConfigurationValues::new();
     let mut samples = crate::history::configuration::ConfigurationSamples::new();
     for &(configuration, values) in values {
         let parameters = values
@@ -271,11 +271,11 @@ fn project_samples(
         let lane = ir
             .model
             .configurations
-            .iter_mut()
+            .iter()
             .find(|lane| lane.name.as_deref() == Some(configuration))
             .unwrap();
         samples.insert(lane.id.clone(), parameters.keys().cloned().collect());
-        lane.parameter_values = parameters;
+        read.insert(lane.id.clone(), parameters);
     }
     let mut configurations = Configurations {
         records: ir
@@ -292,7 +292,7 @@ fn project_samples(
     };
     let (cuts, losses) = project(
         &mut configurations,
-        &ir.model.configurations,
+        &read,
         &samples,
         &mut ir.design.parameters,
         Some(UnitSymbol::Mm),
@@ -340,14 +340,11 @@ fn an_incompatible_value_repeats_the_base_when_the_inherited_result_agrees() {
             &[
                 (
                     "Default",
-                    &[("D1", length(25.0)), ("D2", ModelValue::Integer(50))],
+                    &[("D1", length(25.0)), ("D2", Stored::Integer(50))],
                 ),
                 (
                     "Large",
-                    &[
-                        ("D1", length(driving)),
-                        ("D2", ModelValue::Integer(reading)),
-                    ],
+                    &[("D1", length(driving)), ("D2", Stored::Integer(reading))],
                 ),
             ],
         );
@@ -472,8 +469,9 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     let ir = decode(&source);
     let d1 = &parameter_named(&ir, "D1").id;
     let d2 = &parameter_named(&ir, "D2").id;
-    let active = &stored(&ir, "Default").parameter_values;
-    let alternate = &stored(&ir, "Large").parameter_values;
+    let values = super::read_of(&ir).values;
+    let active = &values[&stored(&ir, "Default").id];
+    let alternate = &values[&stored(&ir, "Large").id];
     assert_eq!(active[d1], length(25.0));
     assert_eq!(alternate[d1], length(25.0));
     assert_eq!(alternate[d2], length(70.0));

@@ -13,12 +13,12 @@ mod profile_body_tests;
 #[cfg(test)]
 mod solid_tests;
 
+use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
 use cadmpeg_ir::features::datums::DatumPlaneReference;
 use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::parameters::{
-    ConfigurationEvaluation, DesignConfiguration, ParameterValue,
-};
+use cadmpeg_ir::features::parameters::{ConfigurationEvaluation, DesignConfiguration};
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
@@ -291,6 +291,7 @@ pub(crate) type ConfigurationSamples = HashMap<ConfigurationId, HashSet<Paramete
 #[derive(Default)]
 pub(crate) struct ConfigurationProjection {
     pub(crate) unprojected: usize,
+    pub(crate) values: ConfigurationValues,
     pub(crate) observed: ConfigurationSamples,
     /// The datums of each configuration that its own lane holds.
     pub(crate) datums: Vec<(ConfigurationId, Datums)>,
@@ -303,22 +304,17 @@ pub(crate) struct ConfigurationProjection {
 pub(crate) fn project_configuration_design_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
-    histories: &[FeatureHistory],
-    lanes: &[crate::records::FeatureInputLane],
-    pmi_dimensions: &[crate::records::PmiDimension],
+    parameters: &[Parameter],
+    sources: ConfigurationSources<'_>,
     form_padding: Option<usize>,
-    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<ConfigurationProjection, cadmpeg_core::CodecError> {
-    let work_limit = configuration_projection_work_limit(ir.model.configurations.len(), histories);
+    let work_limit =
+        configuration_projection_work_limit(ir.model.configurations.len(), sources.histories);
     project_configuration_design_states_within(
         ctx,
         ir,
-        ConfigurationSources {
-            histories,
-            lanes,
-            pmi_dimensions,
-            length_unit,
-        },
+        parameters,
+        sources,
         form_padding,
         work_limit,
     )
@@ -326,17 +322,18 @@ pub(crate) fn project_configuration_design_states(
 
 /// The native records a configuration pass projects from.
 #[derive(Clone, Copy)]
-struct ConfigurationSources<'a> {
-    histories: &'a [FeatureHistory],
-    lanes: &'a [crate::records::FeatureInputLane],
-    pmi_dimensions: &'a [crate::records::PmiDimension],
+pub(crate) struct ConfigurationSources<'a> {
+    pub(crate) histories: &'a [FeatureHistory],
+    pub(crate) lanes: &'a [crate::records::FeatureInputLane],
+    pub(crate) pmi_dimensions: &'a [crate::records::PmiDimension],
     /// The length unit the part states, in which a bare display reads.
-    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 }
 
 fn project_configuration_design_states_within(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
+    parameters: &[Parameter],
     sources: ConfigurationSources<'_>,
     form_padding: Option<usize>,
     work_limit: usize,
@@ -368,14 +365,13 @@ fn project_configuration_design_states_within(
     );
     let base_definitions = configuration_definitions(&ir.model.features);
     for configuration in &mut ir.model.configurations {
-        configuration.parameter_values.clear();
         configuration.feature_states.clear();
     }
     let assignments = configuration_lane_assignments(&ir.model.configurations, lanes);
     let work = cadmpeg_core::decode::WorkBudget::new(work_limit);
     let history_units = configuration_history_units(histories);
     let mut identities = HashMap::<&FeatureId, HashMap<&str, &ParameterId>>::new();
-    for parameter in &ir.model.parameters {
+    for parameter in parameters {
         let Some(owner) = &parameter.owner else {
             continue;
         };
@@ -459,9 +455,11 @@ fn project_configuration_design_states_within(
             };
             parameter_values.insert((*id).clone(), value);
         }
-        let configuration = &mut ir.model.configurations[configuration_index];
-        configuration.parameter_values = parameter_values;
-        result.observed.insert(configuration.id.clone(), observed);
+        let configuration = ir.model.configurations[configuration_index].id.clone();
+        result
+            .values
+            .insert(configuration.clone(), parameter_values);
+        result.observed.insert(configuration, observed);
 
         let mut projection = histories.to_vec();
         let (datums, _) = enrich_history_semantic(
@@ -728,15 +726,22 @@ pub(super) fn restore_configuration_tree_node_definitions(
     }
 }
 
+/// What the configuration sketch pass reads beside the lanes.
+#[derive(Clone, Copy)]
+pub(crate) struct ConfigurationSketchSources<'a> {
+    pub(crate) read: &'a DesignRead,
+    pub(crate) histories: &'a [FeatureHistory],
+    pub(crate) exact: &'a crate::resolved_features::profiles::ExactProfiles,
+}
+
 /// Apply sketch ownership projection to configuration-local feature snapshots,
 /// and return its losses and the relation point decisions of its passes.
 #[cfg(test)]
 pub(crate) fn project_configuration_sketch_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
-    histories: &[FeatureHistory],
+    sources: ConfigurationSketchSources<'_>,
     lanes: &[crate::records::FeatureInputLane],
-    exact: &crate::resolved_features::profiles::ExactProfiles,
     annotations: &mut cadmpeg_ir::Annotations,
     plane_bindings: &mut crate::resolved_features::compact_reference_planes::PlaneBindings,
 ) -> Result<
@@ -749,12 +754,11 @@ pub(crate) fn project_configuration_sketch_states(
     project_configuration_sketch_states_with_cache(
         ctx,
         ir,
-        histories,
+        sources,
         crate::resolved_features::lane_cache::CachedLanes {
             lanes,
             context: crate::resolved_features::lane_cache::CachedLaneContext::default(),
         },
-        exact,
         annotations,
         plane_bindings,
     )
@@ -763,9 +767,8 @@ pub(crate) fn project_configuration_sketch_states(
 pub(crate) fn project_configuration_sketch_states_with_cache(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
-    histories: &[FeatureHistory],
+    sources: ConfigurationSketchSources<'_>,
     input_lanes: crate::resolved_features::lane_cache::CachedLanes<'_, '_, '_>,
-    exact: &crate::resolved_features::profiles::ExactProfiles,
     annotations: &mut cadmpeg_ir::Annotations,
     plane_bindings: &mut crate::resolved_features::compact_reference_planes::PlaneBindings,
 ) -> Result<
@@ -775,6 +778,11 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
     ),
     cadmpeg_core::CodecError,
 > {
+    let ConfigurationSketchSources {
+        read,
+        histories,
+        exact,
+    } = sources;
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
     let mut losses = Vec::new();
@@ -861,244 +869,240 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
                 }
             }
         }
-        let mut parameters = std::mem::take(&mut ir.model.parameters);
-        let mut saved_values = Vec::new();
-        let result = (|| -> Result<(), cadmpeg_core::CodecError> {
-            let values = &ir.model.configurations[configuration_index].parameter_values;
-            for (index, parameter) in parameters.iter_mut().enumerate() {
-                let Some(value) = values.get(&parameter.id) else {
-                    continue;
-                };
-                let copied = value.clone();
-                saved_values.push((index, parameter.value.replace(copied)));
-            }
-            crate::resolved_features::profiles::bind_sketch_profiles(
-                &mut features,
-                crate::resolved_features::profiles::SketchArenas {
-                    sketches: &mut ir.model.sketches,
-                    sketch_entities: &mut ir.model.sketch_entities,
-                    sketch_constraints: &mut ir.model.sketch_constraints,
-                    annotations,
-                },
-                &parameters,
+        let values = read
+            .values
+            .get(&ir.model.configurations[configuration_index].id);
+        let parameters = read
+            .parameters
+            .iter()
+            .map(|parameter| {
+                let value = values.and_then(|values| values.get(&parameter.id));
+                Parameter {
+                    value: value.or(parameter.value.as_ref()).cloned(),
+                    ..parameter.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        crate::resolved_features::profiles::bind_sketch_profiles(
+            &mut features,
+            crate::resolved_features::profiles::SketchArenas {
+                sketches: &mut ir.model.sketches,
+                sketch_entities: &mut ir.model.sketch_entities,
+                sketch_constraints: &mut ir.model.sketch_constraints,
+                annotations,
+            },
+            &parameters,
+            histories,
+            scoped_lanes,
+            exact,
+        );
+        let shared_plane_frames = HashMap::from([(
+            std::ptr::from_ref(&scoped_lanes[0]).addr(),
+            crate::resolved_features::curves::lane_sketch_plane_frames(
+                &features,
                 histories,
-                scoped_lanes,
-                exact,
-            );
-            let shared_plane_frames = HashMap::from([(
-                std::ptr::from_ref(&scoped_lanes[0]).addr(),
-                crate::resolved_features::curves::lane_sketch_plane_frames(
-                    &features,
-                    histories,
-                    &scoped_lanes[0],
-                ),
-            )]);
-            let cached_context = crate::resolved_features::lane_cache::CachedLaneContext {
-                cache,
-                plane_frames: Some(&shared_plane_frames),
-            };
-            let scoped_cached_lanes = crate::resolved_features::lane_cache::CachedLanes {
-                lanes: scoped_lanes,
-                context: cached_context,
-            };
-            plane_bindings.extend(
-                crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
-                    ctx,
-                    &mut features,
-                    &mut ir.model.sketches,
-                    &mut ir.model.sketch_entities,
-                    histories,
-                    scoped_cached_lanes,
-                    &mut losses,
-                )?,
-            );
-            let mut held_handles = held_handles;
-            plane_bindings.extend(
-                crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
-                    cached_context,
-                    ctx,
-                    &mut features,
-                    &mut ir.model.sketches,
-                    crate::resolved_features::profiles::MarkerSketchEntities {
-                        projected: &mut ir.model.sketch_entities,
-                        held: &mut held_handles,
-                    },
-                    crate::resolved_features::profiles::MarkerSources {
-                        histories,
-                        lanes: scoped_lanes,
-                        solid: &solid,
-                    },
-                    &mut losses,
-                )?,
-            );
-            crate::resolved_features::profiles::project_sketch_block_profiles(
+                &scoped_lanes[0],
+            ),
+        )]);
+        let cached_context = crate::resolved_features::lane_cache::CachedLaneContext {
+            cache,
+            plane_frames: Some(&shared_plane_frames),
+        };
+        let scoped_cached_lanes = crate::resolved_features::lane_cache::CachedLanes {
+            lanes: scoped_lanes,
+            context: cached_context,
+        };
+        plane_bindings.extend(
+            crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
+                ctx,
                 &mut features,
                 &mut ir.model.sketches,
                 &mut ir.model.sketch_entities,
                 histories,
-                scoped_lanes,
-            );
-            bind_unique_sketch_feature(&mut features, &ir.model.sketches, histories);
-            crate::resolved_features::component_paths::project_dissected_sketches(
+                scoped_cached_lanes,
+                &mut losses,
+            )?,
+        );
+        let mut held_handles = held_handles;
+        plane_bindings.extend(
+            crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
+                cached_context,
+                ctx,
                 &mut features,
-                &ir.model.sketches,
-                histories,
-            );
-            crate::resolved_features::axes::bind_profile_revolution_axes(
-                &mut features,
-                histories,
-                scoped_lanes,
-                &ir.model.sketches,
-                &surfaces,
-            );
-            crate::resolved_features::bindings::bind_pattern_inputs(
-                &mut features,
-                histories,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::component_paths::project_adjacent_extrusion_profiles(
-                &mut features,
-                histories,
-                scoped_lanes,
-            );
-            crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
-            crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
-                &mut ir.model.sketch_entities,
-                &ir.model.sketches,
-                &surfaces,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::dimensions::project_marker_dimensioned_circles(
-                &mut ir.model.sketch_entities,
                 &mut ir.model.sketches,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            relation_points.extend(
-                crate::resolved_features::relation_geometry::project_relation_point_geometry(
-                    &mut ir.model.sketch_entities,
-                    &ir.model.sketches,
-                    &features,
-                    scoped_lanes,
-                    &configuration_solid,
-                ),
-            );
-            crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
-                &mut ir.model.sketch_entities,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
-                &mut ir.model.sketch_entities,
-                &ir.model.sketches,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
-                ctx,
-                &mut ir.model.sketch_entities,
-                &ir.model.sketches,
-                &features,
-                &parameters,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::profiles::finalize_unread_marker_entities(
-                &mut ir.model.sketch_entities,
-                held_handles,
-                &mut losses,
-            );
-            crate::resolved_features::holes::project_profiled_hole_constructions(
-                ctx,
-                &mut features,
-                &ir.model.sketch_entities,
-                histories,
-                scoped_lanes,
-            )?;
-            crate::resolved_features::holes::project_hole_position_sketches(
-                &mut features,
-                &ir.model.sketches,
-                &ir.model.sketch_entities,
-                histories,
-                scoped_lanes,
-            );
-            crate::resolved_features::holes::project_spatial_hole_position_sketches(
-                &mut features,
-                &ir.model.spatial_sketches,
-                &ir.model.spatial_sketch_entities,
-                &surfaces,
-                histories,
-                scoped_lanes,
-            );
-            crate::resolved_features::holes::project_topological_hole_constructions(
-                &mut features,
-                &crate::resolved_features::holes::HoleTopology {
-                    surfaces: &surfaces,
-                    faces: &ir.geometry.faces,
-                    loops: &ir.geometry.loops,
-                    coedges: &ir.geometry.coedges,
-                    edges: &ir.geometry.edges,
-                    vertices: &ir.geometry.vertices,
-                    points: &ir.geometry.points,
+                crate::resolved_features::profiles::MarkerSketchEntities {
+                    projected: &mut ir.model.sketch_entities,
+                    held: &mut held_handles,
                 },
-            )?;
-            crate::resolved_features::holes::project_hole_axes_with_cache(
-                ctx,
-                &mut features,
-                &ir.model.sketch_entities,
-                &crate::resolved_features::holes::HoleTopology {
-                    surfaces: &surfaces,
-                    faces: &ir.geometry.faces,
-                    loops: &ir.geometry.loops,
-                    coedges: &ir.geometry.coedges,
-                    edges: &ir.geometry.edges,
-                    vertices: &ir.geometry.vertices,
-                    points: &ir.geometry.points,
-                },
-                histories,
-                scoped_cached_lanes,
-            )?;
-            crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
-                ctx,
-                &mut ir.model.sketch_constraints,
-                &ir.model.sketches,
-                &features,
-                &ir.model.sketch_entities,
-                &parameters,
-                scoped_cached_lanes,
-            )?;
-            crate::resolved_features::sweeps::bind(
-                &mut features,
-                histories,
-                scoped_lanes,
-                crate::resolved_features::sweeps::Geometry {
-                    sketches: &ir.model.sketches,
-                    entities: &mut ir.model.sketch_entities,
-                    spatial_entities: &mut ir.model.spatial_sketch_entities,
+                crate::resolved_features::profiles::MarkerSources {
+                    histories,
+                    lanes: scoped_lanes,
+                    solid: &solid,
                 },
                 &mut losses,
-            );
-            crate::history::bind::bind_bound_sketch_profiles(&mut features, &ir.model.sketches);
-            for feature in features {
-                let Some(state) = ir.model.configurations[configuration_index]
-                    .feature_states
-                    .get_mut(&feature.id)
-                else {
-                    continue;
-                };
-                *state = configuration_feature_state(feature).1;
-            }
-            Ok(())
-        })();
-        for (index, value) in saved_values {
-            parameters[index].value = value;
+            )?,
+        );
+        crate::resolved_features::profiles::project_sketch_block_profiles(
+            &mut features,
+            &mut ir.model.sketches,
+            &mut ir.model.sketch_entities,
+            histories,
+            scoped_lanes,
+        );
+        bind_unique_sketch_feature(&mut features, &ir.model.sketches, histories);
+        crate::resolved_features::component_paths::project_dissected_sketches(
+            &mut features,
+            &ir.model.sketches,
+            histories,
+        );
+        crate::resolved_features::axes::bind_profile_revolution_axes(
+            &mut features,
+            histories,
+            scoped_lanes,
+            &ir.model.sketches,
+            &surfaces,
+        );
+        crate::resolved_features::bindings::bind_pattern_inputs(
+            &mut features,
+            histories,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::component_paths::project_adjacent_extrusion_profiles(
+            &mut features,
+            histories,
+            scoped_lanes,
+        );
+        crate::resolved_features::bindings::bind_sweep_profile_inputs(&mut features);
+        crate::resolved_features::dimensions::project_dimensioned_sketch_geometry(
+            &mut ir.model.sketch_entities,
+            &ir.model.sketches,
+            &surfaces,
+            &features,
+            &parameters,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::dimensions::project_marker_dimensioned_circles(
+            &mut ir.model.sketch_entities,
+            &mut ir.model.sketches,
+            &features,
+            &parameters,
+            scoped_lanes,
+        )?;
+        relation_points.extend(
+            crate::resolved_features::relation_geometry::project_relation_point_geometry(
+                &mut ir.model.sketch_entities,
+                &ir.model.sketches,
+                &features,
+                scoped_lanes,
+                &configuration_solid,
+            ),
+        );
+        crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
+            &mut ir.model.sketch_entities,
+            &features,
+            &parameters,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
+            &mut ir.model.sketch_entities,
+            &ir.model.sketches,
+            &features,
+            &parameters,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
+            ctx,
+            &mut ir.model.sketch_entities,
+            &ir.model.sketches,
+            &features,
+            &parameters,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::profiles::finalize_unread_marker_entities(
+            &mut ir.model.sketch_entities,
+            held_handles,
+            &mut losses,
+        );
+        crate::resolved_features::holes::project_profiled_hole_constructions(
+            ctx,
+            &mut features,
+            &ir.model.sketch_entities,
+            histories,
+            scoped_lanes,
+        )?;
+        crate::resolved_features::holes::project_hole_position_sketches(
+            &mut features,
+            &ir.model.sketches,
+            &ir.model.sketch_entities,
+            histories,
+            scoped_lanes,
+        );
+        crate::resolved_features::holes::project_spatial_hole_position_sketches(
+            &mut features,
+            &ir.model.spatial_sketches,
+            &ir.model.spatial_sketch_entities,
+            &surfaces,
+            histories,
+            scoped_lanes,
+        );
+        crate::resolved_features::holes::project_topological_hole_constructions(
+            &mut features,
+            &crate::resolved_features::holes::HoleTopology {
+                surfaces: &surfaces,
+                faces: &ir.geometry.faces,
+                loops: &ir.geometry.loops,
+                coedges: &ir.geometry.coedges,
+                edges: &ir.geometry.edges,
+                vertices: &ir.geometry.vertices,
+                points: &ir.geometry.points,
+            },
+        )?;
+        crate::resolved_features::holes::project_hole_axes_with_cache(
+            ctx,
+            &mut features,
+            &ir.model.sketch_entities,
+            &crate::resolved_features::holes::HoleTopology {
+                surfaces: &surfaces,
+                faces: &ir.geometry.faces,
+                loops: &ir.geometry.loops,
+                coedges: &ir.geometry.coedges,
+                edges: &ir.geometry.edges,
+                vertices: &ir.geometry.vertices,
+                points: &ir.geometry.points,
+            },
+            histories,
+            scoped_cached_lanes,
+        )?;
+        crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
+            ctx,
+            &mut ir.model.sketch_constraints,
+            &ir.model.sketches,
+            &features,
+            &ir.model.sketch_entities,
+            &parameters,
+            scoped_cached_lanes,
+        )?;
+        crate::resolved_features::sweeps::bind(
+            &mut features,
+            histories,
+            scoped_lanes,
+            crate::resolved_features::sweeps::Geometry {
+                sketches: &ir.model.sketches,
+                entities: &mut ir.model.sketch_entities,
+                spatial_entities: &mut ir.model.spatial_sketch_entities,
+            },
+            &mut losses,
+        );
+        crate::history::bind::bind_bound_sketch_profiles(&mut features, &ir.model.sketches);
+        for feature in features {
+            let Some(state) = ir.model.configurations[configuration_index]
+                .feature_states
+                .get_mut(&feature.id)
+            else {
+                continue;
+            };
+            *state = configuration_feature_state(feature).1;
         }
-        ir.model.parameters = parameters;
-        result?;
     }
     let scoped_configuration_indices =
         configuration_lane_assignments(&ir.model.configurations, lanes);
@@ -1653,12 +1657,11 @@ const EPS_CONFIGURATION_DISPLAYED_NUMBER: f64 = 1.0e-9;
 /// displayed in. The value is the parameter's length where it is the displayed
 /// number, and that number converted to millimetres otherwise.
 pub(crate) fn convert_refined_configuration_values(
-    ir: &mut cadmpeg_ir::CadIr,
+    read: &mut DesignRead,
     refined: &[crate::pmi::RefinedLength],
 ) {
     for refined in refined {
-        let Some(ParameterValue::Length(length)) = ir
-            .model
+        let Some(ParameterValue::Length(length)) = read
             .parameters
             .iter()
             .find(|parameter| parameter.id == refined.parameter)
@@ -1667,8 +1670,8 @@ pub(crate) fn convert_refined_configuration_values(
             continue;
         };
         let length = *length;
-        for configuration in &mut ir.model.configurations {
-            let Some(value) = configuration.parameter_values.get_mut(&refined.parameter) else {
+        for values in read.values.values_mut() {
+            let Some(value) = values.get_mut(&refined.parameter) else {
                 continue;
             };
             let number = match &*value {
@@ -1696,20 +1699,14 @@ pub(crate) fn convert_refined_configuration_values(
 
 /// Give configuration-local numeric overrides the kind established by their
 /// neutral parameter definition and discard incompatible native candidates.
-pub(crate) fn align_configuration_parameter_kinds(ir: &mut cadmpeg_ir::CadIr) {
+pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
     let mut parameter_kinds = HashMap::new();
-    for parameter in &ir.model.parameters {
+    for parameter in &read.parameters {
         if let Some(value) = &parameter.value {
             parameter_kinds.insert(&parameter.id, value);
         }
     }
-    for value in ir
-        .model
-        .configurations
-        .iter_mut()
-        .flat_map(|configuration| &mut configuration.parameter_values)
-    {
-        let (parameter, value) = value;
+    for (parameter, value) in read.values.values_mut().flatten() {
         let Some(canonical) = parameter_kinds.get(parameter) else {
             continue;
         };
@@ -1763,8 +1760,8 @@ pub(crate) fn align_configuration_parameter_kinds(ir: &mut cadmpeg_ir::CadIr) {
             *value = aligned;
         }
     }
-    for configuration in &mut ir.model.configurations {
-        configuration.parameter_values.retain(|parameter, value| {
+    for values in read.values.values_mut() {
+        values.retain(|parameter, value| {
             let Some(canonical) = parameter_kinds.get(parameter) else {
                 return true;
             };

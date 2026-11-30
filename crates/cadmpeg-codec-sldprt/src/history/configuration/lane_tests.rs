@@ -289,9 +289,12 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
     project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[history],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[history],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[lane],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut annotations,
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
@@ -530,9 +533,12 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
     project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &lanes,
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut annotations,
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
@@ -614,9 +620,12 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
     project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &lanes,
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut annotations,
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
@@ -1262,14 +1271,13 @@ fn scoped_offset_plane_does_not_merge_a_resolved_plane_with_a_face() {
 
 #[test]
 fn configuration_numeric_override_inherits_parameter_dimension() {
-    use cadmpeg_ir::features::parameters::{DesignConfiguration, DesignParameter, ParameterValue};
+    use crate::design_read::parameters::{Parameter, ParameterValue};
     use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut read = crate::design_read::DesignRead::default();
     let parameter_id = ParameterId::mint("test:model:parameter#depth").expect("identity grammar");
     let count_id = ParameterId::mint("test:model:parameter#count").expect("identity grammar");
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: parameter_id.clone(),
         owner: Some(FeatureId::mint("test:model:feature#extrude").expect("identity grammar")),
         ordinal: 0,
@@ -1277,13 +1285,12 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
         expression: "7mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(7.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: count_id.clone(),
         owner: Some(FeatureId::mint("test:model:feature#pattern").expect("identity grammar")),
         ordinal: 0,
@@ -1291,70 +1298,58 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
         expression: "7".into(),
         display: None,
         value: Some(ParameterValue::Integer(7)),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("test:model:configuration#default").expect("identity grammar"),
-        ordinal: 0,
-        active: true,
-        source_index: Some(0),
-        name: Some("Default".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::default()),
-        parameter_values: BTreeMap::from([
+    let configuration =
+        ConfigurationId::mint("test:model:configuration#default").expect("identity grammar");
+    read.values.insert(
+        configuration.clone(),
+        BTreeMap::from([
             (parameter_id.clone(), ParameterValue::Integer(7)),
             (
                 count_id.clone(),
                 ParameterValue::Length(Length::new(0.007).unwrap()),
             ),
         ]),
-        parameter_overrides: BTreeMap::new(),
-        feature_states: BTreeMap::new(),
-        native_ref: None,
-    });
+    );
 
-    align_configuration_parameter_kinds(&mut ir);
+    align_configuration_parameter_kinds(&mut read);
 
     assert_eq!(
-        ir.model.configurations[0].parameter_values[&parameter_id],
+        read.values[&configuration][&parameter_id],
         ParameterValue::Length(Length::new(7.0).unwrap())
     );
-    assert!(!ir.model.configurations[0]
-        .parameter_values
-        .contains_key(&count_id));
+    assert!(!read.values[&configuration].contains_key(&count_id));
 
-    ir.model.configurations[0].parameter_values.insert(
+    read.values.get_mut(&configuration).unwrap().insert(
         count_id.clone(),
         ParameterValue::Length(Length::new(7.0).unwrap()),
     );
-    align_configuration_parameter_kinds(&mut ir);
+    align_configuration_parameter_kinds(&mut read);
     assert_eq!(
-        ir.model.configurations[0].parameter_values[&count_id],
+        read.values[&configuration][&count_id],
         ParameterValue::Integer(7)
     );
 
-    ir.model.configurations[0].parameter_values.insert(
+    read.values.get_mut(&configuration).unwrap().insert(
         count_id.clone(),
         ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(7.0).unwrap()),
     );
-    align_configuration_parameter_kinds(&mut ir);
+    align_configuration_parameter_kinds(&mut read);
     assert_eq!(
-        ir.model.configurations[0].parameter_values[&count_id],
+        read.values[&configuration][&count_id],
         ParameterValue::Integer(7)
     );
 
-    ir.model.configurations[0].parameter_values.insert(
+    read.values.get_mut(&configuration).unwrap().insert(
         count_id.clone(),
         ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(7.5).unwrap()),
     );
-    align_configuration_parameter_kinds(&mut ir);
-    assert!(!ir.model.configurations[0]
-        .parameter_values
-        .contains_key(&count_id));
+    align_configuration_parameter_kinds(&mut read);
+    assert!(!read.values[&configuration].contains_key(&count_id));
     for (real, expected) in [
         (
             -cadmpeg_core::convert::f64_from_i64(i64::MIN).unwrap(),
@@ -1369,13 +1364,13 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
             Some(i64::MAX - 1023),
         ),
     ] {
-        ir.model.configurations[0].parameter_values.insert(
+        read.values.get_mut(&configuration).unwrap().insert(
             count_id.clone(),
             ParameterValue::Real(cadmpeg_ir::scalar::FiniteReal::new(real).unwrap()),
         );
-        align_configuration_parameter_kinds(&mut ir);
+        align_configuration_parameter_kinds(&mut read);
         assert_eq!(
-            ir.model.configurations[0].parameter_values.get(&count_id),
+            read.values[&configuration].get(&count_id),
             expected.map(ParameterValue::Integer).as_ref()
         );
     }
@@ -1383,14 +1378,13 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
 
 #[test]
 fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
+    use crate::design_read::parameters::{Parameter, ParameterValue};
     use cadmpeg_ir::features::ParameterId;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut read = crate::design_read::DesignRead::default();
     let count_id = ParameterId::mint("test:model:parameter#count").expect("identity grammar");
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: count_id.clone(),
         owner: None,
         ordinal: 0,
@@ -1398,14 +1392,13 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
         expression: "7".into(),
         display: None,
         value: Some(ParameterValue::Integer(7)),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     });
-    ir.model
-        .configurations
-        .push(design_configuration("default", 0, Some(0), None));
+    let configuration = design_configuration("default", 0, Some(0), None).id;
+    read.values.insert(configuration.clone(), BTreeMap::new());
     let below_minimum =
         f64::from_bits((cadmpeg_core::convert::f64_from_i64(i64::MIN).unwrap()).to_bits() + 1);
     assert!(below_minimum < cadmpeg_core::convert::f64_from_i64(i64::MIN).unwrap());
@@ -1423,13 +1416,13 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
         (2.5, None),
         (-2.0, Some(-2)),
     ] {
-        ir.model.configurations[0].parameter_values.insert(
+        read.values.get_mut(&configuration).unwrap().insert(
             count_id.clone(),
             ParameterValue::Real(FiniteReal::new(real).unwrap()),
         );
-        align_configuration_parameter_kinds(&mut ir);
+        align_configuration_parameter_kinds(&mut read);
         assert_eq!(
-            ir.model.configurations[0].parameter_values.get(&count_id),
+            read.values[&configuration].get(&count_id),
             expected.map(ParameterValue::Integer).as_ref(),
             "real override {real:e}"
         );

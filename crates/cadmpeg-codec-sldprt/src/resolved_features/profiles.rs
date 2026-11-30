@@ -304,7 +304,7 @@ fn enclosed_general_curve_profile(
 pub(crate) fn bind_sketch_profiles(
     features: &mut [cadmpeg_ir::features::Feature],
     arenas: SketchArenas<'_>,
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &[crate::design_read::parameters::Parameter],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     exact: &ExactProfiles,
@@ -459,7 +459,7 @@ pub(super) struct CircleCarrier(pub [f64; 2], pub f64);
 
 fn declared_entity_handle_circular_carriers(
     features: &[cadmpeg_ir::features::Feature],
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> HashMap<String, Vec<CircleCarrier>> {
     let ownership = owned_relation_parameters(features, parameters, lanes);
@@ -484,14 +484,14 @@ fn declared_entity_handle_circular_carriers(
             else {
                 continue;
             };
-            let Some(cadmpeg_ir::features::parameters::ParameterValue::Length(value)) =
+            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
                 &parameter.value
             else {
                 continue;
             };
             let radius = match parameter.display {
-                Some(cadmpeg_ir::features::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(cadmpeg_ir::features::parameters::DimensionDisplay::Diameter) => {
+                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
+                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
                     value.get() * 0.5
                 }
                 None => continue,

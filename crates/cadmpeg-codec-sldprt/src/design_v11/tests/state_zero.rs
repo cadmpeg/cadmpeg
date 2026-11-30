@@ -61,6 +61,7 @@ pub(super) fn project(
     .unwrap();
     let mut typed = super::super::typed::project(
         &ir.model,
+        &super::read_of(ir),
         &super::super::read::Read::new(
             &native.feature_histories,
             &[],
@@ -93,7 +94,7 @@ pub(super) fn project(
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &ir.model.parameters,
+                &super::read_of(ir).parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),

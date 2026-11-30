@@ -222,7 +222,10 @@ impl Patcher<'_> {
             .iter_mut()
             .find(|stated| stated.id == configuration.id)
         {
-            stated.parameter_values.insert(parameter.id.clone(), value);
+            stated.parameter_values.insert(
+                parameter.id.clone(),
+                crate::arenas::parameters::value(&value),
+            );
         }
         Ok(())
     }
@@ -239,7 +242,7 @@ impl Patcher<'_> {
             .parameters
             .iter()
             .find(|candidate| candidate.id == *parameter)
-            .filter(|parameter| !is_reference_relation_parameter(parameter))?;
+            .filter(|parameter| !is_reference_relation_parameter(&parameter.properties))?;
         let owner = parameter.owner.as_ref()?;
         let record = model
             .features

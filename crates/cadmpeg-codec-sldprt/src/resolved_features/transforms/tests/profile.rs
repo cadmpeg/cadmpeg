@@ -1,6 +1,7 @@
 //! Marker-backed profile sketch and owned-edge tests.
 
 use super::marker;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -26,7 +27,6 @@ use crate::resolved_features::LEGACY_SKETCH_MARKER;
 use cadmpeg_ir::features::edge_treatments::RadiusSpec;
 use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::selections::EdgeSelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
@@ -83,8 +83,7 @@ fn doubled_point_distance_constrains_the_owned_profile_line() {
             })
             .collect(),
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#width").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
         ordinal: 0,
@@ -92,7 +91,7 @@ fn doubled_point_distance_constrains_the_owned_profile_line() {
         expression: "5".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -959,8 +958,7 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
         profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     }];
-    let parameter = |ordinal: u32, diameter: f64| DesignParameter {
-        product_definition: None,
+    let parameter = |ordinal: u32, diameter: f64| Parameter {
         id: ParameterId::mint(format!("synthetic:test:id#parameter-{ordinal}"))
             .expect("identity grammar"),
         owner: Some(feature.id.clone()),
@@ -972,7 +970,7 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some(format!("scalar-{ordinal}")),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
     };
     let center = marker("center", Some([0.0, 0.0]));
     let mut first = marker("first", Some([0.005, 0.0]));

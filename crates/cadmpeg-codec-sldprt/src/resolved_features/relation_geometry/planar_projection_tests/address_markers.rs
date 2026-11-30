@@ -1,4 +1,5 @@
 use super::{planar_fixture, project_relation_bindings};
+use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily, SketchInputEntity,
     SketchInputKind,
@@ -6,8 +7,6 @@ use crate::records::{
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     FeatureDefinition, FeatureOperation, ParameterId, SketchFeatureBinding,
 };
@@ -62,8 +61,7 @@ fn project_compact_operand_markers_with_policy(policy: &DecodePolicy) -> Result<
             .with_native_ref(Some(marker_id)),
         );
     }
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#compact-dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -73,7 +71,7 @@ fn project_compact_operand_markers_with_policy(policy: &DecodePolicy) -> Result<
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),

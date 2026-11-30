@@ -250,9 +250,12 @@ fn a_configuration_pass_charges_a_subnormal_marker_the_model_pass_does_not_reach
     let (losses, decisions) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         std::slice::from_ref(&lane),
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
@@ -368,21 +371,31 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
     let projection = project_configuration_design_states(
         &ctx,
         &mut decoded,
-        &native.feature_histories,
-        &native.feature_input_lanes,
         &[],
-        None,
+        crate::history::configuration::ConfigurationSources {
+            histories: &native.feature_histories,
+            lanes: &native.feature_input_lanes,
+            pmi_dimensions: &[],
+            length_unit: None,
+        },
         None,
     )
     .unwrap();
     assert_eq!(projection.unprojected, 0);
-    align_configuration_parameter_kinds(&mut decoded);
+    let mut read = crate::design_read::DesignRead {
+        values: projection.values,
+        ..Default::default()
+    };
+    align_configuration_parameter_kinds(&mut read);
     let (_, decode_points) = project_configuration_sketch_states(
         &ctx,
         &mut decoded,
-        &native.feature_histories,
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &read,
+            histories: &native.feature_histories,
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &native.feature_input_lanes,
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut cadmpeg_ir::Annotations::default(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )

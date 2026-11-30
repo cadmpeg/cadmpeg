@@ -21,6 +21,7 @@ use super::selections::{
     variable_fillet_dimension_index_for_feature,
 };
 use super::terminations::compact_surface_selection_value;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputRelationFamily,
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
@@ -29,7 +30,6 @@ use crate::records::{
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::features::edge_treatments::{FilletGroup, RadiusSpec, VariableRadius};
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::patterns::PatternSeed;
 use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, ParameterId, UnresolvedFamily};
@@ -123,7 +123,7 @@ pub(super) fn bind_circular_profile_by_dimension(
     features: &mut [cadmpeg_ir::features::Feature],
     sketches: &mut [Sketch],
     sketch_entities: &[SketchEntity],
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &[crate::design_read::parameters::Parameter],
     read_from_profiles: impl Fn(&Sketch) -> bool,
 ) {
     let mut proposals = Vec::new();
@@ -230,7 +230,7 @@ pub(super) fn bind_circular_profile_by_dimension(
 
 /// Bind neutral parameters to uniquely owned native scalar records.
 pub(crate) fn bind_parameter_scalars<'a>(
-    parameters: &mut [cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &mut [crate::design_read::parameters::Parameter],
     features: &[cadmpeg_ir::features::Feature],
     histories: &[crate::records::FeatureHistory],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
@@ -330,9 +330,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 let mut compatible = Vec::new();
                 for scalar in candidates {
                     let matches_value = match parameter.value.as_ref() {
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(
-                            expected,
-                        )) => {
+                        Some(crate::design_read::parameters::ParameterValue::Integer(expected)) => {
                             let Some(expected) =
                                 crate::history::parameters::eval::exact_integer_f64(*expected)
                             else {
@@ -346,9 +344,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                                 scalar.value.get() == expected
                             }
                         }
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Boolean(
-                            expected,
-                        )) => {
+                        Some(crate::design_read::parameters::ParameterValue::Boolean(expected)) => {
                             let expected = if *expected { 1.0 } else { 0.0 };
                             if length_scalars.contains(scalar.id.as_str())
                                 || angle_scalars.contains(scalar.id.as_str())
@@ -369,7 +365,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     let scalar_is_detached = detached_scalars.contains(scalar.id.as_str());
                     let scalar_is_untyped_real = matches!(
                         parameter.value,
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(_))
+                        Some(crate::design_read::parameters::ParameterValue::Real(_))
                     ) && !scalar_is_detached;
                     if scalar_is_detached && length_scalars.contains(scalar.id.as_str()) {
                         parameter.expression = crate::history::literals::format_length_mm(
@@ -389,7 +385,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     let evaluated = if exact == Some(crate::records::ArchiveParameterClass::Length)
                         || (length_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+                        Some(crate::design_read::parameters::ParameterValue::Length(
                             cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
                                 .ok_or_else(|| {
                                     cadmpeg_core::CodecError::Malformed(
@@ -400,13 +396,13 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     } else if exact == Some(crate::records::ArchiveParameterClass::Angle)
                         || (angle_scalars.contains(scalar.id.as_str()) && !scalar_is_untyped_real)
                     {
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+                        Some(crate::design_read::parameters::ParameterValue::Angle(
                             cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
                         ))
                     } else {
                         match parameter.value.as_ref() {
-                            Some(cadmpeg_ir::features::parameters::ParameterValue::Length(_)) => {
-                                Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+                            Some(crate::design_read::parameters::ParameterValue::Length(_)) => {
+                                Some(crate::design_read::parameters::ParameterValue::Length(
                                     cadmpeg_ir::scalar::Length::new(scalar.value.get() * 1000.0)
                                         .ok_or_else(|| {
                                             cadmpeg_core::CodecError::Malformed(
@@ -415,16 +411,14 @@ pub(crate) fn bind_parameter_scalars<'a>(
                                         })?,
                                 ))
                             }
-                            Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(_)) => {
-                                Some(cadmpeg_ir::features::parameters::ParameterValue::Angle(
+                            Some(crate::design_read::parameters::ParameterValue::Angle(_)) => {
+                                Some(crate::design_read::parameters::ParameterValue::Angle(
                                     cadmpeg_ir::scalar::Angle::from_assigned_real(scalar.value),
                                 ))
                             }
-                            Some(cadmpeg_ir::features::parameters::ParameterValue::Real(_)) => {
-                                Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
-                                    scalar.value,
-                                ))
-                            }
+                            Some(crate::design_read::parameters::ParameterValue::Real(_)) => Some(
+                                crate::design_read::parameters::ParameterValue::Real(scalar.value),
+                            ),
                             _ => None,
                         }
                     };
@@ -446,7 +440,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
 /// relation projection can join the derived value without assigning a
 /// display record to `native_ref`.
 pub(crate) fn synthesize_display_relation_parameters<'a>(
-    parameters: &mut Vec<DesignParameter>,
+    parameters: &mut Vec<Parameter>,
     features: &[cadmpeg_ir::features::Feature],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -569,8 +563,7 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
                 cadmpeg_core::nonblank_literal!("source_name"),
                 source_name.to_string(),
             );
-            parameters.push(DesignParameter {
-                product_definition: None,
+            parameters.push(Parameter {
                 id,
                 owner: Some(owner.clone()),
                 ordinal: current_ordinal,
@@ -578,7 +571,7 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
                 expression,
                 display,
                 value: Some(value),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+                dependencies: Vec::new(),
                 properties,
                 pmi: None,
                 native_ref: None,
@@ -676,7 +669,7 @@ fn owned_driving_scalars<'a>(
 
 /// Apply relation-defined units and evaluated driving values to owned parameters.
 pub(crate) fn type_display_relation_parameters(
-    parameters: &mut [cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &mut [crate::design_read::parameters::Parameter],
     features: &[cadmpeg_ir::features::Feature],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -737,14 +730,13 @@ pub(crate) fn type_display_relation_parameters(
         match family {
             FeatureInputRelationFamily::Angle => {
                 // Every relation that owns the parameter is an angle relation.
-                if let Some(cadmpeg_ir::features::parameters::ParameterValue::Real(value)) =
+                if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
                     let angle = cadmpeg_ir::scalar::Angle::from_assigned_real(value);
                     parameter.expression = crate::history::literals::format_angle_rad(angle);
-                    parameter.value = Some(
-                        cadmpeg_ir::features::parameters::ParameterValue::Angle(angle),
-                    );
+                    parameter.value =
+                        Some(crate::design_read::parameters::ParameterValue::Angle(angle));
                 }
             }
             FeatureInputRelationFamily::LineLineDistance
@@ -753,7 +745,7 @@ pub(crate) fn type_display_relation_parameters(
             | FeatureInputRelationFamily::PointPointHorizontalDistance
             | FeatureInputRelationFamily::PointPointVerticalDistance
             | FeatureInputRelationFamily::CircleDiameter => {
-                if let Some(cadmpeg_ir::features::parameters::ParameterValue::Real(value)) =
+                if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
                     let value =
@@ -770,11 +762,11 @@ pub(crate) fn type_display_relation_parameters(
                     } else {
                         crate::history::literals::format_length_mm(value)
                     };
-                    parameter.value = Some(
-                        cadmpeg_ir::features::parameters::ParameterValue::Length(value),
-                    );
+                    parameter.value = Some(crate::design_read::parameters::ParameterValue::Length(
+                        value,
+                    ));
                 }
-                if let Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(value)) =
+                if let Some(crate::design_read::parameters::ParameterValue::Integer(value)) =
                     parameter.value.as_ref()
                 {
                     let Some(value) = crate::history::parameters::eval::exact_integer_f64(*value)
@@ -794,19 +786,19 @@ pub(crate) fn type_display_relation_parameters(
                     } else {
                         crate::history::literals::format_length_mm(value)
                     };
-                    parameter.value = Some(
-                        cadmpeg_ir::features::parameters::ParameterValue::Length(value),
-                    );
+                    parameter.value = Some(crate::design_read::parameters::ParameterValue::Length(
+                        value,
+                    ));
                 }
                 if family == FeatureInputRelationFamily::CircleDiameter
                     && matches!(
                         parameter.value,
-                        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(_))
+                        Some(crate::design_read::parameters::ParameterValue::Length(_))
                     )
                     && parameter.display.is_none()
                 {
                     parameter.display =
-                        Some(cadmpeg_ir::features::parameters::DimensionDisplay::Diameter);
+                        Some(crate::design_read::parameters::DimensionDisplay::Diameter);
                 }
             }
         }

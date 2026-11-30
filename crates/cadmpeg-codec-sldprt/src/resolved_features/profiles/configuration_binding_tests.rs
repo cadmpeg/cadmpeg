@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId, SketchFeatureBinding,
@@ -168,8 +168,7 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
             SketchFeatureBinding::Planar(Some(marker_id.clone())),
         ),
     ];
-    let parameters = [DesignParameter {
-        product_definition: None,
+    let parameters = [Parameter {
         id: ParameterId::mint("synthetic:test:id#a-diameter").unwrap(),
         owner: Some(features[0].id.clone()),
         ordinal: 0,
@@ -177,7 +176,7 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
         expression: format!("<MOD-DIAM>{}", 2.0 * RADIUS),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(2.0 * RADIUS).unwrap())),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,

@@ -1,10 +1,10 @@
 use super::super::{relation_contradicts_geometry, typed_relation_definition};
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance,
 };
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
@@ -55,8 +55,7 @@ fn repeated_circle_dimension_binds_generated_circles_by_parameter_identity() {
             entity_ref: None,
         }],
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: None,
         ordinal: 0,
@@ -64,7 +63,7 @@ fn repeated_circle_dimension_binds_generated_circles_by_parameter_identity() {
         expression: "<MOD-DIAM>5".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("driver".into()),
@@ -129,8 +128,7 @@ fn repeated_circle_dimension_binds_reference_display_run_by_radius() {
             entity_ref: None,
         }],
     };
-    let mut parameter = DesignParameter {
-        product_definition: None,
+    let mut parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: None,
         ordinal: 0,
@@ -138,7 +136,7 @@ fn repeated_circle_dimension_binds_reference_display_run_by_radius() {
         expression: "<MOD-DIAM>4".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -188,8 +186,7 @@ fn repeated_circle_dimension_is_contradicted_when_any_radius_differs() {
         entity("synthetic:test:id#first", 2.5),
         entity("synthetic:test:id#second", 2.5),
     ];
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: None,
         ordinal: 0,
@@ -197,7 +194,7 @@ fn repeated_circle_dimension_is_contradicted_when_any_radius_differs() {
         expression: "<MOD-DIAM>5".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("driver".into()),

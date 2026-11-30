@@ -1,6 +1,7 @@
 //! Marker-transform selection tests.
 
 use super::marker;
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -19,7 +20,6 @@ use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::Sign;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::SKETCH_MARKER;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -1057,8 +1057,7 @@ fn circular_profile_binds_by_unique_diameter_signature() {
             Some(sketch_id.clone()),
         ),
     ];
-    let parameter = |id: &str, owner: &str, diameter: f64| DesignParameter {
-        product_definition: None,
+    let parameter = |id: &str, owner: &str, diameter: f64| Parameter {
         id: ParameterId::mint(id).expect("identity grammar"),
         owner: Some(FeatureId::mint(owner).expect("identity grammar")),
         ordinal: 0,
@@ -1066,7 +1065,7 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         expression: format!("<MOD-DIAM>{diameter}"),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(diameter).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
