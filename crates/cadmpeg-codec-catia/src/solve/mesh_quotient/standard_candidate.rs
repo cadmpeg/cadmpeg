@@ -730,10 +730,7 @@ fn verified_symmetric_edge_class_pairs(
                                 _ => u.edge,
                             };
                             let rev = u.reversed.filter(|_| {
-                                edge_direction_evidence
-                                    .get(u.edge)
-                                    .copied()
-                                    .unwrap_or(false)
+                                edge_direction_evidence.get(e).copied().unwrap_or(false)
                             });
                             (e, rev)
                         })
@@ -783,11 +780,8 @@ fn verified_symmetric_edge_class_pairs(
                 swapped.sort_unstable();
                 orig == swapped
             }
-            Some(
-                MeshFaceBoundaryDomain::UnorderedFullCycle(_)
-                | MeshFaceBoundaryDomain::DeferredValidation(_),
-            ) => true,
-            None => false,
+            Some(MeshFaceBoundaryDomain::UnorderedFullCycle(_)) => true,
+            Some(MeshFaceBoundaryDomain::DeferredValidation(_)) | None => false,
         }
     };
 
@@ -800,6 +794,7 @@ fn verified_symmetric_edge_class_pairs(
         let meta_ok = left < right
             && !edge_identity_evidence[left]
             && !edge_identity_evidence[right]
+            && edge_direction_evidence[left] == edge_direction_evidence[right]
             && edge_rows[left].kind() == edge_rows[right].kind()
             && edge_rows[left].boundary_layout() == edge_rows[right].boundary_layout()
             && edge_rows[left].handles().len() == edge_rows[right].handles().len()
@@ -1134,4 +1129,93 @@ fn concrete_face_assignment_returns_the_solved_topology() {
         )
     };
     assert!(matches!(result, Ok(MeshSolve::Solved(_))));
+}
+
+#[test]
+fn verified_symmetric_edge_class_pairs_checks_direction_evidence_and_deferred_domains() {
+    use crate::families::standard::topology::{EdgeBoundaryLayout, EdgeRow};
+    use crate::solve::missing_edge::{
+        MeshBoundaryEdgeCandidate, MeshDeferredFaceBoundary, MeshFaceBoundaryAssignment,
+    };
+
+    let row = EdgeRow::new(1, vec![0, 1], EdgeBoundaryLayout::CompleteBoundaryRun).unwrap();
+    let edge_rows = [row.clone(), row];
+    let edge_faces = [[0, 0], [0, 0]];
+    let edge_geometry = [MeshEdgeGeometry::Line, MeshEdgeGeometry::Line];
+    let port_identities = [[0, 1], [2, 3]];
+    let ordered = [(0usize, 1usize)];
+
+    let assignment = |e0: usize, e1: usize| MeshFaceBoundaryAssignment {
+        boundaries: vec![vec![
+            MeshBoundaryEdgeCandidate {
+                edge: e0,
+                start: 0,
+                end: 1,
+                reversed: Some(false),
+            },
+            MeshBoundaryEdgeCandidate {
+                edge: e1,
+                start: 1,
+                end: 0,
+                reversed: Some(true),
+            },
+        ]],
+    };
+    let ordered_domains = [MeshFaceBoundaryDomain::Ordered(vec![
+        assignment(0, 1),
+        assignment(1, 0),
+    ])];
+
+    // Mismatched direction evidence must NOT be declared symmetric.
+    assert!(verified_symmetric_edge_class_pairs(
+        &ordered,
+        &SymmetricEdgeClassContext {
+            edge_rows: &edge_rows,
+            edge_faces: &edge_faces,
+            edge_geometry: &edge_geometry,
+            edge_identity_evidence: &[false, false],
+            edge_direction_evidence: &[true, false],
+            port_identities: &port_identities,
+            mesh_domains: &ordered_domains,
+        },
+    )
+    .is_empty());
+
+    // Incident DeferredValidation face must NOT be declared symmetric.
+    let deferred_domains = [MeshFaceBoundaryDomain::DeferredValidation(
+        MeshDeferredFaceBoundary {
+            cycles: Vec::new(),
+            missing_edges: Vec::new(),
+        },
+    )];
+    assert!(verified_symmetric_edge_class_pairs(
+        &ordered,
+        &SymmetricEdgeClassContext {
+            edge_rows: &edge_rows,
+            edge_faces: &edge_faces,
+            edge_geometry: &edge_geometry,
+            edge_identity_evidence: &[false, false],
+            edge_direction_evidence: &[false, false],
+            port_identities: &port_identities,
+            mesh_domains: &deferred_domains,
+        },
+    )
+    .is_empty());
+
+    // Matching metadata, direction evidence, ports, and Ordered domains IS symmetric.
+    assert_eq!(
+        verified_symmetric_edge_class_pairs(
+            &ordered,
+            &SymmetricEdgeClassContext {
+                edge_rows: &edge_rows,
+                edge_faces: &edge_faces,
+                edge_geometry: &edge_geometry,
+                edge_identity_evidence: &[false, false],
+                edge_direction_evidence: &[true, true],
+                port_identities: &port_identities,
+                mesh_domains: &ordered_domains,
+            },
+        ),
+        vec![(0, 1)]
+    );
 }

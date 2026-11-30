@@ -1767,9 +1767,6 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             out_map.entry(start).or_default().push(end);
         }
     }
-    if boundary_edges.is_empty() {
-        return None;
-    }
     // Pair every incoming boundary half-edge `(prev, v)` with its unique
     // outgoing boundary half-edge `(v, next)`: directly when `out_deg(v) == 1`,
     // or by walking the oriented triangle fan around `v` across shared interior
@@ -2028,6 +2025,56 @@ mod tests {
         let mut cycles = boundary_cycles(&triangles).expect("pinch vertex loops decompose cleanly");
         cycles.sort();
         assert_eq!(cycles, vec![vec![0, 1, 2], vec![0, 3, 4]]);
+    }
+
+    #[test]
+    fn parse_fbb_decodes_pinch_vertex_face_into_two_loops() {
+        // One face with triangles [[0, 1, 2], [0, 3, 4]] sharing pinch handle 0,
+        // six arity-2 FBB-only edge rows, and five 05 08 01 vertices.
+        let mut bytes = Vec::new();
+        // Trim packet: kind=0x41, A=2 independent triangles, N=6 handles.
+        bytes.extend_from_slice(&[0x01, 0x41, 2, 0xff, 6, 0, 0, 0]);
+        for handle in [0u16, 1, 2, 0, 3, 4] {
+            bytes.extend_from_slice(&handle.to_be_bytes());
+        }
+        // One FBB row.
+        bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+        // Two FBB-only edge tables (width-2 delimiter 10 14 04 ff ff 00 00 00).
+        for (kind, rows) in [
+            (1u8, vec![[0u16, 1], [1, 2], [2, 0]]),
+            (2u8, vec![[0u16, 3], [3, 4], [4, 0]]),
+        ] {
+            bytes.extend_from_slice(&[0x01, kind]);
+            bytes.push(u8::try_from(rows.len()).unwrap());
+            for row in rows {
+                bytes.extend_from_slice(&[0x02, 2]);
+                for handle in row {
+                    bytes.extend_from_slice(&handle.to_be_bytes());
+                }
+            }
+            bytes.extend_from_slice(&[0x10, 0x14, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        }
+        // Counted vertex table: 5 coordinates.
+        bytes.extend_from_slice(&[0x01, 0x06, 5]);
+        for xyz in [
+            [0.0f32, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ] {
+            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
+            for v in xyz {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let draft = crate::test_support::with_service_context(|ctx| {
+            crate::families::standard::topology::parse_fbb(ctx, &bytes)
+        })
+        .expect("parse FBB pinch face")
+        .expect("pinch face produces solved topology draft");
+        assert_eq!(draft.faces.len(), 1);
+        assert_eq!(draft.faces[0].boundaries.len(), 2);
     }
 }
 
