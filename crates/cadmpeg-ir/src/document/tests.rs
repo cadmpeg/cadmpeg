@@ -1313,7 +1313,7 @@ fn model_wire_omits_exactly_the_marked_arenas() {
     assert!(super::ArenaName::WIRE_OMITTED
         .iter()
         .all(|arena| arena.home() == super::ArenaHome::Model));
-    assert_eq!(super::ArenaName::WIRE_OMITTED.len(), 14);
+    assert_eq!(super::ArenaName::WIRE_OMITTED.len(), 13);
 }
 
 /// A model read from CADIR JSON says it does not hold the omitted arenas, and

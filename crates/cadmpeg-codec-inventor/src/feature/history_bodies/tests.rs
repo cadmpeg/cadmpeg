@@ -183,7 +183,15 @@ fn a_body_that_leads_to_another_body_is_not_closed() {
     let mut geometry = cube();
     let mut other = geometry.bodies[0].clone();
     other.id = "inventor:brep:entity#other".try_into().expect("identity");
-    geometry.regions[0].body = other.id.clone();
+    let region = cadmpeg_ir::topology::Region::new(
+        "inventor:brep:entity#other-region"
+            .try_into()
+            .expect("identity"),
+        other.id.clone(),
+        Vec::new(),
+    );
+    geometry.shells[0].region = region.id.clone();
+    geometry.regions.push(region);
     geometry.bodies.push(other);
     assert_eq!(
         measure_cube(&geometry),
