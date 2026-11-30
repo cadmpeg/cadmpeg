@@ -286,19 +286,19 @@ fn finish_decode(
         .flat_map(|graph| graph.records.iter().map(|record| record.id.as_str())))
     .map(str::to_owned)
     .collect::<std::collections::HashSet<String>>();
-    let design_feature_transfer =
+    let mut design_feature_transfer =
         design_feature::transfer_design_features(ctx, &mut ir, &native, &modeling_graph_scope)?;
     sketch::frame::transfer(
         &mut ir,
         &native,
-        &design_feature_transfer,
+        &mut design_feature_transfer,
         &modeling_graph_scope,
     );
     let transferred_constraint_range_records = sketch::transfer_constraint_ranges(
         ctx,
         &mut ir,
         &native,
-        &design_feature_transfer,
+        &mut design_feature_transfer,
         &modeling_graph_scope,
     )?;
     let transferred_pmi_dimension_count = pmi::transfer_dimensions(
@@ -412,13 +412,8 @@ fn finish_decode(
             )),
         );
     }
-    let formula_transfer = formula::transfer_parameters(
-        ctx,
-        &mut ir,
-        &native,
-        &mut annotations,
-        &modeling_graph_scope,
-    )?;
+    let formula_transfer =
+        formula::transfer_parameters(ctx, &mut ir, &native, &modeling_graph_scope)?;
     let appearance_transfer = crate::appearance::transfer(
         ctx,
         &mut ir,
@@ -3718,18 +3713,40 @@ fn finish_decode(
             )));
     }
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
-        cadmpeg_ir::design::projection::project_layer(
-            ctx,
-            "catia",
-            &mut ir,
-            &mut report.losses,
-            |ir, losses| {
-                crate::design_v11::project(ctx, ir, &native, &modeling_graph_scope, losses)
-            },
-        )?;
-        let mut restated = cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-        crate::design_v11::restate_exactness(&ir, &mut restated)?;
-        annotations = restated.build();
+        let design = ir.design.clone();
+        let definitions = ir.model.product_definitions.clone();
+        let reported = report.losses.len();
+        if let Err(error) = ctx.run_part(|| {
+            crate::design_v11::project(
+                ctx,
+                &mut ir,
+                &native,
+                &modeling_graph_scope,
+                &crate::design_v11::Records {
+                    parameters: &formula_transfer.parameters,
+                    sketches: &design_feature_transfer.sketches,
+                    constraints: &design_feature_transfer.constraints,
+                },
+                &mut report.losses,
+            )
+        })? {
+            ir.design = design;
+            ir.model.product_definitions = definitions;
+            report.losses.truncate(reported);
+            report.losses.push(
+                cadmpeg_ir::unknown::part::Cause::Undecoded
+                    .note(format!("catia v11 design layer is not stated: {error}")),
+            );
+        } else {
+            let mut stated =
+                cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
+            crate::design_v11::mark_parameter_exactness(
+                &ir,
+                &formula_transfer.parameters,
+                &mut stated,
+            )?;
+            annotations = stated.build();
+        }
     }
     native.store_owned(ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("catia")))?;
     decode_result(

@@ -349,7 +349,7 @@ pub(super) fn check_generators(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     }
 }
 
-/// Generated members exist and follow the generating
+/// Generated members exist, are not driven, and follow the generating
 /// feature contiguously in its container.
 fn check_generated_members(
     index: &DesignRecords<'_>,
@@ -359,15 +359,21 @@ fn check_generated_members(
     findings: &mut Vec<Finding>,
 ) {
     for &feature in listed {
-        if !index.features.contains_key(feature) {
-            error(
+        match index.features.get(feature) {
+            None => error(
                 findings,
                 site.entity,
                 crate::rule!(
                     "design.no-feature-design",
                     "{what} {feature} is no feature of the design"
                 ),
-            );
+            ),
+            Some(record) if record.driven_by.is_some() => error(
+                findings,
+                site.entity,
+                crate::rule!("design.driven", "{what} {feature} has driven_by"),
+            ),
+            Some(_) => {}
         }
     }
     let Some(container) = index.parents.get(&MemberKey::Feature(site.feature)) else {

@@ -48,6 +48,7 @@ fn a_feature_marks_unstated_operands_and_refuses_null() {
 fn every_design_root_type_round_trips() {
     let mut failures = Vec::new();
     let f = &mut failures;
+    check(f, "Driver", root::drivers());
     check(f, "Folder", root::folders());
     check(f, "Rollback", root::rollbacks());
     check(f, "Container", root::containers());

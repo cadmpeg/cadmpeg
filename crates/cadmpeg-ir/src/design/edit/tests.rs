@@ -51,6 +51,7 @@ mod configuration_switch;
 mod configurations;
 mod contract;
 mod held_errors;
+mod product_members;
 mod rollback;
 
 fn id<T>(kind: &str, key: u32) -> T
@@ -125,6 +126,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -166,6 +168,7 @@ fn parameter(
         value,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
