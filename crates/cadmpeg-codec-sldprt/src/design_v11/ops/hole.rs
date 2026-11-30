@@ -250,8 +250,8 @@ const UNREAD_THREAD: ThreadSpec = ThreadSpec {
 };
 
 /// A cosmetic thread: its diameter is the dimension shown as one, else that
-/// of the one thread of the holes that made its faces; its length is its other
-/// dimension, else that of its face.
+/// of the one thread of the holes that made its faces, a value where several
+/// holes show it; its length is its other dimension, else that of its face.
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let mut major_diameter = None;
     let mut length = Some(ThreadLength::Full);
@@ -277,7 +277,13 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
                 Some((sketch?, major))
             })
             .collect::<Vec<_>>();
-        threads.dedup_by_key(|(_, major)| major.value);
+        threads.dedup_by(|(later, major), (kept, shown)| {
+            let agree = major.value == shown.value;
+            if agree && later.id != kept.id {
+                shown.name = None;
+            }
+            agree
+        });
         if let [(sketch, major)] = threads[..] {
             if let Some(owner) = context.features.get(&sketch.id) {
                 let mut sizes = Sizes {

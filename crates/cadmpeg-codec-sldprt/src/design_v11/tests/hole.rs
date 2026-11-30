@@ -9,6 +9,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::sketches::SketchId;
 
 use super::dressup::{dressed, unread};
@@ -239,11 +240,15 @@ fn a_cosmetic_thread_states_its_diameter_and_its_length() {
     });
 }
 
-/// Two holes whose profiles state threads of one diameter or of two made the
-/// faces of a thread that shows no diameter.
+/// The faces of a thread that shows no diameter are of one hole, or of two
+/// whose profiles state threads of one diameter or of two.
 #[test]
 fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
-    for (second, agree) in [("5", true), ("6", false)] {
+    for (holes, second, agreed) in [
+        (["Hole7", "Hole7"], "5", false),
+        (["Hole7", "Hole8"], "5", true),
+        (["Hole7", "Hole8"], "6", false),
+    ] {
         let profile = |source: u32, major: &str| {
             let dimensions = [
                 ("D1", "&lt;MOD-DIAM&gt;4.2"),
@@ -288,7 +293,7 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
             record.unwrap().id.clone()
         };
         let mut lane = EdgeLane::new().lane();
-        lane.surface_selections = ["Hole7", "Hole8"]
+        lane.surface_selections = holes
             .into_iter()
             .zip(0..)
             .map(|(hole, ordinal)| FeatureInputSurfaceSelection {
@@ -310,17 +315,26 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
             })
             .collect();
         native.feature_input_lanes = vec![lane];
-        let (timeline, entries, _) = typed_timeline(&ir, &native);
+        let (timeline, entries, typed) = typed_timeline(&ir, &native);
         let feature = timeline_feature(&timeline, "Thread1");
         let FeatureOperation::Thread(thread) = &feature.definition.operation else {
             panic!("expected thread")
         };
-        let diameter = entries.owned(&timeline_feature(&timeline, "Sketch7").id, "D3");
-        let diameter = diameter.cloned().filter(|_| agree);
-        assert_eq!(
-            thread.spec.major_diameter,
-            diameter.map(Dimension::Parameter),
-            "{second}"
-        );
+        unread(feature, &typed);
+        let drawn = entries.owned(&timeline_feature(&timeline, "Sketch7").id, "D3");
+        let expected = if agreed {
+            PositiveLength::new(5.0).map(Dimension::Literal)
+        } else {
+            drawn
+                .filter(|_| holes[0] == holes[1])
+                .cloned()
+                .map(Dimension::Parameter)
+        };
+        assert_eq!(thread.spec.major_diameter, expected, "{holes:?} {second}");
+        let chosen = typed.operations.iter().any(|note| {
+            note.message
+                .contains("which of several equal dimensions a size of a hole is")
+        });
+        assert_eq!(chosen, agreed);
     }
 }
