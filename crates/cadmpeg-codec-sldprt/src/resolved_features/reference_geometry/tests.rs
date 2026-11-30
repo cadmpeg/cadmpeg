@@ -43,7 +43,7 @@ fn decode_projects_fixed_reference_plane_frame() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Plano" Type="Plano" id="42"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -94,7 +94,7 @@ fn decode_rejects_nonorthogonal_fixed_reference_plane_frame() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Plane" Type="Plane" id="42"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -120,7 +120,7 @@ fn incomplete_coordinate_system_projects_as_typed_unresolved() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Fixture" Type="Coordinate System" id="28"/></Keywords>"#,
     ));
     let decoded = SldprtCodec

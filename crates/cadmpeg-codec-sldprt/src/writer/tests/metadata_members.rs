@@ -251,7 +251,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
 fn identical_outputs_and_both_insertion_orders_reconcile_one_member() {
     for name in [
         MEMBER,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         "Contents/DisplayLists",
         "Contents/Config-0-Partition",
     ] {
@@ -732,7 +732,7 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
 </Keywords>"#;
     let (mut decoded, _) = shared_member_with_sections(
         resolved_features_payload(&[0]),
-        &[("Contents/Keywords", history)],
+        &[("swXmlContents/KeyWords", history)],
     );
     let native = sldprt_native(decoded.ir());
     assert_eq!(native.feature_histories.len(), 1);
@@ -749,7 +749,7 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
     let blocks: Vec<_> = scan
         .blocks
         .iter()
-        .filter(|block| block.section.name() == Some("Contents/Keywords"))
+        .filter(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .collect();
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].payload, history);
@@ -758,10 +758,10 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
     let mut losses = Vec::new();
     let regenerated = crate::history::write::keywords::history_member(
         &changed,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         &[(
             &native.feature_histories[0],
-            "Contents/Keywords".into(),
+            "swXmlContents/KeyWords".into(),
             history.to_vec(),
         )],
         &[],
@@ -928,7 +928,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         let (mut decoded, _) = shared_member_with_partition(
             resolved_features_payload(&[0]),
             &[
-                ("Contents/Keywords", history),
+                ("swXmlContents/KeyWords", history),
                 ("swXmlContents/Features", xml),
             ],
             partition,
@@ -979,7 +979,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         let original_history = scan
             .blocks
             .iter()
-            .find(|block| block.section.name() == Some("Contents/Keywords"))
+            .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
             .unwrap();
         assert_eq!(original_history.payload, history);
         if rename {
@@ -1014,7 +1014,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             let changed_history = scan
                 .blocks
                 .iter()
-                .find(|block| block.section.name() == Some("Contents/Keywords"))
+                .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
                 .unwrap();
             assert_ne!(changed_history.payload, history);
             let readback = SldprtCodec

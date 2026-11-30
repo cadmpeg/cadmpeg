@@ -1060,7 +1060,7 @@ fn a_write_to_another_format_names_the_solidworks_application_element() {
     stored.extend(length.to_le_bytes());
     stored.extend((!length).to_le_bytes());
     stored.extend(keywords);
-    let name = b"Contents/Keywords"
+    let name = b"swXmlContents/KeyWords"
         .iter()
         .map(|byte| byte.rotate_left(4))
         .collect::<Vec<_>>();

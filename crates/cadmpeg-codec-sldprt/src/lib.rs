@@ -303,11 +303,10 @@ impl SldprtCodec {
         )
     }
 
-    /// Runs the semantic writer and names the path it stands for: `Patched` when
-    /// retained source records fed the write, `Synthesized` when the document was
-    /// built from the neutral IR alone. `shaped` names the edits that shape
-    /// the stored solid beyond those the write compares with its retained
-    /// source. Returns the path with the written bytes.
+    /// Runs the semantic writer onto the retained source records, or
+    /// synthesizes the document where there are none. `shaped` names the
+    /// edits that shape the stored solid beyond those the write compares with
+    /// its retained source. Returns the path with the written bytes.
     fn write_semantic(
         ir: &CadIr,
         annotations: &Annotations,
@@ -322,9 +321,10 @@ impl SldprtCodec {
             decoded,
             input,
         } = retained;
-        if !ir.model.omitted_arenas_held()
-            && (!records.is_empty() || ir.native.namespace("sldprt").is_some())
-        {
+        if records.is_empty() {
+            return Self::synthesize(ir, shaped, fidelity, ctx);
+        }
+        if !ir.model.omitted_arenas_held() {
             return Err(CodecError::NotImplemented(
                 "the document was read from CADIR, which does not carry the feature, sketch, \
                  parameter, and configuration arenas the SLDPRT writer applies native history \
@@ -397,7 +397,6 @@ impl SldprtCodec {
         };
         let passes = history::write::read_back::write_until_read_back(
             ir,
-            digests,
             &mut |withheld| {
                 let mut bytes = Vec::new();
                 let mut cache = shared_cache.borrow_mut();
@@ -465,11 +464,7 @@ impl SldprtCodec {
         )?
         .losses;
         let written = Written::Semantic {
-            path: if records.is_empty() {
-                SemanticPath::Synthesized
-            } else {
-                SemanticPath::Patched
-            },
+            path: SemanticPath::Patched,
             dialect,
             fidelity,
             coverage: Box::new(coverage),
@@ -479,6 +474,44 @@ impl SldprtCodec {
             unwritten,
             losses,
             read_back: read_back.decoded.take(),
+        };
+        Ok((written, bytes))
+    }
+
+    /// Write the part `ir` states, with no record of a source part. `shaped`
+    /// names the edits of a declined patch that shape the stored solid.
+    fn synthesize(
+        ir: &CadIr,
+        shaped: &[history::write::brep_agreement::ShapingEdit],
+        fidelity: SemanticFidelity,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(Written, Vec<u8>), CodecError> {
+        let mut bytes = Vec::new();
+        let output = writer::write_semantic_with_records_cached(
+            ir,
+            &Annotations::default(),
+            &CodecDigests::new(),
+            &[],
+            writer::SemanticWriteControls {
+                withheld: &[],
+                shaped,
+                ctx,
+                source: None,
+            },
+            &mut writer::SemanticWriteCache::default(),
+            &mut bytes,
+        )?;
+        let written = Written::Semantic {
+            path: SemanticPath::Synthesized,
+            dialect: output.dialect,
+            fidelity,
+            coverage: Box::new(output.coverage),
+            history_dropped: None,
+            stale_solid: Vec::new(),
+            unwritten_edits: Vec::new(),
+            unwritten: output.unwritten,
+            losses: output.losses,
+            read_back: None,
         };
         Ok((written, bytes))
     }
@@ -543,10 +576,8 @@ impl SemanticPath {
     }
 }
 
-/// Why a semantic write takes no record of the `sldprt` namespace: the patch
-/// path declined the edited document, which is synthesized without its
-/// `SolidWorks` history. The report's synthesis cause states why the patch
-/// declined.
+/// A synthesis after the patch path declined the edited document. The
+/// report's synthesis cause states why the patch declined.
 struct HistoryDropped {
     /// Whether the write was given the sidecar whose image the patch did not
     /// write, so its path is degraded.
@@ -554,10 +585,6 @@ struct HistoryDropped {
 }
 
 impl HistoryDropped {
-    const NATIVE_REASON: &'static str =
-        "because the patch declined the document, and its synthesis writes no SolidWorks \
-         history record";
-
     fn consumption() -> Consumption {
         Consumption::Degraded {
             reason: "the SLDPRT patch path cannot write the edited document, which is \
@@ -587,8 +614,7 @@ enum Written {
         dialect: DialectId,
         fidelity: SemanticFidelity,
         coverage: Box<ArenaDispositions>,
-        /// Why the write takes no record of the `sldprt` namespace: the
-        /// synthesis after a declined patch writes no `SolidWorks` history.
+        /// The declined patch that the write synthesizes the document after.
         history_dropped: Option<Box<HistoryDropped>>,
         /// One loss per construction edit that shapes the solid: the output
         /// keeps the stored solid, which shows the state before the edit.
@@ -634,9 +660,8 @@ impl Written {
 
     /// What the output does with each native arena (§3.4, Rule W3). A replay
     /// holds every record of the source; a semantic write states the records
-    /// of the arenas it loads from neutral and native content, and the
-    /// synthesis after a declined patch states none. No write holds a record
-    /// of another format.
+    /// of the arenas it loads from neutral and native content, and a
+    /// synthesis states none. No write holds a record of another format.
     fn native(&self) -> NativeDispositions {
         let mut native = NativeDispositions::dropped("which the SLDPRT writer does not write");
         match self {
@@ -644,15 +669,19 @@ impl Written {
                 native.namespace("sldprt", NativeDisposition::Written);
             }
             Self::Semantic {
-                history_dropped: Some(_),
+                path: SemanticPath::Synthesized,
                 ..
             } => {
                 for arena in crate::native::SLDPRT_ARENA_NAMES {
-                    native.drop_arena("sldprt", arena, HistoryDropped::NATIVE_REASON);
+                    native.drop_arena(
+                        "sldprt",
+                        arena,
+                        "because a synthesized SolidWorks part holds no record of its source",
+                    );
                 }
             }
             Self::Semantic {
-                history_dropped: None,
+                path: SemanticPath::Patched,
                 ..
             } => {
                 for arena in crate::native::SLDPRT_ARENA_NAMES {

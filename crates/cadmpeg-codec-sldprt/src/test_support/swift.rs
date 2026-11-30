@@ -40,7 +40,7 @@ pub(crate) fn empty_hole_pattern_nominal_fixture() -> Vec<u8> {
     let mut source = sldprt_with_body(&body);
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Seed" Type="NativeSeed" id="1"/>
             <Pattern Name="LPattern6" Type="LinearPattern" id="2" Seeds="1" Direction="1,0,0">

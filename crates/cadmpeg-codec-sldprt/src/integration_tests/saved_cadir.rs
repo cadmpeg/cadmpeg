@@ -33,7 +33,7 @@ fn part_with_history(body: &[u8]) -> Vec<u8> {
     let mut bytes = sldprt_with_body(body);
     bytes.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
     ));
     bytes.extend(make_block(

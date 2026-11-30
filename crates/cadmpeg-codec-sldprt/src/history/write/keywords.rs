@@ -444,7 +444,7 @@ mod tests {
     fn refused(built: Result<String, String>, source: Source<'_>) -> (Option<Vec<u8>>, String) {
         let mut losses = Vec::new();
         let member = checked_member(
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             built,
             source,
             &mut losses,
@@ -474,7 +474,7 @@ mod tests {
     ) -> Vec<u8> {
         let mut losses = Vec::new();
         let member = checked_member(
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             Ok(text.to_owned()),
             source,
             &mut losses,
@@ -514,7 +514,7 @@ mod tests {
         let (member, message) = refused(text(), Source::Stored(0));
         assert!(member.is_none());
         assert!(
-            message.contains("Contents/Keywords: the regenerated history does not read back")
+            message.contains("swXmlContents/KeyWords: the regenerated history does not read back")
                 && message.contains("no source bytes of the member are held, so no member is written and the history is not in the file"),
             "{message}"
         );
@@ -587,7 +587,7 @@ mod tests {
         limits.max_decompressed_bytes_total = 1 << 10;
         let mut losses = Vec::new();
         let refused = checked_member(
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             Ok(wide(1 << 10)),
             Source::Member(SOURCE),
             &mut losses,

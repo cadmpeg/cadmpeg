@@ -13,13 +13,11 @@ mod body_drop;
 mod default_properties;
 mod edge_direction;
 mod envelope;
-mod history_drop;
 pub(crate) mod keywords_text;
 mod materials;
 mod metadata_owners;
 pub(crate) mod native;
 mod ownership;
-mod read_back;
 mod reduce;
 pub(crate) mod saved;
 mod stale;
@@ -451,6 +449,9 @@ pub(crate) fn write_semantic_with_records_cached(
         native: cached_native,
         saved_properties,
     } = cache;
+    let synthesized = retained_records.is_empty();
+    let synthesis_input = synthesized.then(|| synthesis_input(ir));
+    let ir = synthesis_input.as_ref().unwrap_or(ir);
     if matches!(cached_native, CachedNative::Unloaded) {
         if let Some(baseline) = source_baseline.as_deref().filter(|baseline| {
             baseline.limits == ctx.policy().limits
@@ -475,26 +476,7 @@ pub(crate) fn write_semantic_with_records_cached(
         CachedNative::Unloaded => None,
     };
     let mut native = input_native.cloned();
-    // A feature history or feature-input lane the input already holds comes
-    // from a SolidWorks part; the write generates its own for any other source.
-    let solidworks_history = native.as_ref().is_some_and(|native| {
-        !native.feature_histories.is_empty() || !native.feature_input_lanes.is_empty()
-    });
     let input_active_configuration = active_configuration_intent(ir);
-    let source_features = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| native::from_ir::SourceFeature {
-            id: feature.id.as_str().to_owned(),
-            outputs: feature
-                .evaluation
-                .outputs()
-                .iter()
-                .map(|body| body.as_str().to_owned())
-                .collect(),
-        })
-        .collect::<Vec<_>>();
     let mut normalized = ir.clone();
     normalized.model.configurations = configurations_without_synthesized_snapshot(&normalized);
     sort_arenas(&mut normalized);
@@ -555,9 +537,10 @@ pub(crate) fn write_semantic_with_records_cached(
     }
     let retained_partition =
         retained_partition(&normalized, digests, source_scan, native.as_ref(), ctx)?;
-    if native
-        .as_ref()
-        .is_some_and(|native| !native.feature_histories.is_empty())
+    if !normalized.model.configurations.is_empty()
+        || native
+            .as_ref()
+            .is_some_and(|native| !native.feature_histories.is_empty())
     {
         retained_source_baseline(source_baseline, ctx, source_image)?;
     }
@@ -582,59 +565,30 @@ pub(crate) fn write_semantic_with_records_cached(
     if !retain_native_brep {
         losses.extend(reduce::unwritable_carriers(&mut normalized, true)?);
     }
-    losses.extend(history_drop::foreign_native_operations(&mut normalized));
-    let reducible = history_drop::HistoryDrop::applies(digests);
-    if reducible {
-        losses.extend(history_drop::features_without_result(&mut normalized));
-    }
-    let mut displayed_values = history_drop::DisplayedValues::default();
-    let mut renamed = history_drop::Renamed::default();
-    let mut source_definitions = None;
-    if reducible {
-        source_definitions = Some(read_back::SourceDefinitions::of(&normalized));
-        history_drop::clear_foreign_native_refs(&mut normalized, native.as_ref());
-        let (displayed, notes) = history_drop::equations_as_displayed_values(&mut normalized);
-        displayed_values = displayed;
-        losses.extend(notes);
-        renamed = history_drop::foreign_records_as_keywords(&mut normalized);
-    }
-    let mut dropped_history = history_drop::HistoryDrop::default();
     let source = source_baseline.clone();
-    let (feature_input_renames, edit_outcome) = loop {
-        let snapshot = reducible.then(|| (normalized.model.parameters.clone(), native.clone()));
-        let mut attempt_cut = Vec::new();
-        let mut edits = crate::history::write::edits::SourceEdits::new(
-            ir,
-            native.as_ref(),
-            source
-                .as_deref()
-                .map(|source| (&source.decoded.ir, source.native.as_ref())),
-            withheld,
-            ctx,
-        )?;
-        match prepare_history(
+    let mut edits = crate::history::write::edits::SourceEdits::new(
+        ir,
+        native.as_ref(),
+        source
+            .as_deref()
+            .map(|source| (&source.decoded.ir, source.native.as_ref())),
+        withheld,
+        ctx,
+    )?;
+    let feature_input_renames = if synthesized {
+        Vec::new()
+    } else {
+        let prepared = prepare_history(
             &mut normalized,
             digests,
             &mut native,
             annotations,
             source_image,
-            &mut attempt_cut,
+            &mut cut,
             &mut edits,
-        ) {
-            Ok(prepared) => {
-                cut.extend(attempt_cut);
-                losses.extend(prepared.losses);
-                break (prepared.renames, edits.into_parts());
-            }
-            Err(error) => {
-                let Some((parameters, source_native)) = snapshot else {
-                    return Err(error);
-                };
-                normalized.model.parameters = parameters;
-                native = source_native;
-                dropped_history.degrade(&mut normalized, error)?;
-            }
-        }
+        )?;
+        losses.extend(prepared.losses);
+        prepared.renames
     };
     let crate::history::write::edits::EditOutcome {
         unwritten: mut unwritten_edits,
@@ -642,7 +596,7 @@ pub(crate) fn write_semantic_with_records_cached(
         written,
         edited_parameters,
         source_lanes,
-    } = edit_outcome;
+    } = edits.into_parts();
     let mut shaping = shaped.to_vec();
     if let Some(baseline) = &source {
         shaping.extend(
@@ -660,15 +614,9 @@ pub(crate) fn write_semantic_with_records_cached(
             .shaped,
         );
     }
-    let stale = stale::StaleStates::of(&normalized, &shaping);
-    losses.extend(dropped_history.finish());
-    losses.extend(displayed_values.note(&normalized));
-    losses.extend(renamed.note(&normalized));
+    let mut stale = stale::StaleStates::of(&normalized, &shaping);
     if let Some(native) = native.as_mut() {
         losses.extend(keywords_text::readable_keywords(&normalized, native));
-    }
-    if let Some(source_definitions) = &source_definitions {
-        losses.extend(source_definitions.notes(&normalized, native.as_ref(), ctx));
     }
     let validation = validate_with_model_snapshot(&mut normalized)?;
     let ir = &normalized;
@@ -679,7 +627,11 @@ pub(crate) fn write_semantic_with_records_cached(
     }
     losses.extend(reduce::empty_output(ir));
     let brep_empty = ir.geometry.faces.is_empty();
-    let coverage = semantic_coverage(retained_partition.is_some());
+    let coverage = if synthesized {
+        synthesis_coverage()
+    } else {
+        semantic_coverage(retained_partition.is_some())
+    };
     let regenerated = retained_partition.is_none() && patched_partition.is_none();
     let written_resolution = linear_resolution.unwrap_or(precision::DEFAULT_LINEAR_RESOLUTION);
     let mut bodiless_partitions = Vec::new();
@@ -909,15 +861,17 @@ pub(crate) fn write_semantic_with_records_cached(
     };
     let mut history_members = Vec::new();
     let mut stored_sections = HashMap::<String, usize>::new();
-    for (index, history) in native
-        .iter()
-        .flat_map(|native| &native.feature_histories)
-        .enumerate()
-    {
-        let section = annotations.provenance.get(history.id.as_str()).map_or_else(
-            || format!("Contents/Keywords-{index}"),
-            |provenance| provenance.stream().to_owned(),
-        );
+    for history in native.iter().flat_map(|native| &native.feature_histories) {
+        let section = annotations
+            .provenance
+            .get(history.id.as_str())
+            .map(|provenance| provenance.stream().to_owned())
+            .ok_or_else(|| {
+                CodecError::NotImplemented(
+                    "the SLDPRT source holds no Keywords history to write the edited history in"
+                        .into(),
+                )
+            })?;
         let source_blocks = retained_blocks(retained_records, annotations, &section);
         match crate::history::write::keywords::history_member(
             history,
@@ -1008,50 +962,51 @@ pub(crate) fn write_semantic_with_records_cached(
         ctx,
         opaque.blocks.iter().map(|(_, payload)| payload.as_slice()),
     )?;
-    let skeleton = retained_records.is_empty() && {
-        let kept = ir
-            .model
-            .features
-            .iter()
-            .map(|feature| feature.id.as_str())
-            .collect::<HashSet<_>>();
-        let left_out = source_features
-            .iter()
-            .filter(|feature| !kept.contains(feature.id.as_str()))
-            .cloned()
-            .collect::<Vec<_>>();
-        let written = native_skeleton(
-            ir,
-            native.as_ref(),
-            (solidworks_history, written_resolution),
-            &left_out,
-            &mut sections,
-        );
-        let skeleton = written.is_ok();
+    let mut envelope_configuration = ir
+        .model
+        .configurations
+        .iter()
+        .find(|value| value.active)
+        .map(|active| {
+            active.name.clone().ok_or_else(|| {
+                CodecError::Malformed("active SLDPRT configuration has no resolved name".into())
+            })
+        })
+        .transpose()?
+        .filter(|_| document_envelope.is_none());
+    if synthesized {
+        let mut plan = native::plan::Plan::of(ir);
+        match native_skeleton(ir, &plan, written_resolution) {
+            Ok(skeleton) => {
+                sections.extend(skeleton.streams);
+                losses.extend(skeleton.losses);
+                envelope_configuration = None;
+            }
+            Err(error) => {
+                let reason = format!("the native skeleton is not written: {error}");
+                plan = native::plan::Plan::none(ir, &reason);
+                losses.push(crate::loss::SldprtLossCode::WriterNativeSkeletonOmitted.note(reason));
+                envelope_configuration = Some(plan.configuration.clone());
+            }
+        }
+        if plan.stale {
+            stale.configurations.insert(plan.configuration.clone());
+        }
+        losses.extend(plan.losses(ir));
         marked.extend(stale::mark_sections(
             ctx,
             &mut sections,
             &stale.configurations,
         )?);
-        losses.extend(written.unwrap_or_else(|reason| {
-            vec![crate::loss::SldprtLossCode::WriterNativeSkeletonOmitted
-                .note(format!("the native skeleton is not written: {reason}"))]
-        }));
-        skeleton
-    };
+    }
     losses.extend(stale.losses(&marked));
-    if let Some(active) = ir.model.configurations.iter().find(|value| value.active) {
-        let active_name = active.name.as_deref().ok_or_else(|| {
-            CodecError::Malformed("active SLDPRT configuration has no resolved name".into())
-        })?;
-        if document_envelope.is_none() && !skeleton {
-            members.push(
-                &mut sections,
-                &mut unwritten,
-                "Contents/SolidWorks".into(),
-                generated_solidworks_xml(ir, active_name),
-            );
-        }
+    if let Some(name) = envelope_configuration {
+        members.push(
+            &mut sections,
+            &mut unwritten,
+            "Contents/SolidWorks".into(),
+            generated_solidworks_xml(ir, &name),
+        );
     }
     for (section, payload) in opaque.blocks {
         members.push(&mut sections, &mut unwritten, section, payload);
@@ -1116,37 +1071,28 @@ pub(crate) fn write_semantic_with_records_cached(
     })
 }
 
-/// The `ResolvedFeatures` stream the skeleton's default tree opens, ahead of
-/// a generated sketch lane already written there.
-const SKELETON_RESOLVED: &str = "Contents/Config-0-ResolvedFeatures";
+/// What a write without retained records is made from: `ir` without the
+/// records of a `SolidWorks` part and without the arenas the CADIR wire omits,
+/// so that a document and its CADIR make one part.
+fn synthesis_input(ir: &CadIr) -> CadIr {
+    let mut input = ir.clone();
+    input.native.0.remove("sldprt");
+    input.model.adopt_omitted_arenas(&CadIr::empty().model);
+    input
+}
 
-/// Add the native object structure of a generated part (`writer::native`)
-/// to `sections`. A generated sketch lane already in
-/// [`SKELETON_RESOLVED`] follows the default tree there. Returns the losses
-/// the skeleton states, or why it is not written; `sections` is then
-/// unchanged.
-///
-/// `left_out` holds the source features the write leaves out.
-/// `solidworks_history` states that the input holds a feature history or
-/// lane of a `SolidWorks` part. Its lane's class tags index the class map of
-/// that part's `Contents/Config-0`, which a write without the source's
-/// bytes does not hold; a skeleton `Contents/Config-0` would give them
-/// another map, and its tree would stand in front of the lane's objects.
+/// The streams of the native object structure of a generated part and the
+/// losses they state.
+struct NativeSkeleton {
+    streams: Vec<(String, Vec<u8>)>,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
 fn native_skeleton(
     ir: &CadIr,
-    native: Option<&SldprtNative>,
-    (solidworks_history, linear_resolution): (bool, f64),
-    left_out: &[native::from_ir::SourceFeature],
-    sections: &mut Vec<(String, Vec<u8>)>,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, String> {
-    if solidworks_history {
-        return Err(
-            "the document's feature history or feature-input lanes come from a \
-                    SolidWorks part, whose lanes refer to the class map of a Contents/Config-0 \
-                    stream the write does not hold"
-                .into(),
-        );
-    }
+    plan: &native::plan::Plan<'_>,
+    linear_resolution: f64,
+) -> Result<NativeSkeleton, CodecError> {
     let name = ir
         .source
         .as_ref()
@@ -1154,101 +1100,32 @@ fn native_skeleton(
         .map(|name| native_part_name(name))
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Part1".to_owned());
-    let active = active_configuration_name(ir);
-    // The skeleton's stored bodies, parameters and last folders take
-    // identifiers after the history summary's, so the decoder binds no
-    // summary feature to a skeleton object.
-    let last_feature = native
-        .iter()
-        .flat_map(|native| &native.feature_histories)
-        .flat_map(|history| &history.features)
-        .filter_map(crate::records::Feature::source_value)
-        .max();
-    let (features, unwritten_extrusion, lane_reason) =
-        match native::from_ir::features(ir, native, left_out).map_err(|error| error.to_string())? {
-            native::from_ir::Features::Native {
-                features,
-                unwritten_extrusion,
-            } => (features, unwritten_extrusion, None),
-            native::from_ir::Features::Lane(reason) => (Vec::new(), None, Some(reason)),
-        };
+    let features = plan.features.as_slice();
     // The body a native extrusion makes is not also written as a stored body.
     let extruded = features
         .iter()
         .any(|feature| matches!(feature, native::Feature::Extrusion(_)));
     let stored = if extruded {
-        0
+        &[]
     } else {
-        ir.geometry.bodies.len()
+        ir.geometry.bodies.as_slice()
     };
-    let streams = native::Numbering::new(last_feature, stored, &features)
-        .and_then(|numbering| {
-            let bodies = ir
-                .geometry
-                .bodies
-                .iter()
-                .take(stored)
-                .enumerate()
-                .map(|(index, body)| {
-                    native::Body::numbered(&name, &numbering, index, body.kind == BodyKind::Sheet)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            native::skeleton(&native::Facts {
-                numbering,
-                name: &name,
-                active: &active,
-                features: &features,
-                bodies: &bodies,
-                linear_resolution,
-            })
+    let numbering = native::Numbering::new(stored.len(), features)?;
+    let bodies = stored
+        .iter()
+        .enumerate()
+        .map(|(index, body)| {
+            native::Body::numbered(&name, &numbering, index, body.kind == BodyKind::Sheet)
         })
-        .map_err(|error| error.to_string())?;
-    let native_features = features
-        .iter()
-        .map(native::Feature::id)
-        .collect::<HashSet<_>>();
-    if let Some((stream, _)) = streams.iter().find(|(stream, _)| {
-        stream != SKELETON_RESOLVED && sections.iter().any(|(candidate, _)| candidate == stream)
-    }) {
-        return Err(format!("the write already holds a {stream} stream"));
-    }
-    let mut lane_merged = false;
-    for (stream, payload) in streams {
-        if let Some((_, existing)) = sections
-            .iter_mut()
-            .find(|(candidate, _)| *candidate == stream)
-        {
-            // The generated lane holds the sketches' marker records; the
-            // tree holds them as native sketches when it writes them.
-            let mut merged = payload;
-            if lane_reason.is_some() {
-                merged.append(existing);
-                lane_merged = true;
-            }
-            *existing = merged;
-        } else {
-            sections.push((stream, payload));
-        }
-    }
-    let summaries = sections
-        .iter()
-        .map(|(stream, _)| stream.as_str())
-        .filter(|stream| stream.starts_with("Contents/Keywords"))
-        .collect::<Vec<_>>();
-    let summarized_features = ir
-        .model
-        .features
-        .iter()
-        .filter(|feature| !native_feature_written(native, feature, &native_features))
-        .map(|feature| feature.id.as_str().to_owned())
-        .collect::<Vec<_>>();
-    let summarized = (!summaries.is_empty() && !summarized_features.is_empty()).then(|| {
-        (
-            summaries.join(", "),
-            summarized_features,
-            unwritten_extrusion,
-        )
-    });
+        .collect::<Result<Vec<_>, _>>()?;
+    let streams = native::skeleton(&native::Facts {
+        numbering,
+        name: &name,
+        active: &plan.configuration,
+        features,
+        bodies: &bodies,
+        linear_resolution,
+    })?;
     let origin_relations = features
         .iter()
         .filter_map(|feature| match feature {
@@ -1258,32 +1135,8 @@ fn native_skeleton(
             _ => None,
         })
         .collect::<Vec<_>>();
-    Ok(native_skeleton_losses(
-        summarized,
-        lane_reason.filter(|_| lane_merged),
-        !features.is_empty(),
-        &origin_relations,
-        extruded.then_some(left_out),
-    ))
-}
-
-/// Whether the native tree writes `feature`: its history record's source id
-/// is one of `written`.
-fn native_feature_written(
-    native: Option<&SldprtNative>,
-    feature: &cadmpeg_ir::features::Feature,
-    written: &HashSet<u32>,
-) -> bool {
-    let record = feature.native_ref.clone().unwrap_or_else(|| {
-        crate::history::write::features::generated_feature_record_id(&feature.id)
-    });
-    native
-        .iter()
-        .flat_map(|native| &native.feature_histories)
-        .flat_map(|history| &history.features)
-        .find(|candidate| candidate.id == record)
-        .and_then(crate::records::Feature::source_value)
-        .is_some_and(|source| written.contains(&source))
+    let losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
+    Ok(NativeSkeleton { streams, losses })
 }
 
 /// The part name a `sw_name` attribute states: its last path component
@@ -1298,34 +1151,14 @@ fn native_part_name(name: &str) -> String {
     stem.to_owned()
 }
 
-/// The losses of a written native skeleton. `summarized` holds the history
-/// summary streams and the features written only in them, when the write
-/// holds one. `features` states that the tree writes native sketches;
-/// `origin_relations` names those it writes with the centre's coincidence
-/// with the origin point; `extruded` holds, when it writes a native
-/// extrusion, the source features the write leaves out.
+/// The losses of a written native skeleton.
 fn native_skeleton_losses(
-    summarized: Option<(String, Vec<String>, Option<String>)>,
-    lane_follows: Option<String>,
     features: bool,
     origin_relations: &[String],
-    extruded: Option<&[native::from_ir::SourceFeature]>,
+    extruded: bool,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::loss::SldprtLossCode;
     let mut losses = Vec::new();
-    if let Some((streams, features, unwritten_extrusion)) = summarized {
-        losses.push(SldprtLossCode::WriterNativeHistorySummary.note(format!(
-            "{} source feature(s) are written only in the cadmpeg history summary {streams}, \
-             a stream SolidWorks parts do not hold; the native feature tree holds the default \
-             tree, the features it writes natively and one moBaseBody_c stored body per body it \
-             makes no extrusion of: {}{}",
-            features.len(),
-            features.join(", "),
-            unwritten_extrusion
-                .map(|reason| format!("; the tree writes no extrusion natively because {reason}"))
-                .unwrap_or_default()
-        )));
-    }
     let (runs, bytes) = native::detailing_zero_runs();
     losses.extend([
         SldprtLossCode::WriterNativeSkeletonUnlaidRuns.note(format!(
@@ -1350,23 +1183,6 @@ fn native_skeleton_losses(
             native::OMITTED_STREAMS.join(", ")
         )),
     ]);
-    if let Some(reason) = lane_follows {
-        losses.push(SldprtLossCode::WriterNativeSketchLaneOrphan.note(format!(
-            "the generated sketch marker records follow the native feature tree in \
-             Contents/Config-0-ResolvedFeatures with no owning moProfileFeature_c object, so an \
-             exact walk of the stream stops at the first of them; the tree writes no sketch \
-             natively because {reason}"
-        )));
-    }
-    if features {
-        losses.push(SldprtLossCode::WriterNativeSketchProfileBodyKept.note(
-            "each native sketch writes, after its u32 3, flag byte 0, its profile body and no \
-             edge reference, a form no native sketch of swVersion 14000 holds: a native top-level \
-             sketch writes flag byte 1 and no body, and a sketch written in place writes flag \
-             byte 0, the body and one or more edge references; the body stays because cadmpeg \
-             reads a written sketch's geometry and placement from it",
-        ));
-    }
     if !origin_relations.is_empty() {
         losses.push(
             SldprtLossCode::WriterNativeSketchOriginRelationAdded.note(format!(
@@ -1379,21 +1195,8 @@ fn native_skeleton_losses(
             )),
         );
     }
-    let Some(left_out) = extruded else {
+    if !extruded {
         return losses;
-    };
-    if !left_out.is_empty() {
-        losses.push(SldprtLossCode::WriterBodiesOmitted.note(format!(
-            "the native extrusion makes the written part's one body; {} source feature(s) the \
-             write leaves out made only bodies it omits with them, which the native tree does \
-             not hold: {}",
-            left_out.len(),
-            left_out
-                .iter()
-                .map(|feature| format!("{} made {}", feature.id, feature.outputs.join(", ")))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )));
     }
     losses.push(SldprtLossCode::WriterNativeBodyIdentityOmitted.note(
         "the native extrusion names no face of the body it makes: its moPerBodyChooserData_c \
@@ -1482,6 +1285,30 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         declared_measures: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
+    }
+}
+
+/// What a synthesis does with each arena. It reads no design arena that the
+/// CADIR wire omits, and its plan names each design record it does not write.
+fn synthesis_coverage() -> ArenaDispositions {
+    use ArenaDisposition::{Ignored, Reported};
+    ArenaDispositions {
+        features: Ignored,
+        feature_input_topologies: Ignored,
+        feature_result_topologies: Ignored,
+        configurations: Ignored,
+        parameters: Ignored,
+        sketches: Ignored,
+        sketch_entities: Ignored,
+        sketch_constraints: Ignored,
+        spatial_sketches: Ignored,
+        spatial_sketch_entities: Ignored,
+        spatial_sketch_constraints: Ignored,
+        spreadsheets: Ignored,
+        assembly_joints: Ignored,
+        history_bodies: Ignored,
+        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
+        ..semantic_coverage(false)
     }
 }
 
@@ -1607,7 +1434,7 @@ fn active_configuration_name(ir: &CadIr) -> String {
         .iter()
         .find(|value| value.active)
         .and_then(|value| value.name.clone())
-        .unwrap_or_else(|| "Default".to_owned())
+        .unwrap_or_else(|| native::plan::configuration_name(ir))
 }
 
 fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
@@ -2952,7 +2779,6 @@ fn prepare_history(
         digests,
         native,
         edits,
-        cut,
         source_scan,
     )?;
     crate::history::write::parameters::prepare_parameters_for_write(
@@ -3010,8 +2836,8 @@ fn fit_feature_input_renames(
 
 /// The member a feature-input lane is written to. A lane with provenance goes
 /// to the stream it was decoded from, with the configuration index the write
-/// gave the lane. A lane with no provenance (a write with no decode sidecar)
-/// goes to the member its family names: a config-objects lane is the whole
+/// gave the lane. A lane with no provenance goes to the
+/// member its family names: a config-objects lane is the whole
 /// `Contents/Config-N` member, any other lane of a configuration is its
 /// `Config-N-ResolvedFeatures` member. The family name also serves a lane
 /// whose source stream names no configuration but whose document gives it one.
@@ -5874,6 +5700,8 @@ fn be32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_be_bytes());
 }
 fn bef64(out: &mut Vec<u8>, value: f64) {
+    // CADIR JSON normalizes signed zero; write the same geometry either way.
+    let value = if value == 0.0 { 0.0 } else { value };
     out.extend_from_slice(&value.to_be_bytes());
 }
 

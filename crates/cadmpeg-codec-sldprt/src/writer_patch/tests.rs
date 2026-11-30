@@ -578,7 +578,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
         "Contents/Config-0-Partition",
         0,
     ));
-    source.extend(anchored_cache_cell(100, 10, "Contents/Keywords", 0xff));
+    source.extend(anchored_cache_cell(100, 10, "swXmlContents/KeyWords", 0xff));
     source = native_envelope_fixture(&source);
     let source_scan = crate::test_support::container::scan(&source);
     let source_cache = source_scan
@@ -675,7 +675,7 @@ fn auxiliary_edit_retains_opaque_partition_payload() {
     let keywords_directory = written_scan
         .directory
         .iter()
-        .find(|entry| entry.name == "Contents/Keywords")
+        .find(|entry| entry.name == "swXmlContents/KeyWords")
         .unwrap();
     assert_eq!(
         &keywords_directory.descriptor[..10],
