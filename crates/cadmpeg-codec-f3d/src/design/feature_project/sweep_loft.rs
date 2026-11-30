@@ -534,7 +534,9 @@ pub(in crate::design) fn project_fixed_sweep(
                 construction: Some(construction),
                 ..
             },
-        )) => construction.orientation.and_then(|stored| stored.kind()),
+        )) => construction
+            .orientation
+            .and_then(crate::records::feature::path_features::DesignSweepOrientation::kind),
         _ => None,
     };
     let orientation = guide_surfaces

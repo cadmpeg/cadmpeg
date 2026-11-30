@@ -365,14 +365,14 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
 #[test]
 fn revolve_axis_edge_is_shared_by_the_first_recipe_side_faces() {
     first_side_faces_share_the_operand_edge(
-        crate::records::feature::scope::DesignFeatureKind::Revolve,
+        &crate::records::feature::scope::DesignFeatureKind::Revolve,
     );
 }
 
 #[test]
 fn sweep_path_edge_is_shared_by_the_first_recipe_side_faces() {
     first_side_faces_share_the_operand_edge(
-        crate::records::feature::scope::DesignFeatureKind::Sweep,
+        &crate::records::feature::scope::DesignFeatureKind::Sweep,
     );
 }
 
@@ -380,7 +380,7 @@ fn sweep_path_edge_is_shared_by_the_first_recipe_side_faces() {
 /// edge that its first side's support faces share, and a Revolve also states
 /// the axis of that edge.
 fn first_side_faces_share_the_operand_edge(
-    kind: crate::records::feature::scope::DesignFeatureKind,
+    kind: &crate::records::feature::scope::DesignFeatureKind,
 ) {
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
@@ -575,7 +575,7 @@ fn first_side_faces_share_the_operand_edge(
         assert_eq!(
             operand.resolved_axis,
             expected
-                .filter(|_| kind == crate::records::feature::scope::DesignFeatureKind::Revolve)
+                .filter(|_| *kind == crate::records::feature::scope::DesignFeatureKind::Revolve)
                 .and_then(
                     |_| crate::records::feature::patterns::DesignAxis::from_parts(
                         cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
