@@ -44,6 +44,7 @@ mod hole;
 mod image;
 pub(crate) mod joint;
 mod loft;
+mod mesh_states;
 mod native_values;
 mod operation;
 pub(crate) mod parameters;
@@ -120,6 +121,20 @@ pub(crate) struct Projected {
 /// definition is already stated. The stored states of the root scope's
 /// timeline are read from `sources`.
 pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    depth: DecodeDepth,
+    joint_roots: &joint::RootOperands,
+    sources: Option<&Sources<'_>>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Projected, CodecError> {
+    let projected = project_design(ctx, ir, depth, joint_roots, sources, losses)?;
+    mesh_states::bind(ctx, ir, depth, losses)?;
+    Ok(projected)
+}
+
+/// [`project`] without the states of removed mesh bodies.
+fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     depth: DecodeDepth,
