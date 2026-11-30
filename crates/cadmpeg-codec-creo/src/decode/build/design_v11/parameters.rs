@@ -221,6 +221,7 @@ fn project_parameter(
         value,
         display,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

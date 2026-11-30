@@ -2,10 +2,11 @@
 //! Rewrite the identities owned by these fields.
 
 use super::{
-    AssemblyJoint, DriveAxis, DriveMode, ExternalDocument, FrameAxis, InstanceBodies,
-    JointConnector, JointDrive, JointLimitRange, JointLimits, JointOperand, JointOperands,
-    NestedOverride, Occurrence, OperandContainer, PairedJointKind, PlaneSense, ProductDefinition,
-    ProductDefinitionKind, Storage, TangentContact,
+    AngularGeneral, AssemblyJoint, DriveAxis, DriveMode, ExternalDocument, FrameAxis,
+    GeneralTolerance, InstanceBodies, JointConnector, JointDrive, JointLimitRange, JointLimits,
+    JointOperand, JointOperands, LinearGeneral, LinearGeneralClass, NestedOverride, Occurrence,
+    OperandContainer, PairedJointKind, PlaneSense, ProductDefinition, ProductDefinitionKind,
+    Storage, TangentContact,
 };
 
 rewrite_record!(AssemblyJoint, []; {id, operands, suppressed, driving_parameter, drives, native_ref});
@@ -63,8 +64,12 @@ rewrite_enum!(TangentContact, []; {
     Outside,
     Inside,
 });
-rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, title, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, unstated, native_ref});
+rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, title, bom_properties, storage, bodies, occurrences, instance_bodies, sketches, units, general_tolerance, unstated, native_ref});
 rewrite_scalar!(ProductDefinitionKind);
+rewrite_scalar!(GeneralTolerance);
+rewrite_scalar!(LinearGeneral);
+rewrite_scalar!(AngularGeneral);
+rewrite_scalar!(LinearGeneralClass);
 rewrite_enum!(Storage, []; {
     Embedded,
     File {document, source},

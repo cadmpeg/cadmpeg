@@ -107,7 +107,6 @@ fn a_removed_root_member_is_ignored_and_reported() {
 fn removed_product_members_give_the_definition_up() {
     let (_, mut value) = wire();
     let definition = &mut value["model"]["product_definitions"][0];
-    definition["general_tolerance"] = json!({"linear": {"kind": "uniform"}});
     definition["generated_from"] = json!({"configuration": {"kind": "named", "value": "base"}});
     definition["representations"] = json!([]);
     definition["active"] = json!(false);
@@ -761,6 +760,7 @@ fn a_record_past_the_expression_bound_is_given_up() {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::new(),
         source_settings: std::collections::BTreeMap::new(),

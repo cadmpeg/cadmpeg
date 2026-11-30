@@ -2778,6 +2778,7 @@ mod tests {
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
                 units: None,
+                general_tolerance: None,
                 unstated: None,
             });
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
