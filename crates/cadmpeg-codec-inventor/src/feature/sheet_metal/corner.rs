@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::{decode::unique_index, text::NonBlankString, CodecError};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 
 use super::{operands, projection, SheetMetalProperty};
@@ -16,6 +17,7 @@ use crate::{
         resolve_property, FeatureInventory, HistoryItem, PmDcFeature, PmDcFeatureProperty,
         PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
     },
+    loss::InventorLossCode,
     pmdc::PmDcReference,
 };
 
@@ -205,11 +207,15 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
         .is_some_and(|plate_result| operands::same(pair.0, *plate_result))
 }
 
+/// Read the corner of each sheet-metal flange. A corner that leaves the body
+/// unchanged takes a record; the read controls of any other stay in its native
+/// feature, with a loss.
 pub(in crate::feature) fn project(
     projected: &mut [HistoryItem<'_>],
     operations: &mut Operations,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
+    losses: &mut Vec<LossNote>,
 ) -> Result<usize, CodecError> {
     let mut added = 0;
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
@@ -362,6 +368,12 @@ pub(in crate::feature) fn project(
                 item.neutral = true;
                 added += 1;
             }
+        }
+        if !item.neutral {
+            losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
+                "Feature {} has unstated native operation parameters.",
+                item.feature.id
+            )));
         }
     }
     Ok(added)

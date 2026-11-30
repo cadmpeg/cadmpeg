@@ -166,7 +166,7 @@ fn projected_features_each_report_their_retained_controls() {
     assert!(text.contains("feature.sheet-metal-style-forms-native"));
 }
 
-fn label(
+pub(in crate::feature::sheet_metal) fn label(
     ordinal: u32,
     owner: u32,
     class: crate::feature::ClassId,
@@ -201,7 +201,7 @@ fn label(
     )
 }
 
-fn flange() -> Flange {
+pub(in crate::feature::sheet_metal) fn flange() -> Flange {
     use crate::{
         record_identity::{Located, RecordTypeId},
         test_support::test_fixtures::{content_at, parse},

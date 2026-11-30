@@ -729,4 +729,4 @@ pub(in crate::feature) fn project_bends(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

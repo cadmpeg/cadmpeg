@@ -3013,7 +3013,14 @@ pub(crate) fn project(
             break;
         }
     }
-    neutral += sheet_metal::corner::project(&mut projected, &mut operations, &index, inventory)?;
+    let mut corner_losses = Vec::new();
+    neutral += sheet_metal::corner::project(
+        &mut projected,
+        &mut operations,
+        &index,
+        inventory,
+        &mut corner_losses,
+    )?;
     projected.sort_unstable_by_key(|item| item.node.ordinal);
     // A record counts only where its feature is still the one it states.
     let stated = projected
@@ -3107,6 +3114,7 @@ pub(crate) fn project(
                     || contour_refusals.contains(id)
                     || face_refusals.contains_key(id)
             }))
+            .chain(corner_losses)
             .collect(),
         mirror_losses: mirror::native_losses(&inventory.pattern_features, read, &mirror_refusals),
         features,
