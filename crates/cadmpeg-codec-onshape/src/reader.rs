@@ -1521,6 +1521,7 @@ fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
         | ParameterField::Position
         | ParameterField::Display
         | ParameterField::Tolerance
+        | ParameterField::Decimals
         | ParameterField::Comment => &[],
     }
 }

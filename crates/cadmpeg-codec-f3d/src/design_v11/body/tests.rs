@@ -220,6 +220,7 @@ impl Document {
             value: Some(value),
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: NativeOptions::new(),
             source_settings: BTreeMap::from([(

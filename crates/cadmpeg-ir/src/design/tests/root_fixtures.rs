@@ -775,6 +775,7 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             value: Some(ParameterValue::Number(real(10.0))),
             display: Some(DimensionDisplay::Radius),
             tolerance: Some(Tolerance::Deviations(deviations())),
+            decimals: None,
             comment: Some("Depth".to_owned()),
             native_options: native_options(),
             source_settings: NativeOptions::from([(
@@ -795,6 +796,7 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             value: None,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),

@@ -258,6 +258,7 @@ pub fn push_length<T>(ir: &mut CadIr, owner: &str, key: &str, millimetres: f64) 
         )),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

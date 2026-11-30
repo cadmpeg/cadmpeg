@@ -940,6 +940,7 @@ fn imported_definition_bodies_keep_their_definition_frame() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            general_tolerance: None,
             unstated: None,
         });
     let original = ir.geometry.bodies[0].transform;
