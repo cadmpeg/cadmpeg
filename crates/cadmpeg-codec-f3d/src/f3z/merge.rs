@@ -30,7 +30,7 @@ pub(super) fn merge_archive(
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut cadmpeg_ir::codec::DecodeBody,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-) -> Result<(usize, InstanceScopes, RootOperands), CodecError> {
+) -> Result<(usize, InstanceScopes, crate::design_v11::Members), CodecError> {
     let (operation_poses, scene_sources) = placement;
     let scan = &session.scan;
     let table = xref_table_from_ir(ctx, ir)?;
@@ -51,11 +51,11 @@ pub(super) fn merge_archive(
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
         instance_scopes: &mut instance_scopes,
-        joint_roots: RootOperands::new(),
+        stated: crate::design_v11::Members::default(),
     };
     let merged = merger.merge(ir, report, fidelity, &table)?;
-    let joint_roots = merger.joint_roots;
-    Ok((merged, instance_scopes, joint_roots))
+    let stated = merger.stated;
+    Ok((merged, instance_scopes, stated))
 }
 
 /// The identity scope of the member instance each merged occurrence places.
@@ -167,7 +167,8 @@ struct MergeSession<'r, 'a> {
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
     instance_scopes: &'r mut InstanceScopes,
-    joint_roots: RootOperands,
+    /// What the members state, by the scope the merge read them at.
+    stated: crate::design_v11::Members,
 }
 
 impl MergeSession<'_, '_> {
@@ -434,6 +435,10 @@ impl MergeSession<'_, '_> {
                     label,
                     reference.relative_path.as_str(),
                 )?;
+                self.stated.linear_tolerances.insert(
+                    format!("{occurrence}@"),
+                    component_ir.tolerances.linear.get(),
+                );
                 append_feature_history(&parent_ir.model, &mut component_ir.model)?;
                 let targets = native_record_targets(&component_ir.native, &occurrence);
                 let mut member_parts = std::collections::BTreeSet::new();
@@ -544,7 +549,7 @@ impl MergeSession<'_, '_> {
                 self.ctx,
                 &occurrence,
                 &placement.parent,
-                &mut self.joint_roots,
+                &mut self.stated.joint_roots,
             )?;
             let child_placements = member_placements(&instance, &member.table, Some(&occurrence));
             // Each instance's occurrences sit in the definitions that hold

@@ -4299,7 +4299,7 @@ pub(crate) fn decode_scanned(
                         ctx,
                         ir,
                         depth,
-                        &crate::design_v11::joint::RootOperands::new(),
+                        &crate::design_v11::Members::default(),
                         Some(&sources),
                         losses,
                     )?;
