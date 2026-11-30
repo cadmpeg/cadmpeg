@@ -1048,7 +1048,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                     },
                     DesignSketchProfileRegion {
                         member_count_offset: 0,
-                        region_ordinal: 0,
+                        region_ordinal: 1,
                         hole: false,
                         members: vec![profile_region_member(100)],
                     },
@@ -1069,26 +1069,46 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
     .unwrap();
 
     assert_eq!(
-        resolved_sketch_profile_regions("stream", &operand, &source, &curves, &sketch_entities),
+        resolved_sketch_profile_regions(
+            "stream",
+            &operand,
+            &source,
+            &curves,
+            &sketch_entities,
+            false
+        ),
         Some(vec![
             SketchProfileRegion::loops(1, vec![]).unwrap(),
             SketchProfileRegion::loops(0, vec![]).unwrap(),
         ])
     );
 
-    let with_holes = |holes: [bool; 2]| {
+    let one_region = |holes: [bool; 2]| {
         let mut operand = operand.clone();
         let selection = operand.region_selection.as_mut().expect("region selection");
         for (region, hole) in selection.regions.iter_mut().zip(holes) {
+            region.region_ordinal = 0;
             region.hole = hole;
         }
-        resolved_sketch_profile_regions("stream", &operand, &source, &curves, &sketch_entities)
+        resolved_sketch_profile_regions(
+            "stream",
+            &operand,
+            &source,
+            &curves,
+            &sketch_entities,
+            false,
+        )
     };
     assert_eq!(
-        with_holes([false, true]),
+        one_region([false, true]),
         Some(vec![SketchProfileRegion::loops(1, vec![0]).unwrap()])
     );
-    assert_eq!(with_holes([true, false]), None);
+    assert_eq!(
+        one_region([true, false]),
+        Some(vec![SketchProfileRegion::loops(0, vec![1]).unwrap()])
+    );
+    assert_eq!(one_region([true, true]), None);
+    assert_eq!(one_region([false, false]), None);
 
     let mut mixed_region = operand.clone();
     mixed_region
@@ -1103,7 +1123,8 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         &mixed_region,
         &source,
         &curves,
-        &sketch_entities
+        &sketch_entities,
+        false
     )
     .is_none());
 
@@ -1114,6 +1135,10 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 entity: first_entity,
                 reversed: false,
             });
+            profiles[0].push(SketchEntityUse {
+                entity: second_entity,
+                reversed: false,
+            });
         })
         .unwrap();
     assert!(resolved_sketch_profile_regions(
@@ -1121,7 +1146,8 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
         &operand,
         &source,
         &curves,
-        &sketch_entities
+        &sketch_entities,
+        false
     )
     .is_none());
 }
