@@ -63,8 +63,9 @@ pub(super) fn state(
         bind: !matches!(read.layout, ReadLayout::Stages(_)),
         center,
         dropped: &mut dropped,
+        unstated: !read.mode_is_read,
     };
-    let layout = match &read.layout {
+    let stated = match &read.layout {
         ReadLayout::Single(stage) => widened(layout.stage(stage)?),
         ReadLayout::Stages(stages) => {
             layout
@@ -80,15 +81,16 @@ pub(super) fn state(
             }
         }
     };
+    let unstated = layout.unstated;
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
-        layout,
+        layout: stated,
         instances: PatternInstances::Implicit(Vec::new()),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
-    Some((operation, false))
+    Some((operation, unstated))
 }
 
 /// The picks of the seed features `seeds`, and of the first. `None` where a seed
@@ -159,6 +161,8 @@ struct Layout<'a> {
     bind: bool,
     center: Center,
     dropped: &'a mut Vec<&'static str>,
+    /// An operand that the pattern needs is stated nowhere.
+    unstated: bool,
 }
 
 impl Layout<'_> {
@@ -237,7 +241,7 @@ impl Layout<'_> {
         };
         let Some(frame) = base else {
             self.dropped.push("pattern scale center");
-            return point(Vec::new(), None);
+            return point(vec![self.input(None)], None);
         };
         let Some(frame) = frame else {
             return point(Vec::new(), Some(FinitePoint3::ZERO));
@@ -315,36 +319,41 @@ impl Layout<'_> {
     /// The spacing of a run whose properties end with `suffix`. `extent` names
     /// the one that holds the whole extent.
     fn spacing<Q>(
-        &self,
+        &mut self,
         read: Option<&ReadSpacing>,
         count: u32,
         (extent, suffix): (&str, &str),
         value: impl Fn(f64) -> Option<Q>,
     ) -> Option<Spacing<Q>> {
-        let stated = || {
+        let stated = |layout: &Self| {
             let name = format!("Occurrences{suffix}");
-            Some(self.dimension(&name, count, f64::from(count)))
+            Some(layout.dimension(&name, count, f64::from(count)))
         };
-        let gap = |stored: f64| Some(self.held(&format!("Offset{suffix}"), value(stored)?));
+        let gap = |layout: &Self, stored: f64| {
+            Some(layout.held(&format!("Offset{suffix}"), value(stored)?))
+        };
         Some(match read {
-            None => Spacing::Span {
-                count: stated(),
-                span: None,
-            },
+            None => {
+                self.unstated = true;
+                Spacing::Span {
+                    count: stated(self),
+                    span: None,
+                }
+            }
             Some(ReadSpacing::Extent(stored)) => Spacing::Span {
-                count: stated(),
+                count: stated(self),
                 span: Some(self.held(&format!("{extent}{suffix}"), value(stored.get())?)),
             },
             Some(ReadSpacing::Gaps(gaps)) if gaps.is_even() => Spacing::Pitch {
-                count: stated(),
-                pitch: Some(gap(gaps.offset.get())?),
+                count: stated(self),
+                pitch: Some(gap(self, gaps.offset.get())?),
             },
             Some(ReadSpacing::Gaps(gaps)) => Spacing::List(
                 (0..usize::try_from(count).ok()?.checked_sub(1)?)
                     .map(|index| {
                         Some(Some(match gaps.stored(index) {
                             Some(stored) => Dimension::Literal(value(stored.get())?),
-                            None => gap(gaps.offset.get())?,
+                            None => gap(self, gaps.offset.get())?,
                         }))
                     })
                     .collect::<Option<Vec<_>>>()?,

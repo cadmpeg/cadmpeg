@@ -19,7 +19,7 @@ use crate::design::shape_copy::{ReadFactors, ReadMirror, ReadOffset, ReadOffsetE
 
 use super::dressup::{face_meeting, offset_join, offset_settings};
 use super::{
-    across, kinds, unread, unresolved, Anchor, Boolean, Construction, ConstructionInput, Dimension,
+    across, kinds, unread, unresolved, Boolean, Construction, ConstructionInput, Dimension,
     EntityRef, FeatureOperation, FinitePoint3, InputReference, Length, LossNote, Members,
     NativeOption, OperationFamily, Stating,
 };
@@ -30,10 +30,9 @@ pub(super) fn mirror(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
-    let picks = stating.named(&read.source).and_then(|mut picks| {
-        if let ([pick], Anchor::Current, false) =
-            (&mut picks[..], &stating.anchor, read.resolved.is_empty())
-        {
+    let picks = stating.results(&read.source).and_then(|mut picks| {
+        let held = stating.holds(&read.source) && !read.resolved.is_empty();
+        if let ([pick], true) = (&mut picks[..], held) {
             let bodies = read.resolved.iter().cloned();
             pick.resolved = Some(bodies.map(EntityRef::Body).collect());
         }
@@ -96,7 +95,9 @@ pub(super) fn scale(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
-    let picks = stating.picks(&read.base);
+    let picks = stating
+        .results(&read.base)
+        .and_then(|picks| Members::new(picks).ok());
     if picks.is_none() {
         stating.note(&["scale base"], losses);
     }

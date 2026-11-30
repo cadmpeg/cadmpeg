@@ -225,12 +225,28 @@ pub(crate) fn project(
         .iter()
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
+    // The features whose own result is in the current state: each Body, and
+    // each member of the Group that changes state and stores a body.
+    let current_features = features
+        .iter()
+        .filter(|feature| {
+            let read = history.features.get(&feature.id);
+            grouped.contains(&Member::Feature(feature.id.clone()))
+                && read.is_some_and(|read| !read.outputs.is_empty())
+                && !matches!(feature.suppressed, Some(Dimension::Literal(true)))
+                && !feature.definition.operation.cannot_change_state()
+        })
+        .map(|feature| &feature.id)
+        .chain(body_containers.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let operation_context = operations::Context {
         parameters: &parameters,
         sketches: &sketches.sketches,
         source: &source,
         features: &history.features,
         stated_features: &stated_features,
+        current_features: &current_features,
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,

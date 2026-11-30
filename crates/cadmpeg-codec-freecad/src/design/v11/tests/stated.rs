@@ -9,7 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
 
 use super::decode;
-use crate::test_support::test_archive::{archive_entries, CORE_OPERATIONS};
+use crate::test_support::test_archive::{archive_entries, rewrite_entry, CORE_OPERATIONS};
 
 /// A document of objects `(name, type, properties)`, decoded.
 fn document(objects: &[(&str, &str, &str)]) -> CadIr {
@@ -1141,6 +1141,24 @@ fn a_pattern_of_one_instance_is_typed() {
 }
 
 #[test]
+fn a_pattern_of_one_instance_with_no_spacing_is_marked() {
+    let stored = [
+        linked_list("Originals", &["Seed"]),
+        vector("Axis", [0.0, 0.0, 1.0]),
+        integer("Occurrences", "IntegerConstraint", 1),
+    ]
+    .concat();
+    let sizes = box_sizes();
+    let ir = document(&[
+        ("Seed", "PartDesign::AdditiveBox", &sizes),
+        ("Pattern", "PartDesign::PolarPattern", &stored),
+    ]);
+    let angular = &operation(&ir, "Pattern")["value"]["layout"]["value"]["angular"];
+    assert_eq!(angular["spacing"]["kind"], json!("span"));
+    assert!(feature(&ir, "Pattern").unstated.is_some());
+}
+
+#[test]
 fn a_stage_of_two_directions_is_typed() {
     let second = [
         vector("Direction2", [0.0, 1.0, 0.0]),
@@ -1311,6 +1329,98 @@ fn a_pick_in_the_current_state_has_the_entity_it_resolves_to() {
     assert!(path.iter().all(|pick| pick["resolved"].is_array()));
     let mirror = operation(&ir, "Mirror");
     assert!(mirror["value"]["seeds"]["bodies"]["picks"]["value"][0]["resolved"].is_array());
+}
+
+#[test]
+fn a_pick_of_a_sketch_has_no_entity_of_the_current_state() {
+    let spine = "type=\"Part::Feature\" name=\"SweepSpine\"";
+    let bytes = rewrite_entry(CORE_OPERATIONS, "Document.xml", |data| {
+        let text = std::str::from_utf8(data).unwrap();
+        assert!(text.contains(spine));
+        let sketch = spine.replace("Part::Feature", "Sketcher::SketchObject");
+        text.replace(spine, &sketch).into_bytes()
+    });
+    let ir = decode(&bytes, DecodeDepth::Design);
+    let model = serde_erase::json::to_value(&ir.model.features).unwrap();
+    assert!(model.to_string().contains("fcstd:model:edge#SweepSpine"));
+    let sweep = operation(&ir, "Sweep");
+    let path = sweep["value"]["path"]["picks"]["value"].as_array().unwrap();
+    assert_eq!(path.len(), 2);
+    assert!(path.iter().all(|pick| pick.get("resolved").is_none()));
+}
+
+#[test]
+fn a_pattern_of_an_unread_transform_mode_is_marked() {
+    let stored = [
+        linked_list("Originals", &["Seed"]),
+        linear(3, &integer("TransformMode", "Enumeration", 2)),
+    ]
+    .concat();
+    let sizes = box_sizes();
+    let ir = document(&[
+        ("Seed", "PartDesign::AdditiveBox", &sizes),
+        ("Pattern", "PartDesign::LinearPattern", &stored),
+    ]);
+    assert_eq!(operation(&ir, "Pattern")["kind"], json!("pattern"));
+    assert!(feature(&ir, "Pattern").unstated.is_some());
+}
+
+#[test]
+fn a_whole_shape_scale_with_no_shape_before_it_has_an_unread_center() {
+    let stored = [
+        float("Factor", "Float", 2.0),
+        integer("Occurrences", "Integer", 2),
+        integer("TransformMode", "Enumeration", 1),
+    ]
+    .concat();
+    let scaled = alone("PartDesign::Scaled", &stored);
+    let center = &scaled["value"]["layout"]["value"]["center"];
+    assert_eq!(center["inputs"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_shape_operand_that_is_a_sketch_is_its_result() {
+    let mirror = [
+        link("Source", "Sketch"),
+        vector("Base", [0.0; 3]),
+        vector("Normal", [0.0, 0.0, 1.0]),
+    ]
+    .concat();
+    let scale = [
+        link("Base", "Sketch"),
+        boolean("Uniform", true),
+        float("UniformScale", "Float", 2.0),
+    ]
+    .concat();
+    let ir = document(&[
+        SKETCH,
+        ("Mirror", "Part::Mirroring", &mirror),
+        ("Scale", "Part::Scale", &scale),
+    ]);
+    let sketch = json!({"kind": "feature_result", "value": "fcstd:design:feature#Sketch"});
+    let mirror = operation(&ir, "Mirror");
+    let scale = operation(&ir, "Scale");
+    assert_eq!(
+        mirror["value"]["seeds"]["bodies"]["picks"]["value"][0]["target"],
+        sketch
+    );
+    assert_eq!(
+        scale["value"]["bodies"]["picks"]["value"][0]["target"],
+        sketch
+    );
+}
+
+#[test]
+fn a_ruled_surface_of_a_body_leaves_that_curve_unread() {
+    let ruled = [link("Curve1", "Body"), link("Curve2", "Sketch")].concat();
+    let ir = document(&[
+        SKETCH,
+        ("Body", "PartDesign::Body", &linked_list("Group", &[])),
+        ("Ruled", "Part::RuledSurface", &ruled),
+    ]);
+    let sections = &operation(&ir, "Ruled")["value"]["sections"];
+    assert_eq!(sections[0]["form"]["picks"]["kind"], json!("unread"));
+    assert_eq!(sections[1]["form"]["picks"]["kind"], json!("named"));
 }
 
 #[test]

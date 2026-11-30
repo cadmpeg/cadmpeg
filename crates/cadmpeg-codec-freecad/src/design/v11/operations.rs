@@ -172,6 +172,8 @@ pub(super) struct Context<'a> {
     /// The objects of the design features, by feature.
     pub(super) features: &'a BTreeMap<&'a FeatureId, &'a ReadFeature>,
     pub(super) stated_features: &'a BTreeSet<FeatureId>,
+    /// The features whose own result is in the current state.
+    pub(super) current_features: &'a BTreeSet<FeatureId>,
     /// The container of each Body.
     pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
     pub(super) scope: &'a super::sketches::Scope<'a>,
@@ -342,16 +344,41 @@ impl Stating<'_> {
         Members::new(self.named(selection)?).ok()
     }
 
-    /// A pick per sub-element of each link, and one of the whole object where
-    /// a link states none. `None` where a link names no object the design
-    /// holds, or where there is nothing to pick.
+    /// The picks of [`Stating::each`], where a whole object is itself.
     fn named(&self, selection: &ReadSelection) -> Option<Vec<Picked>> {
+        self.each(selection, |link| self.target(link))
+    }
+
+    /// The picks of [`Stating::each`], where a whole object is its result.
+    fn results(&self, selection: &ReadSelection) -> Option<Vec<Picked>> {
+        self.each(selection, |link| {
+            self.result(link.target.as_ref()?.feature())
+        })
+    }
+
+    /// The picks of [`Stating::each`] that a profile or a path holds (§8). A
+    /// datum and a Body are none.
+    fn curves(&self, selection: &ReadSelection) -> Option<Vec<Picked>> {
+        self.each(selection, |link| {
+            self.target(link).filter(|target| {
+                matches!(target, PickTarget::Sketch(_) | PickTarget::FeatureResult(_))
+            })
+        })
+    }
+
+    /// A pick per sub-element of each link, and the one that `whole` gives
+    /// where a link states none. `None` where a link names no object the
+    /// design holds, or where there is nothing to pick.
+    fn each(
+        &self,
+        selection: &ReadSelection,
+        whole: impl Fn(&ReadLink) -> Option<PickTarget>,
+    ) -> Option<Vec<Picked>> {
         let mut picks = Vec::new();
         for link in &selection.links {
             let link = link.as_ref()?;
-            let target = self.target(link)?;
             if link.subelements.is_empty() {
-                picks.push(pick(target, None));
+                picks.push(pick(whole(link)?, None));
             }
             for name in &link.subelements {
                 picks.push(named_pick(self.owner(link)?, name)?);
@@ -360,11 +387,25 @@ impl Stating<'_> {
         (!picks.is_empty()).then_some(picks)
     }
 
-    /// Gives each pick its entity of `resolved`, which are entities of the
-    /// current model. Whether the picks hold them: only the current state is
-    /// that model.
-    fn resolve(&self, picks: &mut [Picked], resolved: Vec<EntityRef>) -> bool {
-        if self.anchor != Anchor::Current || picks.len() != resolved.len() {
+    /// Whether the entities that `selection` resolves to are records of the
+    /// state it is anchored in. They are entities of the current model.
+    fn holds(&self, selection: &ReadSelection) -> bool {
+        self.anchor == Anchor::Current
+            && selection.links.iter().flatten().all(|link| {
+                let target = link.target.as_ref().map(ReadTarget::feature);
+                target.is_some_and(|target| self.context.current_features.contains(target))
+            })
+    }
+
+    /// Gives each of `picks`, those of `selection`, its entity of `resolved`.
+    /// Whether the picks hold them.
+    fn resolve(
+        &self,
+        selection: &ReadSelection,
+        picks: &mut [Picked],
+        resolved: Vec<EntityRef>,
+    ) -> bool {
+        if !self.holds(selection) || picks.len() != resolved.len() {
             return false;
         }
         for (pick, entity) in picks.iter_mut().zip(resolved) {
@@ -375,9 +416,9 @@ impl Stating<'_> {
 
     /// The path that `read` names.
     fn path(&self, read: &ReadPath) -> OrderedSelection {
-        let picks = self.named(&read.selection).and_then(|mut picks| {
+        let picks = self.curves(&read.selection).and_then(|mut picks| {
             let edges = read.resolved.iter().cloned().map(EntityRef::Edge);
-            self.resolve(&mut picks, edges.collect());
+            self.resolve(&read.selection, &mut picks, edges.collect());
             Members::new(picks).ok()
         });
         self.selection(picks, &read.selection.property)

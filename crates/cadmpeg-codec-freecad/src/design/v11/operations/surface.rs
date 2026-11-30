@@ -10,8 +10,8 @@ use cadmpeg_ir::design::options::{NativeOptions, SheetOutput};
 use crate::design::surface::{ReadFace, ReadRuled, ReadRuledOrientation};
 
 use super::{
-    BodyForm, Boolean, Dimension, FeatureOperation, LossNote, NativeOption, NonBlankString,
-    SolidOutput, Stating,
+    BodyForm, Boolean, Dimension, FeatureOperation, LossNote, Members, NativeOption,
+    NonBlankString, SolidOutput, Stating,
 };
 
 /// The design face of `read`, and whether a stored operand is not in it.
@@ -20,7 +20,9 @@ pub(super) fn face(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
-    let picks = stating.picks(&read.sources);
+    let picks = stating
+        .curves(&read.sources)
+        .and_then(|picks| Members::new(picks).ok());
     if picks.is_none() {
         stating.note(&["face sources"], losses);
     }
@@ -64,7 +66,9 @@ pub(super) fn ruled(
         .iter()
         .zip(flips)
         .map(|(curve, flip)| {
-            let picks = stating.picks(curve);
+            let picks = stating
+                .curves(curve)
+                .and_then(|picks| Members::new(picks).ok());
             if picks.is_none() {
                 stating.note(&["ruled surface curve"], losses);
             }

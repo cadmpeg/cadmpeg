@@ -62,9 +62,12 @@ impl ReadGaps {
 
 impl ReadSpacing {
     /// The instance locations of the feature-arena copy. `None` where an
-    /// interval is not positive, or where there is no interval.
+    /// interval is not positive.
     fn locations(&self, count: u32) -> Option<Locations> {
         let intervals = usize::try_from(count).ok()?.checked_sub(1)?;
+        if intervals == 0 {
+            return Some(Locations::seed());
+        }
         let after = |location: FiniteReal, index: usize| {
             let interval = match self {
                 Self::Extent(extent) => {
@@ -75,7 +78,7 @@ impl ReadSpacing {
             let interval = PositiveReal::from_finite(interval)?;
             FiniteReal::new(location.get() + interval.get())
         };
-        let step = after(FiniteReal::ZERO, 0).filter(|_| intervals > 0)?;
+        let step = after(FiniteReal::ZERO, 0)?;
         let mut even = true;
         let mut location = FiniteReal::ZERO;
         for index in 0..intervals {
@@ -103,6 +106,21 @@ enum Locations {
     Even(FiniteReal),
     /// The seed, which is the first, and each other instance.
     Each(Vec<FiniteReal>),
+}
+
+impl Locations {
+    /// The locations of a run of one instance.
+    fn seed() -> Self {
+        Self::Each(vec![FiniteReal::ZERO])
+    }
+
+    /// The locations of a run. A run with no spacing has one instance.
+    fn of(spacing: Option<&ReadSpacing>, count: u32) -> Option<Self> {
+        match spacing {
+            Some(spacing) => spacing.locations(count),
+            None => Some(Self::seed()),
+        }
+    }
 }
 
 /// The reference of a run: a link property, which the design states as a
@@ -186,6 +204,8 @@ pub(super) enum ReadSeeds {
 pub(crate) struct ReadPattern {
     pub(super) seeds: ReadSeeds,
     pub(super) layout: ReadLayout,
+    /// Whether `TransformMode` is absent or one of its two values.
+    pub(super) mode_is_read: bool,
 }
 
 impl ReadPattern {
@@ -256,7 +276,7 @@ impl ReadStage {
 
 impl ReadPolar {
     fn arena(&self) -> Option<StagePatternKind> {
-        let transform = match self.spacing.as_ref()?.locations(self.count)? {
+        let transform = match Locations::of(self.spacing.as_ref(), self.count)? {
             Locations::Even(step) => PatternTransform::Circular {
                 axis_origin: self.origin,
                 axis_dir: FeatureDirection3::from(self.direction),
@@ -281,7 +301,7 @@ impl ReadPolar {
 impl ReadLinear {
     fn arena(&self) -> Option<StagePatternKind> {
         let direction = self.direction.map(FeatureDirection3::from);
-        let transform = match self.spacing.as_ref()?.locations(self.count)? {
+        let transform = match Locations::of(self.spacing.as_ref(), self.count)? {
             Locations::Even(step) => PatternTransform::Linear {
                 direction,
                 spacing: PositiveLength::from_assigned_real(step)?,
@@ -319,18 +339,13 @@ pub(super) fn read(
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadPattern>, CodecError> {
     let originals = seeds(owner, properties, sources);
-    let seeds = match required!(super::enumeration_selector(
-        ctx,
-        properties,
-        "TransformMode",
-        0
-    )?) {
-        0 => ReadSeeds::Features(required!(originals)),
-        1 => ReadSeeds::WholeShape {
+    let mode = super::enumeration_selector(ctx, properties, "TransformMode", 0)?;
+    let seeds = match mode {
+        Some(1) => ReadSeeds::WholeShape {
             base: base(owner, properties, sources),
             arena: originals.unwrap_or_default(),
         },
-        _ => return Ok(None),
+        _ => ReadSeeds::Features(required!(originals)),
     };
     let layout = if kind.ends_with("MultiTransform") {
         let transformations = required!(super::property(properties, "Transformations"));
@@ -354,7 +369,11 @@ pub(super) fn read(
     } else {
         required!(read_layout(ctx, kind, properties, sources)?)
     };
-    Ok(Some(ReadPattern { seeds, layout }))
+    Ok(Some(ReadPattern {
+        seeds,
+        layout,
+        mode_is_read: matches!(mode, Some(0 | 1)),
+    }))
 }
 
 /// The feature whose shape a pattern repeats whole: its `BaseFeature`, or the

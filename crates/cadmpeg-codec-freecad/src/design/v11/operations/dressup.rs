@@ -281,7 +281,7 @@ fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str
     } else {
         stating.named(selection).and_then(|mut picks| {
             let faces = read.resolved.iter().cloned().map(EntityRef::Face);
-            stating.resolve(&mut picks, faces.collect());
+            stating.resolve(selection, &mut picks, faces.collect());
             Members::new(picks).ok()
         })
     };
@@ -317,7 +317,7 @@ fn edges<O: MemberOrder>(
             let picks = named_edges(base, numbers.map(|(_, numbers)| &numbers[..]), stating);
             let entities = resolved.iter().cloned().map(EntityRef::Edge).collect();
             let held = picks.and_then(|mut picks| {
-                let held = stating.resolve(&mut picks, entities);
+                let held = stating.resolve(base, &mut picks, entities);
                 Some((Members::new(picks).ok()?, held))
             });
             let Some((picks, held)) = held else {
