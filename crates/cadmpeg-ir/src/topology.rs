@@ -513,19 +513,6 @@ impl Shell {
         shell
     }
 
-    /// States the shell without its member `member`, which the document no
-    /// longer holds, and marks it (§5.6, Unstated children). Returns whether
-    /// it listed `member`.
-    pub(crate) fn lose_member(&mut self, member: &str) -> bool {
-        let before = self.members.len();
-        self.members.retain(|listed| listed.as_str() != member);
-        let lost = self.members.len() != before;
-        if lost {
-            self.unstated = Some(Unstated::Members);
-        }
-        lost
-    }
-
     /// Constructs a shell with one wire edge.
     #[must_use]
     pub fn with_wire_edge(id: ShellId, region: RegionId, edge: EdgeId) -> Self {

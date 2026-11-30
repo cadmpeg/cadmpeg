@@ -8,7 +8,8 @@ use cadmpeg_ir::design::ops::{
     shared::{Limit, LinearLayout, PatternLayout, Spacing, Span},
     sheet_metal::{NormalSide, SheetMetalKind},
 };
-use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::selection::{Picks, Selection};
 use cadmpeg_ir::features as old;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::DistinctMembers;
@@ -76,7 +77,10 @@ fn extrude_keeps_direction_sides_and_output() {
         value.output.boolean,
         Some(Boolean::Apply {
             op: cadmpeg_ir::design::options::BooleanOp::Cut,
-            targets: None
+            targets: Some(Targets::Selected(Selection {
+                picks: Picks::Unread,
+                ..
+            }))
         })
     ));
     let Some(Span::Between { start, end }) = value.span else {

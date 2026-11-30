@@ -735,6 +735,7 @@ pub(super) fn restore_configuration_tree_node_definitions(
 
 /// Apply sketch ownership projection to configuration-local feature snapshots,
 /// and return its losses and the relation point decisions of its passes.
+#[cfg(test)]
 pub(crate) fn project_configuration_sketch_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,

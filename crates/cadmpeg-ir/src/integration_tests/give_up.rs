@@ -77,6 +77,7 @@ fn placing_a_bolt(expression: Expression) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir.design
         .scopes

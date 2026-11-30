@@ -132,21 +132,20 @@ fn source_mode(
 }
 
 pub(super) fn boolean(op: cadmpeg_ir::features::operation_settings::BooleanOp) -> Option<Boolean> {
+    let apply = |op| Boolean::Apply {
+        op,
+        targets: Some(cadmpeg_ir::design::options::Targets::unread(
+            cadmpeg_ir::design::selection::Anchor::Input,
+        )),
+    };
     Some(match op {
         cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Boolean::NewBody,
         cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => return None,
-        cadmpeg_ir::features::operation_settings::BooleanOp::Join => Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: None,
-        },
-        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: None,
-        },
-        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => Boolean::Apply {
-            op: BooleanOp::Intersect,
-            targets: None,
-        },
+        cadmpeg_ir::features::operation_settings::BooleanOp::Join => apply(BooleanOp::Join),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => apply(BooleanOp::Cut),
+        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => {
+            apply(BooleanOp::Intersect)
+        }
     })
 }
 

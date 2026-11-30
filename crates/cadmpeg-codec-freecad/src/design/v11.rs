@@ -27,6 +27,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{Place, PlaceSet, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
+use cadmpeg_ir::design::projection::name_sketch_owners;
 use cadmpeg_ir::design::projection::restated::{
     restate_features, restate_tree_nodes, NodeStatement, Restater,
 };
@@ -336,7 +337,9 @@ pub(crate) fn project(
         occurrences: joints.grounded,
         current,
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
+    name_sketch_owners(&mut ir.design, "fcstd");
     restate_tree_nodes(ir, nodes);
     restate_features(ctx, ir)
 }

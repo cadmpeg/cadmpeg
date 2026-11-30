@@ -1537,6 +1537,7 @@ pub(crate) struct MarkerSources<'a> {
     pub(crate) solid: &'a SolidEdges,
 }
 
+#[cfg(test)]
 pub(crate) fn project_marker_backed_sketches(
     ctx: &DecodeContext<'_>,
     features: &mut [cadmpeg_ir::features::Feature],

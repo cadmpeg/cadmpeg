@@ -185,7 +185,7 @@ fn parent_cycle(index: &DesignRecords<'_>, id: &str) -> bool {
 fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Vec<Finding>) {
     let id = scope.definition.as_str();
     match (&scope.active_configuration, index.has_configurations(id)) {
-        (None, true) => super::error(
+        (None, true) if scope.unstated.is_none() => super::error(
             findings,
             id,
             crate::rule!(
@@ -219,10 +219,9 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                 );
             }
         }
-        (None, false) => {}
+        (None, _) => {}
     }
     check_active_arrangements(index, id, id, &scope.active_arrangements, findings);
-    let spanned = index.spanned_definitions(id);
     for (occurrence, design) in &scope.occurrences {
         let key = occurrence.as_str();
         if !index.occurrences.contains_key(key) {
@@ -236,7 +235,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
             );
             continue;
         }
-        check_spanned_owner(index, &spanned, id, key, findings);
+        check_spanned_owner(index, id, id, key, findings);
         let prototype = index.prototype(key);
         if let Some(configuration) = &design.configuration {
             check_configuration_ref(index, configuration, prototype, id, findings);
@@ -414,8 +413,13 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
             .scopes
             .get(configuration.scope.as_str())
             .map(|scope| &scope.active_arrangements);
-        let sets = index
-            .configuration_chain(Some(configuration.id.as_str()))
+        let Some(chain) = index.configuration_chain(
+            Some(configuration.scope.as_str()),
+            Some(configuration.id.as_str()),
+        ) else {
+            continue;
+        };
+        let sets = chain
             .into_iter()
             .map(|configuration| &configuration.active_arrangements)
             .chain(base);
@@ -608,9 +612,8 @@ fn check_overrides(
     for (feature, state) in &overrides.features {
         check_feature_override(index, holder, feature.as_str(), state, findings);
     }
-    let spanned = index.spanned_definitions(scope);
     for (occurrence, value) in &overrides.occurrences {
-        check_spanned_owner(index, &spanned, holder, occurrence.as_str(), findings);
+        check_spanned_owner(index, scope, holder, occurrence.as_str(), findings);
         check_occurrence_override(index, holder, occurrence.as_str(), value, kind, findings);
     }
     if matches!(kind, Holder::Arrangement) && !overrides.definitions.is_empty() {
@@ -627,7 +630,7 @@ fn check_overrides(
         check_definition_override(
             index,
             holder,
-            &spanned,
+            scope,
             definition.as_str(),
             value,
             kind,
@@ -749,13 +752,13 @@ fn check_feature_override(
 /// an occurrence owned by a definition the scope spans (§5.1).
 fn check_spanned_owner(
     index: &DesignRecords<'_>,
-    spanned: &BTreeSet<&str>,
+    scope: &str,
     holder: &str,
     occurrence: &str,
     findings: &mut Vec<Finding>,
 ) {
     if let Some(owner) = index.occurrence_owner(occurrence) {
-        if !spanned.contains(owner) {
+        if !index.may_span(scope, owner) {
             super::error(
                 findings,
                 holder,
@@ -845,14 +848,14 @@ fn check_occurrence_override(
 fn check_definition_override(
     index: &DesignRecords<'_>,
     holder: &str,
-    spanned: &BTreeSet<&str>,
+    scope: &str,
     definition: &str,
     value: &DefinitionOverride,
     kind: Holder,
     findings: &mut Vec<Finding>,
 ) {
     let record = index.definitions.get(definition).copied();
-    if record.is_none() || !spanned.contains(definition) {
+    if record.is_none() || !index.may_span(scope, definition) {
         super::error(
             findings,
             holder,

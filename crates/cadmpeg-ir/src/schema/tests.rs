@@ -27,6 +27,7 @@ fn typed_reference_walk_ignores_id_shaped_plain_strings() {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        unstated: None,
     });
 
     let mut references = Vec::new();
@@ -230,6 +231,7 @@ fn borrowed_reference_walk_refuses_at_the_depth_limit() {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        unstated: None,
     };
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
