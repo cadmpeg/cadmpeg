@@ -848,7 +848,9 @@ pub(in super::super) fn build_ir(
             "creo",
             &mut ir,
             &mut transfer_losses,
-            |ir, losses| super::design_v11::project(ctx, scan, ir, &definition, losses),
+            |ir, losses| {
+                super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)
+            },
         )?;
     }
     Ok(BuiltIr {

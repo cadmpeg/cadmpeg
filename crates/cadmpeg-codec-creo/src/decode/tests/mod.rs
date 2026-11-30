@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-owner resolved-sketch and related unit tests.
 
+use crate::decode::section::relation::SectionRelation;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::geometry::{
     saved_section_missing_line_geometry, section_segment_geometry,
@@ -12,7 +13,7 @@ use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints
 use crate::decode::sweep::nurbs::extruded_geometry_surface;
 use crate::decode::sweep::surfaces::placed_section_geometry_curve;
 use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::{SketchConstraint, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use std::collections::BTreeMap;
 
 mod admission;
@@ -192,7 +193,7 @@ fn placed_section_curve_geometry(
 fn section_skamp_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Vec<(SketchConstraint, usize)> {
+) -> Vec<(SectionRelation, usize)> {
     crate::decode::with_service_context(|ctx| {
         section_skamp_constraints_for_geometry(ctx, definition, sketch, None)
     })

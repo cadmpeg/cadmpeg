@@ -2,12 +2,12 @@
 
 use super::super::section_skamp_constraints;
 use super::fixtures::base_definition;
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::feature::definitions::test_support::replace_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntityId, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[test]
 fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
@@ -41,8 +41,8 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[14]
             .0
-            .definition,
-        constraints[14].0.definition
+            .kind,
+        constraints[14].0.kind
     );
     let mut propagated_same_coordinate = definition.clone();
     propagated_same_coordinate
@@ -77,8 +77,8 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[14]
             .0
-            .definition,
-        constraints[14].0.definition
+            .kind,
+        constraints[14].0.kind
     );
     unsolved_same_coordinate
         .relations
@@ -99,24 +99,23 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
         .rows_mut()[14]
         .flags = 0;
     assert_eq!(
-        *(section_skamp_constraints(
+        section_skamp_constraints(
             &unsolved_same_coordinate,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[14]
             .0
-            .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::SameCoordinate {
-            relation: cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
-                SketchLocus::Start(
+            .kind,
+        SectionRelationKind::SameCoordinate {
+            relation: crate::decode::section::relation::SameCoordinate::try_new(
+                SectionLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                         .expect("valid test fixture")
                 ),
-                SketchLocus::Start(
+                SectionLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:15".to_string())
                         .expect("valid test fixture")
                 ),
-                SketchCoordinateAxis::U
+                SectionAxis::U
             )
             .expect("valid test fixture")
         }
@@ -140,14 +139,13 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
         .rows_mut()[14]
         .flags = 0;
     assert!(matches!(
-        section_skamp_constraints(
+        &section_skamp_constraints(
             &unsolved_same_coordinate,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[14]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut conflicting_same_coordinate = definition.clone();
     conflicting_same_coordinate
@@ -160,14 +158,13 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
         .rows_mut()[14]
         .flags = 1;
     assert!(matches!(
-        section_skamp_constraints(
+        &section_skamp_constraints(
             &conflicting_same_coordinate,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[14]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     let mut point_coincidence_definition = definition.clone();
     replace_points(

@@ -10,6 +10,7 @@ use crate::decode::holes::sweep::{
     circular_sweep_cylinder_from_cap_outlines, circular_sweep_feature_definition,
     CircularSweepGeometry,
 };
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{SectionGeometry, SectionUse};
 use crate::decode::sketch_transfer::skamp_constraints::sketch_constraint_loci_compatible;
@@ -24,9 +25,7 @@ use cadmpeg_ir::features::{
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 #[test]
@@ -133,8 +132,11 @@ fn circular_sweep_cylinder_recovers_its_section_profile() {
 #[test]
 fn typed_center_locus_requires_a_circular_geometry_family() {
     let entity = SketchEntityId::mint("creo:test:entity#1").expect("valid test fixture");
-    let definition = SketchConstraintDefinitionInput::CoincidentLoci {
-        loci: vec![SketchLocus::Center(entity.clone())],
+    let definition = SectionRelationKind::CoincidentLoci {
+        loci: [
+            SectionLocus::Center(entity.clone()),
+            SectionLocus::Center(entity.clone()),
+        ],
     };
     let unresolved = BTreeMap::from([(
         entity.clone(),
