@@ -42,7 +42,7 @@ fn decode(source: &[u8]) -> CadIr {
         .clone()
 }
 
-fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
+pub(crate) fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     decode(&with_history(
         sldprt_with_body(&triangle_body()),
         keywords,

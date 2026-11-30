@@ -199,3 +199,44 @@ fn a_flat_pattern_and_template_rule_have_unique_design_identities() {
     assert_eq!(ir.design.scopes[0].roots.len(), 2);
     crate::design_v11::tests::assert_no_design_findings(ir);
 }
+
+#[test]
+fn a_flange_input_topology_owner_is_the_design_feature_of_the_model_feature() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Base" Type="Base-Flange" id="32"/><Feature Name="Edge" Type="Edge-Flange" id="33"/></Keywords>"#,
+        &[
+            ("moTemplateSheetMetal_c", "Rule", 31),
+            ("moSMBaseFlange_c", "Base", 32),
+            ("moEdgeFlange_c", "Edge", 33),
+        ],
+    ));
+    let ir = decoded.ir();
+    // The model feature and the design feature of one record share one id, so
+    // an input topology that names the design feature names the model feature.
+    for name in ["Base", "Edge"] {
+        let design = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .expect("a design feature");
+        let model = ir
+            .model
+            .features
+            .iter()
+            .find(|feature| feature.native_ref == design.native_ref)
+            .expect("the model feature of the same record");
+        assert_eq!(design.id, model.id, "{name}");
+    }
+    // An input topology is the input of the edge flange itself (the feature
+    // evaluated from it), whose picked edge lies on the base flange's sheet.
+    let edge = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Edge"))
+        .unwrap();
+    for input in &ir.model.feature_input_topologies {
+        assert_eq!(input.input_of, edge.id);
+    }
+}
