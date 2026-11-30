@@ -217,7 +217,7 @@ fn external_element(frame: &[u8], at: usize) -> Option<((u64, u64, String), usiz
     }
     let target = View::u64_le_at(frame, at.checked_add(element::TARGET)?)?;
     let key = View::u64_le_at(frame, at.checked_add(element::DOCUMENT_KEY)?)?;
-    let (type_guid, end) = lp_ascii(frame, at.checked_add(element::TYPE_GUID)?)?;
+    let (type_guid, end) = lp_ascii(frame, at.checked_add(element::TYPE_GUID_LENGTH)?)?;
     (target != 0 && guid_text(type_guid) && end.checked_sub(at)? == element::LEN)
         .then(|| ((target, key, type_guid.to_owned()), end))
 }

@@ -16431,7 +16431,8 @@ Parsed by:
 | 9 | 1 | `document_marker` | `u8` | little | spec | A cross-document typed reference element follows · value `1` |
 | 10 | 8 | `document_key` | `u64` | little | spec | A cross-document typed reference element follows |
 | 18 | 1 | `separator` | `u8` | little | spec | A cross-document typed reference element follows · value `0` |
-| 19 | ? | `type_guid` | `lp_ascii` | little | spec | A cross-document typed reference element follows |
+| 19 | 4 | `type_guid_length` | `u32` | little | spec | A cross-document typed reference element follows · value `36` |
+| 23 | 36 | `type_guid_ascii` | `bytes[36]` | little | spec | A cross-document typed reference element follows |
 
 ## Not tabulated
 

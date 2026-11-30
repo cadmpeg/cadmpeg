@@ -13897,6 +13897,6 @@ pub(crate) mod external_derive_element {
     pub(crate) const DOCUMENT_KEY: usize = 10;
     /// Offset of `separator` (`u8`). Spec §1.5.
     pub(crate) const SEPARATOR: usize = 18;
-    /// Offset of `type_guid` (`lp_ascii`). Spec §1.5.
-    pub(crate) const TYPE_GUID: usize = 19;
+    /// Offset of `type_guid_length` (`u32`, little-endian). Spec §1.5.
+    pub(crate) const TYPE_GUID_LENGTH: usize = 19;
 }

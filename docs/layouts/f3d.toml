@@ -57428,8 +57428,16 @@ anchor = "A cross-document typed reference element follows"
 value = 0
 
 [[record.field]]
-name = "type_guid"
+name = "type_guid_length"
 offset = 19
-type = "lp_ascii"
+type = "u32"
+source = "spec"
+anchor = "A cross-document typed reference element follows"
+value = 36
+
+[[record.field]]
+name = "type_guid_ascii"
+offset = 23
+type = "bytes[36]"
 source = "spec"
 anchor = "A cross-document typed reference element follows"
