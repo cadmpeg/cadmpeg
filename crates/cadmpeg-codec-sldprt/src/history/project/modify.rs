@@ -260,7 +260,7 @@ pub(super) fn project_combine(feature: &Feature) -> Option<FeatureDefinition> {
     }))
 }
 
-pub(in crate::history) fn body_retention_mode(feature: &Feature) -> Option<BodyRetentionMode> {
+pub(crate) fn body_retention_mode(feature: &Feature) -> Option<BodyRetentionMode> {
     let value = feature
         .properties
         .get("Mode")

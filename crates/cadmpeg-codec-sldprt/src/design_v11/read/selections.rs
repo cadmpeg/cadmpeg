@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use super::Read;
 use crate::container::{configuration_index, ContainerScan};
 use crate::records::{
-    self, FeatureInputEdgeSelection, FeatureInputLane, FeatureInputSurfaceSelection,
+    self, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
+    FeatureInputSurfaceSelection,
 };
 use crate::resolved_features::component_paths::{
-    compact_edge_path_value, compact_edge_selection_set_value,
+    compact_edge_path_value, compact_edge_selection_set_value, component_path_terminal_feature,
 };
 use crate::resolved_features::hops::selection_hops;
 use crate::resolved_features::names::payload_classes;
@@ -154,6 +155,25 @@ impl Read<'_> {
                 })
                 .collect(),
         })
+    }
+
+    /// The faces that `paths` name.
+    pub(in crate::design_v11) fn paths(
+        &self,
+        paths: &[Vec<FeatureInputComponentPathEntry>],
+    ) -> Vec<Stored<'_>> {
+        paths
+            .iter()
+            .map(|path| {
+                let features = self.histories.iter().flat_map(|history| &history.features);
+                let owner = component_path_terminal_feature(path, features);
+                Stored {
+                    hops: &[],
+                    path: compact_surface_selection_value(path),
+                    owner: owner.and_then(|owner| Some(self.records.get(&owner)?.id.as_str())),
+                }
+            })
+            .collect()
     }
 
     /// The faces that `record` stores, in stream order.

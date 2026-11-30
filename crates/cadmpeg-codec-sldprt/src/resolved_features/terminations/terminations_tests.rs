@@ -1811,7 +1811,7 @@ fn compact_combine_operation_is_name_length_relative() {
     payload[operation + 10..operation + 14].copy_from_slice(&[0xff; 4]);
     assert_eq!(
         compact_combine_operation_at(&payload, offset),
-        Some("Intersect")
+        Some(cadmpeg_ir::design::options::BooleanOp::Intersect)
     );
     payload[operation - 1] = 1;
     assert_eq!(compact_combine_operation_at(&payload, offset), None);
@@ -1824,7 +1824,7 @@ fn compact_combine_operation_is_name_length_relative() {
     tokenized[operation + 4..operation + 10].copy_from_slice(&[0, 0, 0xff, 0xff, 0xff, 0xff]);
     assert_eq!(
         compact_combine_operation_at(&tokenized, offset),
-        Some("Join")
+        Some(cadmpeg_ir::design::options::BooleanOp::Join)
     );
     tokenized[operation + 9] = 0;
     assert_eq!(compact_combine_operation_at(&tokenized, offset), None);

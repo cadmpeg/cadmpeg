@@ -4860,6 +4860,7 @@ fn build_ir(
                 parameter_histories: &design_history.parameter_histories,
                 configuration_samples: &design_history.configuration_samples,
                 lanes: &native.feature_input_lanes,
+                form_padding,
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,
                 configuration_maps: &configuration_maps,

@@ -19,6 +19,7 @@ use crate::layout::extrusion_end_spec_header as end_spec;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use std::collections::{HashMap, HashSet};
 
@@ -696,11 +697,14 @@ pub(super) fn is_extrusion_end_spec_owner(feature: &crate::records::Feature) -> 
         || matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
 }
 
-#[derive(PartialEq)]
-struct CombineSelection {
-    target: String,
-    tools: String,
-    operation: Option<String>,
+/// The operands a compact combine object stores.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CombineSelection {
+    /// The identifiers of the body path that names the target.
+    pub(crate) target: String,
+    /// The identifiers of the body path that names the last tool.
+    pub(crate) tools: String,
+    pub(crate) operation: Option<BooleanOp>,
 }
 
 /// Add target and tool body paths carried by compact combine objects.
@@ -708,6 +712,45 @@ pub(crate) fn enrich_history_combine_selections(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Result<usize, cadmpeg_core::CodecError> {
+    let (selections, ambiguous) = combine_selections(histories, lanes);
+    for feature in histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+    {
+        let Some(selection) = selections.get(&feature.id) else {
+            continue;
+        };
+        let operation = match selection.operation {
+            Some(BooleanOp::Join) => Some("Join"),
+            Some(BooleanOp::Cut) => Some("Cut"),
+            Some(BooleanOp::Intersect) => Some("Intersect"),
+            _ => None,
+        };
+        for (key, value) in [
+            ("Target", Some(selection.target.as_str())),
+            ("Tools", Some(selection.tools.as_str())),
+            ("Operation", operation),
+        ] {
+            let Some(value) = value else {
+                continue;
+            };
+            if feature.properties.contains_key(key) {
+                continue;
+            }
+            let value = value.to_owned();
+            insert_termination_field(&mut feature.properties, key, value)?;
+        }
+    }
+    Ok(ambiguous)
+}
+
+/// The operands of each combine, by its history record, where every lane
+/// that holds its object agrees, and the number of combines whose object
+/// holds an ambiguous body path.
+pub(crate) fn combine_selections(
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> (HashMap<String, CombineSelection>, usize) {
     let mut ambiguous_features = HashSet::new();
     let mut selections = HashMap::<String, Vec<Option<CombineSelection>>>::new();
     for lane in lanes {
@@ -765,7 +808,7 @@ pub(crate) fn enrich_history_combine_selections(
                     Some(CombineSelection {
                         target: format!("sldprt:feature-input:body-path:{lane_key}:{target}"),
                         tools: format!("sldprt:feature-input:body-path:{lane_key}:{tools}"),
-                        operation: operation.map(str::to_owned),
+                        operation,
                     })
                 }
                 _ => None,
@@ -776,45 +819,20 @@ pub(crate) fn enrich_history_combine_selections(
                 .push(selection);
         }
     }
-    for feature in histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
-    {
-        let Some(votes) = selections.get(&feature.id) else {
-            continue;
-        };
-        let Some(Some(first)) = votes.first() else {
-            continue;
-        };
-        let mut agreement = true;
-        for vote in votes {
-            if vote.as_ref() != Some(first) {
-                agreement = false;
-                break;
-            }
-        }
-        if !agreement {
-            continue;
-        }
-        for (key, value) in [
-            ("Target", Some(first.target.as_str())),
-            ("Tools", Some(first.tools.as_str())),
-            ("Operation", first.operation.as_deref()),
-        ] {
-            let Some(value) = value else {
-                continue;
-            };
-            if feature.properties.contains_key(key) {
-                continue;
-            }
-            let value = value.to_owned();
-            insert_termination_field(&mut feature.properties, key, value)?;
-        }
-    }
-    Ok(ambiguous_features.len())
+    let selections = selections
+        .into_iter()
+        .filter_map(|(feature, votes)| {
+            let first = votes.first()?.clone()?;
+            votes
+                .iter()
+                .all(|vote| vote.as_ref() == Some(&first))
+                .then_some((feature, first))
+        })
+        .collect();
+    (selections, ambiguous_features.len())
 }
 
-fn compact_combine_operation_at(payload: &[u8], name_offset: usize) -> Option<&'static str> {
+fn compact_combine_operation_at(payload: &[u8], name_offset: usize) -> Option<BooleanOp> {
     let name_prefix = payload.get(name_offset..name_offset.checked_add(5)?)?;
     let name_token = View::u16_le_at(name_prefix, 0)?;
     if !is_class_token(name_token) || name_prefix[2..] != [0xff, 0xfe, 0xff] {
@@ -838,9 +856,9 @@ fn compact_combine_operation_at(payload: &[u8], name_offset: usize) -> Option<&'
         return None;
     }
     match View::u32_le_at(payload, operation)? {
-        0 => Some("Join"),
-        1 => Some("Cut"),
-        2 => Some("Intersect"),
+        0 => Some(BooleanOp::Join),
+        1 => Some(BooleanOp::Cut),
+        2 => Some(BooleanOp::Intersect),
         _ => None,
     }
 }

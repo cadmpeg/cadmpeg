@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores, as picks.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::{
+    Construction, ConstructionInput, ConstructionKind, InputReference,
+};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
+    Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
 
 use super::super::names::native;
@@ -54,10 +57,10 @@ impl Reader<'_> {
 
     /// The picks of `faces`: each by its name, else by its path in the result
     /// that holds it.
-    pub(super) fn faces<'f>(
+    pub(super) fn faces<'f, O: MemberOrder>(
         &self,
         faces: impl IntoIterator<Item = &'f Stored<'f>>,
-    ) -> Option<SetSelection> {
+    ) -> Option<Selection<O>> {
         let picks = faces.into_iter().map(|face| {
             let [list] = face.hops else {
                 return self.native(face);
@@ -76,6 +79,57 @@ impl Reader<'_> {
             picks: named(picks)?,
             native: None,
         })
+    }
+
+    /// The faces the record stores, all of them in one operand, else `operand`
+    /// unread.
+    pub(super) fn stored_faces<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
+        let stored = self.context.read.faces(self.record);
+        (!stored.is_empty())
+            .then(|| self.faces(&stored))
+            .flatten()
+            .unwrap_or_else(|| self.unread_picks(operand))
+    }
+
+    /// The one pick of `target`.
+    pub(super) fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
+        Selection {
+            at: Anchor::Input,
+            picks: Members::new(vec![pick(target)]).map_or(Picks::Unread, Picks::Named),
+            native: None,
+        }
+    }
+
+    /// The sketch of the history record `record`, where it precedes the
+    /// feature.
+    pub(super) fn sketch<O: MemberOrder>(&self, record: &str) -> Option<Selection<O>> {
+        let context = self.context;
+        let feature = context.features.get(record)?;
+        let sketch = context.sketch_of.get(feature)?;
+        context
+            .precedes(feature, &self.feature.id)
+            .then(|| Self::picked(PickTarget::Sketch(sketch.clone())))
+    }
+
+    /// A construction of one reference that the decoder does not read, noted
+    /// as the operand `operand`.
+    pub(super) fn unread_construction<K: ConstructionKind>(
+        &mut self,
+        operand: &'static str,
+    ) -> Construction<K> {
+        Construction {
+            inputs: vec![ConstructionInput {
+                role: None,
+                reference: Some(InputReference::Picks(self.unread_picks(operand))),
+                value: None,
+                reversed: None,
+            }],
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: None,
+            resolved_in: BTreeMap::new(),
+        }
     }
 
     /// A selection that the record holds and the decoder does not read, noted

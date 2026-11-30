@@ -94,7 +94,9 @@ impl Part {
                 configured,
                 Hops::default(),
                 ir.tolerances.angular.get(),
-            ),
+                None,
+            )
+            .unwrap(),
             &mut timeline,
             &entries,
             &super::super::typed::Scope {

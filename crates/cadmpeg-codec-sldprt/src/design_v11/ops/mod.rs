@@ -7,6 +7,7 @@ mod dressup;
 mod hole;
 mod pattern;
 mod picks;
+mod surface;
 mod swept;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -15,7 +16,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::swept::Context;
+use super::swept::{makes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
 use crate::records::{self, FeatureContent};
@@ -63,6 +64,8 @@ pub(super) struct Reader<'a> {
     feature: &'a Feature,
     record: &'a records::Feature,
     context: &'a Context<'a>,
+    /// Whether an earlier unsuppressed member makes or changes a body.
+    body: bool,
     out: &'a mut Out,
 }
 
@@ -95,10 +98,47 @@ impl Reader<'_> {
         }
     }
 
+    /// The operand that the dimension `D1` of the record holds, or its one
+    /// dimension, where `parse` reads the text.
+    fn size<Q>(
+        &mut self,
+        quantity: Quantity,
+        parse: impl Fn(&str) -> Option<Q>,
+        operand: &'static str,
+    ) -> Option<Dimension<Q>> {
+        let dimensions = self.dimensions();
+        let held = match &dimensions[..] {
+            [dimension] => Some(dimension),
+            many => many.iter().find(|(name, _)| name == "D1"),
+        };
+        match held.and_then(|(name, text)| Some((name, parse(text)?))) {
+            Some((name, value)) => Some(self.dimension(name, quantity, value)),
+            None => {
+                self.unread(operand);
+                None
+            }
+        }
+    }
+
+    /// The operand that the dimension `name` of the record holds, where
+    /// `parse` reads its text.
+    fn named_size<Q>(
+        &mut self,
+        name: &str,
+        quantity: Quantity,
+        parse: impl Fn(&str) -> Option<Q>,
+    ) -> Option<Dimension<Q>> {
+        let value = parse(self.record.parameters.get(name)?)?;
+        Some(self.dimension(name, quantity, value))
+    }
+
     /// State that the record holds `operand`, which the operation does not
     /// state.
     fn unread(&mut self, operand: &'static str) {
-        self.out.unread.push((self.feature.id.clone(), operand));
+        let unread = (self.feature.id.clone(), operand);
+        if self.out.unread.last() != Some(&unread) {
+            self.out.unread.push(unread);
+        }
     }
 }
 
@@ -106,7 +146,10 @@ impl Reader<'_> {
 /// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut out = Out::default();
+    let mut body = false;
     for feature in features {
+        let before = body;
+        body |= makes_body(feature);
         let FeatureOperation::Unresolved { family, .. } = feature.definition.operation else {
             continue;
         };
@@ -120,6 +163,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
                 feature,
                 record,
                 context,
+                body: before,
                 out: &mut out,
             },
         );
@@ -137,20 +181,14 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
 /// family's projection states it from the v10 records.
 fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation> {
     match family {
-        OperationFamily::Combine
-        | OperationFamily::DeleteBodies
-        | OperationFamily::DeleteFaces
-        | OperationFamily::Extend
-        | OperationFamily::Flex
-        | OperationFamily::ImplicitSweep
-        | OperationFamily::Knit
-        | OperationFamily::MoveFaces
-        | OperationFamily::Offset
-        | OperationFamily::Patch
-        | OperationFamily::ReplaceFaces
-        | OperationFamily::Split
-        | OperationFamily::Thicken
-        | OperationFamily::TransformBodies => body::read(reader.record, reader.context.read),
+        OperationFamily::Combine => Some(body::combine(reader)),
+        OperationFamily::DeleteBodies => Some(body::delete_bodies(reader)),
+        OperationFamily::DeleteFaces => Some(body::delete_faces(reader)),
+        OperationFamily::Flex => Some(body::flex(reader)),
+        OperationFamily::MoveFaces => Some(body::move_faces(reader)),
+        OperationFamily::ReplaceFaces => Some(body::replace_faces(reader)),
+        OperationFamily::Split => Some(body::split(reader)),
+        OperationFamily::TransformBodies => Some(body::transform(reader)),
         OperationFamily::Datum => datum::read(
             reader.feature,
             reader.record,
@@ -158,17 +196,25 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
             &mut reader.out.datums,
         ),
         OperationFamily::Chamfer => dressup::chamfer(reader),
+        OperationFamily::Dome => Some(dressup::dome(reader)),
+        OperationFamily::Draft => Some(dressup::draft(reader)),
+        OperationFamily::Emboss => Some(dressup::wrap(reader)),
         OperationFamily::Fillet => dressup::fillet(reader),
+        OperationFamily::Shell => Some(dressup::shell(reader)),
         OperationFamily::Hole | OperationFamily::Thread => {
             hole::read(reader.record, reader.context.read)
         }
         OperationFamily::Pattern => pattern::read(reader.record, reader.context.read),
-        OperationFamily::Curve
-        | OperationFamily::Extrude
-        | OperationFamily::Loft
-        | OperationFamily::Revolve
-        | OperationFamily::Rib
-        | OperationFamily::Sweep => swept::read(reader.record, reader.context.read),
+        OperationFamily::Extend => Some(surface::extend(reader)),
+        OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
+        OperationFamily::Knit => Some(surface::knit(reader)),
+        OperationFamily::Offset => Some(surface::offset(reader)),
+        OperationFamily::Patch => Some(surface::patch(reader)),
+        OperationFamily::Thicken => Some(surface::thicken(reader)),
+        OperationFamily::Curve => Some(surface::curve(reader)),
+        OperationFamily::Loft => Some(swept::loft(reader)),
+        OperationFamily::Rib => Some(swept::rib(reader)),
+        OperationFamily::Sweep => Some(swept::sweep(reader)),
         _ => None,
     }
 }

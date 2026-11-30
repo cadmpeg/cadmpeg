@@ -87,7 +87,7 @@ pub(crate) mod extrusion_start;
 
 pub(crate) mod direct_edits;
 
-mod drafts;
+pub(crate) mod drafts;
 
 mod endpoints;
 

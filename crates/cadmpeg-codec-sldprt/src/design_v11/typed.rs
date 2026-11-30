@@ -148,6 +148,14 @@ pub(super) fn project<'a>(
         names: &names,
         features: &timeline.features_by_record,
         order,
+        sketch_of: timeline
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Sketch(sketch) => Some((feature.id.clone(), sketch.clone())),
+                _ => None,
+            })
+            .collect(),
         sketches: &stated,
         entities: &sketches.entities,
         outside_profile: scope.outside_profile,

@@ -137,7 +137,7 @@ pub(crate) fn surface_selection_producer_features(
     producers
 }
 
-pub(super) fn component_path_terminal_feature<'a>(
+pub(crate) fn component_path_terminal_feature<'a>(
     components: &[FeatureInputComponentPathEntry],
     features: impl IntoIterator<Item = impl Into<SourcedFeature<'a>>>,
 ) -> Option<String> {

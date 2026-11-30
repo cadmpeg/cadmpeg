@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Fillets and chamfers.
+//! Fillets, chamfers, shells, drafts, domes and wraps.
 //!
 //! The dimensions of the record are the sizes: the radius of a fillet, and
 //! the setbacks or the setback and the angle of a chamfer, told apart by
@@ -7,20 +7,30 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::design::construction::{
+    Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
-    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
-    FilletSize, RoundSide, StationAt, Stations, ValueStation,
+    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, Dome, Draft, DraftAngle, DraftSet,
+    Emboss, EmbossEffect, EmbossMapping, Fillet, FilletSection, FilletSet, FilletSize, RoundSide,
+    ShellFeature, StationAt, Stations, ValueStation,
 };
+use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::scalar::{Fraction, NonNegativeLength};
+use cadmpeg_ir::scalar::{Fraction, NonNegativeLength, SlopeAngle};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::read::selections::StoredEdges;
 use super::Reader;
-use crate::history::literals::{parse_bounded_angle_rad, parse_positive_dimension_length_mm};
+use crate::history::literals::{
+    parse_angle_rad, parse_bounded_angle_rad, parse_dimension_length_mm,
+    parse_positive_dimension_length_mm,
+};
 use crate::history::project::modify::variable_fillet;
+use crate::resolved_features::drafts::DraftAnchor;
 use crate::resolved_features::projections::RadiusStation;
 
 fn controls() -> BlendControls {
@@ -137,6 +147,124 @@ fn value_station(
         },
         value: Some(reader.dimension(&station.dimension, Quantity::LENGTH, radius)),
     })
+}
+
+pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the side of a shell");
+    FeatureOperation::Shell(Box::new(ShellFeature {
+        bodies: None,
+        removed: reader.stored_faces("the faces a shell removes"),
+        thickness: Some(Thickness::OneSide {
+            value: reader.size(
+                Quantity::LENGTH,
+                parse_positive_dimension_length_mm,
+                "the thickness of a shell",
+            ),
+            side: None,
+        }),
+        faces: Vec::new(),
+        join: None,
+        face_meeting: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+/// A draft: its angle, and the drafted faces, the neutral plane or the
+/// parting element and the pull direction that its lane stores.
+pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    let stored = context.read.objects.drafts.get(&reader.record.id);
+    let faces = stored
+        .and_then(|stored| reader.faces(&context.read.paths(&stored.faces)))
+        .unwrap_or_else(|| reader.unread_picks("the faces of a draft"));
+    let mut neutral = None;
+    let mut parting = None;
+    match stored.map(|stored| &stored.anchor) {
+        Some(DraftAnchor::NeutralPlane(path)) => {
+            let plane = reader.faces(&context.read.paths(std::slice::from_ref(path)));
+            neutral = plane.map(|plane| Construction {
+                inputs: vec![ConstructionInput {
+                    role: Some(InputRole {
+                        subject: Subject::Whole,
+                        relation: Relation::Coincident,
+                    }),
+                    reference: Some(InputReference::Picks(plane)),
+                    value: None,
+                    reversed: None,
+                }],
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: None,
+                resolved_in: BTreeMap::new(),
+            });
+        }
+        Some(DraftAnchor::PartingTool(paths)) => {
+            parting = reader.faces(&context.read.paths(paths));
+        }
+        None => {}
+    }
+    if neutral.is_none() && parting.is_none() {
+        reader.unread("the neutral plane or the parting element of a draft");
+    }
+    let pull = stored
+        .and_then(|stored| UnitVector3::normalized_nonzero(stored.pull_direction.into()))
+        .map(|direction| {
+            let mut pull = reader.unread_construction("the pull reference of a draft");
+            pull.resolved = Some(direction);
+            pull
+        });
+    let angle = reader.size(
+        Quantity::ANGLE,
+        |text| SlopeAngle::try_from(parse_angle_rad(text)?).ok(),
+        "the angle of a draft",
+    );
+    FeatureOperation::Draft(Box::new(Draft {
+        sets: vec![DraftSet {
+            faces: Some(faces),
+            fixed: None,
+            angle: angle.map(DraftAngle::One),
+        }],
+        pull,
+        neutral,
+        parting,
+        steps: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+pub(super) fn dome(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the side and the form of a dome");
+    FeatureOperation::Dome(Box::new(Dome {
+        faces: reader.stored_faces("the faces of a dome"),
+        height: reader.size(
+            Quantity::LENGTH,
+            |text| NonNegativeLength::try_from(parse_dimension_length_mm(text)?).ok(),
+            "the height of a dome",
+        ),
+        concave: None,
+        shape: None,
+        direction: None,
+        points: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the effect and the depth of a wrap");
+    FeatureOperation::Emboss(Box::new(Emboss {
+        profile: reader.unread_picks("the sketch of a wrap"),
+        effect: EmbossEffect::Native(cadmpeg_core::nonblank_literal!("sldprt:wrap")),
+        face: Some(reader.stored_faces("the face of a wrap")),
+        mapping: Some(EmbossMapping::Wrap),
+        direction: None,
+        targets: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
 }
 
 pub(super) fn chamfer(mut reader: Reader<'_>) -> Option<FeatureOperation> {

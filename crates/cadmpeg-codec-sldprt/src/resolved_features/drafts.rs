@@ -13,6 +13,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::geometry::FeatureDirection3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
+use std::collections::HashMap;
 
 use crate::layout::draft_aligned_direction_frame as aligned_dir;
 use crate::layout::draft_compact_selection_prefix as compact_sel;
@@ -26,19 +27,19 @@ const DIRECTION_FRAME_PREFIX_LEN: usize = 24;
 const MAX_PATH_CELLS: usize = 65;
 
 #[derive(Clone, Debug)]
-pub(super) struct DraftOperands {
-    pub(super) anchor: DraftAnchor,
-    pub(super) faces: Vec<Vec<FeatureInputComponentPathEntry>>,
-    pub(super) pull_direction: FeatureDirection3,
+pub(crate) struct DraftOperands {
+    pub(crate) anchor: DraftAnchor,
+    pub(crate) faces: Vec<Vec<FeatureInputComponentPathEntry>>,
+    pub(crate) pull_direction: FeatureDirection3,
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum DraftAnchor {
+pub(crate) enum DraftAnchor {
     NeutralPlane(Vec<FeatureInputComponentPathEntry>),
     PartingTool(Vec<Vec<FeatureInputComponentPathEntry>>),
 }
 
-pub(super) fn same_draft_operands(left: &DraftOperands, right: &DraftOperands) -> bool {
+fn same_draft_operands(left: &DraftOperands, right: &DraftOperands) -> bool {
     let left_direction = left.pull_direction.get();
     let right_direction = right.pull_direction.get();
     same_draft_anchor(&left.anchor, &right.anchor)
@@ -473,7 +474,30 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Fe
     Some(direction)
 }
 
-pub(super) fn draft_operand_candidates(
+/// The operands of each draft, by its history record, where every lane that
+/// holds them agrees.
+pub(crate) fn draft_operands_of(
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> Result<HashMap<String, DraftOperands>, CodecError> {
+    let mut candidates = HashMap::<String, Vec<DraftOperands>>::new();
+    for lane in lanes {
+        for (feature, operands) in draft_operand_candidates(histories, lane)? {
+            candidates.entry(feature).or_default().push(operands);
+        }
+    }
+    Ok(candidates
+        .into_iter()
+        .filter_map(|(feature, operands)| {
+            let (first, rest) = operands.split_first()?;
+            rest.iter()
+                .all(|other| same_draft_operands(first, other))
+                .then(|| (feature, first.clone()))
+        })
+        .collect())
+}
+
+fn draft_operand_candidates(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> Result<Vec<(String, DraftOperands)>, CodecError> {

@@ -82,6 +82,8 @@ pub(crate) struct Part<'a> {
     pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
     /// The `ResolvedFeatures` lanes whose scalars type the v10 parameters.
     pub(crate) lanes: &'a [FeatureInputLane],
+    /// The padding of the class records that the part's streams hold.
+    pub(crate) form_padding: Option<usize>,
     pub(crate) datums: &'a Datums,
     /// The datums of each configuration that its own lane holds.
     pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
@@ -156,6 +158,7 @@ pub(crate) fn project(
         parameter_histories,
         configuration_samples,
         lanes,
+        form_padding,
         datums,
         configuration_datums,
         configuration_maps,
@@ -229,7 +232,8 @@ pub(crate) fn project(
             configured,
             read::selections::Hops::read(lanes, scan, persistent, active),
             ir.tolerances.angular.get(),
-        ),
+            form_padding,
+        )?,
         &mut timeline,
         &entries,
         &typed::Scope {

@@ -4,7 +4,7 @@ use super::component_paths::{
     compact_body_selection_value, compact_edge_path_value, compact_edge_selection_set_value,
     component_path_feature, component_path_terminal_feature, ComponentPathEnd,
 };
-use super::drafts::{draft_operand_candidates, same_draft_operands, DraftAnchor, DraftOperands};
+use super::drafts::{draft_operands_of, DraftAnchor};
 use super::holes::feature_object_byte_ranges;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
@@ -2200,13 +2200,7 @@ pub(crate) fn project_draft_operands(
         }
         feature_ids_by_native.insert(native_ref.to_owned(), id);
     }
-    let mut candidates = HashMap::<String, Vec<DraftOperands>>::new();
-    for lane in lanes {
-        for (feature, operands) in draft_operand_candidates(histories, lane)? {
-            let by_feature = candidates.entry(feature).or_default();
-            by_feature.push(operands);
-        }
-    }
+    let operands = draft_operands_of(histories, lanes)?;
     for feature in features {
         let native_ref = feature.native_ref.as_deref();
         let dependencies = &mut feature.dependencies;
@@ -2214,13 +2208,7 @@ pub(crate) fn project_draft_operands(
             let Some(native_ref) = native_ref else {
                 return;
             };
-            let Some(operands) = candidates.get(native_ref) else {
-                return;
-            };
-            let Some(first) = operands
-                .first()
-                .filter(|first| operands.iter().all(|item| same_draft_operands(first, item)))
-            else {
+            let Some(first) = operands.get(native_ref) else {
                 return;
             };
             let pull_direction = first.pull_direction;

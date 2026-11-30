@@ -948,7 +948,9 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             Vec::new(),
             Hops::default(),
             ir.tolerances.angular.get(),
-        ),
+            None,
+        )
+        .unwrap(),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1125,7 +1127,9 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             Vec::new(),
             Hops::default(),
             ir.tolerances.angular.get(),
-        ),
+            None,
+        )
+        .unwrap(),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1195,7 +1199,9 @@ fn typed_timeline_of<'a>(
             Vec::new(),
             Hops::read(lanes, None, no_ids(), active),
             ir.tolerances.angular.get(),
-        ),
+            None,
+        )
+        .unwrap(),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1694,7 +1700,9 @@ fn members_follow_the_features_they_depend_on() {
             Vec::new(),
             Hops::default(),
             ir.tolerances.angular.get(),
-        ),
+            None,
+        )
+        .unwrap(),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1942,6 +1950,7 @@ mod datum;
 mod dimension_curves;
 mod dressup;
 mod extrude;
+mod operations;
 pub(super) mod outside_history;
 mod parameters;
 mod pattern;

@@ -221,56 +221,47 @@ pub(crate) fn bind_sweep_operations(
                 else {
                     break 'sweep_mode;
                 };
-                let mut operations = lane_names.iter().filter_map(|(lane, names)| {
-                    if !names.has_candidate(history) {
-                        return None;
-                    }
-                    Some((|| {
-                        let name = names.of(history)?;
-                        match (
-                            history.input_class.as_deref(),
-                            feature_operation_code(
-                                lane,
-                                name,
-                                history.input_class.as_deref(),
-                                form_padding,
-                            )?,
-                        ) {
-                            (Some("moSweep_c"), 15) => Some(BooleanOp::Join),
-                            _ => None,
-                        }
-                    })())
-                });
-                let Some(Some(first)) = operations.next() else {
+                if !sweep_joins(history, &lane_names, form_padding) {
                     break 'sweep_mode;
-                };
-                if operations.all(|operation| operation == Some(first)) {
-                    let op = match first {
-                        BooleanOp::Join => cadmpeg_ir::features::sweeps::SolidSweepOperation::Join,
-                        BooleanOp::Cut => cadmpeg_ir::features::sweeps::SolidSweepOperation::Cut,
-                        BooleanOp::Intersect => {
-                            cadmpeg_ir::features::sweeps::SolidSweepOperation::Intersect
-                        }
-                        BooleanOp::NewBody => {
-                            cadmpeg_ir::features::sweeps::SolidSweepOperation::NewBody
-                        }
-                        BooleanOp::Unresolved => break 'sweep_mode,
-                    };
-                    // The lane always names a solid result, which admits every
-                    // cross-section, so the shape is built once from the
-                    // sections it already holds.
-                    let (section, sections) = std::mem::replace(
-                        shape,
-                        cadmpeg_ir::features::sweeps::SweepShape::unresolved(),
-                    )
-                    .into_sections();
-                    *shape = cadmpeg_ir::features::sweeps::SweepShape::solid_sections(
-                        op, section, sections,
-                    );
                 }
+                // The lane always names a solid result, which admits every
+                // cross-section, so the shape is built once from the sections
+                // it already holds.
+                let (section, sections) = std::mem::replace(
+                    shape,
+                    cadmpeg_ir::features::sweeps::SweepShape::unresolved(),
+                )
+                .into_sections();
+                *shape = cadmpeg_ir::features::sweeps::SweepShape::solid_sections(
+                    cadmpeg_ir::features::sweeps::SolidSweepOperation::Join,
+                    section,
+                    sections,
+                );
             }
         });
     }
+}
+
+/// Whether every lane that names the solid sweep `record` states that it
+/// joins.
+pub(crate) fn sweep_joins(
+    record: &Feature,
+    lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
+    form_padding: Option<usize>,
+) -> bool {
+    if record.input_class.as_deref() != Some("moSweep_c") {
+        return false;
+    }
+    let mut joins = lane_names
+        .iter()
+        .filter(|(_, names)| names.has_candidate(record))
+        .map(|(lane, names)| {
+            names.of(record).and_then(|name| {
+                feature_operation_code(lane, name, record.input_class.as_deref(), form_padding)
+            }) == Some(15)
+        })
+        .peekable();
+    joins.peek().is_some() && joins.all(|joins| joins)
 }
 
 fn complete_long_zero_operation_trailer(payload: &[u8], trailer: usize) -> bool {
@@ -646,6 +637,31 @@ pub(crate) fn enrich_history_split_lines(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) {
+    let projections = split_line_projections(histories, lanes);
+    for feature in histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+    {
+        let Some(tool) = projections.get(&feature.id) else {
+            continue;
+        };
+        let mode_key = cadmpeg_core::nonblank_const!(SPLIT_LINE_MODE_PROPERTY);
+        feature
+            .properties
+            .insert(mode_key, SPLIT_LINE_PROJECTION_MODE.into());
+        if let Some(tool) = tool {
+            let tool_key = cadmpeg_core::nonblank_const!(SPLIT_LINE_TOOL_PROPERTY);
+            feature.properties.insert(tool_key, tool.to_owned());
+        }
+    }
+}
+
+/// The split lines that project a sketch, each by its history record with
+/// the record of that sketch where one is established.
+pub(crate) fn split_line_projections(
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> HashMap<String, Option<String>> {
     let mut observations = HashMap::<String, (bool, bool)>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
@@ -684,39 +700,16 @@ pub(crate) fn enrich_history_split_lines(
             }
         }
     }
-    let mut tools = HashMap::new();
-    for history in histories.iter() {
+    let mut projections = HashMap::new();
+    for history in histories {
         for feature in &history.features {
-            if observations.get(&feature.id) != Some(&(true, false)) {
-                continue;
-            }
-            let Some(tool) = split_line_source_sketch(feature, &history.features) else {
-                continue;
-            };
-            let value = tool.id.clone();
-            if let Some(existing) = tools.get_mut(&feature.id) {
-                *existing = value;
-            } else {
-                let key = feature.id.clone();
-                tools.insert(key, value);
+            if observations.get(&feature.id) == Some(&(true, false)) {
+                let tool = split_line_source_sketch(feature, &history.features);
+                projections.insert(feature.id.clone(), tool.map(|tool| tool.id.clone()));
             }
         }
     }
-    for feature in histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
-    {
-        if observations.get(&feature.id) == Some(&(true, false)) {
-            let mode_key = cadmpeg_core::nonblank_const!(SPLIT_LINE_MODE_PROPERTY);
-            feature
-                .properties
-                .insert(mode_key, SPLIT_LINE_PROJECTION_MODE.into());
-            if let Some(tool) = tools.get(&feature.id) {
-                let tool_key = cadmpeg_core::nonblank_const!(SPLIT_LINE_TOOL_PROPERTY);
-                feature.properties.insert(tool_key, tool.to_owned());
-            }
-        }
-    }
+    projections
 }
 
 fn split_line_source_sketch<'a>(

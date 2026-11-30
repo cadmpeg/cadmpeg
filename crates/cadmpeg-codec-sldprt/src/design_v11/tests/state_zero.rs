@@ -67,7 +67,9 @@ pub(super) fn project(
             Vec::new(),
             Hops::default(),
             ir.tolerances.angular.get(),
-        ),
+            None,
+        )
+        .unwrap(),
         &mut timeline,
         &entries,
         &super::super::typed::Scope {

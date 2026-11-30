@@ -254,7 +254,7 @@ fn the_lane_of_the_active_configuration_states_the_edges() {
 
 /// The operation of the one feature `kind` of a part, of the class `class`
 /// with the dimensions `dimensions`, once `lane` has been added to it.
-fn dressed(
+pub(super) fn dressed(
     (tag, class): (&str, &str),
     dimensions: &[(&str, &str)],
     lane: impl FnOnce(&str) -> Vec<FeatureInputLane>,
@@ -283,7 +283,7 @@ fn dressed(
 }
 
 /// The operands that the notes of `typed` say a feature leaves unstated.
-fn unread(feature: &Feature, typed: &super::super::typed::Typed<'_>) -> String {
+pub(super) fn unread(feature: &Feature, typed: &super::super::typed::Typed<'_>) -> String {
     assert_eq!(
         feature.unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)

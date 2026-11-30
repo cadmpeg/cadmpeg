@@ -28,6 +28,8 @@ pub(super) struct Context<'a> {
     pub(super) features: &'a HashMap<String, FeatureId>,
     /// The position of each feature in the timeline.
     pub(super) order: HashMap<FeatureId, usize>,
+    /// The sketch of each planar sketch feature.
+    pub(super) sketch_of: HashMap<FeatureId, SketchId>,
     /// The sketches the design states.
     pub(super) sketches: &'a HashSet<SketchId>,
     /// The entities of those sketches.
@@ -77,31 +79,35 @@ pub(super) fn walk(
         if let FeatureOperation::Sketch(sketch) = &feature.definition.operation {
             preceding.insert(sketch.clone());
         }
-        let unresolved = match &feature.definition.operation {
-            FeatureOperation::Unresolved { family, .. } => Some(*family),
-            FeatureOperation::Datum(_) | FeatureOperation::Sketch(_) => None,
-            _ => {
-                body |= !suppressed(feature);
-                continue;
-            }
-        };
-        match unresolved {
-            Some(found) if found == family => visit(
+        if matches!(&feature.definition.operation,
+            FeatureOperation::Unresolved { family: found, .. } if *found == family)
+        {
+            visit(
                 feature,
                 &Before {
                     sketch_of: &sketch_of,
                     preceding: &preceding,
                     body,
                 },
-            ),
-            Some(
-                OperationFamily::Datum | OperationFamily::Sketch | OperationFamily::SpatialSketch,
-            )
-            | None => continue,
-            Some(_) => {}
+            );
         }
-        body |= !suppressed(feature);
+        body |= makes_body(feature);
     }
+}
+
+/// Whether `feature` is an unsuppressed feature that makes or changes a body.
+pub(super) fn makes_body(feature: &Feature) -> bool {
+    let reference = match &feature.definition.operation {
+        FeatureOperation::Unresolved { family, .. } => matches!(
+            family,
+            OperationFamily::Datum | OperationFamily::Sketch | OperationFamily::SpatialSketch
+        ),
+        FeatureOperation::Datum(_)
+        | FeatureOperation::Sketch(_)
+        | FeatureOperation::SpatialSketch(_) => true,
+        _ => false,
+    };
+    !reference && !suppressed(feature)
 }
 
 fn suppressed(feature: &Feature) -> bool {
