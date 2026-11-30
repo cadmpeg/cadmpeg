@@ -1,27 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The tolerance and PMI spellings of §8.
 //!
-//! A limits-and-fits designation states its letter and its grade apart, so
-//! the combined form (`G6` whole in `form_variance`, with an empty `grade`)
-//! is split, its letter in capitals. A `DimensionModifier::Other` or
+//! A `DimensionModifier::Other` or
 //! `ToleranceZoneForm::Other` whose text is one of its type's own names,
 //! compared without regard to ASCII case, is that name's arm.
 
 use std::collections::BTreeSet;
 
-use crate::design::parameter::Tolerance;
-use crate::document::{Design, Model};
+use crate::document::Model;
 use crate::pmi::zones::ToleranceZoneForm;
-use crate::pmi::{DimensionModifier, LimitsAndFits, PmiDefinition};
-
-/// Puts every design parameter's tolerance into its one spelling.
-pub(super) fn normalize_design(design: &mut Design) {
-    for parameter in &mut design.parameters {
-        if let Some(tolerance) = &mut parameter.tolerance {
-            normalize_tolerance(tolerance);
-        }
-    }
-}
+use crate::pmi::{dimension_kind_named, DimensionModifier, PmiDefinition, PmiDimensionKind};
 
 /// Puts every PMI dimension's tolerance and modifiers, and every tolerance
 /// zone's form, into its one spelling.
@@ -29,10 +17,14 @@ pub(super) fn normalize_model(model: &mut Model) {
     for annotation in &mut model.pmi {
         match &mut annotation.definition {
             PmiDefinition::Dimension(dimension) => {
-                if let Some(tolerance) = &mut dimension.tolerance {
-                    normalize_tolerance(tolerance);
-                }
                 normalize_modifiers(&mut dimension.modifiers);
+                normalize_dimension_kind(&mut dimension.dimension);
+                if dimension.dimension.admits_first_side()
+                    && dimension.first_side.is_some_and(|side| side.get() == 1)
+                    && annotation.targets.len() == 2
+                {
+                    dimension.first_side = None;
+                }
             }
             PmiDefinition::GeometricTolerance { zones, .. } => {
                 for zone in zones {
@@ -42,39 +34,9 @@ pub(super) fn normalize_model(model: &mut Model) {
             PmiDefinition::Datum { .. }
             | PmiDefinition::DatumSystem { .. }
             | PmiDefinition::DatumTarget { .. }
-            | PmiDefinition::Presentation { .. } => {}
+            | PmiDefinition::Presentation(_) => {}
         }
     }
-}
-
-fn normalize_tolerance(tolerance: &mut Tolerance) {
-    if let Tolerance::Fit { fit, mate, .. } = tolerance {
-        split_designation(fit);
-        if let Some(mate) = mate {
-            split_designation(mate);
-        }
-    }
-}
-
-/// Splits a designation stated whole in `form_variance`, letters then digits
-/// with an empty `grade`, into its letter, in capitals, and its grade.
-fn split_designation(fit: &mut LimitsAndFits) {
-    if !fit.grade.is_empty() {
-        return;
-    }
-    let Some(split) = fit.form_variance.find(|c: char| c.is_ascii_digit()) else {
-        return;
-    };
-    let (letters, grade) = fit.form_variance.split_at(split);
-    if letters.is_empty()
-        || !letters.chars().all(|c| c.is_ascii_alphabetic())
-        || !grade.chars().all(|c| c.is_ascii_digit())
-    {
-        return;
-    }
-    let (letters, grade) = (letters.to_ascii_uppercase(), grade.to_owned());
-    fit.form_variance = letters;
-    fit.grade = grade;
 }
 
 /// Replaces each `Other` modifier that names an arm by that arm. The
@@ -113,6 +75,15 @@ fn modifier_named(text: &str) -> Option<DimensionModifier> {
     .find_map(|(name, arm)| text.eq_ignore_ascii_case(name).then_some(arm))
 }
 
+fn normalize_dimension_kind(kind: &mut PmiDimensionKind) {
+    let PmiDimensionKind::Other(text) = kind else {
+        return;
+    };
+    if let Some(named) = dimension_kind_named(text.as_str()) {
+        *kind = named;
+    }
+}
+
 fn normalize_zone_form(form: &mut ToleranceZoneForm) {
     let ToleranceZoneForm::Other(text) = form else {
         return;
@@ -121,5 +92,63 @@ fn normalize_zone_form(form: &mut ToleranceZoneForm) {
         *form = ToleranceZoneForm::CylindricalOrCircular;
     } else if text.eq_ignore_ascii_case("spherical") {
         *form = ToleranceZoneForm::Spherical;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use crate::ids::PmiId;
+    use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
+    use crate::references::InstanceTarget;
+
+    use super::normalize_model;
+
+    fn target(name: &str) -> InstanceTarget<PmiTarget> {
+        InstanceTarget::new(PmiTarget::unresolved(
+            crate::codec_id!("step"),
+            cadmpeg_core::text::NonBlankString::new(name).expect("nonblank name"),
+        ))
+    }
+
+    fn dimension(kind: PmiDimensionKind, targets: usize, first_side: Option<u32>) -> PmiAnnotation {
+        let mut dimension = PmiDimension::new(kind);
+        dimension.first_side = first_side.and_then(NonZeroU32::new);
+        PmiAnnotation::new(
+            PmiId::mint("test:model:pmi#one").expect("valid identity"),
+            (0..targets)
+                .map(|index| target(&format!("face-{index}")))
+                .collect(),
+            PmiDefinition::Dimension(dimension),
+        )
+    }
+
+    fn first_side_of(annotation: &PmiAnnotation) -> Option<u32> {
+        let PmiDefinition::Dimension(dimension) = &annotation.definition else {
+            panic!("dimension");
+        };
+        dimension.first_side.map(NonZeroU32::get)
+    }
+
+    #[test]
+    fn first_side_of_one_on_two_targets_is_the_absence() {
+        let mut model = crate::document::CadIr::empty();
+        model
+            .model
+            .pmi
+            .push(dimension(PmiDimensionKind::Location, 2, Some(1)));
+        model
+            .model
+            .pmi
+            .push(dimension(PmiDimensionKind::Size, 2, Some(1)));
+        model
+            .model
+            .pmi
+            .push(dimension(PmiDimensionKind::DirectedLocation, 3, Some(1)));
+        normalize_model(&mut model.model);
+        assert_eq!(first_side_of(&model.model.pmi[0]), None);
+        assert_eq!(first_side_of(&model.model.pmi[1]), Some(1));
+        assert_eq!(first_side_of(&model.model.pmi[2]), Some(1));
     }
 }

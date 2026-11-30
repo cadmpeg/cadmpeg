@@ -20,7 +20,7 @@ use crate::ids::ProductDefinitionId;
 
 use super::names::mentioned_features;
 use super::records::{entering_at, members, DesignRecords, MemberKey, PositionKey};
-use super::Held;
+use super::{Held, Holder};
 
 /// A state whose dependencies a rule reads.
 #[derive(Debug, Clone, Copy)]
@@ -112,7 +112,9 @@ impl<'a> DesignIndex<'a> {
             for selection in &record.selections {
                 for pick in selection.picks() {
                     if let Some(target) = self.target_feature(&pick.target) {
-                        found.insert(target);
+                        if !self.names_own_sketch(record.holder, &pick.target) {
+                            found.insert(target);
+                        }
                     }
                     if let PickTarget::Entity(name) = &pick.target {
                         found.extend(
@@ -193,6 +195,25 @@ impl<'a> DesignIndex<'a> {
             | PickTarget::Component
             | PickTarget::Publication(_) => None,
         }
+    }
+
+    /// Whether a feature's definition picks a sketch that the feature owns, or
+    /// a part of one: a part of that definition (§6.1), which no state holds.
+    pub(super) fn names_own_sketch(&self, holder: Holder<'_>, target: &'a PickTarget) -> bool {
+        let Holder::Definition(feature) = holder else {
+            return false;
+        };
+        matches!(
+            target,
+            PickTarget::Sketch(_)
+                | PickTarget::SketchRegion { .. }
+                | PickTarget::SketchFrame { .. }
+                | PickTarget::SketchEntity(_)
+                | PickTarget::SpatialSketchEntity(_)
+                | PickTarget::Native {
+                    within: Some(NativeOwner::Sketch(_) | NativeOwner::SpatialSketch(_))
+                }
+        ) && self.target_feature(target) == Some(feature.id.as_str())
     }
 
     fn sketch_owner(&self, sketch: &str) -> Option<&'a str> {
