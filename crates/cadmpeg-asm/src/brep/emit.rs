@@ -1084,11 +1084,13 @@ fn emit_loft_surface(
             cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload::try_new(
                 sections,
                 cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::OrderedRanges { ranges },
-                closures,
-                singularities,
-                mode,
-                bridge,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                cadmpeg_ir::geometry::surface_payloads::LoftLayout::Legacy {
+                    closures,
+                    singularities,
+                    mode,
+                    bridge,
+                    cache: None,
+                },
             )
             .map_err(cadmpeg_core::CodecError::malformed)?,
         ),
@@ -1096,11 +1098,7 @@ fn emit_loft_surface(
             cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload::try_new(
                 sections,
                 cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::RevisionRanges { intervals },
-                [0; 2],
-                [0; 2],
-                0,
-                Vec::new(),
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(Some(*form)),
+                cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { form: *form },
             )
             .map_err(cadmpeg_core::CodecError::malformed)?,
         ),

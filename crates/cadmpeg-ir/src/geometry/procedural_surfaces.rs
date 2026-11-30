@@ -106,7 +106,10 @@ pub enum ProceduralSurfaceDefinition {
     SubSurface(super::surface_payloads::SubSurfaceConstruction),
     /// Taper of a support surface around a reference curve.
     Taper(super::surface_payloads::TaperSurfaceConstruction),
-    /// Native loft defined by two section graphs and closure contracts.
+    /// Native loft defined by two section graphs and an ASM loft record.
+    ///
+    /// The record is either the legacy closure fields or the revision form.
+    /// The revision form states no closure codes.
     Loft(super::surface_payloads::LoftSurfacePayload),
     /// Native compound-loft construction.
     CompoundLoft(super::surface_payloads::CompoundLoftSurfacePayload),

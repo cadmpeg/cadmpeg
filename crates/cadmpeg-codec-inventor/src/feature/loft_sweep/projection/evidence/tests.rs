@@ -205,7 +205,7 @@ fn loft_result_requires_two_positional_sections_without_support_or_guidance() {
         assert!(!unconstrained_loft(&admitted(value)));
     }
     let mut closed = base.clone();
-    closed["closures"] = json!([0, 1]);
+    closed["layout"]["closures"] = json!([0, 1]);
     assert!(!unconstrained_loft(&admitted(closed)));
     let mut guided = base;
     guided["sections"][0]["entries"][0]["path"]["path"] = json!({"curve":"test:model:curve#guide"});
@@ -222,8 +222,53 @@ fn loft_payload() -> serde_json::Value {
     json!({
         "sections":[{"entries":[entry,entry]}, {"entries":[]}],
         "parameters":{"kind":"ordered_ranges", "ranges":[[0.0,1.0],[0.0,1.0]]},
-        "closures":[0,0],"singularities":[0,0],"mode":0,"bridge":[],"cache":{"kind":"legacy"}
+        "layout":{"kind":"legacy","closures":[0,0],"singularities":[0,0],"mode":0,"bridge":[]}
     })
+}
+
+#[test]
+fn a_revision_loft_form_holds_no_closures_and_is_not_unconstrained() {
+    use cadmpeg_ir::geometry::lofts::{LoftRevisionForm, LoftSection};
+    use cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters;
+    use cadmpeg_ir::geometry::revision_forms::{
+        RevisionCacheForm, RevisionSurfaceParameterization,
+    };
+    use cadmpeg_ir::geometry::surface_payloads::{LoftLayout, LoftSurfacePayload};
+    use cadmpeg_ir::scalar::PositiveI64;
+
+    let payload = LoftSurfacePayload::try_new(
+        [
+            LoftSection {
+                entries: Vec::new(),
+            },
+            LoftSection {
+                entries: Vec::new(),
+            },
+        ],
+        SplineSurfaceParameters::RevisionRanges {
+            intervals: [[Some(0.0), Some(1.0)], [Some(0.0), Some(1.0)]],
+        },
+        LoftLayout::Revision {
+            form: LoftRevisionForm {
+                revision: PositiveI64::new(1).expect("positive revision"),
+                flags: [false; 4],
+                ints: [0; 2],
+                cache: RevisionCacheForm::Parameterization(RevisionSurfaceParameterization {
+                    u_interval: [None, None],
+                    v_interval: [None, None],
+                    u_closure: 0,
+                    v_closure: 0,
+                    u_singularity: 0,
+                    v_singularity: 0,
+                }),
+                discontinuities: std::array::from_fn(|_| Vec::new()),
+                tail_flag: false,
+            },
+        },
+    )
+    .expect("revision loft");
+    assert!(payload.closures().is_none());
+    assert!(!unconstrained_loft(&payload));
 }
 
 #[test]

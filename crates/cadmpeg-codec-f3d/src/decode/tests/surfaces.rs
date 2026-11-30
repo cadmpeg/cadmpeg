@@ -893,14 +893,15 @@ fn generated_loft_surface_decodes_full_nested_graph() {
                 .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw),
             definition_payload.revision_form(),
             &definition_payload.parameters().to_raw(),
-            definition_payload.closures(),
-            definition_payload.singularities(),
+            definition_payload.closures().copied(),
+            definition_payload.singularities().copied(),
             definition_payload.mode(),
-            &definition_payload
-                .bridge()
-                .iter()
-                .map(LoftBridgeToken::to_raw)
-                .collect::<Vec<_>>(),
+            definition_payload.bridge().map(|bridge| {
+                bridge
+                    .iter()
+                    .map(LoftBridgeToken::to_raw)
+                    .collect::<Vec<_>>()
+            }),
         );
 
         assert_eq!(
@@ -909,18 +910,20 @@ fn generated_loft_surface_decodes_full_nested_graph() {
                 ranges: [[-1.0, 2.0], [-3.0, 4.0]],
             }
         );
-        assert_eq!(*closures, [1, 2]);
-        assert_eq!(*singularities, [3, 4]);
-        assert_eq!(*mode, 2);
+        assert_eq!(closures, Some([1, 2]));
+        assert_eq!(singularities, Some([3, 4]));
+        assert_eq!(mode, Some(2));
         assert_eq!(
-            bridge,
-            &[
-                LoftBridgeToken::Boolean(true),
-                LoftBridgeToken::Integer(17),
-                LoftBridgeToken::Double(0.125),
-                LoftBridgeToken::Text("bridge".into()),
-                LoftBridgeToken::Enum(-7),
-            ]
+            bridge.as_deref(),
+            Some(
+                &[
+                    LoftBridgeToken::Boolean(true),
+                    LoftBridgeToken::Integer(17),
+                    LoftBridgeToken::Double(0.125),
+                    LoftBridgeToken::Text("bridge".into()),
+                    LoftBridgeToken::Enum(-7),
+                ][..]
+            )
         );
         assert!(sections.iter().all(|section| section.entries.len() == 1));
         assert_eq!(
@@ -986,14 +989,10 @@ fn generated_loft_surface_decodes_full_nested_graph() {
                 .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw),
             definition_payload.revision_form(),
             &definition_payload.parameters().to_raw(),
-            definition_payload.closures(),
-            definition_payload.singularities(),
+            definition_payload.closures().copied(),
+            definition_payload.singularities().copied(),
             definition_payload.mode(),
-            &definition_payload
-                .bridge()
-                .iter()
-                .map(LoftBridgeToken::to_raw)
-                .collect::<Vec<_>>(),
+            definition_payload.bridge(),
         );
 
         assert_eq!(
@@ -1002,8 +1001,11 @@ fn generated_loft_surface_decodes_full_nested_graph() {
                 ranges: [[-1.0, 2.0], [-3.0, 4.0]],
             }
         );
-        assert_eq!((*closures, *singularities, *mode), ([1, 2], [3, 4], 2));
-        assert_eq!(bridge.len(), 5);
+        assert_eq!(
+            (closures, singularities, mode),
+            (Some([1, 2]), Some([3, 4]), Some(2))
+        );
+        assert!(bridge.is_some_and(|tokens| tokens.len() == 5));
         assert!(sections.iter().all(|section| {
             section.entries.len() == 1
                 && section.entries[0].profile.len() == 1

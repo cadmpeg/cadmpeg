@@ -5,7 +5,7 @@ use super::{
     AxisRevolutionSurfaceConstruction, BlendSurfacePayload, CompoundLoftSurfacePayload,
     CompoundSurfacePayload, DeformableSurfacePayload, ExactSurfacePayload,
     ExtrusionSurfaceConstruction, G2BlendSurfacePayload, LawSurfacePayload,
-    LinearSweepSurfaceConstruction, LoftSurfacePayload, NetSurfacePayload,
+    LinearSweepSurfaceConstruction, LoftLayout, LoftSurfacePayload, NetSurfacePayload,
     OffsetSurfaceConstruction, OrderedOptionalRange, ParallelOffsetSurfaceConstruction,
     RevolutionSurfaceConstruction, ScaledCompoundLoftSurfacePayload, SkinSurfacePayload,
     SubSurfaceConstruction, SubsetSurfaceConstruction, SumSurfaceConstruction, SweepSurfacePayload,
@@ -22,7 +22,11 @@ rewrite_record!(ExtrusionSurfaceConstruction, []; {directrix, parameter_interval
 rewrite_record!(G2BlendSurfacePayload, []; {construction, cache});
 rewrite_record!(LawSurfacePayload, []; {construction});
 rewrite_record!(LinearSweepSurfaceConstruction, []; {directrix, direction});
-rewrite_record!(LoftSurfacePayload, []; {sections, parameters, closures, singularities, mode, bridge, cache});
+rewrite_enum!(LoftLayout<R>, [R]; {
+    Legacy {closures, singularities, mode, bridge, cache},
+    Revision {form},
+});
+rewrite_record!(LoftSurfacePayload, []; {sections, parameters, layout});
 rewrite_record!(NetSurfacePayload, []; {construction, cache});
 rewrite_record!(OffsetSurfaceConstruction, []; {support, distance, u_sense, v_sense, linear_support_extension, extension});
 rewrite_scalar!(OrderedOptionalRange);

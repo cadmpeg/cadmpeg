@@ -801,11 +801,12 @@ fn native_procedural_surface_definition(
             let closures = definition_payload.closures();
             let singularities = definition_payload.singularities();
             let mode = definition_payload.mode();
-            let bridge = definition_payload
-                .bridge()
-                .iter()
-                .map(cadmpeg_ir::geometry::lofts::LoftBridgeToken::to_raw)
-                .collect::<Vec<_>>();
+            let bridge = definition_payload.bridge().map(|bridge| {
+                bridge
+                    .iter()
+                    .map(cadmpeg_ir::geometry::lofts::LoftBridgeToken::to_raw)
+                    .collect::<Vec<_>>()
+            });
             encode_native_loft(
                 bytes,
                 target,
@@ -816,8 +817,8 @@ fn native_procedural_surface_definition(
                     parameters: &parameters,
                     closures,
                     singularities,
-                    mode: *mode,
-                    bridge: &bridge,
+                    mode,
+                    bridge: bridge.as_deref(),
                     solved_cache: Some(solved_cache),
                 },
             )?;
@@ -2320,14 +2321,10 @@ fn native_cacheless_procedural_surface_definition(
         }
     }
     if let ProceduralSurfaceDefinition::Loft(definition_payload) = procedural.definition() {
-        if let (sections, Some(form), parameters, closures, singularities, mode, bridge) = (
+        if let (sections, Some(form), parameters) = (
             definition_payload.sections(),
             definition_payload.revision_form(),
             definition_payload.parameters(),
-            definition_payload.closures(),
-            definition_payload.singularities(),
-            definition_payload.mode(),
-            definition_payload.bridge(),
         ) {
             if form.cache.parameterization().is_some() {
                 encode_native_loft(
@@ -2340,13 +2337,10 @@ fn native_cacheless_procedural_surface_definition(
                             .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw),
                         revision_form: Some(&form.to_raw()),
                         parameters: &parameters.to_raw(),
-                        closures,
-                        singularities,
-                        mode: *mode,
-                        bridge: &bridge
-                            .iter()
-                            .map(cadmpeg_ir::geometry::lofts::LoftBridgeToken::to_raw)
-                            .collect::<Vec<_>>(),
+                        closures: None,
+                        singularities: None,
+                        mode: None,
+                        bridge: None,
                         solved_cache: None,
                     },
                 )?;
@@ -3344,10 +3338,16 @@ struct LoftSurfaceRecord<'a> {
     sections: &'a [cadmpeg_ir::geometry::lofts::LoftSection; 2],
     revision_form: Option<&'a cadmpeg_ir::geometry::lofts::LoftRevisionForm>,
     parameters: &'a cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters,
-    closures: &'a [i64; 2],
-    singularities: &'a [i64; 2],
-    mode: i64,
-    bridge: &'a [cadmpeg_ir::geometry::lofts::LoftBridgeToken],
+    /// Legacy closure codes. The revision form does not state them; the
+    /// legacy encode writes `[0, 0]` when this is absent.
+    closures: Option<&'a [i64; 2]>,
+    /// Legacy singularity codes. The legacy encode writes `[0, 0]` when this
+    /// is absent.
+    singularities: Option<&'a [i64; 2]>,
+    /// Legacy mode. The legacy encode writes `0` when this is absent.
+    mode: Option<i64>,
+    /// Legacy bridge tokens. The legacy encode writes none when this is absent.
+    bridge: Option<&'a [cadmpeg_ir::geometry::lofts::LoftBridgeToken]>,
     solved_cache: Option<&'a NurbsSurface>,
 }
 
@@ -3409,6 +3409,10 @@ fn encode_native_loft(
             "legacy loft requires ordered parameter ranges".into(),
         ));
     };
+    let closures = closures.unwrap_or(&[0, 0]);
+    let singularities = singularities.unwrap_or(&[0, 0]);
+    let mode = mode.unwrap_or(0);
+    let bridge = bridge.unwrap_or(&[]);
     bytes.push(0x0f);
     native_ident(bytes, "loft_spl_sur")?;
     for (section, range) in sections.iter().zip(ranges) {

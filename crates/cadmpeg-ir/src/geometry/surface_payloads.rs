@@ -1352,6 +1352,47 @@ impl TryFrom<CompoundSurfacePayloadWire> for CompoundSurfacePayload {
     }
 }
 
+/// ASM loft record.
+///
+/// The legacy arm states closure codes, singularity codes, a mode, bridge
+/// tokens, and an optional solved-cache tolerance. The revision arm states
+/// the revision form and states no closure codes. A reader of an ASM loft
+/// record is what fills either arm.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(
+    serialize = "R: Serialize",
+    deserialize = "R: serde::de::DeserializeOwned"
+))]
+#[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+pub enum LoftLayout<R = f64> {
+    /// Pre-revision ASM loft fields.
+    Legacy {
+        /// Native closure codes of the two parameter directions.
+        closures: [i64; 2],
+        /// Native singularity codes of the two parameter directions.
+        singularities: [i64; 2],
+        /// Native loft mode code.
+        mode: i64,
+        /// Native bridge tokens in source order.
+        bridge: Vec<LoftBridgeToken<R>>,
+        /// Solved-cache fit contract this legacy record states, absent when
+        /// the record stated none.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_cache"
+        )]
+        cache: Option<LegacyCache>,
+    },
+    /// Revision-gated ASM loft form. This arm states no closure codes.
+    Revision {
+        /// Revision-gated loft form.
+        form: LoftRevisionForm<R>,
+    },
+}
+
 /// Admitted loft surface construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1362,15 +1403,9 @@ pub struct LoftSurfacePayload {
 
     parameters: SplineSurfaceParameters<FiniteReal>,
 
-    closures: [i64; 2],
-
-    singularities: [i64; 2],
-
-    mode: i64,
-
-    bridge: Vec<LoftBridgeToken<FiniteReal>>,
-
-    cache: CacheContract<LoftRevisionForm<FiniteReal>>,
+    /// ASM loft record. The legacy arm pairs with ordered parameter ranges.
+    /// The revision arm pairs with revision ranges and stores no closures.
+    layout: LoftLayout<FiniteReal>,
 }
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1382,59 +1417,80 @@ struct LoftSurfacePayloadWire {
     /// Spline surface parameters.
     parameters: SplineSurfaceParameters,
 
-    /// Native closure codes of the two parameter directions.
-    closures: [i64; 2],
-
-    /// Native singularity codes of the two parameter directions.
-    singularities: [i64; 2],
-
-    /// Native loft mode code.
-    mode: i64,
-
-    /// Native bridge tokens in source order.
-    bridge: Vec<LoftBridgeToken>,
-
-    /// Cache contract: the revision-gated loft form, or the legacy solved-cache tolerance this construction states instead.
-    cache: CacheContract<LoftRevisionForm>,
+    /// ASM loft record. The legacy arm pairs with ordered parameter ranges.
+    /// The revision arm pairs with revision ranges and stores no closures.
+    layout: LoftLayout,
 }
 impl LoftSurfacePayload {
     /// Admit the construction parameters.
+    ///
+    /// A legacy layout is admitted only with ordered ranges. A revision
+    /// layout is admitted only with revision ranges.
     pub fn try_new(
         sections: [LoftSection; 2],
         parameters: SplineSurfaceParameters,
-        closures: [i64; 2],
-        singularities: [i64; 2],
-        mode: i64,
-        bridge: Vec<LoftBridgeToken>,
-        cache: CacheContract<LoftRevisionForm>,
+        layout: LoftLayout,
     ) -> Result<Self, ProceduralGeometryError> {
         let [first, second] = sections;
-        let (Some(parameters), Some(first), Some(second), Some(cache), Some(bridge)) = (
-            parameters.admit().filter(|parameters| match parameters {
-                SplineSurfaceParameters::OrderedRanges { ranges } => ranges.iter().all(ordered),
-                SplineSurfaceParameters::RevisionRanges { .. } => true,
-            }),
-            first.admit(),
-            second.admit(),
-            cache.admit_form(LoftRevisionForm::admit),
-            bridge
-                .into_iter()
-                .map(LoftBridgeToken::admit)
-                .collect::<Option<Vec<_>>>(),
-        ) else {
+        let Some(parameters) = parameters.admit().filter(|parameters| match parameters {
+            SplineSurfaceParameters::OrderedRanges { ranges } => ranges.iter().all(ordered),
+            SplineSurfaceParameters::RevisionRanges { .. } => true,
+        }) else {
             return Err(ProceduralGeometryError::Payload(
                 "loft construction payload is invalid",
             ));
         };
-        let sections = [first, second];
+        let (Some(first), Some(second)) = (first.admit(), second.admit()) else {
+            return Err(ProceduralGeometryError::Payload(
+                "loft construction payload is invalid",
+            ));
+        };
+        let layout = match (&parameters, layout) {
+            (
+                SplineSurfaceParameters::OrderedRanges { .. },
+                LoftLayout::Legacy {
+                    closures,
+                    singularities,
+                    mode,
+                    bridge,
+                    cache,
+                },
+            ) => {
+                let Some(bridge) = bridge
+                    .into_iter()
+                    .map(LoftBridgeToken::admit)
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Err(ProceduralGeometryError::Payload(
+                        "loft construction payload is invalid",
+                    ));
+                };
+                LoftLayout::Legacy {
+                    closures,
+                    singularities,
+                    mode,
+                    bridge,
+                    cache,
+                }
+            }
+            (SplineSurfaceParameters::RevisionRanges { .. }, LoftLayout::Revision { form }) => {
+                let Some(form) = form.admit() else {
+                    return Err(ProceduralGeometryError::Payload(
+                        "loft construction payload is invalid",
+                    ));
+                };
+                LoftLayout::Revision { form }
+            }
+            _ => {
+                return Err(ProceduralGeometryError::Payload(
+                    "loft layout does not match its parameter ranges",
+                ));
+            }
+        };
         Ok(Self {
-            sections,
+            sections: [first, second],
             parameters,
-            closures,
-            singularities,
-            mode,
-            bridge,
-            cache,
+            layout,
         })
     }
     /// Return the sections.
@@ -1445,39 +1501,50 @@ impl LoftSurfacePayload {
     pub fn parameters(&self) -> &SplineSurfaceParameters<FiniteReal> {
         &self.parameters
     }
-    /// Return the closures.
-    pub fn closures(&self) -> &[i64; 2] {
-        &self.closures
+    /// Return the ASM loft record.
+    pub fn layout(&self) -> &LoftLayout<FiniteReal> {
+        &self.layout
     }
-    /// Return the singularities.
-    pub fn singularities(&self) -> &[i64; 2] {
-        &self.singularities
+    /// Return the closure codes. A revision form does not state them.
+    pub fn closures(&self) -> Option<&[i64; 2]> {
+        match &self.layout {
+            LoftLayout::Legacy { closures, .. } => Some(closures),
+            LoftLayout::Revision { .. } => None,
+        }
     }
-    /// Return the mode.
-    pub fn mode(&self) -> &i64 {
-        &self.mode
+    /// Return the singularity codes. A revision form does not state them.
+    pub fn singularities(&self) -> Option<&[i64; 2]> {
+        match &self.layout {
+            LoftLayout::Legacy { singularities, .. } => Some(singularities),
+            LoftLayout::Revision { .. } => None,
+        }
     }
-    /// Return the bridge.
-    pub fn bridge(&self) -> &Vec<LoftBridgeToken<FiniteReal>> {
-        &self.bridge
+    /// Return the mode. A revision form does not state it.
+    pub fn mode(&self) -> Option<i64> {
+        match &self.layout {
+            LoftLayout::Legacy { mode, .. } => Some(*mode),
+            LoftLayout::Revision { .. } => None,
+        }
+    }
+    /// Return the bridge tokens. A revision form does not state them.
+    pub fn bridge(&self) -> Option<&[LoftBridgeToken<FiniteReal>]> {
+        match &self.layout {
+            LoftLayout::Legacy { bridge, .. } => Some(bridge),
+            LoftLayout::Revision { .. } => None,
+        }
     }
     /// Return the revision form.
     pub const fn revision_form(&self) -> Option<&LoftRevisionForm<FiniteReal>> {
-        self.cache.form()
+        match &self.layout {
+            LoftLayout::Revision { form } => Some(form),
+            LoftLayout::Legacy { .. } => None,
+        }
     }
 }
 impl TryFrom<LoftSurfacePayloadWire> for LoftSurfacePayload {
     type Error = ProceduralGeometryError;
     fn try_from(wire: LoftSurfacePayloadWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.sections,
-            wire.parameters,
-            wire.closures,
-            wire.singularities,
-            wire.mode,
-            wire.bridge,
-            wire.cache,
-        )
+        Self::try_new(wire.sections, wire.parameters, wire.layout)
     }
 }
 
@@ -2206,14 +2273,20 @@ impl LoftSurfacePayload {
             super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
         >,
     > {
-        self.cache.form().map(|form| &form.cache)
+        match &self.layout {
+            LoftLayout::Revision { form } => Some(&form.cache),
+            LoftLayout::Legacy { .. } => None,
+        }
     }
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            self.cache.form_mut().map(|form| &mut form.cache),
+            match &mut self.layout {
+                LoftLayout::Revision { form } => Some(&mut form.cache),
+                LoftLayout::Legacy { .. } => None,
+            },
             write,
         )
     }
@@ -2524,20 +2597,23 @@ impl SumSurfaceConstruction {
 }
 
 impl LoftSurfacePayload {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
+    /// Solved-cache fit contract the legacy ASM record states, absent when
+    /// the record stated none or the layout is the revision form.
     #[must_use]
     pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self.cache.legacy_fit_tolerance() {
-            Some(fit_tolerance) => Some(LegacyCache { fit_tolerance }),
-            None => None,
+        match &self.layout {
+            LoftLayout::Legacy { cache, .. } => *cache,
+            LoftLayout::Revision { .. } => None,
         }
     }
 
-    /// Mutable legacy solved-cache slot, absent when a revision-gated form
-    /// states the tolerance instead.
+    /// Mutable legacy solved-cache slot, absent when the layout is the
+    /// revision form.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        self.cache.legacy_cache_mut().map(LegacyCacheSlot::Optional)
+        match &mut self.layout {
+            LoftLayout::Legacy { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),
+            LoftLayout::Revision { .. } => None,
+        }
     }
 }
 
