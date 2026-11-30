@@ -1048,7 +1048,7 @@ impl CodecBackend for FcstdCodec {
                 design::intermediate_payloads(&graph.objects, &graph.properties, &shape_payloads);
             let mut read = design::FileParameters {
                 parameters: Vec::new(),
-                spreadsheets: Vec::new(),
+                sheets: Vec::new(),
             };
             if ctx.depth() >= DecodeDepth::Design {
                 let (cycle_affected, design_losses, sketches, stated) = design::transfer(
