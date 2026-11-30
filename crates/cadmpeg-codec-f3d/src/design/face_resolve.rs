@@ -2053,6 +2053,22 @@ fn extrude_start_plane_geometry_candidates(
     Some(faces.iter().map(|face| face.id.clone()).collect())
 }
 
+/// The faces that `group` selects as a limit, by the faces of its operands.
+pub(crate) fn selected_limit(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+    operands: &[DesignFaceOperand],
+) -> Result<cadmpeg_ir::features::selections::FaceSelection, CodecError> {
+    use cadmpeg_ir::features::selections::FaceSelection;
+
+    let previous = scope.previous_history_state_id();
+    if let Some(selection) = resolved_historical_face_group(scope, previous, group, operands) {
+        return Ok(selection);
+    }
+    let resolved = resolved_face_group(group, operands)?;
+    Ok(resolved.unwrap_or_else(|| FaceSelection::Native(group.id.clone())))
+}
+
 pub(crate) fn extrude_profile_sketch_id(
     profile: &cadmpeg_ir::features::profiles::ProfileRef,
 ) -> Option<&cadmpeg_ir::sketches::SketchId> {

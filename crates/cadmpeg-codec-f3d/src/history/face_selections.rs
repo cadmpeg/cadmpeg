@@ -428,6 +428,21 @@ pub(super) fn face_selection_state<'a>(
     })
 }
 
+/// The state pair of an extrusion, whose states a chain of transitions can
+/// connect.
+pub(super) fn extrude_selection_state<'a>(
+    scope: &'a crate::records::feature::scope::DesignParameterScope,
+    scope_histories: &HashMap<String, String>,
+    histories: &[AsmHistory],
+) -> Option<FaceSelectionState<'a>> {
+    scope_selection_state(
+        scope,
+        scope_histories,
+        histories,
+        |history, [state, previous]| chain_connects(histories, history, state, previous),
+    )
+}
+
 /// The state pair of a scope. `spans` accepts a state that does not follow
 /// its preceding state in one transition.
 pub(super) fn scope_selection_state<'a>(
@@ -484,7 +499,16 @@ pub(super) fn extrude_spans_state_chain(
         cadmpeg_ir::features::FeatureDefinition::Operation(
             cadmpeg_ir::features::FeatureOperation::Extrude { .. }
         )
-    ) && super::output_chain::OutputChain::resolve(
+    ) && chain_connects(histories, history, state_id, previous_state_id)
+}
+
+fn chain_connects(
+    histories: &[AsmHistory],
+    history: &AsmHistory,
+    state_id: i64,
+    previous_state_id: i64,
+) -> bool {
+    super::output_chain::OutputChain::resolve(
         histories,
         state_id,
         previous_state_id,

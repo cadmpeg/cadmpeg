@@ -463,6 +463,7 @@ pub(crate) mod assembly_fixture;
 
 pub(crate) mod procedural_fixture;
 
+pub(crate) mod extrusion;
 pub(crate) mod history;
 
 pub(crate) mod history_stream;

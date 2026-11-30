@@ -3,119 +3,188 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
-use cadmpeg_ir::features::extents::{
-    AngularTermination, ExtrudeExtent, ExtrudeStart, LinearTermination,
-};
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::features::revolve::RevolveExtent;
 use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
 use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition, SketchId};
-use cadmpeg_ir::units::UnitVector3;
 
+use crate::design::extrude_travel::LimitGroups;
+use crate::design::extrusions::Extrusion;
+use crate::design::face_resolve::{resolved_body_recipe_selection, selected_limit};
 use crate::design::profile_select::resolved_sketch_profile_regions;
-use crate::history_records::AsmHistory;
+use crate::design::revolutions::Revolution;
+use crate::history::extrude_target::Targets;
 use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::path_features::DesignRevolveTravel;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::feature::swept_selection::{
     DesignProfileRegions, DesignSelectedProfile, DesignSelectedRegions, DesignSweptSelection,
 };
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
+use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 
-/// The sketches and the states that show what a scope selects.
+/// The records that show what a scope selects.
 pub(crate) struct Sources<'a> {
-    pub(crate) features: &'a [Feature],
+    pub(crate) scopes: &'a [DesignParameterScope],
+    pub(crate) groups: &'a [DesignConstructionOperandGroup],
+    pub(crate) faces: &'a [DesignFaceOperand],
+    pub(crate) bodies: &'a [DesignBodyRecipeOperand],
     pub(crate) sketches: &'a [Sketch],
     pub(crate) entities: &'a [SketchEntity],
-    pub(crate) operands: &'a [DesignFaceOperand],
-    pub(crate) histories: &'a [AsmHistory],
 }
 
-/// State the profile and the axis of each scope, and the faces of each group,
-/// that an extrusion or a revolution selects.
-pub(crate) fn bind(
-    scopes: &mut [DesignParameterScope],
-    groups: &mut [DesignConstructionOperandGroup],
+/// The profile and the axis of each scope, and the faces of each group, that
+/// an extrusion or a revolution selects.
+#[derive(Default)]
+pub(crate) struct Selected {
+    scopes: HashMap<String, DesignSweptSelection>,
+    groups: HashMap<String, DesignGroupSelection>,
+}
+
+/// What the extrusions, with the faces that some of them end at, and the
+/// revolutions select.
+pub(crate) fn read(
+    (extrusions, targets): (&[Extrusion<'_>], &Targets),
+    revolutions: &[Revolution<'_>],
     sources: &Sources<'_>,
-) {
-    let mut swept = HashMap::new();
-    let mut selected = HashMap::new();
-    for feature in sources.features {
-        let (FeatureDefinition::Operation(operation)
-        | FeatureDefinition::PostProcess { operation, .. }) = feature.evaluation.definition();
-        let (planar, axis, limits) = match operation {
-            FeatureOperation::Extrude {
-                profile,
-                start,
-                extent,
-                ..
-            } => (profile.planar(), None, extrude_limits(start, extent)),
-            FeatureOperation::Revolve { construction, .. } => (
-                construction.profile(),
-                construction.axis(),
-                construction.extent().map_or_else(Vec::new, revolve_limits),
-            ),
-            _ => continue,
-        };
+) -> Result<Selected, CodecError> {
+    let mut selected = Selected::default();
+    for extrusion in extrusions {
+        let planar = extrusion.profile.planar();
         let selection = DesignSweptSelection {
             profile: planar.and_then(|planar| profile(planar, sources)),
-            axis: axis.and_then(|axis| {
-                Some(AxisValue {
-                    origin: axis.origin,
-                    direction: UnitVector3::normalized_nonzero(axis.direction.into())?,
-                })
-            }),
+            axis: None,
         };
-        if let Some(native) = feature.native_ref.as_deref() {
-            if selection != DesignSweptSelection::default() {
-                swept.insert(native, selection);
-            }
+        selected.scope(extrusion.scope, selection);
+        if let Some((state, faces, native)) = planar.and_then(profile_faces) {
+            selected.faces(sources, extrusion.scope, (state, faces, native));
         }
-        let faces = limits.into_iter().filter_map(faces);
-        for (state, faces, native) in faces.chain(planar.and_then(profile_faces)) {
-            let state_id = scopes
-                .iter()
-                .filter_map(DesignParameterScope::previous_history_state_id)
-                .chain(
-                    sources
-                        .histories
-                        .iter()
-                        .flat_map(|history| history.states().iter().map(|state| state.state_id)),
-                )
-                .find(|id| names_state(&feature.id, *id, state));
-            let slots = faces
-                .iter()
-                .map(|face| face.as_str().rsplit(':').next()?.parse().ok())
-                .collect::<Option<Vec<i64>>>();
-            if let (Some(state_id), Some(slots)) = (state_id, slots) {
-                selected.insert(native, (state_id, slots));
+    }
+    for revolution in revolutions {
+        let profile = revolution.profile.as_ref();
+        let selection = DesignSweptSelection {
+            profile: profile.and_then(|planar| self::profile(planar, sources)),
+            axis: revolution.axis.clone(),
+        };
+        selected.scope(revolution.scope, selection);
+    }
+    for scope in sources.scopes {
+        for limit in limits(scope, targets, sources)? {
+            if let FaceSelection::Historical {
+                state,
+                faces,
+                native,
+            } = &limit
+            {
+                selected.faces(sources, scope, (state, faces.as_slice(), native.as_str()));
             }
         }
     }
-    for scope in scopes {
-        scope.swept_selection = swept.remove(scope.id.as_str());
+    Ok(selected)
+}
+
+impl Selected {
+    fn scope(&mut self, scope: &DesignParameterScope, selection: DesignSweptSelection) {
+        if selection != DesignSweptSelection::default() {
+            self.scopes.insert(scope.id.clone(), selection);
+        }
     }
-    for group in groups {
-        if let Some((state_id, slots)) = selected.remove(group.id.as_str()) {
-            group.selected = Some(DesignGroupSelection {
+
+    /// State `faces`, which the group `native` of `scope` selects in `state`.
+    fn faces(
+        &mut self,
+        sources: &Sources<'_>,
+        scope: &DesignParameterScope,
+        (state, faces, native): Faces<'_>,
+    ) {
+        let slot = |id: &str| id.rsplit(':').next()?.parse::<i64>().ok();
+        let feature = crate::ids::neutral_feature_id(scope);
+        let state_id = slot(state.as_str())
+            .filter(|id| crate::ids::feature_input_topology_id(&feature, *id) == *state);
+        let slots = faces.iter().map(|face| slot(face.as_str())).collect();
+        let group = sources.groups.iter().find(|group| group.id == native);
+        if let (Some(state_id), Some(slots), Some(group)) = (state_id, slots, group) {
+            let selection = DesignGroupSelection {
                 entity: DesignGroupEntity::Face,
                 state_id,
-                member_slots: member_slots(group, sources.operands),
+                member_slots: member_slots(group, sources.faces),
                 slots,
                 inferred: false,
-            });
+            };
+            self.groups.insert(native.to_owned(), selection);
         }
     }
+
+    /// State the selections on the records.
+    pub(crate) fn state(
+        mut self,
+        scopes: &mut [DesignParameterScope],
+        groups: &mut [DesignConstructionOperandGroup],
+    ) {
+        for scope in scopes {
+            scope.swept_selection = self.scopes.remove(scope.id.as_str());
+        }
+        for group in groups {
+            if let Some(selection) = self.groups.remove(group.id.as_str()) {
+                group.selected = Some(selection);
+            }
+        }
+    }
+}
+
+/// The faces that the limits of `scope` select.
+fn limits(
+    scope: &DesignParameterScope,
+    targets: &Targets,
+    sources: &Sources<'_>,
+) -> Result<Vec<FaceSelection>, CodecError> {
+    let groups = sources.groups.iter().filter(|group| {
+        native_stream(&group.id) == native_stream(&scope.id)
+            && group.scope_record_index == scope.record_index
+    });
+    let ends = match scope.payload() {
+        DesignScopePayload::Revolve(Some(stored)) => {
+            let DesignRevolveTravel::ToTargets(targets) = &stored.travel else {
+                return Ok(Vec::new());
+            };
+            let target = |group: &&DesignConstructionOperandGroup| {
+                targets.side_two.is_none() && group.record_index == targets.side_one.value
+            };
+            groups.filter(target).collect()
+        }
+        _ => match scope.extrude_prologue() {
+            Some(prologue) => {
+                let LimitGroups { start, ends } = LimitGroups::read(prologue, groups);
+                start.into_iter().chain(ends).collect()
+            }
+            None => Vec::new(),
+        },
+    };
+    let target = targets.get(scope.id.as_str());
+    ends.into_iter()
+        .map(|group| match target {
+            _ if group.extrude_face_role().is_none() => {
+                let body = resolved_body_recipe_selection(scope, group, sources.bodies);
+                Ok(body.unwrap_or_else(|| FaceSelection::Native(group.id.clone())))
+            }
+            Some(target)
+                if group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination) =>
+            {
+                Ok(target.clone())
+            }
+            _ => selected_limit(scope, group, sources.faces),
+        })
+        .collect()
 }
 
 /// The sketches that operands name regions of.
@@ -196,10 +265,6 @@ pub(crate) fn bind_operand_regions(
     }
 }
 
-fn names_state(feature: &FeatureId, id: i64, state: &FeatureInputTopologyId) -> bool {
-    crate::ids::feature_input_topology_id(feature, id) == *state
-}
-
 fn member_slots(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
@@ -221,57 +286,8 @@ fn member_slots(
         .collect()
 }
 
-fn extrude_limits<'a>(
-    start: &'a ExtrudeStart,
-    extent: &'a ExtrudeExtent,
-) -> Vec<&'a FaceSelection> {
-    let start = match start {
-        ExtrudeStart::FromFace { face, .. } => Some(face),
-        _ => None,
-    };
-    let sides = match extent {
-        ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => vec![side],
-        ExtrudeExtent::TwoSided { first, second } => vec![first, second],
-    };
-    let ends = sides
-        .into_iter()
-        .filter_map(|side| match &side.termination {
-            LinearTermination::ToFace { face, .. } => Some(face),
-            LinearTermination::ToShape { target } => Some(target),
-            _ => None,
-        });
-    start.into_iter().chain(ends).collect()
-}
-
-fn revolve_limits(extent: &RevolveExtent) -> Vec<&FaceSelection> {
-    let ends = match extent {
-        RevolveExtent::OneSided { termination } | RevolveExtent::Symmetric { termination } => {
-            vec![termination]
-        }
-        RevolveExtent::TwoSided { first, second } => vec![first, second],
-    };
-    ends.into_iter()
-        .filter_map(|end| match end {
-            AngularTermination::ToFace { face, .. } => Some(face),
-            AngularTermination::ToShape { target } => Some(target),
-            _ => None,
-        })
-        .collect()
-}
-
 /// A history state, faces of it, and the group that selects them.
 type Faces<'a> = (&'a FeatureInputTopologyId, &'a [HistoricalFaceId], &'a str);
-
-fn faces(selection: &FaceSelection) -> Option<Faces<'_>> {
-    match selection {
-        FaceSelection::Historical {
-            state,
-            faces,
-            native,
-        } => Some((state, faces.as_slice(), native.as_str())),
-        _ => None,
-    }
-}
 
 fn profile_faces(profile: &PlanarProfileRef) -> Option<Faces<'_>> {
     let PlanarProfileRef::HistoricalFaces {

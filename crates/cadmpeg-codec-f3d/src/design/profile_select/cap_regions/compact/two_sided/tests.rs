@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
+use crate::test_support::extrusion::distance;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::sketches::{
     SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
     SketchPlacement, SketchProfiles,
@@ -11,17 +11,8 @@ use cadmpeg_ir::sketches::{
 
 const TOLERANCE: f64 = 1.0e-6;
 
-fn extent(first: f64, second: f64) -> ExtrudeExtent {
-    let side = |length| ExtrudeSide {
-        termination: LinearTermination::Blind {
-            length: NonZeroLength::new(length).unwrap(),
-        },
-        draft: None,
-    };
-    ExtrudeExtent::TwoSided {
-        first: side(first),
-        second: side(second),
-    }
+fn extent(first: f64, second: f64) -> TravelSides {
+    TravelSides::Two(distance(first), distance(second))
 }
 
 fn prism(low: f64, high: f64) -> AsmHistoricalTopology {
@@ -43,8 +34,8 @@ fn prism(low: f64, high: f64) -> AsmHistoricalTopology {
 fn select(
     before: AsmHistoricalTopology,
     after: AsmHistoricalTopology,
-    extent: &ExtrudeExtent,
-    direction: &ExtrudeDirection,
+    extent: &TravelSides,
+    direction: bool,
 ) -> Option<PlanarProfileRef> {
     select_with_ambiguity(before, after, extent, direction, false)
 }
@@ -52,8 +43,8 @@ fn select(
 fn select_with_ambiguity(
     before: AsmHistoricalTopology,
     after: AsmHistoricalTopology,
-    extent: &ExtrudeExtent,
-    direction: &ExtrudeDirection,
+    extent: &TravelSides,
+    direction: bool,
     ambiguous: bool,
 ) -> Option<PlanarProfileRef> {
     let sketch = Sketch {
@@ -163,11 +154,11 @@ fn select_with_ambiguity(
                 ctx,
             },
             (2, 1),
-            Sweep {
-                operation: &BooleanOp::Join,
-                start: &ExtrudeStart::ProfilePlane {},
-                direction,
-                extent,
+            &ExtrudeTravel {
+                operation: DesignExtrudeOperation::Join,
+                reversed: Some(direction),
+                start: TravelStart::ProfilePlane,
+                sides: extent.clone(),
             },
         );
         assert!(work.assumed_flags().into_iter().all(|flag| !flag));
@@ -188,89 +179,82 @@ fn parallel_plane_offsets_select_one_positive_travel_reading() {
             })
             .collect();
         travel(
-            Sweep {
-                operation: &BooleanOp::Join,
-                start: &ExtrudeStart::ProfilePlane {},
-                direction,
-                extent: &extent(first, second),
+            &ExtrudeTravel {
+                operation: DesignExtrudeOperation::Join,
+                reversed: Some(direction),
+                start: TravelStart::ProfilePlane,
+                sides: extent(first, second),
             },
             &planes,
             TOLERANCE,
         )
     };
-    let normal = ExtrudeDirection::ProfileNormal {};
-    let reversed = ExtrudeDirection::ReversedProfileNormal {};
-    assert_eq!(run(3.0, 2.0, &normal, &[-2.0, 3.0]), Some((-2.0, 3.0)));
-    assert_eq!(run(3.0, 2.0, &reversed, &[-3.0, 2.0]), Some((-3.0, 2.0)));
-    assert_eq!(run(3.0, 2.0, &normal, &[2.0, 3.0]), Some((2.0, 3.0)));
-    assert_eq!(run(3.0, 2.0, &reversed, &[-3.0, -2.0]), Some((-3.0, -2.0)));
-    assert_eq!(run(-3.0, 2.0, &normal, &[-2.0, 3.0]), None);
-    assert_eq!(run(3.0, -2.0, &normal, &[2.0, 3.0]), None);
-    assert_eq!(run(3.0, 2.0, &normal, &[-2.0, 2.0, 3.0]), None);
-    assert_eq!(run(3.0, 2.0, &normal, &[-1.0, 3.0]), None);
-    assert_eq!(run(3.0, 3.0, &normal, &[3.0]), None);
-    assert_eq!(run(3.0, 3.0, &normal, &[-3.0, 3.0]), Some((-3.0, 3.0)));
+    let normal = false;
+    let reversed = true;
+    assert_eq!(run(3.0, 2.0, normal, &[-2.0, 3.0]), Some((-2.0, 3.0)));
+    assert_eq!(run(3.0, 2.0, reversed, &[-3.0, 2.0]), Some((-3.0, 2.0)));
+    assert_eq!(run(3.0, 2.0, normal, &[2.0, 3.0]), Some((2.0, 3.0)));
+    assert_eq!(run(3.0, 2.0, reversed, &[-3.0, -2.0]), Some((-3.0, -2.0)));
+    assert_eq!(run(-3.0, 2.0, normal, &[-2.0, 3.0]), None);
+    assert_eq!(run(3.0, -2.0, normal, &[2.0, 3.0]), None);
+    assert_eq!(run(3.0, 2.0, normal, &[-2.0, 2.0, 3.0]), None);
+    assert_eq!(run(3.0, 2.0, normal, &[-1.0, 3.0]), None);
+    assert_eq!(run(3.0, 3.0, normal, &[3.0]), None);
+    assert_eq!(run(3.0, 3.0, normal, &[-3.0, 3.0]), Some((-3.0, 3.0)));
 }
 
 #[test]
 fn both_end_caps_certify_the_same_atomic_regions() {
-    let normal = ExtrudeDirection::ProfileNormal {};
+    let normal = false;
     let empty = AsmHistoricalTopology::default;
-    let selected = select(empty(), prism(-2.0, 3.0), &extent(3.0, 2.0), &normal).unwrap();
+    let selected = select(empty(), prism(-2.0, 3.0), &extent(3.0, 2.0), normal).unwrap();
     let PlanarProfileRef::SketchRegions { regions, .. } = selected else {
         panic!("two directed atomic regions");
     };
     assert_eq!(regions.len(), 2);
-    assert!(select(empty(), prism(-2.0, 3.0), &extent(3.0, 1.0), &normal).is_none());
-    assert!(select(empty(), prism(-2.0, 3.0), &extent(2.0, 2.0), &normal).is_none());
-    assert!(select(empty(), prism(0.0, 3.0), &extent(3.0, 2.0), &normal).is_none());
-    assert!(select(
-        empty(),
-        prism(-3.0, 2.0),
-        &extent(3.0, 2.0),
-        &ExtrudeDirection::ReversedProfileNormal {}
-    )
-    .is_some());
+    assert!(select(empty(), prism(-2.0, 3.0), &extent(3.0, 1.0), normal).is_none());
+    assert!(select(empty(), prism(-2.0, 3.0), &extent(2.0, 2.0), normal).is_none());
+    assert!(select(empty(), prism(0.0, 3.0), &extent(3.0, 2.0), normal).is_none());
+    assert!(select(empty(), prism(-3.0, 2.0), &extent(3.0, 2.0), true).is_some());
     let mut unmatched = prism(-2.0, 3.0);
     unmatched.surface_planes[0].origin.z = -1.0;
-    assert!(select(empty(), unmatched, &extent(3.0, 2.0), &normal).is_none());
+    assert!(select(empty(), unmatched, &extent(3.0, 2.0), normal).is_none());
 }
 
 #[test]
 fn a_join_checks_updated_caps_and_laterals_on_both_sides() {
-    let normal = ExtrudeDirection::ProfileNormal {};
+    let normal = false;
     let before = || prism(-1.0, 1.0);
-    assert!(select(before(), prism(-2.0, 3.0), &extent(3.0, 2.0), &normal).is_some());
+    assert!(select(before(), prism(-2.0, 3.0), &extent(3.0, 2.0), normal).is_some());
     let mut unsupported = prism(-2.0, 3.0);
     unsupported.surface_planes[2].origin.y = 0.5;
-    assert!(select(before(), unsupported, &extent(3.0, 2.0), &normal).is_none());
+    assert!(select(before(), unsupported, &extent(3.0, 2.0), normal).is_none());
     let mut unsupported_before = before();
     unsupported_before.surface_planes[2].origin.y = 0.5;
     assert!(select(
         unsupported_before,
         prism(-2.0, 3.0),
         &extent(3.0, 2.0),
-        &normal
+        normal
     )
     .is_none());
 }
 
 #[test]
 fn incomplete_and_non_unique_transitions_retain_the_native_selection() {
-    let normal = ExtrudeDirection::ProfileNormal {};
+    let normal = false;
     let empty = AsmHistoricalTopology::default;
     assert!(
-        select_with_ambiguity(empty(), prism(-2.0, 3.0), &extent(3.0, 2.0), &normal, true)
-            .is_none()
+        select_with_ambiguity(empty(), prism(-2.0, 3.0), &extent(3.0, 2.0), normal, true).is_none()
     );
     let mut incomplete = prism(-2.0, 3.0);
     incomplete.face_loops.retain(|row| row.owner_ref != 0);
-    assert!(select(empty(), incomplete, &extent(3.0, 2.0), &normal).is_none());
+    assert!(select(empty(), incomplete, &extent(3.0, 2.0), normal).is_none());
     assert!(select(
         prism(-2.0, 3.0),
         prism(-2.0, 3.0),
         &extent(3.0, 2.0),
-        &normal
+        normal
     )
     .is_none());
     let mut outside = prism(-1.0, 1.0);
@@ -284,12 +268,12 @@ fn incomplete_and_non_unique_transitions_retain_the_native_selection() {
         row.origin.x *= 1.5;
         row.direction.x *= 1.5;
     }
-    assert!(select(outside, prism(-2.0, 3.0), &extent(3.0, 2.0), &normal).is_none());
+    assert!(select(outside, prism(-2.0, 3.0), &extent(3.0, 2.0), normal).is_none());
 }
 
 #[test]
 fn a_join_checks_deleted_faces_and_inserted_replacements() {
-    let normal = ExtrudeDirection::ProfileNormal {};
+    let normal = false;
     let before = || {
         let mut topology = prism(-1.0, 1.0);
         for face in &mut topology.faces {
@@ -303,36 +287,18 @@ fn a_join_checks_deleted_faces_and_inserted_replacements() {
         }
         topology
     };
-    assert!(select(before(), prism(-2.0, 3.0), &extent(3.0, 2.0), &normal).is_some());
+    assert!(select(before(), prism(-2.0, 3.0), &extent(3.0, 2.0), normal).is_some());
     let mut outside = before();
     outside.surface_planes[0].origin.z = -4.0;
-    assert!(select(outside, prism(-2.0, 3.0), &extent(3.0, 2.0), &normal).is_none());
+    assert!(select(outside, prism(-2.0, 3.0), &extent(3.0, 2.0), normal).is_none());
 }
 
 #[test]
 fn positive_blind_sides_can_certify_either_geometric_interval() {
     let empty = AsmHistoricalTopology::default;
-    assert!(select(
-        empty(),
-        prism(2.0, 3.0),
-        &extent(3.0, 2.0),
-        &ExtrudeDirection::ProfileNormal {}
-    )
-    .is_some());
-    assert!(select(
-        empty(),
-        prism(-3.0, -2.0),
-        &extent(3.0, 2.0),
-        &ExtrudeDirection::ReversedProfileNormal {}
-    )
-    .is_some());
-    assert!(select(
-        empty(),
-        prism(-3.0, 2.0),
-        &extent(3.0, 2.0),
-        &ExtrudeDirection::ReversedProfileNormal {}
-    )
-    .is_some());
+    assert!(select(empty(), prism(2.0, 3.0), &extent(3.0, 2.0), false).is_some());
+    assert!(select(empty(), prism(-3.0, -2.0), &extent(3.0, 2.0), true).is_some());
+    assert!(select(empty(), prism(-3.0, 2.0), &extent(3.0, 2.0), true).is_some());
 }
 
 #[test]
@@ -341,7 +307,7 @@ fn ambiguous_end_offsets_retain_the_native_selection() {
         AsmHistoricalTopology::default(),
         prism(-TOLERANCE / 4.0, 3.0),
         &extent(3.0, TOLERANCE / 4.0),
-        &ExtrudeDirection::ProfileNormal {},
+        false,
     )
     .is_none());
 }

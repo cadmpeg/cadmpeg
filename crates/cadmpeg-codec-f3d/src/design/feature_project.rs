@@ -124,7 +124,7 @@ mod contour;
 mod delete_face;
 mod draft;
 mod edge_flange;
-mod extrude;
+pub(crate) mod extrude;
 mod fillet;
 mod fillet_sets;
 mod fold;

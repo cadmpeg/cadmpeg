@@ -1,27 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::extents::ExtrudeDirection;
-use cadmpeg_ir::features::extents::ExtrudeSide;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::ProfileRef;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::FeatureContent;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::sketches::{
     SketchEntityId, SketchEntityUse, SketchGeometry, SketchPlacement, SketchProfiles,
 };
 
 use super::*;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
-    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
-};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::design::face_resolve::historical_face_selection_with_native;
+use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
+use crate::records::feature::scope::DesignExtrudeScope;
+use crate::records::topology::construction::DesignConstructionOperandRole;
+use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
+use crate::test_support::extrusion::{group, new_body, prologue};
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:scope#80";
-const GROUP: &str = "f3d:Design/BulkStream.dat:operand-group#90";
+const GROUP: &str = "f3d:Design/BulkStream.dat:group#90";
 
 fn curve(name: usize) -> SketchEntityId {
     SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap()
@@ -72,114 +66,65 @@ fn boundary(names: &[usize]) -> Vec<BoundaryUse> {
         .collect()
 }
 
-fn group() -> DesignConstructionOperandGroup {
-    DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: GROUP.into(),
-        scope_record_index: 80,
-        scope_reference_ordinal: 4,
-        record_index: 90,
-        byte_offset: 900,
-        class_tag: "317".to_owned().try_into().unwrap(),
-        members: vec![crate::records::identity::Located {
-            value: 201,
-            offset: 926,
-        }],
-        lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 921,
-                opaque_index: 1,
-                opaque_index_offset: 971,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 975,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
-        role_offset: 953,
-        paired_class_tag: "318".to_owned().try_into().unwrap(),
-        paired_byte_offset: 1000,
-    })
-    .unwrap()
-}
-
-/// An extrusion of `profile` to faces of the state 4 that the group selects.
-fn extrusion(profile: PlanarProfileRef, slots: &[i64]) -> Feature {
-    let id = FeatureId::mint("f3d:model:feature#extrude").unwrap();
-    let prefix = crate::ids::feature_input_prefix(&id, 4);
-    let faces = slots
-        .iter()
-        .map(|slot| crate::ids::history_input_face_id(&prefix, *slot))
-        .collect();
-    let state = crate::ids::feature_input_topology_id(&id, 4);
-    let termination = LinearTermination::ToFace {
-        face: FaceSelection::historical(state, faces, GROUP.into()).unwrap(),
-        offset: None,
-    };
-    let operation = FeatureOperation::Extrude {
-        profile: ProfileRef::Planar(profile),
-        direction: ExtrudeDirection::default(),
-        start: ExtrudeStart::ProfilePlane {},
-        extent: ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination,
-                draft: None,
-            },
-        },
-        op: BooleanOp::NewBody,
-        solid: None,
-        face_maker: None,
-        inner_wire_taper: None,
-        length_along_profile_normal: None,
-        allow_multi_profile_faces: None,
-    };
-    Feature {
-        product_definition: None,
-        id,
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        native_ref: Some(SCOPE.into()),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation)),
-    }
-}
-
 struct Bound {
     profile: Option<DesignSelectedProfile>,
     group: Option<DesignGroupSelection>,
 }
 
-fn bound(profile: PlanarProfileRef, sketch: Sketch, entities: &[SketchEntity]) -> Bound {
-    let mut scope = DesignParameterScope::empty(SCOPE, DesignFeatureKind::Extrude, 80);
+fn scope() -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        SCOPE,
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_prologue: Some(prologue(
+                DesignExtrudeExtent::OneSidedToFace,
+                DesignExtrudeStart::ProfilePlane,
+            )),
+            ..DesignExtrudeScope::default()
+        })),
+        80,
+    );
     scope
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(4);
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let mut scopes = [scope];
-    let mut groups = [group()];
-    let sources = Sources {
-        features: &[extrusion(profile, &[7, 9])],
-        sketches: &[sketch],
-        entities,
-        operands: &[],
-        histories: &[],
+    scope
+}
+
+/// What an extrusion of `profile` with one group of faces states, where the
+/// history gives `target` as the faces that it ends at.
+fn bound(
+    profile: PlanarProfileRef,
+    target: Option<FaceSelection>,
+    sketch: Sketch,
+    entities: &[SketchEntity],
+) -> Bound {
+    let mut scopes = [scope()];
+    let role = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::Faces,
+        usage: DesignExtrudeFaceRole::Termination,
     };
-    bind(&mut scopes, &mut groups, &sources);
+    let mut groups = [group(80, 90, &[91], role)];
+    let selected = {
+        let extrusion = new_body(&scopes[0], ProfileRef::Planar(profile));
+        let sources = Sources {
+            scopes: &scopes,
+            groups: &groups,
+            faces: &[],
+            bodies: &[],
+            sketches: &[sketch],
+            entities,
+        };
+        let targets = target.map(|target| (SCOPE.to_owned(), target));
+        read(
+            (&[extrusion], &targets.into_iter().collect()),
+            &[],
+            &sources,
+        )
+        .unwrap()
+    };
+    selected.state(&mut scopes, &mut groups);
     let [scope] = scopes;
     let [group] = groups;
     Bound {
@@ -190,20 +135,31 @@ fn bound(profile: PlanarProfileRef, sketch: Sketch, entities: &[SketchEntity]) -
 
 #[test]
 fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
-    let sketch = sketch(1);
-    let id = sketch.id.clone();
-    let bound = bound(PlanarProfileRef::Sketch(id.clone()), sketch, &[]);
-    assert_eq!(
-        bound.group,
-        Some(DesignGroupSelection {
-            entity: DesignGroupEntity::Face,
-            state_id: 4,
-            member_slots: vec![None],
-            slots: vec![7, 9],
-            inferred: false,
-        })
-    );
-    assert_eq!(bound.profile, Some(DesignSelectedProfile::Sketch(id)));
+    let selected = historical_face_selection_with_native(&scope(), 4, vec![7, 9], GROUP.into());
+    let Some(FaceSelection::Historical { state, faces, .. }) = selected.clone() else {
+        panic!("expected faces of a state")
+    };
+    let faces = PlanarProfileRef::HistoricalFaces {
+        state,
+        faces,
+        native: vec![GROUP.to_owned()].try_into().unwrap(),
+    };
+    let expected = DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 4,
+        member_slots: vec![None],
+        slots: vec![7, 9],
+        inferred: false,
+    };
+    let whole = PlanarProfileRef::Sketch(sketch(1).id);
+    let profiled = bound(faces, None, sketch(1), &[]);
+    assert_eq!(profiled.group.as_ref(), Some(&expected));
+    assert_eq!(profiled.profile, None);
+    let limited = bound(whole.clone(), selected, sketch(1), &[]);
+    assert_eq!(limited.group, Some(expected));
+    let id = DesignSelectedProfile::Sketch(sketch(1).id);
+    assert_eq!(limited.profile, Some(id));
+    assert_eq!(bound(whole, None, sketch(1), &[]).group, None);
 }
 
 #[test]
@@ -213,7 +169,7 @@ fn the_selected_loops_are_the_rings_of_a_region() {
         sketch: sketch(1).id,
         regions: vec![region].try_into().unwrap(),
     };
-    let bound = bound(profile, sketch(2), &[]);
+    let bound = bound(profile, None, sketch(2), &[]);
     let expected = DesignSelectedProfile::Regions(DesignSelectedRegions {
         sketch: sketch(1).id,
         regions: vec![SketchRegion {
@@ -233,7 +189,7 @@ fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
             sketch: sketch.id.clone(),
             profiles: vec![0].try_into().unwrap(),
         };
-        bound(profile, sketch, entities).profile
+        bound(profile, None, sketch, entities).profile
     };
     let mut construction = circle(1);
     construction.construction = true;

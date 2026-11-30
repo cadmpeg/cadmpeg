@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve extrude profile selections against sketch regions.
 
+use crate::design::extrusions::Extrusion;
+use crate::design::revolutions::Revolution;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
@@ -478,75 +481,52 @@ pub(crate) fn bind_surface_trim_sketch_selections(
     }
 }
 
-pub(crate) fn has_to_termination(extent: &cadmpeg_ir::features::extents::ExtrudeExtent) -> bool {
-    let check_side = |side: &cadmpeg_ir::features::extents::ExtrudeSide| {
-        matches!(
-            side.termination,
-            cadmpeg_ir::features::extents::LinearTermination::ToFace { .. }
-                | cadmpeg_ir::features::extents::LinearTermination::ToPlane { .. }
-                | cadmpeg_ir::features::extents::LinearTermination::ToShape { .. }
-                | cadmpeg_ir::features::extents::LinearTermination::ThroughNext { .. }
-        )
-    };
-    match extent {
-        cadmpeg_ir::features::extents::ExtrudeExtent::OneSided { side } => check_side(side),
-        cadmpeg_ir::features::extents::ExtrudeExtent::TwoSided { first, second } => {
-            check_side(first) || check_side(second)
-        }
-        cadmpeg_ir::features::extents::ExtrudeExtent::Symmetric { side } => check_side(side),
-    }
-}
-
+/// Resolve the profile of each extrusion to the part of its sketch that it
+/// selects.
 pub(crate) fn bind_extrude_profile_selections(
-    features: &mut [cadmpeg_ir::features::Feature],
-    scopes: &[DesignParameterScope],
-    groups: &[DesignExtrudeSelectionGroup],
-    members: &[DesignExtrudeSelectionMember],
-    sketches: &[cadmpeg_ir::sketches::Sketch],
-    curve_resolution: &SketchCurveSelectionResolution<'_>,
-    resolution: ExtrudeProfileResolution<'_>,
+    extrusions: &mut [Extrusion<'_>],
+    inputs: &ExtrudeBindInputs<'_>,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let inputs = ExtrudeBindInputs {
-        scopes,
-        groups,
-        members,
-        sketches,
-        curve_resolution,
-        resolution,
-    };
     let mut losses = Vec::new();
-    for feature in features {
-        bind_one_extrude_profile_selection(feature, &inputs, &mut losses)?;
+    for extrusion in extrusions {
+        bind_one_extrude_profile_selection(extrusion, inputs, &mut losses)?;
     }
     Ok(losses)
 }
 
-struct ExtrudeBindInputs<'a> {
-    scopes: &'a [DesignParameterScope],
-    groups: &'a [DesignExtrudeSelectionGroup],
-    members: &'a [DesignExtrudeSelectionMember],
-    sketches: &'a [cadmpeg_ir::sketches::Sketch],
-    curve_resolution: &'a SketchCurveSelectionResolution<'a>,
-    resolution: ExtrudeProfileResolution<'a>,
+pub(crate) struct ExtrudeBindInputs<'a> {
+    pub(crate) groups: &'a [DesignExtrudeSelectionGroup],
+    pub(crate) members: &'a [DesignExtrudeSelectionMember],
+    pub(crate) sketches: &'a [cadmpeg_ir::sketches::Sketch],
+    pub(crate) curve_resolution: &'a SketchCurveSelectionResolution<'a>,
+    pub(crate) resolution: ExtrudeProfileResolution<'a>,
 }
 
 fn bind_one_extrude_profile_selection(
-    feature: &mut cadmpeg_ir::features::Feature,
+    extrusion: &mut Extrusion<'_>,
     inputs: &ExtrudeBindInputs<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let ExtrudeBindInputs {
-        scopes,
         groups,
         members,
         sketches,
         curve_resolution,
         resolution,
     } = *inputs;
+    let Extrusion {
+        scope,
+        feature: feature_id,
+        profile,
+        travel,
+        properties,
+    } = extrusion;
+    let scope = *scope;
+    let travel = &*travel;
+    let cut = travel.operation == DesignExtrudeOperation::Cut;
+    let is_to_termination = travel.sides.limited();
     {
-        let mut edit_result = Ok(());
         let mut to_distance_info = None;
         let mut historical_face_sketch_info: Option<(String, String)> = None;
         let mut historical_face_offset_info: Option<f64> = None;
@@ -554,646 +534,639 @@ fn bind_one_extrude_profile_selection(
         // A same-sketch profile group whose bind-time loss was deferred stays
         // unresolved unless its regions compose below.
         let mut unresolved_profile_group = false;
-        feature.evaluation.edit(|definition, _| {
-            edit_result = (|| -> Result<(), CodecError> {
-                'feature_edit: {
-                    let Some(scope) = feature.native_ref.as_deref() else {
-                        break 'feature_edit;
-                    };
-                    let Some(scope) = scopes.iter().find(|candidate| candidate.id == scope) else {
-                        break 'feature_edit;
-                    };
-                    unresolved_profile_group = scope
-                        .extrude_native_profiles()
-                        .is_some_and(composable_sketch_profiles);
-                    let scoped_histories = histories_for_scope(
-                        &scope.id,
-                        resolution.scope_histories,
-                        resolution.histories,
+        let edit_result = (|| -> Result<(), CodecError> {
+            'feature_edit: {
+                unresolved_profile_group = scope
+                    .extrude_native_profiles()
+                    .is_some_and(composable_sketch_profiles);
+                let scoped_histories = histories_for_scope(
+                    &scope.id,
+                    resolution.scope_histories,
+                    resolution.histories,
+                );
+                let scoped_resolution = resolution.scoped(scoped_histories);
+                let effective_previous_history_state_id =
+                    crate::history::history_states::effective_scope_previous_history_state_id(
+                        scope,
+                        scoped_histories,
                     );
-                    let scoped_resolution = resolution.scoped(scoped_histories);
-                    let effective_previous_history_state_id =
-                        crate::history::history_states::effective_scope_previous_history_state_id(
-                            scope,
-                            scoped_histories,
-                        );
-                    let mut matching_groups = Vec::new();
-                    for group in groups.iter().filter(|group| {
-                        native_stream(&group.id) == native_stream(&scope.id)
+                let mut matching_groups = Vec::new();
+                for group in groups.iter().filter(|group| {
+                    native_stream(&group.id) == native_stream(&scope.id)
+                        && group.scope_record_index == scope.record_index
+                }) {
+                    matching_groups.push(group);
+                }
+                matching_groups.sort_by(|left, right| {
+                    left.scope_reference_ordinal
+                        .cmp(&right.scope_reference_ordinal)
+                });
+                if let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile {
+                    let mut entity_groups = curve_resolution.groups.iter().filter(|group| {
+                        group.id == *native
+                            && native_stream(&group.id) == native_stream(&scope.id)
                             && group.scope_record_index == scope.record_index
-                    }) {
-                        matching_groups.push(group);
-                    }
-                    matching_groups.sort_by(|left, right| {
-                        left.scope_reference_ordinal
-                            .cmp(&right.scope_reference_ordinal)
                     });
-                    let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                        profile,
-                        extent,
-                        start,
-                        direction,
-                        op,
-                        ..
-                    }) = definition
-                    else {
-                        break 'feature_edit;
+                    let typed_group = match (entity_groups.next(), entity_groups.next()) {
+                        (Some(group), None) => Some(group),
+                        _ => None,
                     };
-                    let cut = matches!(op, cadmpeg_ir::features::operation_settings::BooleanOp::Cut);
-                    let is_to_termination = has_to_termination(extent);
-                    if let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile {
-                        let mut entity_groups = curve_resolution.groups.iter().filter(|group| {
-                            group.id == *native
-                                && native_stream(&group.id) == native_stream(&scope.id)
-                                && group.scope_record_index == scope.record_index
-                        });
-                        let typed_group = match (entity_groups.next(), entity_groups.next()) {
-                            (Some(group), None) => Some(group),
-                            _ => None,
-                        };
-                        let live = typed_group.and_then(|group| {
-                            live_profile_members(group, curve_resolution.profile_curves)
-                        });
-                        for record_index in live.iter().flat_map(|live| &live.lost_members) {
-                            losses.push(
+                    let live = typed_group.and_then(|group| {
+                        live_profile_members(group, curve_resolution.profile_curves)
+                    });
+                    for record_index in live.iter().flat_map(|live| &live.lost_members) {
+                        losses.push(
                                 crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost.note(format!(
-                                    "Feature {} profile member record {record_index}: its status record references a lost profile-reference record, and the member contributes a region only when the complete group resolves.",
-                                    feature.id
-                                )),
+                                    "Feature {feature_id} profile member record {record_index}: its status record references a lost profile-reference record, and the member contributes a region only when the complete group resolves."
+)),
                             );
-                        }
-                        let full_resolution = curve_resolution.path_resolution();
-                        let live_resolution = live
-                            .as_ref()
-                            .filter(|live| !live.group.members().is_empty())
-                            .map(|live| {
-                                let mut resolution = curve_resolution.path_resolution();
-                                resolution.profile_curves = &live.profile_curves;
-                                (&live.group, resolution)
-                            });
-                        let candidates: Vec<_> = typed_group
-                            .map(|group| (group, &full_resolution))
-                            .into_iter()
-                            .chain(
-                                live_resolution
-                                    .as_ref()
-                                    .map(|(group, resolution)| (*group, resolution)),
-                            )
-                            .collect();
-                        for &(group, path_resolution) in &candidates {
-                            if let Some(selection) =
-                                resolve_entity_selection_profile(group, path_resolution)
-                            {
-                                *profile = selection;
-                                if is_to_termination {
-                                    if let (
-                                        Some(state_id),
-                                        Some(prev_state_id),
-                                        ProfileRef::Planar(
-                                            PlanarProfileRef::Sketch(sk_id)
-                                            | PlanarProfileRef::SketchProfiles {
-                                                sketch: sk_id, ..
-                                            }
-                                            | PlanarProfileRef::SketchRegions {
-                                                sketch: sk_id, ..
-                                            }
-                                            | PlanarProfileRef::SketchSelection {
-                                                sketch: sk_id, ..
-                                            },
-                                        ),
-                                    ) = (
-                                        scope.history_state_id(),
-                                        effective_previous_history_state_id,
-                                        &*profile,
-                                    ) {
-                                        if let Some(sk) = sketches.iter().find(|s| &s.id == sk_id) {
-                                            to_distance_info = historical_extrude_to_distance(
-                                                sk,
-                                                0.0,
-                                                scoped_histories,
-                                                state_id,
-                                                prev_state_id,
-                                            );
-                                        }
+                    }
+                    let full_resolution = curve_resolution.path_resolution();
+                    let live_resolution = live
+                        .as_ref()
+                        .filter(|live| !live.group.members().is_empty())
+                        .map(|live| {
+                            let mut resolution = curve_resolution.path_resolution();
+                            resolution.profile_curves = &live.profile_curves;
+                            (&live.group, resolution)
+                        });
+                    let candidates: Vec<_> = typed_group
+                        .map(|group| (group, &full_resolution))
+                        .into_iter()
+                        .chain(
+                            live_resolution
+                                .as_ref()
+                                .map(|(group, resolution)| (*group, resolution)),
+                        )
+                        .collect();
+                    for &(group, path_resolution) in &candidates {
+                        if let Some(selection) =
+                            resolve_entity_selection_profile(group, path_resolution)
+                        {
+                            *profile = selection;
+                            if is_to_termination {
+                                if let (
+                                    Some(state_id),
+                                    Some(prev_state_id),
+                                    ProfileRef::Planar(
+                                        PlanarProfileRef::Sketch(sk_id)
+                                        | PlanarProfileRef::SketchProfiles { sketch: sk_id, .. }
+                                        | PlanarProfileRef::SketchRegions { sketch: sk_id, .. }
+                                        | PlanarProfileRef::SketchSelection { sketch: sk_id, .. },
+                                    ),
+                                ) = (
+                                    scope.history_state_id(),
+                                    effective_previous_history_state_id,
+                                    &*profile,
+                                ) {
+                                    if let Some(sk) = sketches.iter().find(|s| s.id == *sk_id) {
+                                        to_distance_info = historical_extrude_to_distance(
+                                            sk,
+                                            0.0,
+                                            scoped_histories,
+                                            state_id,
+                                            prev_state_id,
+                                        );
                                     }
+                                }
+                            }
+                            break 'feature_edit;
+                        }
+                        if let Some(selection) =
+                            resolve_profile_curve_arrangement_regions_without_unions(
+                                group,
+                                path_resolution,
+                                scoped_resolution,
+                            )?
+                        {
+                            *profile = selection;
+                            break 'feature_edit;
+                        }
+                    }
+                    if let Some(selection) = historical_face_profile_selection(
+                        &matching_groups,
+                        members,
+                        effective_previous_history_state_id,
+                        feature_id,
+                        scoped_histories,
+                        &mut curved_face_note,
+                    )? {
+                        *profile = ProfileRef::Planar(selection);
+                    } else if let Some(states) = scope
+                        .history_state_id()
+                        .zip(effective_previous_history_state_id)
+                    {
+                        for &(group, path_resolution) in &candidates {
+                            if let Some((selection, selection_losses)) = stored_loop_cap::resolve(
+                                group,
+                                path_resolution,
+                                scoped_resolution,
+                                states,
+                                travel,
+                            )? {
+                                *profile = ProfileRef::Planar(selection);
+                                for code in selection_losses {
+                                    losses.push(code.note(format!(
+                                            "{feature_id}: stored profile entries use their participating intervals on the certified cap boundary"
+)));
                                 }
                                 break 'feature_edit;
                             }
-                            if let Some(selection) =
-                                resolve_profile_curve_arrangement_regions_without_unions(
+                            if let Some((selection, selection_losses)) =
+                                stored_loop_cap::resolve_stale(
                                     group,
                                     path_resolution,
                                     scoped_resolution,
+                                    states,
+                                    travel,
                                 )?
                             {
+                                *profile = ProfileRef::Planar(selection);
+                                for code in selection_losses {
+                                    losses.push(code.note(format!(
+                                            "Feature {feature_id} uses the closed boundary of its surviving typed profile members, certified by its stored transition, with stale curve identities retained in the native selection."
+)));
+                                }
+                                break 'feature_edit;
+                            }
+                        }
+                    }
+                    // A group whose first region is the union of its further
+                    // regions resolves only when no certified reading does.
+                    if matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))) {
+                        for &(group, path_resolution) in &candidates {
+                            if let Some(selection) = resolve_profile_curve_arrangement_regions(
+                                group,
+                                path_resolution,
+                                scoped_resolution,
+                            )? {
                                 *profile = selection;
                                 break 'feature_edit;
                             }
                         }
-                        if let Some(selection) = historical_face_profile_selection(
-                            &matching_groups,
-                            members,
-                            effective_previous_history_state_id,
-                            &feature.id,
-                            scoped_histories,
-                            &mut curved_face_note,
-                        )? {
-                            *profile = ProfileRef::Planar(selection);
-                        } else if let Some(states) = scope
-                            .history_state_id()
-                            .zip(effective_previous_history_state_id)
-                        {
-                            for &(group, path_resolution) in &candidates {
-                                if let Some((selection, selection_losses)) = stored_loop_cap::resolve(
-                                    group,
-                                    path_resolution,
-                                    scoped_resolution,
-                                    states,
-                                    cap_regions::compact::Sweep {
-                                        operation: op,
-                                        start,
-                                        direction,
-                                        extent,
-                                    },
-                                )? {
-                                    *profile = ProfileRef::Planar(selection);
-                                    for code in selection_losses {
-                                        losses.push(code.note(format!(
-                                            "{}: stored profile entries use their participating intervals on the certified cap boundary",
-                                            feature.id,
-                                        )));
-                                    }
-                                    break 'feature_edit;
-                                }
-                                if let Some((selection, selection_losses)) = stored_loop_cap::resolve_stale(
-                                    group,
-                                    path_resolution,
-                                    scoped_resolution,
-                                    states,
-                                    cap_regions::compact::Sweep { operation: op, start, direction, extent },
-                                )? {
-                                    *profile = ProfileRef::Planar(selection);
-                                    for code in selection_losses {
-                                        losses.push(code.note(format!(
-                                            "Feature {} uses the closed boundary of its surviving typed profile members, certified by its stored transition, with stale curve identities retained in the native selection.", feature.id
-                                        )));
-                                    }
-                                    break 'feature_edit;
-                                }
-                            }
-                        }
-                        // A group whose first region is the union of its further
-                        // regions resolves only when no certified reading does.
-                        if matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))) {
-                            for &(group, path_resolution) in &candidates {
-                                if let Some(selection) = resolve_profile_curve_arrangement_regions(
-                                    group,
-                                    path_resolution,
-                                    scoped_resolution,
-                                )? {
-                                    *profile = selection;
-                                    break 'feature_edit;
-                                }
-                            }
-                        }
                     }
-                    if let ProfileRef::Planar(PlanarProfileRef::HistoricalFaces { faces, .. }) =
-                        profile
-                    {
-                        if let (Some(state_id), Some(prev_state_id)) = (
-                            scope.history_state_id(),
-                            effective_previous_history_state_id,
-                        ) {
-                            if let Some((sk_id, prof_indices, face_off, dist)) =
-                                resolve_historical_faces_to_sketch(
-                                    faces.as_slice(),
-                                    sketches,
-                                    scoped_resolution,
-                                    scoped_histories,
-                                    state_id,
-                                    prev_state_id,
-                                )
-                            {
-                                historical_face_sketch_info = Some((sk_id, prof_indices));
-                                historical_face_offset_info = face_off;
-                                if dist.is_some() {
-                                    to_distance_info = dist;
-                                }
-                            }
-                        }
-                        break 'feature_edit;
-                    }
-                    if let ProfileRef::SpatialSketchSelection {
-                        sketch: spatial_id,
-                        selections,
-                    } = profile
-                    {
-                        let Some(spatial_sketch) = resolution
-                            .spatial_sketches
-                            .iter()
-                            .find(|candidate| candidate.id == *spatial_id)
-                        else {
-                            break 'feature_edit;
-                        };
-                        let Some((operand, stream)) =
-                            scope.extrude_profile().zip(native_stream(&scope.id))
-                        else {
-                            break 'feature_edit;
-                        };
-                        let frame_selection =
-                            format!("{stream}:design-record-header#{}", operand.byte_offset());
-                        if selections.as_slice() != [frame_selection]
-                            || spatial_sketch.profiles.is_empty()
-                        {
-                            break 'feature_edit;
-                        }
-                        let grouped = if matching_groups.is_empty() {
-                            None
-                        } else {
-                            let Some(grouped) = spatial_group_profiles(
-                                &matching_groups,
-                                members,
-                                spatial_sketch,
+                }
+                if let ProfileRef::Planar(PlanarProfileRef::HistoricalFaces { faces, .. }) = profile
+                {
+                    if let (Some(state_id), Some(prev_state_id)) = (
+                        scope.history_state_id(),
+                        effective_previous_history_state_id,
+                    ) {
+                        if let Some((sk_id, prof_indices, face_off, dist)) =
+                            resolve_historical_faces_to_sketch(
+                                faces.as_slice(),
+                                sketches,
                                 scoped_resolution,
-                                scope.history_state_id(),
-                                effective_previous_history_state_id,
-                            )?
-                            else {
-                                break 'feature_edit;
-                            };
-                            Some(grouped)
-                        };
-                        let frame = spatial_regions::SpatialFrame {
-                            stream,
-                            operand,
-                            sketch: spatial_sketch,
-                            curve_identities: curve_resolution.curve_identities,
-                            entities: scoped_resolution.spatial_entities,
-                            histories: scoped_histories,
-                            state_ids: scope
-                                .history_state_id()
-                                .zip(effective_previous_history_state_id),
-                            linear_tolerance: scoped_resolution.linear_tolerance,
-                            angular_tolerance: scoped_resolution.angular_tolerance,
-                        };
-                        let (profiles, assumed) =
-                            match spatial_regions::certified_profiles(&frame, grouped) {
-                                Some(spatial_regions::SpatialFrameProfiles::Certified(
-                                    profiles,
-                                )) => (profiles, false),
-                                Some(spatial_regions::SpatialFrameProfiles::Assumed(profiles)) => {
-                                    (profiles, true)
-                                }
-                                None => break 'feature_edit,
-                            };
-                        if let Ok(resolved) = ProfileRef::spatial_sketch_profiles(
-                            spatial_sketch.id.clone(),
-                            profiles,
-                        ) {
-                            *profile = resolved;
-                            if assumed {
-                                scoped_resolution
-                                    .profile_work
-                                    .note_spatial_transition_assumed();
+                                scoped_histories,
+                                state_id,
+                                prev_state_id,
+                            )
+                        {
+                            historical_face_sketch_info = Some((sk_id, prof_indices));
+                            historical_face_offset_info = face_off;
+                            if dist.is_some() {
+                                to_distance_info = dist;
                             }
                         }
-                        break 'feature_edit;
                     }
-                    let ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) = profile else {
+                    break 'feature_edit;
+                }
+                if let ProfileRef::SpatialSketchSelection {
+                    sketch: spatial_id,
+                    selections,
+                } = profile
+                {
+                    let Some(spatial_sketch) = resolution
+                        .spatial_sketches
+                        .iter()
+                        .find(|candidate| candidate.id == *spatial_id)
+                    else {
                         break 'feature_edit;
                     };
-                    let Some(sketch) = sketches.iter().find(|sketch| sketch.id == *sketch_id)
+                    let Some((operand, stream)) =
+                        scope.extrude_profile().zip(native_stream(&scope.id))
                     else {
-                        if unresolved_profile_group {
-                            *profile =
-                                ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()));
+                        break 'feature_edit;
+                    };
+                    let frame_selection =
+                        format!("{stream}:design-record-header#{}", operand.byte_offset());
+                    if selections.as_slice() != [frame_selection]
+                        || spatial_sketch.profiles.is_empty()
+                    {
+                        break 'feature_edit;
+                    }
+                    let grouped = if matching_groups.is_empty() {
+                        None
+                    } else {
+                        let Some(grouped) = spatial_group_profiles(
+                            &matching_groups,
+                            members,
+                            spatial_sketch,
+                            scoped_resolution,
+                            scope.history_state_id(),
+                            effective_previous_history_state_id,
+                        )?
+                        else {
+                            break 'feature_edit;
+                        };
+                        Some(grouped)
+                    };
+                    let frame = spatial_regions::SpatialFrame {
+                        stream,
+                        operand,
+                        sketch: spatial_sketch,
+                        curve_identities: curve_resolution.curve_identities,
+                        entities: scoped_resolution.spatial_entities,
+                        histories: scoped_histories,
+                        state_ids: scope
+                            .history_state_id()
+                            .zip(effective_previous_history_state_id),
+                        linear_tolerance: scoped_resolution.linear_tolerance,
+                        angular_tolerance: scoped_resolution.angular_tolerance,
+                    };
+                    let (profiles, assumed) =
+                        match spatial_regions::certified_profiles(&frame, grouped) {
+                            Some(spatial_regions::SpatialFrameProfiles::Certified(profiles)) => {
+                                (profiles, false)
+                            }
+                            Some(spatial_regions::SpatialFrameProfiles::Assumed(profiles)) => {
+                                (profiles, true)
+                            }
+                            None => break 'feature_edit,
+                        };
+                    if let Ok(resolved) =
+                        ProfileRef::spatial_sketch_profiles(spatial_sketch.id.clone(), profiles)
+                    {
+                        *profile = resolved;
+                        if assumed {
+                            scoped_resolution
+                                .profile_work
+                                .note_spatial_transition_assumed();
+                        }
+                    }
+                    break 'feature_edit;
+                }
+                let ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) = profile else {
+                    break 'feature_edit;
+                };
+                let Some(sketch) = sketches.iter().find(|sketch| sketch.id == *sketch_id) else {
+                    if unresolved_profile_group {
+                        *profile = ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()));
+                        break 'feature_edit;
+                    }
+                    let spatial_id_parts = sketch_id.as_str().split_once("f3d:model:sketch#");
+                    if let Some(spatial_sketch) =
+                        resolution.spatial_sketches.iter().find(
+                            |candidate| match spatial_id_parts {
+                                Some((before, after)) => {
+                                    candidate.id.as_str().strip_prefix(before).and_then(|rest| {
+                                        rest.strip_prefix("f3d:model:spatial-sketch#")
+                                    }) == Some(after)
+                                }
+                                None => candidate.id.as_str() == sketch_id.as_str(),
+                            },
+                        )
+                    {
+                        if matching_groups.is_empty() {
+                            // No frame and no group names the profiles.
+                            if let Ok(selection) = ProfileRef::spatial_sketch_selection(
+                                spatial_sketch.id.clone(),
+                                vec![scope.id.clone()],
+                            ) {
+                                *profile = selection;
+                            }
                             break 'feature_edit;
                         }
-                        let spatial_id_parts = sketch_id.as_str().split_once("f3d:model:sketch#");
-                        if let Some(spatial_sketch) =
-                            resolution.spatial_sketches.iter().find(|candidate| {
-                                match spatial_id_parts {
-                                    Some((before, after)) => {
-                                        candidate.id.as_str().strip_prefix(before).and_then(
-                                            |rest| rest.strip_prefix("f3d:model:spatial-sketch#"),
-                                        ) == Some(after)
-                                    }
-                                    None => candidate.id.as_str() == sketch_id.as_str(),
+                        let grouped = spatial_group_profiles(
+                            &matching_groups,
+                            members,
+                            spatial_sketch,
+                            scoped_resolution,
+                            scope.history_state_id(),
+                            effective_previous_history_state_id,
+                        )?;
+                        if let Some(indices) = grouped {
+                            let sketch_id = spatial_sketch.id.clone();
+                            *profile = match ProfileRef::spatial_sketch_profiles(sketch_id, indices)
+                            {
+                                Ok(profile) => profile,
+                                Err(_) => {
+                                    ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()))
                                 }
-                            })
-                        {
-                            if matching_groups.is_empty() {
-                                // No frame and no group names the profiles.
-                                if let Ok(selection) = ProfileRef::spatial_sketch_selection(
-                                    spatial_sketch.id.clone(),
-                                    vec![scope.id.clone()],
-                                ) {
-                                    *profile = selection;
-                                }
-                                break 'feature_edit;
-                            }
-                            let grouped = spatial_group_profiles(
-                                &matching_groups,
-                                members,
-                                spatial_sketch,
-                                scoped_resolution,
-                                scope.history_state_id(),
-                                effective_previous_history_state_id,
-                            )?;
-                            if let Some(indices) = grouped {
-                                let sketch_id = spatial_sketch.id.clone();
-                                *profile =
-                                    match ProfileRef::spatial_sketch_profiles(sketch_id, indices) {
-                                        Ok(profile) => profile,
-                                        Err(_) => ProfileRef::Planar(PlanarProfileRef::Native(
-                                            scope.id.clone(),
-                                        )),
-                                    };
-                            } else {
-                                let group_ids: Vec<_> = matching_groups
-                                    .iter()
-                                    .map(|group| group.id.clone())
-                                    .collect();
-                                let sketch_id = spatial_sketch.id.clone();
-                                *profile = match ProfileRef::spatial_sketch_selection(
-                                    sketch_id, group_ids,
-                                ) {
+                            };
+                        } else {
+                            let group_ids: Vec<_> = matching_groups
+                                .iter()
+                                .map(|group| group.id.clone())
+                                .collect();
+                            let sketch_id = spatial_sketch.id.clone();
+                            *profile =
+                                match ProfileRef::spatial_sketch_selection(sketch_id, group_ids) {
                                     Ok(profile) => profile,
                                     Err(_) => ProfileRef::Planar(PlanarProfileRef::Native(
                                         scope.id.clone(),
                                     )),
                                 };
-                            }
-                            break 'feature_edit;
                         }
-                        if matching_groups.is_empty() {
-                            break 'feature_edit;
-                        }
-                        let id = match matching_groups.as_slice() {
-                            [group] => &group.id,
-                            _ => &scope.id,
-                        };
-                        *profile = ProfileRef::Planar(PlanarProfileRef::Native(id.to_owned()));
                         break 'feature_edit;
+                    }
+                    if matching_groups.is_empty() {
+                        break 'feature_edit;
+                    }
+                    let id = match matching_groups.as_slice() {
+                        [group] => &group.id,
+                        _ => &scope.id,
                     };
-                    if let Some((selected, note)) = text_picks::text_glyph_selection(
-                        feature.id.as_str(),
+                    *profile = ProfileRef::Planar(PlanarProfileRef::Native(id.to_owned()));
+                    break 'feature_edit;
+                };
+                if let Some((selected, note)) = text_picks::text_glyph_selection(
+                    feature_id.as_str(),
+                    sketch,
+                    &matching_groups,
+                    members,
+                    scoped_resolution,
+                )? {
+                    *profile = ProfileRef::Planar(selected);
+                    losses.push(note);
+                    break 'feature_edit;
+                }
+                if let (Some(state_id), Some(prev_state_id)) = (
+                    scope.history_state_id(),
+                    effective_previous_history_state_id,
+                ) {
+                    if is_to_termination {
+                        to_distance_info = historical_extrude_to_distance(
+                            sketch,
+                            0.0,
+                            scoped_histories,
+                            state_id,
+                            prev_state_id,
+                        );
+                    }
+                }
+                if unresolved_profile_group {
+                    let sketch_key = sketch_id.clone();
+                    if let Some(merged) = compose_same_sketch_profile_group(
+                        scope,
                         sketch,
-                        &matching_groups,
-                        members,
+                        &sketch_key,
+                        curve_resolution.curve_identities,
+                        curve_resolution.sketch_entities,
                         scoped_resolution,
                     )? {
-                        *profile = ProfileRef::Planar(selected);
-                        losses.push(note);
-                        break 'feature_edit;
+                        *profile = merged;
+                        scoped_resolution.profile_work.note_composed_profile_group();
+                        unresolved_profile_group = false;
+                    } else {
+                        *profile = ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()));
                     }
-                    if let (Some(state_id), Some(prev_state_id)) = (
-                        scope.history_state_id(),
-                        effective_previous_history_state_id,
-                    ) {
-                        let is_to_termination = has_to_termination(extent);
-                        if is_to_termination {
-                            to_distance_info = historical_extrude_to_distance(
-                                sketch,
-                                0.0,
-                                scoped_histories,
-                                state_id,
-                                prev_state_id,
-                            );
-                        }
-                    }
-                    if unresolved_profile_group {
-                        let sketch_key = sketch_id.clone();
-                        if let Some(merged) = compose_same_sketch_profile_group(
-                            scope,
+                    break 'feature_edit;
+                }
+                let explicit_profiles = scope
+                    .extrude_profile()
+                    .zip(native_stream(&scope.id))
+                    .and_then(|(profile_operand, stream)| {
+                        resolved_sketch_profile_regions(
+                            stream,
+                            profile_operand,
                             sketch,
-                            &sketch_key,
                             curve_resolution.curve_identities,
                             curve_resolution.sketch_entities,
-                            scoped_resolution,
-                        )? {
-                            *profile = merged;
-                            scoped_resolution.profile_work.note_composed_profile_group();
-                            unresolved_profile_group = false;
-                        } else {
-                            *profile =
-                                ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()));
-                        }
-                        break 'feature_edit;
-                    }
-                    let explicit_profiles = scope
+                            false,
+                        )
+                    });
+                let mut unresolved_region_operand = None;
+                if explicit_profiles.is_none() {
+                    if let Some((operand, stream)) = scope
                         .extrude_profile()
                         .zip(native_stream(&scope.id))
-                        .and_then(|(profile_operand, stream)| {
-                            resolved_sketch_profile_regions(
-                                stream,
-                                profile_operand,
-                                sketch,
-                                curve_resolution.curve_identities,
-                                curve_resolution.sketch_entities,
-                                false,
-                            )
-                        });
-                    let mut unresolved_region_operand = None;
-                    if explicit_profiles.is_none() {
-                        if let Some((operand, stream)) = scope
-                            .extrude_profile()
-                            .zip(native_stream(&scope.id))
-                            .filter(|(operand, _)| operand.planar_region_selection().is_some())
+                        .filter(|(operand, _)| operand.planar_region_selection().is_some())
+                    {
+                        if let Some(states) = scope
+                            .history_state_id()
+                            .zip(effective_previous_history_state_id)
                         {
-                            if let Some(states) = scope.history_state_id().zip(effective_previous_history_state_id) {
-                                if let Some(selected) = region_members::resolve_stale(
-                                    stream, operand, sketch, curve_resolution.curve_identities,
-                                    scoped_resolution, states,
-                                    cap_regions::compact::Sweep { operation: op, start, direction, extent },
-                                )? {
-                                    *profile = ProfileRef::Planar(selected);
-                                    losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
-                                        "Feature {} uses the atomic regions certified by its stored Cut transition because its region selection contains stale curve identities.", feature.id
-                                    )));
-                                    break 'feature_edit;
-                                }
-                            }
-                            if let Some(selected) = region_members::resolve(
+                            if let Some(selected) = region_members::resolve_stale(
                                 stream,
                                 operand,
                                 sketch,
                                 curve_resolution.curve_identities,
-                                curve_resolution.sketch_entities,
                                 scoped_resolution,
-                                true,
+                                states,
+                                travel,
+                            )? {
+                                *profile = ProfileRef::Planar(selected);
+                                losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
+                                        "Feature {feature_id} uses the atomic regions certified by its stored Cut transition because its region selection contains stale curve identities."
+)));
+                                break 'feature_edit;
+                            }
+                        }
+                        if let Some(selected) = region_members::resolve(
+                            stream,
+                            operand,
+                            sketch,
+                            curve_resolution.curve_identities,
+                            curve_resolution.sketch_entities,
+                            scoped_resolution,
+                            true,
+                        )? {
+                            *profile = ProfileRef::Planar(selected);
+                            break 'feature_edit;
+                        }
+                        if let Some(states) = scope
+                            .history_state_id()
+                            .zip(effective_previous_history_state_id)
+                        {
+                            if let Some(selected) = region_members::resolve_certified(
+                                stream,
+                                operand,
+                                sketch,
+                                curve_resolution.curve_identities,
+                                scoped_resolution,
+                                states,
+                                travel,
                             )? {
                                 *profile = ProfileRef::Planar(selected);
                                 break 'feature_edit;
                             }
-                            if let Some(states) = scope.history_state_id().zip(effective_previous_history_state_id) {
-                                if let Some(selected) = region_members::resolve_certified(
-                                    stream, operand, sketch, curve_resolution.curve_identities,
-                                    scoped_resolution, states,
-                                    cap_regions::compact::Sweep { operation: op, start, direction, extent },
-                                )? {
-                                    *profile = ProfileRef::Planar(selected);
-                                    break 'feature_edit;
-                                }
-                            }
-                            if let Some(states) = scope
-                                .history_state_id()
-                                .zip(effective_previous_history_state_id)
-                            {
-                                let named = operand
-                                    .planar_region_selection()
-                                    .and_then(DesignSketchProfileRegionSelection::resolution_regions)
-                                    .into_iter()
-                                    .flatten()
-                                    .flat_map(|region| region.members.iter())
-                                    .filter_map(|member| {
-                                        sketch_profile_member_entity(
-                                            stream,
-                                            u32::try_from(operand.entity_id.suffix()).ok()?,
-                                            member,
-                                            sketch,
-                                            curve_resolution.curve_identities,
-                                            curve_resolution.sketch_entities,
-                                        )
-                                        .cloned()
-                                    })
-                                    .collect::<HashSet<_>>();
-                                if let Some(selected) = cap_regions::compact::intersect_candidate(
-                                    sketch,
-                                    scoped_resolution,
-                                    states,
-                                    cap_regions::compact::Sweep { operation: op, start, direction, extent },
-                                    &named,
-                                )? {
-                                    *profile = ProfileRef::Planar(selected);
-                                    break 'feature_edit;
-                                }
-                            }
-                            if let Some(regions) = resolved_sketch_profile_regions(
-                                stream,
-                                operand,
-                                sketch,
-                                curve_resolution.curve_identities,
-                                curve_resolution.sketch_entities,
-                                true,
-                            ) {
-                                if let Ok(selected) =
-                                    PlanarProfileRef::sketch_regions(sketch_id.clone(), regions)
-                                {
-                                    *profile = ProfileRef::Planar(selected);
-                                    break 'feature_edit;
-                                }
-                            }
-                            unresolved_region_operand = Some(operand);
                         }
-                    }
-                    if !matching_groups.is_empty() {
-                        let inferred_before = scoped_resolution.profile_work.inferred_counts();
-                        let assumed_before = scoped_resolution.profile_work.assumed_flags();
-                        let mut selections = Vec::new();
-                        for group in &matching_groups {
-                            let selection = resolved_extrude_profile_selection(
-                                sketch_id,
-                                group,
-                                members,
+                        if let Some(states) = scope
+                            .history_state_id()
+                            .zip(effective_previous_history_state_id)
+                        {
+                            let named = operand
+                                .planar_region_selection()
+                                .and_then(DesignSketchProfileRegionSelection::resolution_regions)
+                                .into_iter()
+                                .flatten()
+                                .flat_map(|region| region.members.iter())
+                                .filter_map(|member| {
+                                    sketch_profile_member_entity(
+                                        stream,
+                                        u32::try_from(operand.entity_id.suffix()).ok()?,
+                                        member,
+                                        sketch,
+                                        curve_resolution.curve_identities,
+                                        curve_resolution.sketch_entities,
+                                    )
+                                    .cloned()
+                                })
+                                .collect::<HashSet<_>>();
+                            if let Some(selected) = cap_regions::compact::intersect_candidate(
                                 sketch,
                                 scoped_resolution,
-                                ExtrudeTransition {
-                                    history_state_id: scope.history_state_id(),
-                                    previous_history_state_id: effective_previous_history_state_id,
-                                    cut,
-                                },
-                            )?;
-                            selections.push(selection);
-                        }
-                        if let Some(merged) =
-                            merge_resolved_profile_selections(sketch_id, &selections)
-                        {
-                            let use_merged =
-                                match (&explicit_profiles, unresolved_region_operand, &merged) {
-                                    (None, None, _) => true,
-                                    (None, Some(operand), ProfileRef::Planar(_)) => {
-                                        operand.region_selection.as_ref().is_some_and(
-                                            DesignSketchProfileRegionSelection::is_beyond_one_face_rings,
-                                        )
-                                    }
-                                    (
-                                        Some(exp),
-                                        _,
-                                        ProfileRef::Planar(PlanarProfileRef::SketchRegions {
-                                            sketch: cand_sketch,
-                                            regions,
-                                        }),
-                                    ) => {
-                                        let cand_slice = regions.as_slice();
-                                        cand_sketch == sketch_id
-                                            && cand_slice.len() == exp.len()
-                                            && exp.iter().all(|region| cand_slice.contains(region))
-                                    }
-                                    _ => false,
-                                };
-                            if use_merged {
-                                let after = scoped_resolution.profile_work.inferred_counts();
-                                scoped_resolution.profile_work.set_inferred_counts((
-                                    inferred_before.0 + usize::from(after.0 > inferred_before.0),
-                                    inferred_before.1 + usize::from(after.1 > inferred_before.1),
-                                ));
-                                *profile = merged;
+                                states,
+                                travel,
+                                &named,
+                            )? {
+                                *profile = ProfileRef::Planar(selected);
                                 break 'feature_edit;
                             }
                         }
-                        scoped_resolution
-                            .profile_work
-                            .set_inferred_counts(inferred_before);
-                        scoped_resolution
-                            .profile_work
-                            .set_assumed_flags(assumed_before);
+                        if let Some(regions) = resolved_sketch_profile_regions(
+                            stream,
+                            operand,
+                            sketch,
+                            curve_resolution.curve_identities,
+                            curve_resolution.sketch_entities,
+                            true,
+                        ) {
+                            if let Ok(selected) =
+                                PlanarProfileRef::sketch_regions(sketch_id.clone(), regions)
+                            {
+                                *profile = ProfileRef::Planar(selected);
+                                break 'feature_edit;
+                            }
+                        }
+                        unresolved_region_operand = Some(operand);
                     }
-                    if let Some(profiles) = explicit_profiles {
-                        let sketch_id = sketch_id.clone();
-                        *profile = ProfileRef::Planar(
-                            match PlanarProfileRef::sketch_regions(sketch_id, profiles) {
-                                Ok(profile) => profile,
-                                Err(_) => PlanarProfileRef::Native(scope.id.clone()),
+                }
+                if !matching_groups.is_empty() {
+                    let inferred_before = scoped_resolution.profile_work.inferred_counts();
+                    let assumed_before = scoped_resolution.profile_work.assumed_flags();
+                    let mut selections = Vec::new();
+                    for group in &matching_groups {
+                        let selection = resolved_extrude_profile_selection(
+                            sketch_id,
+                            group,
+                            members,
+                            sketch,
+                            scoped_resolution,
+                            ExtrudeTransition {
+                                history_state_id: scope.history_state_id(),
+                                previous_history_state_id: effective_previous_history_state_id,
+                                cut,
                             },
-                        );
-                        break 'feature_edit;
+                        )?;
+                        selections.push(selection);
                     }
-                    if unresolved_region_operand.is_some() {
-                        *profile = ProfileRef::Planar(
-                            PlanarProfileRef::sketch_selection(
-                                sketch_id.clone(),
-                                vec![scope.id.clone()],
-                            )
-                            .unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone())),
-                        );
-                        break 'feature_edit;
-                    }
-                    let sketch_id = sketch_id.clone();
-                    if matching_groups.is_empty()
-                        && curve_resolution.profile_curves.iter().any(|selection| {
-                            native_stream(&selection.id) == native_stream(&scope.id)
-                                && selection.scope_record_index == scope.record_index
-                                && selection.compact_references()
-                        })
+                    if let Some(merged) = merge_resolved_profile_selections(sketch_id, &selections)
                     {
-                        *profile = ProfileRef::Planar(PlanarProfileRef::sketch_selection(
-                            sketch.id.clone(), vec![scope.id.clone()],
-                        ).unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone())));
-                        if let Some(states) = scope.history_state_id().zip(effective_previous_history_state_id) {
-                            let sweep = cap_regions::compact::Sweep { operation: op, start, direction, extent };
-                            if let Some(selected) = compact_profile_loops(scope, sketch, curve_resolution) {
-                                if cap_regions::compact::selection_agrees(
-                                    sketch, scoped_resolution, &selected, states, sweep,
-                                )? {
-                                    *profile = selected;
-                                    break 'feature_edit;
-                                }
+                        let use_merged = match (
+                            &explicit_profiles,
+                            unresolved_region_operand,
+                            &merged,
+                        ) {
+                            (None, None, _) => true,
+                            (None, Some(operand), ProfileRef::Planar(_)) => {
+                                operand.region_selection.as_ref().is_some_and(
+                                    DesignSketchProfileRegionSelection::is_beyond_one_face_rings,
+                                )
+                            }
+                            (
+                                Some(exp),
+                                _,
+                                ProfileRef::Planar(PlanarProfileRef::SketchRegions {
+                                    sketch: cand_sketch,
+                                    regions,
+                                }),
+                            ) => {
+                                let cand_slice = regions.as_slice();
+                                cand_sketch == sketch_id
+                                    && cand_slice.len() == exp.len()
+                                    && exp.iter().all(|region| cand_slice.contains(region))
+                            }
+                            _ => false,
+                        };
+                        if use_merged {
+                            let after = scoped_resolution.profile_work.inferred_counts();
+                            scoped_resolution.profile_work.set_inferred_counts((
+                                inferred_before.0 + usize::from(after.0 > inferred_before.0),
+                                inferred_before.1 + usize::from(after.1 > inferred_before.1),
+                            ));
+                            *profile = merged;
+                            break 'feature_edit;
+                        }
+                    }
+                    scoped_resolution
+                        .profile_work
+                        .set_inferred_counts(inferred_before);
+                    scoped_resolution
+                        .profile_work
+                        .set_assumed_flags(assumed_before);
+                }
+                if let Some(profiles) = explicit_profiles {
+                    let sketch_id = sketch_id.clone();
+                    *profile = ProfileRef::Planar(
+                        match PlanarProfileRef::sketch_regions(sketch_id, profiles) {
+                            Ok(profile) => profile,
+                            Err(_) => PlanarProfileRef::Native(scope.id.clone()),
+                        },
+                    );
+                    break 'feature_edit;
+                }
+                if unresolved_region_operand.is_some() {
+                    *profile = ProfileRef::Planar(
+                        PlanarProfileRef::sketch_selection(
+                            sketch_id.clone(),
+                            vec![scope.id.clone()],
+                        )
+                        .unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone())),
+                    );
+                    break 'feature_edit;
+                }
+                let sketch_id = sketch_id.clone();
+                if matching_groups.is_empty()
+                    && curve_resolution.profile_curves.iter().any(|selection| {
+                        native_stream(&selection.id) == native_stream(&scope.id)
+                            && selection.scope_record_index == scope.record_index
+                            && selection.compact_references()
+                    })
+                {
+                    *profile = ProfileRef::Planar(
+                        PlanarProfileRef::sketch_selection(
+                            sketch.id.clone(),
+                            vec![scope.id.clone()],
+                        )
+                        .unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone())),
+                    );
+                    if let Some(states) = scope
+                        .history_state_id()
+                        .zip(effective_previous_history_state_id)
+                    {
+                        if let Some(selected) =
+                            compact_profile_loops(scope, sketch, curve_resolution)
+                        {
+                            if cap_regions::compact::selection_agrees(
+                                sketch,
+                                scoped_resolution,
+                                &selected,
+                                states,
+                                travel,
+                            )? {
+                                *profile = selected;
+                                break 'feature_edit;
                             }
                         }
                     }
-                    if let Some(states) = scope.history_state_id().zip(effective_previous_history_state_id) {
-                        let mut compact_groups = curve_resolution.groups.iter().filter(|group| {
+                }
+                if let Some(states) = scope
+                    .history_state_id()
+                    .zip(effective_previous_history_state_id)
+                {
+                    let mut compact_groups = curve_resolution.groups.iter().filter(|group| {
                             native_stream(&group.id) == native_stream(&scope.id)
                                 && group.scope_record_index == scope.record_index
                                 && group.role() == DesignOperandRole::PROFILE
@@ -1201,143 +1174,112 @@ fn bind_one_extrude_profile_selection(
                                     matches!(group.members(), [member] if member.value == operand.record_index)
                                 })
                         });
-                        if let Some(group) = compact_groups.next().filter(|_| compact_groups.next().is_none()) {
-                            if let Some(selected) = compact_members::resolve(
-                                group, &curve_resolution.path_resolution(), scoped_resolution, states,
-                                cap_regions::compact::Sweep { operation: op, start, direction, extent },
-                            )? {
-                                *profile = ProfileRef::Planar(selected);
-                                break 'feature_edit;
-                            }
+                    if let Some(group) = compact_groups
+                        .next()
+                        .filter(|_| compact_groups.next().is_none())
+                    {
+                        if let Some(selected) = compact_members::resolve(
+                            group,
+                            &curve_resolution.path_resolution(),
+                            scoped_resolution,
+                            states,
+                            travel,
+                        )? {
+                            *profile = ProfileRef::Planar(selected);
+                            break 'feature_edit;
                         }
                     }
-                    if matching_groups.is_empty() {
-                        if scope
-                            .extrude_profile()
-                            .is_none_or(|operand| operand.region_selection.is_none())
+                }
+                if matching_groups.is_empty() {
+                    if scope
+                        .extrude_profile()
+                        .is_none_or(|operand| operand.region_selection.is_none())
+                    {
+                        if let Some(states) = scope
+                            .history_state_id()
+                            .zip(effective_previous_history_state_id)
                         {
-                            if let Some(states) = scope
-                                .history_state_id()
-                                .zip(effective_previous_history_state_id)
-                            {
-                                let sweep = cap_regions::compact::Sweep {
-                                    operation: op,
-                                    start,
-                                    direction,
-                                    extent,
-                                };
-                                // A Cut's removed planes cannot see a profile over no
-                                // material, so only a Join or New Body far cap narrows
-                                // the whole Sketch.
-                                if let Some(candidate) = cap_regions::compact::added_candidate(
-                                    sketch,
-                                    scoped_resolution,
-                                    states,
-                                    sweep,
-                                )? {
-                                    if !selects_whole_sketch(&candidate, sketch) {
-                                        *profile = ProfileRef::Planar(candidate);
-                                    }
+                            // A Cut's removed planes cannot see a profile over no
+                            // material, so only a Join or New Body far cap narrows
+                            // the whole Sketch.
+                            if let Some(candidate) = cap_regions::compact::added_candidate(
+                                sketch,
+                                scoped_resolution,
+                                states,
+                                travel,
+                            )? {
+                                if !selects_whole_sketch(&candidate, sketch) {
+                                    *profile = ProfileRef::Planar(candidate);
                                 }
                             }
                         }
-                        break 'feature_edit;
                     }
-                    let group_ids: Vec<_> = matching_groups
-                        .iter()
-                        .map(|group| group.id.clone())
-                        .collect();
-                    let fallback = match PlanarProfileRef::sketch_selection(sketch_id, group_ids) {
-                        Ok(profile) => profile,
-                        Err(_) => PlanarProfileRef::Native(scope.id.clone()),
-                    };
-                    *profile = ProfileRef::Planar(fallback);
+                    break 'feature_edit;
                 }
-                Ok(())
-            })();
-        });
+                let group_ids: Vec<_> = matching_groups
+                    .iter()
+                    .map(|group| group.id.clone())
+                    .collect();
+                let fallback = match PlanarProfileRef::sketch_selection(sketch_id, group_ids) {
+                    Ok(profile) => profile,
+                    Err(_) => PlanarProfileRef::Native(scope.id.clone()),
+                };
+                *profile = ProfileRef::Planar(fallback);
+            }
+            Ok(())
+        })();
         edit_result?;
         if let Some((sk_id, prof_indices)) = historical_face_sketch_info {
-            feature
-                .source_properties
+            properties
                 .entry(cadmpeg_core::nonblank_literal!("historical_face_sketch"))
                 .or_insert(sk_id);
-            feature
-                .source_properties
+            properties
                 .entry(cadmpeg_core::nonblank_literal!("historical_face_profiles"))
                 .or_insert(prof_indices);
         }
         losses.extend(curved_face_note);
         if let Some(face_off) = historical_face_offset_info {
             if face_off.abs() > 1.0e-4 {
-                feature
-                    .source_properties
+                properties
                     .entry(cadmpeg_core::nonblank_literal!("historical_face_offset"))
                     .or_insert_with(|| face_off.to_string());
             }
         }
-        if to_distance_info.is_none() {
-            if let FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile, extent, ..
-            }) = feature.evaluation.definition()
+        if to_distance_info.is_none() && is_to_termination {
+            let scoped_histories =
+                histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let previous =
+                crate::history::history_states::effective_scope_previous_history_state_id(
+                    scope,
+                    scoped_histories,
+                );
+            let sketch = match profile {
+                ProfileRef::Planar(
+                    PlanarProfileRef::Sketch(id)
+                    | PlanarProfileRef::SketchProfiles { sketch: id, .. }
+                    | PlanarProfileRef::SketchRegions { sketch: id, .. }
+                    | PlanarProfileRef::SketchSelection { sketch: id, .. },
+                ) => sketches.iter().find(|sketch| sketch.id == *id),
+                _ => None,
+            };
+            if let (Some(state), Some(previous), Some(sketch)) =
+                (scope.history_state_id(), previous, sketch)
             {
-                if has_to_termination(extent) {
-                    if let Some(scope_id) = feature.native_ref.as_deref() {
-                        if let Some(scope) = scopes.iter().find(|c| c.id == scope_id) {
-                            let scoped_histories = histories_for_scope(
-                                &scope.id,
-                                resolution.scope_histories,
-                                resolution.histories,
-                            );
-                            let effective_previous_history_state_id =
-                                crate::history::history_states::effective_scope_previous_history_state_id(
-                                    scope,
-                                    scoped_histories,
-                                );
-                            let sk_id = match profile {
-                                ProfileRef::Planar(
-                                    PlanarProfileRef::Sketch(id)
-                                    | PlanarProfileRef::SketchProfiles { sketch: id, .. }
-                                    | PlanarProfileRef::SketchRegions { sketch: id, .. }
-                                    | PlanarProfileRef::SketchSelection { sketch: id, .. },
-                                ) => Some(id),
-                                _ => None,
-                            };
-                            if let (Some(state_id), Some(prev_state_id), Some(sk_id)) = (
-                                scope.history_state_id(),
-                                effective_previous_history_state_id,
-                                sk_id,
-                            ) {
-                                if let Some(sketch) = sketches.iter().find(|s| &s.id == sk_id) {
-                                    to_distance_info = historical_extrude_to_distance(
-                                        sketch,
-                                        0.0,
-                                        scoped_histories,
-                                        state_id,
-                                        prev_state_id,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
+                to_distance_info =
+                    historical_extrude_to_distance(sketch, 0.0, scoped_histories, state, previous);
             }
         }
         if unresolved_profile_group {
             resolution.profile_work.note_unresolved_profile_group();
         }
         if let Some(dist) = to_distance_info {
-            feature
-                .source_properties
+            properties
                 .entry(cadmpeg_core::nonblank_literal!("extrude_to_distance"))
                 .or_insert_with(|| dist.to_string());
         }
         if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. }),
-                ..
-            })
+            profile,
+            ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
         ) {
             resolution.profile_work.discard_island_assumptions();
         }
@@ -6479,7 +6421,11 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     groups: &mut [DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
     resolution: &SketchProfileResolution<'_>,
-    features: &mut [cadmpeg_ir::features::Feature],
+    (scopes, revolutions, features): (
+        &[DesignParameterScope],
+        &mut [Revolution<'_>],
+        &mut [cadmpeg_ir::features::Feature],
+    ),
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     use cadmpeg_ir::features::profiles::{LoftSection, PathRef, PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
@@ -6494,7 +6440,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         ctx,
     };
     let mut losses = Vec::new();
-    let mut bound_profiles = HashSet::new();
     let mut header_index = HashMap::new();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
@@ -6502,17 +6447,9 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         };
         header_index.insert((stream, header.record_index), header);
     }
-    let requested_revolve_profiles: HashSet<_> = features
+    let requested_revolve_profiles: HashSet<_> = revolutions
         .iter()
-        .filter_map(|feature| match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Revolve { construction, .. }) => {
-                match construction.profile() {
-                    Some(PlanarProfileRef::Native(id)) => Some(id.as_str()),
-                    _ => None,
-                }
-            }
-            _ => None,
-        })
+        .map(|revolution| revolution.group.as_str())
         .collect();
     let mut resolved_revolve_profiles = HashMap::new();
     for group in groups.iter().filter(|group| {
@@ -6685,27 +6622,19 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         resolved_revolve_profiles.insert(group.id.clone(), (resolved, Some(profile)));
     }
     drop(requested_revolve_profiles);
-    let mut requested_loft_profiles = HashSet::new();
-    for feature in features.iter() {
-        if let FeatureDefinition::Operation(FeatureOperation::Loft { sections, .. }) =
-            feature.evaluation.definition()
-        {
-            for section in sections {
-                if let LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::Native(id))) =
-                    section
-                {
-                    requested_loft_profiles.insert(id.clone());
-                }
-            }
-        }
-    }
+    let requested_loft_profiles: HashSet<_> = scopes
+        .iter()
+        .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Loft)
+        .map(|scope| (native_stream(&scope.id), scope.record_index))
+        .collect();
     let mut resolved_profiles = HashMap::new();
     for group in groups.iter().filter(|group| {
         matches!(
             group.role(),
             DesignOperandRole::PROFILE | DesignOperandRole::ROLE_0X43
         ) && group.members().len() == 1
-            && requested_loft_profiles.contains(group.id.as_str())
+            && requested_loft_profiles
+                .contains(&(native_stream(&group.id), group.scope_record_index))
     }) {
         let Some(stream) = native_stream(&group.id) else {
             continue;
@@ -6931,7 +6860,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         continue;
                     };
                     if let Some((profile, _)) = resolved_profiles.get(native.as_str()) {
-                        bound_profiles.insert(native.clone());
                         *section = LoftSection::Profile(copy_bound_profile(profile)?);
                     } else if let Some(PathRef::SketchCurves { sketch, curves }) =
                         resolved_entity_paths.get(native.as_str())
@@ -6997,17 +6925,20 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 else {
                     return Ok(());
                 };
-                bound_profiles.insert(native.clone());
                 construction.set_profile(Some(copy_bound_planar_profile(profile)?));
                 Ok(())
             })();
         });
         edit_result?;
     }
-    for group in groups
-        .iter_mut()
-        .filter(|group| bound_profiles.contains(&group.id))
-    {
+    for revolution in revolutions {
+        if let Some((ProfileRef::Planar(profile), _)) =
+            resolved_revolve_profiles.get(&revolution.group)
+        {
+            revolution.profile = Some(copy_bound_planar_profile(profile)?);
+        }
+    }
+    for group in groups {
         if let Some((_, Some(profile))) = resolved_profiles
             .remove(&group.id)
             .or_else(|| resolved_revolve_profiles.remove(&group.id))

@@ -20,6 +20,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::body::{construction, input, output, Source, MM_PER_CM};
+use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
@@ -29,7 +30,7 @@ use crate::records::feature::fixed_parameters::{
 };
 use crate::records::feature::scope::DesignExtrudeScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
+use crate::records::topology::extrude_selection::DesignOperandRole;
 
 type Group = DesignConstructionOperandGroup;
 
@@ -181,53 +182,6 @@ struct Extent {
     sides: Sides,
 }
 
-/// The groups that an extrusion selects as its start and its ends.
-struct Faces<'a> {
-    start: Vec<&'a Group>,
-    ends: Vec<&'a Group>,
-}
-
-impl<'a> Faces<'a> {
-    fn read(prologue: DesignExtrudePrologue, source: &Source<'a>) -> Self {
-        let ordinal = match prologue {
-            DesignExtrudePrologue::ReferenceAware {
-                first_side_target_ordinal,
-                ..
-            } => first_side_target_ordinal.map(|target| target.scope_reference_ordinal),
-            _ => None,
-        };
-        let groups = source.read.groups(source.scope).iter().copied();
-        let role = |role| move |group: &&'a Group| group.extrude_face_role() == Some(role);
-        let shape = move |group: &&'a Group| {
-            group.role() == DesignOperandRole::ROLE_0X5
-                && group.extrude_role().is_none()
-                && ordinal.is_none_or(|ordinal| group.scope_reference_ordinal == ordinal)
-        };
-        let end = role(DesignExtrudeFaceRole::Termination);
-        Self {
-            start: groups
-                .clone()
-                .filter(role(DesignExtrudeFaceRole::Start))
-                .collect(),
-            ends: groups.filter(|group| end(group) || shape(group)).collect(),
-        }
-    }
-
-    fn end(&self) -> Option<&'a Group> {
-        match self.ends[..] {
-            [group] => Some(group),
-            _ => None,
-        }
-    }
-
-    fn two_ends(&self) -> [Option<&'a Group>; 2] {
-        match self.ends[..] {
-            [first, second] => [Some(first), Some(second)],
-            _ => [None, None],
-        }
-    }
-}
-
 pub(super) fn extrude(
     stored: &DesignExtrudeScope,
     source: &mut Source<'_>,
@@ -235,7 +189,8 @@ pub(super) fn extrude(
 ) -> Option<FeatureOperation> {
     let prologue = stored.extrude_prologue?;
     let measures = Measures::read(stored, source);
-    let faces = Faces::read(prologue, source);
+    let groups = source.read.groups(source.scope).iter().copied();
+    let faces = LimitGroups::read(prologue, groups);
     let mut native_options = NativeOptions::new();
     let profile = profile(source);
     let Extent {
@@ -404,7 +359,7 @@ fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
 fn extent(
     prologue: DesignExtrudePrologue,
     measures: &Measures,
-    faces: &Faces<'_>,
+    faces: &LimitGroups<'_>,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
     losses: &mut Vec<LossNote>,
@@ -658,7 +613,7 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
 fn origin(
     prologue: DesignExtrudePrologue,
     measures: &Measures,
-    faces: &Faces<'_>,
+    faces: &LimitGroups<'_>,
     sign: f64,
     source: &mut Source<'_>,
 ) -> Option<ExtrudeOrigin> {

@@ -28,7 +28,9 @@ use crate::records::sketch_placement::{
 use crate::records::topology::construction::{
     DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
 };
-use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
+use crate::records::topology::extrude_selection::{
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+};
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
