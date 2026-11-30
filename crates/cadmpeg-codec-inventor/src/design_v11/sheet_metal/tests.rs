@@ -594,6 +594,7 @@ fn native_validation_rejects_a_changed_relief_form() {
         &inventory,
         &sketches,
         crate::design_v11::ParameterRecords::default(),
+        crate::design_v11::Reads::EMPTY,
         &mut Vec::new(),
     )
     .expect("projection");

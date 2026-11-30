@@ -253,6 +253,7 @@ fn native_header_flags_supply_suppression_for_unplaced_features() {
         &inventory,
         &sketches,
         crate::design_v11::ParameterRecords::default(),
+        Reads::EMPTY,
         &mut losses,
     )
     .expect("projection");
@@ -398,6 +399,7 @@ fn native_design_validation_uses_the_decoder_projection() {
         &inventory,
         &sketches,
         crate::design_v11::ParameterRecords::default(),
+        Reads::EMPTY,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -527,6 +529,7 @@ fn native_validation_rejects_bodies_the_predicate_places_elsewhere() {
             &crate::feature::FeatureInventory::default(),
             &sketches,
             crate::design_v11::ParameterRecords::default(),
+            Reads::EMPTY,
             &mut Vec::new(),
         )
         .expect("projection");
