@@ -132,6 +132,7 @@ pub(super) fn project(
         occurrences: BTreeMap::default(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     };
     let design = &mut ir.design;
     if features.is_empty() {
@@ -188,6 +189,7 @@ fn arrangement_inputs(field: ArrangementField) -> &'static [ModelConfigurationFi
         ArrangementField::Name => &[ModelConfigurationField::Name],
         ArrangementField::NativeRef => &[ModelConfigurationField::NativeRef],
         ArrangementField::Scope
+        | ArrangementField::Unstated
         | ArrangementField::Kind
         | ArrangementField::Configuration
         | ArrangementField::Overrides
@@ -332,6 +334,7 @@ fn arrangements(
             moves: Vec::new(),
             nested: Vec::new(),
             native_ref: configuration.native_ref.clone(),
+            unstated: None,
         });
     }
     for (configuration, arrangement, cut) in restated {

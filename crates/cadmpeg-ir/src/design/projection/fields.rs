@@ -220,6 +220,8 @@ pub enum ArrangementField {
     Moves,
     /// `nested`
     Nested,
+    /// `unstated`
+    Unstated,
     /// `native_ref`
     NativeRef,
 }
@@ -234,6 +236,7 @@ design_fields! {
         appearances => Appearances,
         moves => Moves,
         nested => Nested,
+        unstated => Unstated,
         native_ref => NativeRef,
     }
 }

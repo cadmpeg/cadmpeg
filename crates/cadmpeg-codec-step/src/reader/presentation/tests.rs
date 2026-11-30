@@ -81,8 +81,8 @@ fn presentation_layer_expands_all_product_definition_views() {
         [
             PresentationItem::Product { product: first },
             PresentationItem::Product { product: second },
-        ] if first.as_str() == "step:product:product#3-definition-8"
-            && second.as_str() == "step:product:product#3-definition-6"
+        ] if first.as_str() == "step:product:product#3-definition-6"
+            && second.as_str() == "step:product:product#3-definition-8"
     ));
     assert!(result
         .ir()
@@ -160,8 +160,8 @@ fn ps04_product_definition_views_keep_identity_when_records_reordered() {
     assert_eq!(
         layer_items(&source_order),
         [
-            "step:product:product#3-definition-8",
             "step:product:product#3-definition-6",
+            "step:product:product#3-definition-8",
         ]
     );
     assert_eq!(
@@ -1405,7 +1405,7 @@ fn body_layers_and_visibility_cover_every_region_shape_item() {
         parent: None,
         description: None,
         visible: None,
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
 
@@ -1742,7 +1742,7 @@ fn point_presentation_layer_writes_the_cartesian_point_carrier() {
         parent: None,
         description: Some("standalone points".to_string()),
         visible: None,
-        items: vec![PresentationItem::Point { point }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Point { point }.into()]),
         native_ref: None,
     });
 
@@ -1826,14 +1826,14 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
         parent: None,
         description: None,
         visible: None,
-        items: vec![
+        items: std::collections::BTreeSet::from([
             PresentationItem::Product {
                 product: parent_product,
             }
             .into(),
             PresentationItem::Occurrence { occurrence: child }.into(),
             PresentationItem::Pmi { annotation }.into(),
-        ],
+        ]),
         native_ref: None,
     });
 
@@ -1862,19 +1862,14 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
         .iter()
         .find(|layer| layer.name == "mixed layer")
         .expect("mixed presentation layer");
-    assert_eq!(layer.items.len(), 3);
+    let items = layer.items.iter().collect::<Vec<_>>();
+    assert_eq!(items.len(), 3);
+    assert!(matches!(&items[0].entity, PresentationItem::Product { .. }));
     assert!(matches!(
-        &layer.items[0].entity,
-        PresentationItem::Product { .. }
-    ));
-    assert!(matches!(
-        &layer.items[1].entity,
+        &items[1].entity,
         PresentationItem::Occurrence { .. }
     ));
-    assert!(matches!(
-        &layer.items[2].entity,
-        PresentationItem::Pmi { .. }
-    ));
+    assert!(matches!(&items[2].entity, PresentationItem::Pmi { .. }));
 }
 
 /// The soccer-ball case: a body carries a base color and one face overrides it.

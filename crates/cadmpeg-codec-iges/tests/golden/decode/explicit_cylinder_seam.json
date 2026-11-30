@@ -211,13 +211,13 @@
           "items": [
             {
               "entity": {
-                "curve": "iges:model:curve#D7",
+                "curve": "iges:model:curve#D13",
                 "kind": "curve"
               }
             },
             {
               "entity": {
-                "curve": "iges:model:curve#D13",
+                "curve": "iges:model:curve#D7",
                 "kind": "curve"
               }
             },

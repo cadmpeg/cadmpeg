@@ -83,6 +83,7 @@ pub(crate) fn scope(
         occurrences,
         current: Vec::new(),
         unproduced,
+        unstated: None,
     }))
 }
 

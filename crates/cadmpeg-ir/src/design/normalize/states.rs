@@ -29,6 +29,7 @@ use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
 use crate::physics::solver::SolverValue;
 use crate::pmi::{PmiDefinition, PmiTarget};
+use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::references::{InstanceTarget, ReferenceTarget};
 
 /// What the position and target rules read of the design, gathered before
@@ -53,10 +54,10 @@ pub(crate) struct States {
 /// physics and solver records, and the `Entity` arm of drawing and semantic
 /// annotation references. `$visit` takes the id of the record that holds
 /// the target and the target, borrowed with `$mutability`;
-/// `$definition_targets` lists the targets of a PMI definition with the same
-/// borrow.
+/// `$definition_targets` lists the targets of a PMI definition, and
+/// `$layer_items` visits the items of a layer, with the same borrow.
 macro_rules! instance_targets {
-    ($model:expr, $visit:ident, $definition_targets:ident $(, $mutability:tt)?) => {{
+    ($model:expr, $visit:ident, $definition_targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
         let model = $model;
         for record in & $($mutability)? model.appearance_bindings {
             $visit.visit(record.id.as_str(), & $($mutability)? record.target);
@@ -74,10 +75,7 @@ macro_rules! instance_targets {
             }
         }
         for layer in & $($mutability)? model.presentation_layers {
-            let owner = layer.id.as_str();
-            for item in & $($mutability)? layer.items {
-                $visit.visit(owner, item);
-            }
+            $layer_items(layer, |owner, item| $visit.visit(owner, item));
         }
         for record in & $($mutability)? model.mass_properties {
             $visit.visit(record.id.as_str(), & $($mutability)? record.target);
@@ -131,7 +129,7 @@ pub(crate) fn each_target(
     visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
 ) {
     let mut visit = TargetReader(visit);
-    instance_targets!(model, visit, definition_targets);
+    instance_targets!(model, visit, definition_targets, layer_items);
 }
 
 /// Visits every instance target of `model`, its `state` mutably.
@@ -140,7 +138,7 @@ pub(crate) fn each_target_state_mut(
     visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
 ) {
     let mut visit = TargetWriter(visit);
-    instance_targets!(model, visit, definition_targets_mut, mut);
+    instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
 }
 
 struct TargetReader<F>(F);
@@ -185,7 +183,7 @@ pub(crate) fn each_target_entity(
     visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>),
 ) -> Result<(), serde_json::Error> {
     let mut visit = TargetEntityReader { visit, error: None };
-    instance_targets!(model, visit, definition_targets);
+    instance_targets!(model, visit, definition_targets, layer_items);
     match visit.error {
         Some(error) => Err(error),
         None => Ok(()),
@@ -210,7 +208,7 @@ pub(crate) fn each_target_entity_mut(
     visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>),
 ) -> Result<(), serde_json::Error> {
     let mut visit = TargetEntityWriter { visit, error: None };
-    instance_targets!(model, visit, definition_targets_mut, mut);
+    instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
     match visit.error {
         Some(error) => Err(error),
         None => Ok(()),
@@ -253,6 +251,25 @@ fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTa
         | PmiDefinition::Dimension(_)
         | PmiDefinition::Presentation { .. } => Vec::new(),
     }
+}
+
+/// Visits each item of `layer` with the layer's id.
+fn layer_items(
+    layer: &PresentationLayer,
+    mut visit: impl FnMut(&str, &InstanceTarget<PresentationItem>),
+) {
+    for item in &layer.items {
+        visit(layer.id.as_str(), item);
+    }
+}
+
+/// [`layer_items`], borrowed mutably.
+fn layer_items_mut(
+    layer: &mut PresentationLayer,
+    mut visit: impl FnMut(&str, &mut InstanceTarget<PresentationItem>),
+) {
+    let owner = layer.id.clone();
+    layer.each_item_mut(|item| visit(owner.as_str(), item));
 }
 
 /// What `state: None` reaches for an instance target of one document.
@@ -406,7 +423,9 @@ impl States {
                     .or_insert_with(|| definition.to_owned());
                 let members: Vec<&Member> = match container {
                     Container::Ordered { members, .. } => members.iter().collect(),
-                    Container::Unordered { members, .. } => members.iter().collect(),
+                    Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+                        members.iter().collect()
+                    }
                 };
                 for member in members {
                     states

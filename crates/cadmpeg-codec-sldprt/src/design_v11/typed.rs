@@ -19,12 +19,12 @@ use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
+use super::read::Read;
 use super::revolve::AxisPick;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{datum, dressup, extrude, pattern, revolve, sketch, swept};
+use super::{datum, dressup, extrude, ops, pattern, revolve, sketch, swept};
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
-use crate::records::{FeatureHistory, FeatureInputLane};
 
 /// The sketch records, the quantity of each parameter a dimension binds, and
 /// the note of the features left `Unresolved`.
@@ -100,13 +100,12 @@ pub(super) struct Scope<'a> {
 /// Type the sketches, then the extrudes and the revolves, of `timeline`.
 pub(super) fn project(
     model: &Model,
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
+    read: &Read<'_>,
     timeline: &mut Timeline,
     entries: &Entries<'_>,
     scope: &Scope<'_>,
 ) -> Result<Typed, cadmpeg_core::decode::ResourceLimit> {
-    let supports = supports(&model.features, histories, lanes, timeline);
+    let supports = supports(&model.features, read, timeline);
     let mut sketches = sketch::project(
         &mut timeline.features,
         &sketch::Context {
@@ -127,13 +126,24 @@ pub(super) fn project(
         .collect::<HashSet<_>>();
     let context = swept::Context {
         model,
-        histories,
+        read,
         entries,
         sketches: &stated,
         entities: &sketches.entities,
         outside_profile: scope.outside_profile,
     };
-    let datums = datum::project(&mut timeline.features, &context, lanes, scope.angular);
+    for feature in &mut timeline.features {
+        let FeatureOperation::Unresolved { family, .. } = &feature.definition.operation else {
+            continue;
+        };
+        if let Some(operation) = read
+            .record(feature)
+            .and_then(|record| ops::read(*family, record, read))
+        {
+            feature.definition.operation = operation;
+        }
+    }
+    let datums = datum::project(&mut timeline.features, &context, scope.angular);
     let extrudes = extrude::project(&mut timeline.features, &context);
     let revolves = revolve::project(&mut timeline.features, &context);
     let dressups = dressup::project(&mut timeline.features, &context);
@@ -634,8 +644,7 @@ fn assumed(extrudes: &[(FeatureId, ParameterId)]) -> Option<LossNote> {
 /// names, and that plane's principal entity.
 fn supports(
     features: &[cadmpeg_ir::features::Feature],
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
+    read: &Read<'_>,
     timeline: &Timeline,
 ) -> HashMap<FeatureId, (FeatureId, PrincipalEntity)> {
     let principal = timeline
@@ -643,7 +652,7 @@ fn supports(
         .iter()
         .filter_map(|feature| Some((&feature.id, principal_plane(feature)?)))
         .collect::<HashMap<_, _>>();
-    crate::resolved_features::sketch_supports::sketch_supports(features, histories, lanes)
+    crate::resolved_features::sketch_supports::sketch_supports(features, read.histories, read.lanes)
         .into_iter()
         .filter_map(|(sketch, plane)| {
             let sketch = timeline.features_by_record.get(sketch)?;

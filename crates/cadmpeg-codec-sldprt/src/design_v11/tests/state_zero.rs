@@ -59,8 +59,7 @@ pub(super) fn project(
     .unwrap();
     let mut typed = super::super::typed::project(
         &ir.model,
-        &native.feature_histories,
-        &[],
+        &super::super::read::Read::new(&native.feature_histories, &[]),
         &mut timeline,
         &entries,
         &super::super::typed::Scope {
