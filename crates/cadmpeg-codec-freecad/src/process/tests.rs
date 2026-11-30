@@ -10,6 +10,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 use serde_json::Value;
 
+use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 
@@ -83,7 +84,9 @@ impl Read {
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| loss.message.starts_with("FCStd CAM"))
+                .filter(|loss| {
+                    loss.code == FreecadLossCode::ProcessOperandNotTransferred.note("").code
+                })
                 .map(|loss| loss.message.clone())
                 .collect(),
         }
