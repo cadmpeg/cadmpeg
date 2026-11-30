@@ -75,6 +75,8 @@ pub(crate) struct DetailView {
 pub(crate) struct Layouts {
     page_scale: Option<MillimeterScale>,
     pages: Vec<Page>,
+    /// The page of each viewport. More than one page with it are none.
+    viewports: BTreeMap<String, Option<usize>>,
     details: BTreeMap<usize, DetailView>,
     stated: bool,
 }
@@ -87,13 +89,25 @@ impl Layouts {
         let mut layouts = Self {
             page_scale,
             pages: Vec::new(),
+            viewports: BTreeMap::new(),
             details: BTreeMap::new(),
             stated: false,
         };
         for view in &views.views {
             layouts.pages.extend(page(view)?);
         }
+        layouts.index_pages();
         Ok(layouts)
+    }
+
+    fn index_pages(&mut self) {
+        self.viewports.clear();
+        for (index, page) in self.pages.iter().enumerate() {
+            self.viewports
+                .entry(page.viewport.clone())
+                .and_modify(|page| *page = None)
+                .or_insert(Some(index));
+        }
     }
 
     #[cfg(test)]
@@ -101,6 +115,7 @@ impl Layouts {
         Self {
             page_scale: Some(MillimeterScale::IDENTITY),
             pages: Vec::new(),
+            viewports: BTreeMap::new(),
             details: BTreeMap::new(),
             stated: false,
         }
@@ -130,16 +145,7 @@ impl Layouts {
         if viewport.is_nil() {
             return None;
         }
-        let viewport = format!("{viewport}");
-        let mut found = self
-            .pages
-            .iter()
-            .enumerate()
-            .filter(|(_, page)| page.viewport == viewport);
-        match (found.next(), found.next()) {
-            (Some((index, _)), None) => Some(index),
-            _ => None,
-        }
+        *self.viewports.get(&format!("{viewport}"))?
     }
 
     /// The detail view that object `source_order` states.
@@ -179,6 +185,7 @@ impl Layouts {
     /// Forgets a page whose sheet the document does not hold.
     pub(crate) fn remove_page(&mut self, sheet: &DrawingId) {
         self.pages.retain(|page| page.id != *sheet);
+        self.index_pages();
     }
 
     /// Starts to state the sheets and the views. `false` where they are

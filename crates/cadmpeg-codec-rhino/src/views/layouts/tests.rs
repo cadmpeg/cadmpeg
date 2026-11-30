@@ -186,10 +186,14 @@ fn dimension(x_axis: [f64; 2], measured: [u8; 16], page: Option<[u8; 16]>) -> Ve
 }
 
 fn dot() -> Vec<u8> {
+    dot_of("A")
+}
+
+fn dot_of(text: &str) -> Vec<u8> {
     let mut payload = vec![0x11];
     payload.extend(doubles(&[12.0, 13.0, 0.0]));
     payload.extend(14_i32.to_le_bytes());
-    payload.extend(utf16_bytes("A"));
+    payload.extend(utf16_bytes(text));
     payload.extend(utf16_bytes("Witness Sans"));
     payload.extend(0_i32.to_le_bytes());
     payload.extend(utf16_bytes("more"));
@@ -524,6 +528,16 @@ fn a_page_dimension_without_a_view_measures_no_stated_space() {
     let (_, presentation) = crate::test_support::presentation(result.ir());
     assert_eq!(presentation.placement, None);
     assert!(unstated(&result).contains(&"its placement"));
+}
+
+#[test]
+fn a_dot_has_no_markup() {
+    let result = decode(
+        &[dot_of("[[1/2]]\r\n{\\rtf1 x}")],
+        StandardUnit::Millimeters,
+    );
+    let (_, presentation) = crate::test_support::presentation(result.ir());
+    assert_eq!(presentation.text.as_deref(), Some("[[1/2]]\n{\\rtf1 x}"));
 }
 
 #[test]

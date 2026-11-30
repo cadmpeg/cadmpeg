@@ -40,10 +40,12 @@ impl Source<'_> {
         let source = record
             .legacy_user_text
             .as_deref()
-            // The rich text of a V2 annotation is the text it shows.
+            // The rich text of a V2 annotation is the text it shows, and that
+            // of a later one the text a formula with a field showed.
             .filter(|text| record.v2_default_text.is_none() && !text.trim().is_empty())
+            .filter(|text| !rich_text::has_field(text) || record.rich_text.trim().is_empty())
             .unwrap_or(&record.rich_text);
-        let text = text(source, &mut unstated);
+        let text = text(rich_text::plain(source), &mut unstated);
         let plane = Plane {
             origin: record.plane_origin,
             xaxis: record.plane_x_axis,
@@ -88,7 +90,9 @@ impl Source<'_> {
         record: &TextDotRecord,
     ) -> Result<Note, CodecError> {
         let mut unstated = Vec::new();
-        let text = text(&record.data.primary_text, &mut unstated);
+        // A dot has no markup.
+        let shown = rich_text::line_feeds(&record.data.primary_text);
+        let text = text(Some(shown), &mut unstated);
         let center = record.data.center.map(FiniteReal::get);
         let placement = match self.space {
             Space::Model => FinitePoint3::new(Point3::from(center)).map(Placement::Point),
@@ -133,9 +137,9 @@ impl Source<'_> {
     }
 }
 
-/// The text that a stored text shows.
-fn text(stored: &str, unstated: &mut Vec<&'static str>) -> Option<String> {
-    let plain = rich_text::plain(stored).filter(|plain| !rich_text::has_field(plain));
+/// The text that the plain form of a stored text states.
+fn text(plain: Option<String>, unstated: &mut Vec<&'static str>) -> Option<String> {
+    let plain = plain.filter(|plain| !rich_text::has_field(plain));
     if plain.is_none() {
         unstated.push("its text");
     }
