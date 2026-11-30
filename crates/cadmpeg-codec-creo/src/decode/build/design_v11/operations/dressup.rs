@@ -355,7 +355,9 @@ fn hole(
         extent,
         standard: None,
         thread: None,
-        targets: None,
+        targets: Some(cadmpeg_ir::design::options::Targets::unread(
+            cadmpeg_ir::design::selection::Anchor::Input,
+        )),
         series: Vec::new(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

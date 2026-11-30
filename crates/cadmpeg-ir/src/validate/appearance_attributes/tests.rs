@@ -50,7 +50,6 @@ fn binding(target: AppearanceTarget) -> AppearanceBinding {
         appearance: appearance().id,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: BTreeMap::new(),
         native_ref: None,

@@ -153,7 +153,9 @@ fn an_extrude_travels_along_its_section_normal_from_the_section_plane() {
         extrude.output.boolean,
         Some(Boolean::Apply {
             op: BooleanOp::Join,
-            targets: None
+            targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                cadmpeg_ir::design::selection::Anchor::Input
+            ))
         })
     );
 }

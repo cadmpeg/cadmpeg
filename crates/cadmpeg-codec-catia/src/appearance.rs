@@ -342,14 +342,12 @@ fn insert_binding_record(
 ) -> Result<(), cadmpeg_core::CodecError> {
     ctx.charge_entities(1, "admit CATIA appearance binding")?;
     let retained_appearance = appearance.clone();
-    let object_type = "CATIA V5 display property".to_owned();
     ir.model.appearance_bindings.push(AppearanceBinding {
         id,
         target: target.into(),
         appearance: retained_appearance,
         precedence: None,
         source_entity_id: None,
-        object_type: Some(object_type),
         visible: None,
         channels: BTreeMap::new(),
         native_ref,
