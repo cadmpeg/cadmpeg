@@ -531,6 +531,7 @@ fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
     assert!(matches!(carrier.geometry, CurveGeometry::Procedural { .. }));
     let ProceduralCurveDefinition::SurfaceCurve {
         family: cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = &result.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("parametric surface curve");

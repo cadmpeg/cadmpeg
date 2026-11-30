@@ -719,6 +719,8 @@ pub(super) fn emit_topology(
                                 .map_err(CodecError::malformed)?,
                                 tail: None,
                             },
+
+                            fit_tolerance: None,
                         },
                     ),
                 )?;

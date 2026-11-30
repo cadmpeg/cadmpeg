@@ -90,7 +90,8 @@ pub enum Check {
     /// inputs are inconsistent: an edge curve, a coedge use-curve, or a pcurve
     /// mapped through its face surface misses the vertex positions it must
     /// meet; a procedural curve does not evaluate at its endpoints or misses
-    /// its endpoint or offset-distance contract; a sketch profile is
+    /// its endpoint or offset-distance contract; a surface curve states both
+    /// a fit tolerance and a cache-first tail; a sketch profile is
     /// disconnected, or a sketch constraint, offset pair, locus, or projected
     /// copy has no consistent solution; a feature reference does not name the
     /// kind of geometry it must name, or does not precede its consumer; a

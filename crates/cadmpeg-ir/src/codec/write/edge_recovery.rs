@@ -253,6 +253,8 @@ pub fn recover_edge_curves<'a>(
                                 context,
                                 tail: None,
                             },
+
+                            fit_tolerance: None,
                         },
                     ));
                 fit_construction = Some(construction_id.clone());

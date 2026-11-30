@@ -164,7 +164,7 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
                     .map(|surface| Carrier::Surface(surface.as_str()))
             })
             .collect(),
-        ProceduralCurveDefinition::SurfaceCurve { family } => {
+        ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
             let reads = family
                 .context()
                 .sides()

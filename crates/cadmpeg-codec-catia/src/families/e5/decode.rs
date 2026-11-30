@@ -2047,6 +2047,8 @@ fn emit_e5_curves_and_edges(
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                         tail: None,
                     },
+
+                    fit_tolerance: None,
                 },
             ),
         );

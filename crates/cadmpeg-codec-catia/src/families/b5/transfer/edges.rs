@@ -154,6 +154,8 @@ pub(super) fn b5_edge_support_definition(
                     context,
                     tail: None,
                 },
+
+                fit_tolerance: None,
             },
         ))
     }

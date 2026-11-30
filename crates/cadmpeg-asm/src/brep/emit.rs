@@ -3607,7 +3607,8 @@ fn emit_carrier_curve(
                                 family,
                                 solved_domain,
                             )?,
-                        }
+
+                            fit_tolerance: None,}
                     }
                     ProceduralCurveConstruction::Silhouette(embedded) => {
                         emit_silhouette_curve(out, i, embedded, format)?

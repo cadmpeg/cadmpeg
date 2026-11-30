@@ -4875,6 +4875,7 @@ fn model_curve_point_by_id_inner(
         }
         ProceduralCurveDefinition::SurfaceCurve {
             family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
+            ..
         } if curve.geometry.solved_cache().is_none() => {
             let mut sides = context
                 .sides()

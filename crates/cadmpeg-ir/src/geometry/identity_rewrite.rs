@@ -259,7 +259,7 @@ rewrite_enum!(ProceduralCurveDefinition, []; {
     Intersection {context, discontinuity_flag, cache},
     TolerantIntersection {construction, parameterization, cache},
     ThreeSurfaceIntersection(field0),
-    SurfaceCurve {family},
+    SurfaceCurve {family, fit_tolerance},
     Silhouette(field0),
     SurfaceOffset(field0),
     Spring(field0),

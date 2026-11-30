@@ -2017,7 +2017,7 @@ fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
                         }
                     }
                 }
-                ProceduralCurveDefinition::SurfaceCurve { family } => {
+                ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                     for side in family.context().sides() {
                         if let Some(surface) = &side.surface {
                             used_surfaces.insert(surface.clone());
@@ -2530,7 +2530,7 @@ fn prune_inactive_geometry(ir: &mut CadIr) {
                         }
                     }
                 }
-                ProceduralCurveDefinition::SurfaceCurve { family } => {
+                ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                     for side in family.context().sides() {
                         if let Some(surface) = &side.surface {
                             surfaces.insert(surface.clone());

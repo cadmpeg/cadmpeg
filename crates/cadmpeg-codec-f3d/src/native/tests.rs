@@ -911,6 +911,7 @@ fn generated_cache_first_parametric_curve_decodes_and_writes_source_less() {
                 context,
                 tail: Some(tail),
             },
+        ..
     } = &result.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("expected surface-curve construction")

@@ -70,7 +70,7 @@ fn assert_support_failure(ir: &CadIr, fails: bool) {
     .unwrap();
     assert_eq!(!findings.is_empty(), fails, "{findings:?}");
     let context = match ir.geometry.procedural_curves[0].definition() {
-        ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+        ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
         ProceduralCurveDefinition::Intersection { context, .. } => context,
         ProceduralCurveDefinition::Spring(payload) => payload.support_context(),
         _ => panic!("support context"),
@@ -98,7 +98,7 @@ fn cache_first_spring_support_contract_tracks_the_reversed_cache() {
     for reversed in [false, true] {
         for miss in [0.0, 0.2] {
             let mut ir = support_curve(miss, None);
-            let ProceduralCurveDefinition::SurfaceCurve { family } =
+            let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
                 ir.geometry.procedural_curves[0].definition()
             else {
                 panic!("surface curve")
@@ -318,7 +318,7 @@ fn typed_support_definition_supplies_the_cache_fit() {
 #[test]
 fn curve_fit_above_the_support_fit_sets_the_allowance() {
     let mut ir = support_curve(0.2, Some(0.1));
-    let ProceduralCurveDefinition::SurfaceCurve { family } =
+    let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
         ir.geometry.procedural_curves[0].definition()
     else {
         panic!("surface curve");

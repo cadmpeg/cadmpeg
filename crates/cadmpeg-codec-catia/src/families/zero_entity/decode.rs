@@ -206,11 +206,14 @@ fn copy_zero_procedural_definition(
                     context,
                     tail: None,
                 },
+            ..
         } => Ok(ProceduralCurveDefinition::SurfaceCurve {
             family: SurfaceCurveFamily::Parametric {
                 context: context.clone(),
                 tail: None,
             },
+
+            fit_tolerance: None,
         }),
         _ => Err(cadmpeg_core::CodecError::malformed(
             "zero-entity wire source has an unexpected procedural construction",
@@ -973,7 +976,8 @@ pub(in crate::families) fn try_decode_zero_entity(
                                 .ok()?,
                                 tail: None,
                             },
-                        },
+
+                            fit_tolerance: None,},
                         "parametric_surface_curve",
                     )
                 };

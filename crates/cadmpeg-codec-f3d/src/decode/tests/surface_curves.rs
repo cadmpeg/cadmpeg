@@ -376,7 +376,7 @@ fn generated_prefix_only_surface_curves_decode_and_write_source_less() {
                 )
                 .unwrap_or_else(|error| panic!("{name} decode failed: {error}")),
         );
-        let ProceduralCurveDefinition::SurfaceCurve { family } =
+        let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
             &result.ir().geometry.procedural_curves[0].definition()
         else {
             panic!("expected {name} surface curve")
@@ -387,7 +387,7 @@ fn generated_prefix_only_surface_curves_decode_and_write_source_less() {
 
         let mut edited = result.ir().clone();
         edited.geometry.procedural_curves[0].edit_definition(|definition| {
-            let ProceduralCurveDefinition::SurfaceCurve { family } = definition else {
+            let ProceduralCurveDefinition::SurfaceCurve { family, .. } = definition else {
                 unreachable!()
             };
             edit::replace(
@@ -431,7 +431,7 @@ fn generated_prefix_only_surface_curves_decode_and_write_source_less() {
             .unwrap_or_else(|error| panic!("regenerated {name} decode failed: {error}"));
         assert!(matches!(
             regenerated.ir().geometry.procedural_curves[0].definition(),
-            ProceduralCurveDefinition::SurfaceCurve { ref family }
+            ProceduralCurveDefinition::SurfaceCurve { ref family, .. }
                 if family.context().parameter_range().endpoints() == [-1.0, 2.0]
         ));
 
@@ -454,7 +454,7 @@ fn generated_prefix_only_surface_curves_decode_and_write_source_less() {
             .unwrap_or_else(|error| panic!("{name} round trip failed: {error}"));
         assert!(matches!(
             &round_trip.ir().geometry.procedural_curves[0].definition(),
-            ProceduralCurveDefinition::SurfaceCurve { family } if family.kind() == expected_family
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } if family.kind() == expected_family
         ));
     }
 }

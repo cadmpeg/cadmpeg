@@ -3405,6 +3405,8 @@ fn append_resolved_consolidated_surface_curves(
                     context,
                     tail: None,
                 },
+
+                fit_tolerance: None,
             }
         };
         if let Some(((edge_index, procedure_index, curve_id, _), partner_pcurves)) = attachment {
@@ -4925,7 +4927,7 @@ mod tests {
         assert_eq!(ir.geometry.coedges[1].pcurves.len(), 0);
         assert_eq!(ir.geometry.curves.len(), 1);
         assert_eq!(ir.geometry.edges[0].curve(), Some(&curve_id));
-        let ProceduralCurveDefinition::SurfaceCurve { family } =
+        let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
             ir.geometry.procedural_curves[0].definition()
         else {
             panic!("one exact support remains a parametric surface curve");
@@ -5006,7 +5008,7 @@ mod tests {
         };
         let context = match procedural.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("consolidated surface-curve construction"),
         };
         assert!(context
@@ -5074,7 +5076,7 @@ mod tests {
         };
         let context = match procedural.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("consolidated surface-curve construction"),
         };
         assert!(context
@@ -5378,7 +5380,7 @@ mod tests {
         assert_eq!(attached.standard_edges, 1);
         let context = match ir.geometry.procedural_curves[0].definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("sphere support keeps a surface construction"),
         };
         let [_, end] = context.parameter_range().endpoints();

@@ -27,7 +27,7 @@ impl ProceduralCurveDefinition {
     pub fn reverse_support_contexts(&mut self) -> Option<()> {
         match self {
             Self::Intersection { context, .. } => *context = context.reversed_about_zero()?,
-            Self::SurfaceCurve { family } => family.reverse_about_zero()?,
+            Self::SurfaceCurve { family, .. } => family.reverse_about_zero()?,
             Self::ThreeSurfaceIntersection(payload) => payload.reverse_about_zero()?,
             Self::TwoSidedOffset(payload) => payload.reverse_about_zero()?,
             Self::Silhouette(payload) => payload.reverse_about_zero()?,

@@ -3677,10 +3677,10 @@ pub(super) fn validate_procedural_curve_edits(
             (
                 cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
                     family: before_family,
-                },
+                 ..},
                 cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
                     family: after_family,
-                },
+                 ..},
             ) if before_family.has_same_form(after_family)
                 && before_family.context().sides() == after_family.context().sides()
                 && before_family

@@ -5425,6 +5425,7 @@ pub(crate) fn native_procedural_curve(
     }
     if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
         family,
+        ..
     } = procedural.definition()
     {
         let (name, context, tail) = match family {
