@@ -80,9 +80,10 @@
 //! with the retained `source_fidelity` sidecar replays or patches the source
 //! image. Omitting `fidelity` regenerates the supported source-less profile.
 //! Supported geometry edits can patch the native partition when the entity
-//! graph and provenance remain stable. Retained writing synchronizes supported
-//! feature, sketch, parameter, configuration, and PMI edits. Semantic writing
-//! returns [`CodecError::NotImplemented`] when the requested IR shape cannot be
+//! graph and provenance remain stable. The edits of a retained part are the
+//! differences of its `design` from that of the decoded source; each one the
+//! stored records carry is written into them. Semantic writing returns
+//! [`CodecError::NotImplemented`] when the requested IR shape cannot be
 //! represented.
 //!
 //! The semantic writer supports solid bodies with at most five regions and at
@@ -138,7 +139,6 @@ use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ContainerSummary;
 use std::io::Write;
-use std::sync::{Arc, OnceLock};
 
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -166,45 +166,11 @@ fn source_image_id() -> UnknownId {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SldprtCodec;
 
-/// The writes of the edits of one decoded part. Each write compares the
-/// edited document with its retained source part decoded again; a session
-/// decodes it once for all of its writes. [`SldprtCodec`] writes in a session
-/// of its own, so it decodes the source for each write. A write whose source
-/// fidelity is not the session's, or whose limits are not those the session's
-/// source decoded under, decodes its own.
-pub(crate) struct SldprtWriteSession<'f> {
-    fidelity: Option<&'f SourceFidelity>,
-    source: OnceLock<Arc<writer::RetainedSource>>,
-}
-
-impl<'f> SldprtWriteSession<'f> {
-    /// A session for the edits of the part decoded with `fidelity`.
-    pub(crate) fn new(fidelity: Option<&'f SourceFidelity>) -> Self {
-        Self {
-            fidelity,
-            source: OnceLock::new(),
-        }
-    }
-
-    /// Where a write with `fidelity` keeps its decoded source: the session's
-    /// place when `fidelity` is the session's.
-    pub(crate) fn source_of(
-        &self,
-        fidelity: &SourceFidelity,
-    ) -> Option<&OnceLock<Arc<writer::RetainedSource>>> {
-        self.fidelity
-            .is_some_and(|own| std::ptr::eq(own, fidelity) || own == fidelity)
-            .then_some(&self.source)
-    }
-}
-
-/// The retained source a semantic write patches: its records, where the
-/// session of the write keeps the source decoded again, and the source image
-/// as input of the encode. Without records the write synthesizes the document.
-#[derive(Clone, Copy, Default)]
+/// The retained source a semantic write patches: its records and the source
+/// image as input of the encode.
+#[derive(Clone, Copy)]
 struct RetainedRecords<'r, 'f, 'i> {
     records: &'r [SourceRecord<'f>],
-    decoded: Option<&'r OnceLock<Arc<writer::RetainedSource>>>,
     input: Option<&'r writer::SourceInput<'i>>,
 }
 
@@ -225,260 +191,139 @@ impl SldprtCodec {
     /// reproduce the input byte for byte when nothing it rewrites has moved, so
     /// the output cannot say which branch ran and only this value can. Where
     /// the semantic write refuses, or lands on another dialect than the
-    /// source's, [`writer::target`] takes the next path of §3.4. A part read
-    /// from CADIR JSON whose history arenas the retained source did not
-    /// restore is written as the stored part, and `export:edit.dropped` names
-    /// the file.
+    /// source's, [`writer::target`] takes the next path of §3.4.
     fn write_preserved_with_annotations(
         ir: &CadIr,
         fidelity: &SourceFidelity,
         records: &[SourceRecord<'_>],
         input: Option<&writer::SourceInput<'_>>,
         ctx: &DecodeContext<'_>,
-        session: &SldprtWriteSession<'_>,
         writer: &mut dyn Write,
     ) -> Result<Written, CodecError> {
-        let source = session.source_of(fidelity);
         let image = records
             .iter()
             .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
             .and_then(|record| record.data);
-        let (annotations, digests) = (&fidelity.annotations, &fidelity.codec_digests);
-        if fidelity.edited(ctx, ir)? {
-            if let Some((image, loss)) = image
-                .filter(|_| !ir.model.omitted_arenas_held())
-                .zip(Self::unrestored_loss())
-            {
-                writer.write_all(image)?;
-                return Ok(Written::Stored { losses: vec![loss] });
-            }
-            let (written, bytes) = Self::write_semantic(
-                ir,
-                annotations,
-                digests,
-                RetainedRecords {
-                    records,
-                    decoded: source,
-                    input,
-                },
-                &[],
-                SemanticFidelity::ReplaySkipped(ReplaySkipped::DigestMismatch),
-                ctx,
-            )?;
-            writer.write_all(&bytes)?;
-            return Ok(written);
-        }
-        let Some(data) = image else {
-            let (written, bytes) = Self::write_semantic(
-                ir,
-                annotations,
-                digests,
-                RetainedRecords {
-                    records,
-                    decoded: source,
-                    input,
-                },
-                &[],
-                SemanticFidelity::ReplaySkipped(ReplaySkipped::ImageMissing),
-                ctx,
-            )?;
-            writer.write_all(&bytes)?;
-            return Ok(written);
+        let skipped = if fidelity.edited(ctx, ir)? {
+            ReplaySkipped::DigestMismatch
+        } else if let Some(data) = image {
+            writer.write_all(data)?;
+            return Ok(Written::Replayed);
+        } else {
+            ReplaySkipped::ImageMissing
         };
-        writer.write_all(data)?;
-        Ok(Written::Replayed)
+        let (written, bytes) = Self::write_semantic(
+            ir,
+            fidelity,
+            RetainedRecords { records, input },
+            SemanticFidelity::ReplaySkipped(skipped),
+            ctx,
+        )?;
+        writer.write_all(&bytes)?;
+        Ok(written)
     }
 
-    /// The loss of a part read from CADIR JSON written as its stored part,
-    /// because the retained source did not restore the history arenas its
-    /// edits are written into.
-    fn unrestored_loss() -> Option<cadmpeg_ir::report::loss::LossNote> {
-        cadmpeg_ir::codec::write::edit_dropped(
-            cadmpeg_ir::schema::EntityKind::Feature,
-            "SLDPRT",
-            "keeps the stored part, without any edit of the document read from CADIR, because \
-             the retained source part does not restore the feature history the edits are \
-             written into, so no digest isolates an edited record",
-            [SOURCE_IMAGE_ID],
-        )
-    }
-
-    /// Runs the semantic writer and names the path it stands for: `Patched` when
-    /// retained source records fed the write, `Synthesized` when the document was
-    /// built from the neutral IR alone. `shaped` names the edits that shape
-    /// the stored solid beyond those the write compares with its retained
-    /// source. Returns the path with the written bytes.
+    /// Runs the semantic writer onto the retained source records, or
+    /// synthesizes the document where there are none. A part that does not
+    /// read back as the edits state it is refused. Where no stored record
+    /// carries the document's only edits, the part is the stored one. Returns
+    /// the path with the written bytes.
     fn write_semantic(
         ir: &CadIr,
-        annotations: &Annotations,
-        digests: &CodecDigests,
+        source: &SourceFidelity,
         retained: RetainedRecords<'_, '_, '_>,
-        shaped: &[history::write::brep_agreement::ShapingEdit],
         fidelity: SemanticFidelity,
         ctx: &DecodeContext<'_>,
     ) -> Result<(Written, Vec<u8>), CodecError> {
-        let RetainedRecords {
-            records,
-            decoded,
-            input,
-        } = retained;
-        if !ir.model.omitted_arenas_held()
-            && (!records.is_empty() || ir.native.namespace("sldprt").is_some())
-        {
-            return Err(CodecError::NotImplemented(
-                "the document was read from CADIR, which does not carry the feature, sketch, \
-                 parameter, and configuration arenas the SLDPRT writer applies native history \
-                 edits from, and no retained source part restored them; write it from the \
-                 decoded source file"
-                    .into(),
-            ));
+        let RetainedRecords { records, input } = retained;
+        if records.is_empty() {
+            return Self::synthesize(ir, fidelity, ctx);
         }
-        // An edit the full decoder does not read back from the written part,
-        // or that changes what no edit touches, is written again with its
-        // feature's stored record.
-        let image = records
-            .iter()
-            .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
-            .and_then(|record| record.data);
-        let own_input;
-        let image_source = if let Some(input) = input {
-            Some(input.image(ctx)?)
-        } else {
-            own_input = writer::SourceInput::of(records);
-            own_input
-                .as_ref()
-                .map(|input| input.image(ctx))
-                .transpose()?
+        let image = input.map(|input| input.image(ctx)).transpose()?;
+        let patch = match image {
+            Some(image) => writer::patch::patch(ctx, ir, image)?,
+            None => writer::patch::unpatched(ctx, ir, false)?,
         };
-        let shared_cache = std::cell::RefCell::new(writer::SemanticWriteCache::of_source(
-            decoded,
-            ctx.policy().limits,
-        ));
-        let round_trip = |source: &cadmpeg_ir::codec::Decoded| {
-            let mut bytes = Vec::new();
-            let mut cache = {
-                let shared = shared_cache.borrow();
-                writer::SemanticWriteCache {
-                    source_baseline: shared.source_baseline.clone(),
-                    native: writer::CachedNative::Unloaded,
-                    saved_properties: std::rc::Rc::clone(&shared.saved_properties),
+        if let Some(input) = input.filter(|_| patch.keeps_stored()) {
+            let mut stored = ir.clone();
+            stored.design = input.baseline(ctx)?.comparison(ctx)?.ir().design.clone();
+            if !source.edited(ctx, &stored)? {
+                let losses = patch.losses;
+                return Ok((Written::Stored { losses }, input.bytes().to_vec()));
+            }
+        }
+        let mut bytes = Vec::new();
+        let output = writer::write_semantic_with_records(
+            patch,
+            &source.annotations,
+            &source.codec_digests,
+            records,
+            ctx,
+            image,
+            &mut bytes,
+        )?;
+        if let Some(expected) = &output.expected {
+            // The written part is no input of the caller, whose ceiling the
+            // retained source already counts against.
+            let mut limits = ctx.policy().limits;
+            limits.max_input_bytes = limits
+                .max_input_bytes
+                .max(cadmpeg_core::decode::u64_from_index(bytes.len()));
+            let read = match decode::decode_for_read_back(&bytes, limits) {
+                Ok(read) => read,
+                Err(cadmpeg_ir::codec::DecodeFailure::Codec(
+                    error @ CodecError::ResourceLimit(_),
+                )) => return Err(error),
+                Err(error) => {
+                    return Err(CodecError::malformed(format_args!(
+                        "the written part does not read back: {error}"
+                    )))
                 }
             };
-            let source_digests = if source.source_fidelity.codec_digests.is_empty() {
-                digests
-            } else {
-                &source.source_fidelity.codec_digests
-            };
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let result = ctx
-                .with_arena(&arena, |check| {
-                    writer::write_semantic_with_records_cached(
-                        &source.ir,
-                        &source.source_fidelity.annotations,
-                        source_digests,
-                        records,
-                        writer::SemanticWriteControls {
-                            withheld: &[],
-                            shaped: &[],
-                            ctx: check,
-                            source: image_source,
-                        },
-                        &mut cache,
-                        &mut bytes,
-                    )
-                })
-                .ok();
-            let mut shared = shared_cache.borrow_mut();
-            if shared.source_baseline.is_none() {
-                shared.source_baseline = cache.source_baseline;
+            let unmet = expected.unmet(&read.ir().design)?;
+            if !unmet.is_empty() {
+                return Err(CodecError::NotImplemented(format!(
+                    "the written part reads back other values of {}",
+                    unmet.join(", ")
+                )));
             }
-            result?;
-            (image != Some(bytes.as_slice())).then_some(bytes)
-        };
-        let passes = history::write::read_back::write_until_read_back(
-            ir,
-            digests,
-            &mut |withheld| {
-                let mut bytes = Vec::new();
-                let mut cache = shared_cache.borrow_mut();
-                let arena = cadmpeg_core::decode::DecodeArena::new();
-                let output = ctx.with_arena(&arena, |ctx| {
-                    writer::write_semantic_with_records_cached(
-                        ir,
-                        annotations,
-                        digests,
-                        records,
-                        writer::SemanticWriteControls {
-                            withheld,
-                            shaped,
-                            ctx,
-                            source: image_source,
-                        },
-                        &mut cache,
-                        &mut bytes,
-                    )
-                })?;
-                Ok((bytes, output))
-            },
-            &round_trip,
-        );
-        // A later path of the write compares the source this one decoded.
-        shared_cache.borrow().keep_source(decoded);
-        let ((bytes, output), mut read_back) = passes?;
-        let writer::SemanticOutput {
-            dialect,
-            coverage,
-            unwritten,
-            unwritten_edits,
-            written,
-            claims: _,
-            marked: _,
-            source: _,
-            losses,
-        } = output;
-        let unwritten_edits = unwritten_edits.render(&read_back);
-        let shared = shared_cache.into_inner();
-        let native = match shared.native {
-            writer::CachedNative::Loaded(loaded) => loaded,
-            writer::CachedNative::Unloaded => ir
-                .native
-                .namespace("sldprt")
-                .map(|namespace| {
-                    native::SldprtNative::load_in(ctx, namespace, ir.tolerances.linear)
-                        .map_err(CodecError::from)
-                })
-                .transpose()?,
-        };
-        let source = shared
-            .source_baseline
-            .as_deref()
-            .map(|source| history::write::brep_agreement::Source::Decoded(&source.decoded.ir))
-            .or_else(|| input.map(history::write::brep_agreement::Source::Image));
-        let stale_solid = history::write::brep_agreement::agreement(
-            ir,
-            digests,
-            native.as_ref(),
-            source,
-            &written,
-            &read_back.misread,
-            ctx,
-        )?
-        .losses;
+        }
         let written = Written::Semantic {
-            path: if records.is_empty() {
-                SemanticPath::Synthesized
-            } else {
-                SemanticPath::Patched
-            },
-            dialect,
+            path: SemanticPath::Patched,
+            dialect: output.dialect,
             fidelity,
-            coverage: Box::new(coverage),
+            coverage: Box::new(output.coverage),
             history_dropped: None,
-            stale_solid,
-            unwritten_edits,
-            unwritten,
-            losses,
-            read_back: read_back.decoded.take(),
+            unwritten: output.unwritten,
+            losses: output.losses,
+        };
+        Ok((written, bytes))
+    }
+
+    /// Write the part `ir` states, with no record of a source part.
+    fn synthesize(
+        ir: &CadIr,
+        fidelity: SemanticFidelity,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(Written, Vec<u8>), CodecError> {
+        let mut bytes = Vec::new();
+        let output = writer::write_semantic_with_records(
+            writer::patch::unpatched(ctx, ir, true)?,
+            &Annotations::default(),
+            &CodecDigests::new(),
+            &[],
+            ctx,
+            None,
+            &mut bytes,
+        )?;
+        let written = Written::Semantic {
+            path: SemanticPath::Synthesized,
+            dialect: output.dialect,
+            fidelity,
+            coverage: Box::new(output.coverage),
+            history_dropped: None,
+            unwritten: output.unwritten,
+            losses: output.losses,
         };
         Ok((written, bytes))
     }
@@ -543,10 +388,8 @@ impl SemanticPath {
     }
 }
 
-/// Why a semantic write takes no record of the `sldprt` namespace: the patch
-/// path declined the edited document, which is synthesized without its
-/// `SolidWorks` history. The report's synthesis cause states why the patch
-/// declined.
+/// A synthesis after the patch path declined the edited document. The
+/// report's synthesis cause states why the patch declined.
 struct HistoryDropped {
     /// Whether the write was given the sidecar whose image the patch did not
     /// write, so its path is degraded.
@@ -554,10 +397,6 @@ struct HistoryDropped {
 }
 
 impl HistoryDropped {
-    const NATIVE_REASON: &'static str =
-        "because the patch declined the document, and its synthesis writes no SolidWorks \
-         history record";
-
     fn consumption() -> Consumption {
         Consumption::Degraded {
             reason: "the SLDPRT patch path cannot write the edited document, which is \
@@ -574,8 +413,7 @@ enum Written {
     Replayed,
     /// The retained source image, byte for byte, written for an edited
     /// document that neither the patch nor the synthesis path writes in the
-    /// source's dialect, or whose history its retained source does not
-    /// restore (§3.4, Paths item 4): `losses` name each edit it keeps as
+    /// source's dialect (§3.4, Paths item 4): `losses` name each edit it keeps as
     /// stored, or the file where no record is isolated.
     Stored {
         losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -587,21 +425,12 @@ enum Written {
         dialect: DialectId,
         fidelity: SemanticFidelity,
         coverage: Box<ArenaDispositions>,
-        /// Why the write takes no record of the `sldprt` namespace: the
-        /// synthesis after a declined patch writes no `SolidWorks` history.
+        /// The declined patch that the write synthesizes the document after.
         history_dropped: Option<Box<HistoryDropped>>,
-        /// One loss per construction edit that shapes the solid: the output
-        /// keeps the stored solid, which shows the state before the edit.
-        stale_solid: Vec<cadmpeg_ir::report::loss::LossNote>,
-        /// One loss per edit the native records cannot carry: the output keeps
-        /// the stored record or value.
-        unwritten_edits: Vec<cadmpeg_ir::report::loss::LossNote>,
         /// The metadata attributes the write did not write.
         unwritten: writer::UnwrittenAttributes,
         /// The write's other losses.
         losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-        /// The written part as the write read it back, when it did.
-        read_back: Option<Arc<cadmpeg_ir::codec::DecodeResult>>,
     },
 }
 
@@ -634,9 +463,8 @@ impl Written {
 
     /// What the output does with each native arena (§3.4, Rule W3). A replay
     /// holds every record of the source; a semantic write states the records
-    /// of the arenas it loads from neutral and native content, and the
-    /// synthesis after a declined patch states none. No write holds a record
-    /// of another format.
+    /// of the arenas it loads from neutral and native content, and a
+    /// synthesis states none. No write holds a record of another format.
     fn native(&self) -> NativeDispositions {
         let mut native = NativeDispositions::dropped("which the SLDPRT writer does not write");
         match self {
@@ -644,15 +472,19 @@ impl Written {
                 native.namespace("sldprt", NativeDisposition::Written);
             }
             Self::Semantic {
-                history_dropped: Some(_),
+                path: SemanticPath::Synthesized,
                 ..
             } => {
                 for arena in crate::native::SLDPRT_ARENA_NAMES {
-                    native.drop_arena("sldprt", arena, HistoryDropped::NATIVE_REASON);
+                    native.drop_arena(
+                        "sldprt",
+                        arena,
+                        "because a synthesized SolidWorks part holds no record of its source",
+                    );
                 }
             }
             Self::Semantic {
-                history_dropped: None,
+                path: SemanticPath::Patched,
                 ..
             } => {
                 for arena in crate::native::SLDPRT_ARENA_NAMES {
@@ -732,7 +564,7 @@ impl EncoderBackend for SldprtCodec {
     const NAME: &'static str = "SLDPRT";
     /// Patches the retained source, so it plans from the design records it
     /// rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;
     const DEFINITION_PER_FILE: bool = true;
@@ -745,28 +577,7 @@ impl EncoderBackend for SldprtCodec {
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::target::plan(
-            ctx,
-            input,
-            &target,
-            &SldprtWriteSession::new(input.fidelity),
-        )
-        .map(|(body, _)| body)
-    }
-
-    fn plan_prepared(
-        &self,
-        ctx: &DecodeContext<'_>,
-        input: EncodeInput<'_>,
-        target: ResolvedWrite<'_>,
-    ) -> Result<(ExportBody, Option<CadIr>), CodecError> {
-        writer::target::plan_prepared(
-            ctx,
-            input,
-            &target,
-            &SldprtWriteSession::new(input.fidelity),
-        )
-        .map(|(body, restored, _)| (body, restored))
+        writer::target::plan(ctx, input, &target)
     }
 }
 

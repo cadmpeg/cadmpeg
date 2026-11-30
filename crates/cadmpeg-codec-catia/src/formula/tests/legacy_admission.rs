@@ -66,7 +66,6 @@ fn assert_first_candidate_refused(native: &crate::native::CatiaNative) {
                 ctx,
                 &mut ir,
                 native,
-                &mut cadmpeg_ir::Annotations::default(),
                 &crate::decode::ModelingGraphScope::Unscoped,
             )
         else {
@@ -118,7 +117,6 @@ fn formula_legacy_candidates_transfer_under_service_profile() {
             ctx,
             &mut ir,
             &native,
-            &mut cadmpeg_ir::Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })

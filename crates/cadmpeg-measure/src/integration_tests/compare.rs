@@ -305,6 +305,7 @@ fn a_nested_override_places_its_instance() {
                 transform: Some(shifted(x, 0.0)),
                 suppressed: None,
                 visible: None,
+                representation: None,
             });
         }
         ir.model.product_definitions.push(assembly);

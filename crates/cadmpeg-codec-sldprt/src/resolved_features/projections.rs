@@ -4,7 +4,7 @@ use super::component_paths::{
     compact_body_selection_value, compact_edge_path_value, compact_edge_selection_set_value,
     component_path_feature, component_path_terminal_feature, ComponentPathEnd,
 };
-use super::drafts::{draft_operand_candidates, same_draft_operands, DraftAnchor, DraftOperands};
+use super::drafts::{draft_operands_of, DraftAnchor};
 use super::holes::feature_object_byte_ranges;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
@@ -866,7 +866,7 @@ pub(crate) fn project_compact_body_selections(
                     cadmpeg_ir::features::operation_settings::BodyRetentionMode::Unresolved
                 ) {
                     if let Some(native_mode) = selection.mode {
-                        *mode = native_mode;
+                        *mode = crate::history::project::modify::stated_retention(native_mode);
                     }
                 }
             }
@@ -953,7 +953,7 @@ pub(crate) fn project_compact_edge_selections_with_ids(
                 let fillet_objects = fillet_objects
                     .get_or_insert_with(|| VariableFilletObjects::new(histories, lanes));
                 if let Some(radius_groups) =
-                    variable_fillet_radius_groups(native_ref, fillet_objects, edge_selections)
+                    variable_fillet_radius_groups(native_ref, fillet_objects, edge_selections, None)
                 {
                     let unresolved_edges = matches!(existing_edges, EdgeSelection::Unresolved);
                     if unresolved_edges || radius_groups.len() == 1 {
@@ -966,7 +966,19 @@ pub(crate) fn project_compact_edge_selections_with_ids(
                                     .map(|group| std::mem::replace(&mut group.edges, EdgeSelection::Unresolved)),
                             _ => None,
                         };
-                        for RadiusSelectionGroup(radius, selections) in radius_groups {
+                        for RadiusSelectionGroup { stations, selections } in radius_groups {
+                            let radii = stations.into_iter().map(|station| VariableRadius {
+                                parameter: station.position,
+                                radius: Length::from(station.radius),
+                            });
+                            let Ok(points) =
+                                cadmpeg_ir::features::edge_treatments::VariableRadii::new(
+                                    radii.collect(),
+                                )
+                            else {
+                                return Ok(());
+                            };
+                            let radius = RadiusSpec::Variable { points };
                             let edges = if unresolved_edges {
                                 projected_edges(&selections)?
                             } else {
@@ -1106,7 +1118,7 @@ pub(crate) fn note_blend_edge_generators(
 /// The selections of `selections` that are operands of their feature: those
 /// outside a `moPMarkRecord_c`, whose own edge references are the record's.
 /// A feature with no selection outside a record keeps them all.
-fn operand_selections<'a>(
+pub(crate) fn operand_selections<'a>(
     selections: &[&'a FeatureInputEdgeSelection],
 ) -> Vec<&'a FeatureInputEdgeSelection> {
     let operands = selections
@@ -1143,18 +1155,32 @@ fn compact_generated_edges(
     Some(generated)
 }
 
+/// One radius of a variable fillet along the chain of its edges: the
+/// position, 0 at the start and 1 at the end, and the dimension that holds
+/// the radius.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RadiusStation {
+    pub(crate) position: f64,
+    pub(crate) dimension: String,
+    pub(crate) radius: PositiveLength,
+}
+
+/// The edges of a variable fillet that share their radii.
 #[derive(Debug)]
-struct RadiusSelectionGroup<'a>(RadiusSpec, Vec<&'a FeatureInputEdgeSelection>);
+pub(crate) struct RadiusSelectionGroup<'a> {
+    pub(crate) stations: Vec<RadiusStation>,
+    pub(crate) selections: Vec<&'a FeatureInputEdgeSelection>,
+}
 
 /// Variable fillet records and their histories' lane objects, indexed once
 /// for every fillet a projection pass resolves.
-struct VariableFilletObjects<'a> {
-    histories: &'a [crate::records::FeatureHistory],
+pub(crate) struct VariableFilletObjects<'a> {
     lanes: &'a [FeatureInputLane],
     /// The first history holding each record id, and the first variable
     /// fillet with that id in it.
     fillets: HashMap<&'a str, (usize, &'a crate::records::Feature)>,
-    /// Each history's named objects in every lane, built on first use.
+    /// The named objects, in every lane, of each history that holds a
+    /// variable fillet.
     lane_objects: HashMap<usize, Vec<LaneObjects<'a>>>,
 }
 
@@ -1165,8 +1191,29 @@ struct LaneObjects<'a> {
     first: HashMap<&'a str, usize>,
 }
 
+impl<'a> LaneObjects<'a> {
+    fn new(features: &'a [crate::records::Feature], lane: &FeatureInputLane) -> Self {
+        let names = FeatureObjectNames::new(&lane.names);
+        let mut starts = Vec::new();
+        for candidate in features {
+            if let Some(name) = names.of(candidate) {
+                starts.push((name.offset, candidate));
+            }
+        }
+        starts.sort_unstable_by_key(|(left, _)| *left);
+        let mut first = HashMap::new();
+        for (index, (_, candidate)) in starts.iter().enumerate() {
+            first.entry(candidate.id.as_str()).or_insert(index);
+        }
+        Self { starts, first }
+    }
+}
+
 impl<'a> VariableFilletObjects<'a> {
-    fn new(histories: &'a [crate::records::FeatureHistory], lanes: &'a [FeatureInputLane]) -> Self {
+    pub(crate) fn new(
+        histories: &'a [crate::records::FeatureHistory],
+        lanes: &'a [FeatureInputLane],
+    ) -> Self {
         let mut first_history = HashMap::new();
         let mut fillets = HashMap::new();
         for (history_index, history) in histories.iter().enumerate() {
@@ -1179,11 +1226,19 @@ impl<'a> VariableFilletObjects<'a> {
                 }
             }
         }
+        let mut lane_objects = HashMap::new();
+        for (index, _) in fillets.values() {
+            lane_objects.entry(*index).or_insert_with(|| {
+                let features = histories.get(*index).map(|history| &history.features[..]);
+                let features = features.unwrap_or_default();
+                let objects = lanes.iter().map(|lane| LaneObjects::new(features, lane));
+                objects.collect()
+            });
+        }
         Self {
-            histories,
             lanes,
             fillets,
-            lane_objects: HashMap::new(),
+            lane_objects,
         }
     }
 
@@ -1193,39 +1248,11 @@ impl<'a> VariableFilletObjects<'a> {
 
     /// Each lane that names `feature_ref` among the history's objects, with
     /// the end of its object: the next object's start, else the payload end.
-    fn object_ends(
-        &mut self,
-        history: usize,
-        feature_ref: &str,
-    ) -> Vec<(&'a FeatureInputLane, usize)> {
-        let lanes = self.lanes;
-        let features = self
-            .histories
-            .get(history)
-            .map_or(&[][..], |history| history.features.as_slice());
-        let lane_objects = self.lane_objects.entry(history).or_insert_with(|| {
-            lanes
-                .iter()
-                .map(|lane| {
-                    let names = FeatureObjectNames::new(&lane.names);
-                    let mut starts = Vec::new();
-                    for candidate in features {
-                        if let Some(name) = names.of(candidate) {
-                            starts.push((name.offset, candidate));
-                        }
-                    }
-                    starts.sort_unstable_by_key(|(left, _)| *left);
-                    let mut first = HashMap::new();
-                    for (index, (_, candidate)) in starts.iter().enumerate() {
-                        first.entry(candidate.id.as_str()).or_insert(index);
-                    }
-                    LaneObjects { starts, first }
-                })
-                .collect()
-        });
-        lanes
+    fn object_ends(&self, history: usize, feature_ref: &str) -> Vec<(&'a FeatureInputLane, usize)> {
+        let objects = self.lane_objects.get(&history).into_iter().flatten();
+        self.lanes
             .iter()
-            .zip(lane_objects.iter())
+            .zip(objects)
             .filter_map(|(lane, objects)| {
                 let index = *objects.first.get(feature_ref)?;
                 let end = objects
@@ -1239,10 +1266,11 @@ impl<'a> VariableFilletObjects<'a> {
     }
 }
 
-fn variable_fillet_radius_groups<'a>(
+pub(crate) fn variable_fillet_radius_groups<'a>(
     feature_ref: &str,
-    objects: &mut VariableFilletObjects<'_>,
+    objects: &VariableFilletObjects<'_>,
     selections: &[&'a FeatureInputEdgeSelection],
+    only: Option<&FeatureInputLane>,
 ) -> Option<Vec<RadiusSelectionGroup<'a>>> {
     let (history, feature) = objects.fillet(feature_ref)?;
     let mut parameter_names = HashSet::new();
@@ -1282,41 +1310,35 @@ fn variable_fillet_radius_groups<'a>(
     if parameter_names.len() == 2 && has_legacy_edge_control_roster && !has_endpoint_reference {
         let mut ordered_parameters = Vec::new();
         for name in &parameter_names {
-            let parameter = variable_fillet_dimension_index_for_feature(feature, name.as_str())
-                .zip(feature.parameters.get(*name).and_then(|value| {
-                    crate::history::literals::parse_positive_dimension_length_mm(value)
-                }))?;
-            ordered_parameters.push(parameter);
+            let index = variable_fillet_dimension_index_for_feature(feature, name.as_str())?;
+            let radius = feature.parameters.get(*name).and_then(|value| {
+                crate::history::literals::parse_positive_dimension_length_mm(value)
+            })?;
+            ordered_parameters.push((index, name.to_string(), radius));
         }
-        ordered_parameters.sort_unstable_by_key(|(left, _)| *left);
+        ordered_parameters.sort_unstable_by_key(|(left, _, _)| *left);
         if ordered_parameters
             .iter()
             .enumerate()
-            .all(|(expected, (actual, _))| expected == *actual)
+            .all(|(expected, (actual, _, _))| expected == *actual)
         {
             let mut selections = selections.to_vec();
             selections.sort_unstable_by_key(|left| left.ordinal);
-            let mut points = Vec::new();
-            for (parameter, (_, radius)) in ordered_parameters.into_iter().enumerate() {
-                let parameter = f64_from_index(parameter)?;
-                points.push(VariableRadius {
-                    parameter,
-                    radius: Length::from(radius),
-                });
-            }
-            let points = cadmpeg_ir::features::edge_treatments::VariableRadii::new(points).ok()?;
-            return Some(vec![RadiusSelectionGroup(
-                RadiusSpec::Variable { points },
+            return Some(vec![RadiusSelectionGroup {
+                stations: ordered_stations(ordered_parameters)?,
                 selections,
-            )]);
+            }]);
         }
     }
 
-    let mut vertex_radii = HashMap::<[u8; 12], PositiveLength>::new();
+    let mut vertex_radii = HashMap::<[u8; 12], (PositiveLength, String)>::new();
     let mut control_names = HashSet::<String>::new();
     let mut non_vertex_control_names = HashSet::<String>::new();
     let mut non_vertex_control_references = Vec::new();
     for (lane, object_end) in objects.object_ends(history, feature_ref) {
+        if only.is_some_and(|only| only.id != lane.id) {
+            continue;
+        }
         let Some(controls) = variable_fillet_control_references(feature, lane, object_end) else {
             continue;
         };
@@ -1336,10 +1358,10 @@ fn variable_fillet_radius_groups<'a>(
                     })?;
                     match vertex_radii.entry(*vertex.type_signature) {
                         std::collections::hash_map::Entry::Vacant(entry) => {
-                            entry.insert(radius);
+                            entry.insert((radius, name));
                         }
                         std::collections::hash_map::Entry::Occupied(entry)
-                            if !same_dimension_length(entry.get().get(), radius.get()) =>
+                            if !same_dimension_length(entry.get().0.get(), radius.get()) =>
                         {
                             return None;
                         }
@@ -1369,17 +1391,17 @@ fn variable_fillet_radius_groups<'a>(
         }
         let mut ordered_parameters = Vec::new();
         for name in &parameter_names {
-            let parameter = variable_fillet_dimension_index_for_feature(feature, name.as_str())
-                .zip(feature.parameters.get(*name).and_then(|value| {
-                    crate::history::literals::parse_positive_dimension_length_mm(value)
-                }))?;
-            ordered_parameters.push(parameter);
+            let index = variable_fillet_dimension_index_for_feature(feature, name.as_str())?;
+            let radius = feature.parameters.get(*name).and_then(|value| {
+                crate::history::literals::parse_positive_dimension_length_mm(value)
+            })?;
+            ordered_parameters.push((index, name.to_string(), radius));
         }
-        ordered_parameters.sort_unstable_by_key(|(left, _)| *left);
+        ordered_parameters.sort_unstable_by_key(|(left, _, _)| *left);
         if ordered_parameters
             .iter()
             .enumerate()
-            .any(|(expected, (actual, _))| expected != *actual)
+            .any(|(expected, (actual, _, _))| expected != *actual)
             || selections.iter().any(|selection| {
                 selection
                     .references
@@ -1407,19 +1429,10 @@ fn variable_fillet_radius_groups<'a>(
         }
         let mut selections = selections.to_vec();
         selections.sort_unstable_by_key(|left| left.ordinal);
-        let mut points = Vec::new();
-        for (parameter, (_, radius)) in ordered_parameters.into_iter().enumerate() {
-            let parameter = f64_from_index(parameter)?;
-            points.push(VariableRadius {
-                parameter,
-                radius: Length::from(radius),
-            });
-        }
-        let points = cadmpeg_ir::features::edge_treatments::VariableRadii::new(points).ok()?;
-        return Some(vec![RadiusSelectionGroup(
-            RadiusSpec::Variable { points },
+        return Some(vec![RadiusSelectionGroup {
+            stations: ordered_stations(ordered_parameters)?,
             selections,
-        )]);
+        }]);
     }
     if control_names.len() != parameter_names.len()
         || !parameter_names
@@ -1447,7 +1460,7 @@ fn variable_fillet_radius_groups<'a>(
     }
 
     let mut groups = Vec::<(
-        (PositiveLength, PositiveLength),
+        [&(PositiveLength, String); 2],
         Vec<&FeatureInputEdgeSelection>,
     )>::new();
     let mut unassigned = Vec::new();
@@ -1468,9 +1481,11 @@ fn variable_fillet_radius_groups<'a>(
                 else {
                     return None;
                 };
-                let pair = (*first_radius, *second_radius);
-                if let Some((_, grouped)) =
-                    groups.iter_mut().find(|(candidate, _)| *candidate == pair)
+                let pair = [first_radius, second_radius];
+                let same = |candidate: &[&(PositiveLength, String); 2]| {
+                    candidate[0].0 == pair[0].0 && candidate[1].0 == pair[1].0
+                };
+                if let Some((_, grouped)) = groups.iter_mut().find(|(candidate, _)| same(candidate))
                 {
                     grouped.push(selection);
                 } else {
@@ -1492,25 +1507,42 @@ fn variable_fillet_radius_groups<'a>(
     if groups.is_empty() {
         return None;
     }
-    let mut result = Vec::new();
-    for ((first, second), selections) in groups {
-        let raw_points = vec![
-            VariableRadius {
-                parameter: 0.0,
-                radius: Length::from(first),
-            },
-            VariableRadius {
-                parameter: 1.0,
-                radius: Length::from(second),
-            },
-        ];
-        let points = cadmpeg_ir::features::edge_treatments::VariableRadii::new(raw_points).ok()?;
-        result.push(RadiusSelectionGroup(
-            RadiusSpec::Variable { points },
-            selections,
-        ));
+    Some(
+        groups
+            .into_iter()
+            .map(|(ends, selections)| RadiusSelectionGroup {
+                stations: ends
+                    .into_iter()
+                    .zip([0.0, 1.0])
+                    .map(|((radius, dimension), position)| RadiusStation {
+                        position,
+                        dimension: dimension.clone(),
+                        radius: *radius,
+                    })
+                    .collect(),
+                selections,
+            })
+            .collect(),
+    )
+}
+
+/// The stations of a fillet whose dimensions are the radii of the two ends of
+/// its one chain, in order. The places of more radii are unread.
+fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<RadiusStation>> {
+    if radii.len() > 2 {
+        return None;
     }
-    Some(result)
+    radii
+        .into_iter()
+        .enumerate()
+        .map(|(position, (_, dimension, radius))| {
+            Some(RadiusStation {
+                position: f64_from_index(position)?,
+                dimension,
+                radius,
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn project_compact_surface_selections(
@@ -2173,13 +2205,7 @@ pub(crate) fn project_draft_operands(
         }
         feature_ids_by_native.insert(native_ref.to_owned(), id);
     }
-    let mut candidates = HashMap::<String, Vec<DraftOperands>>::new();
-    for lane in lanes {
-        for (feature, operands) in draft_operand_candidates(histories, lane)? {
-            let by_feature = candidates.entry(feature).or_default();
-            by_feature.push(operands);
-        }
-    }
+    let operands = draft_operands_of(histories, lanes)?;
     for feature in features {
         let native_ref = feature.native_ref.as_deref();
         let dependencies = &mut feature.dependencies;
@@ -2187,16 +2213,10 @@ pub(crate) fn project_draft_operands(
             let Some(native_ref) = native_ref else {
                 return;
             };
-            let Some(operands) = candidates.get(native_ref) else {
+            let Some(first) = operands.get(native_ref) else {
                 return;
             };
-            let Some(first) = operands
-                .first()
-                .filter(|first| operands.iter().all(|item| same_draft_operands(first, item)))
-            else {
-                return;
-            };
-            let pull_direction = first.pull_direction;
+            let pull_direction = first.pull_direction.into();
 
             let FeatureDefinition::Operation(FeatureOperation::Draft { faces, anchor, .. }) =
                 definition

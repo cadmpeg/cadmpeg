@@ -43,6 +43,7 @@ pub(crate) fn repeated_block_lines(
             let instance = block_instance(ordinal, [0x0111, 0x00ca], &[translation, 0.0]);
             place_block_curves(&instance, sketch, &inventory, &entities).expect("placed definition")
         })
+        .filter_map(|curve| crate::sketch::read::arena_entity(&curve))
         .filter(|entity| {
             matches!(
                 entity.geometry.definition(),

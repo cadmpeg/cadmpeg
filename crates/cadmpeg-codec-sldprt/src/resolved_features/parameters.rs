@@ -6,7 +6,7 @@ use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputRelationFamily,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScalarUnit {
@@ -369,98 +369,6 @@ fn native_scalar_matches_discrete_parameter(
         }
         _ => true,
     }
-}
-
-pub(crate) fn sync_changed_feature_scalars(
-    histories: &[crate::records::FeatureHistory],
-    lanes: &mut [FeatureInputLane],
-    changed: &HashSet<(String, cadmpeg_core::text::NonBlankString)>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-
-    for lane in lanes {
-        let names_by_id = lane
-            .names
-            .iter()
-            .map(|name| (name.id.as_str(), name.value.as_str()))
-            .collect::<HashMap<_, _>>();
-        let object_names = FeatureObjectNames::new(&lane.names);
-        let mut starts = histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter_map(|feature| object_names.of(feature).map(|name| (name.offset, feature)))
-            .collect::<Vec<_>>();
-        starts.sort_by_key(|(left, _)| *left);
-        let owners = ScalarOwners::new(&lane.scalars);
-        let mut updates = Vec::<(usize, f64)>::new();
-        for (index, &(start, feature)) in starts.iter().enumerate() {
-            let end = starts.get(index + 1).map(|(offset, _)| *offset);
-            let mut owned = None;
-            for (name, expression) in &feature.parameters {
-                if !changed.contains(&(feature.id.clone(), name.clone())) {
-                    continue;
-                }
-                let candidates = owned
-                    .get_or_insert_with(|| owners.owned(&feature.id, start, end))
-                    .iter()
-                    .filter_map(|&index| Some((index, lane.scalars.get(index)?)))
-                    .filter(|(_, scalar)| {
-                        names_by_id.get(scalar.name.as_str()) == Some(&name.as_str())
-                    })
-                    .collect::<Vec<_>>();
-                let driving = candidates
-                    .iter()
-                    .filter(|(_, scalar)| scalar.role == FeatureInputScalarRole::Driving)
-                    .copied()
-                    .collect::<Vec<_>>();
-                let candidates = if driving.is_empty() {
-                    candidates
-                        .into_iter()
-                        .filter(|(_, scalar)| scalar.role == FeatureInputScalarRole::Native)
-                        .collect::<Vec<_>>()
-                } else {
-                    driving
-                };
-                let [(scalar_index, _)] = candidates.as_slice() else {
-                    continue;
-                };
-                let value = match crate::history::parameters::parse_native_parameter_literal(
-                    feature,
-                    name.as_str(),
-                    expression,
-                ) {
-                    Some(ParameterValue::Length(value)) => value.get() / 1000.0,
-                    Some(ParameterValue::Angle(value)) => value.get(),
-                    Some(ParameterValue::Real(value)) => value.get(),
-                    _ => continue,
-                };
-                updates.push((*scalar_index, value));
-            }
-        }
-        for (scalar_index, value) in updates {
-            let scalar = &mut lane.scalars[scalar_index];
-            let offset = usize::try_from(scalar.offset).map_err(|_| {
-                cadmpeg_core::CodecError::Malformed(
-                    "SLDPRT scalar offset exceeds address space".into(),
-                )
-            })?;
-            let bytes = lane
-                .native_payload
-                .get_mut(offset..offset + 8)
-                .ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed(format_args!(
-                        "SLDPRT scalar {} lies outside its payload",
-                        scalar.id
-                    ))
-                })?;
-            let checked = cadmpeg_ir::scalar::FiniteReal::new(value).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("SLDPRT scalar update is non-finite")
-            })?;
-            bytes.copy_from_slice(&value.to_le_bytes());
-            scalar.value = checked;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -32,9 +32,23 @@ fn check<T: Serialize + DeserializeOwned>(failures: &mut Vec<String>, name: &str
 }
 
 #[test]
+fn a_feature_marks_unstated_operands_and_refuses_null() {
+    let mut feature = root::features().remove(1);
+    assert!(to_value(&feature).get("unstated").is_none());
+    feature.unstated = Some(crate::topology::Unstated::Members);
+    let wire = to_value(&feature);
+    assert_eq!(wire["unstated"], json!("members"));
+    round_trip(&feature).unwrap();
+    let mut null = wire;
+    null["unstated"] = json!(null);
+    refuses::<crate::design::feature::Feature>(&null.to_string());
+}
+
+#[test]
 fn every_design_root_type_round_trips() {
     let mut failures = Vec::new();
     let f = &mut failures;
+    check(f, "Driver", root::drivers());
     check(f, "Folder", root::folders());
     check(f, "Rollback", root::rollbacks());
     check(f, "Container", root::containers());
@@ -127,7 +141,7 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
     assert_eq!(
         wire,
         json!({
-            "operation": {"kind": "unresolved", "value": {"family": "hole"}},
+            "operation": {"kind": "unresolved", "value": {"family": "hole", "native_options": {}, "source_settings": {}}},
             "assembly": {"participants": [
                 [null, selections[0]],
                 [{"kind": "definitions"}, selections[1]],
@@ -153,28 +167,63 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
 
 #[test]
 fn the_operation_arms_take_the_adjacent_tag() {
-    assert!(serde_json::from_str::<FeatureOperation>(r#"{"kind":"material_removal"}"#).is_err());
-    assert!(serde_json::from_str::<OperationFamily>(r#""material_removal""#).is_err());
     assert_eq!(
-        to_value(&FeatureOperation::Unresolved {
-            family: OperationFamily::HelicalSweep
-        }),
-        json!({"kind": "unresolved", "value": {"family": "helical_sweep"}})
+        to_value(&FeatureOperation::MaterialRemoval),
+        json!({"kind": "material_removal"})
+    );
+    assert_eq!(
+        to_value(&FeatureOperation::unresolved(OperationFamily::HelicalSweep)),
+        json!({"kind": "unresolved", "value": {
+            "family": "helical_sweep", "native_options": {}, "source_settings": {},
+        }})
     );
     assert_eq!(
         to_value(&FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Base {},
+            native_options: crate::design::options::NativeOptions::new(),
+            source_settings: crate::design::options::NativeOptions::new(),
         }),
-        json!({"kind": "stored", "value": {"tessellations": [], "origin": {"kind": "base"}}})
+        json!({"kind": "stored", "value": {
+            "tessellations": [], "origin": {"kind": "base"},
+            "native_options": {}, "source_settings": {},
+        }})
     );
     refuses::<FeatureOperation>(
-        r#"{"kind": "stored", "value": {"bodies": null, "tessellations": [], "origin": {"kind": "base"}}}"#,
+        r#"{"kind": "stored", "value": {"bodies": null, "tessellations": [], "origin": {"kind": "base"}, "native_options": {}, "source_settings": {}}}"#,
     );
-    refuses::<FeatureOperation>(r#"{"kind": "stored", "value": {"origin": {"kind": "base"}}}"#);
+    refuses::<FeatureOperation>(
+        r#"{"kind": "stored", "value": {"origin": {"kind": "base"}, "native_options": {}, "source_settings": {}}}"#,
+    );
     refuses::<StoredOrigin>(r#"{"kind": "base", "extra": 1}"#);
     refuses::<StoredOrigin>(r#"{"kind": "linked", "colour": 3}"#);
+}
+
+/// A stored feature states both maps an operation's options take (§6), and
+/// each refuses a key stated twice.
+#[test]
+fn a_stored_feature_states_both_option_maps_with_distinct_keys() {
+    let entry = r#""fcstd:Fuse":{"kind":"bool","value":{"kind":"literal","value":true}}"#;
+    let wire = |maps: &str| {
+        format!(
+            r#"{{"kind":"stored","value":{{"tessellations":[],"origin":{{"kind":"base"}}{maps}}}}}"#
+        )
+    };
+    for (first, second) in [
+        ("native_options", "source_settings"),
+        ("source_settings", "native_options"),
+    ] {
+        let stated = |entries: &str| wire(&format!(r#","{first}":{{{entries}}},"{second}":{{}}"#));
+        assert!(super::read_desktop::<FeatureOperation>(&stated(entry)).is_ok());
+        assert!(
+            refuses::<FeatureOperation>(&stated(&format!("{entry},{entry}")))
+                .contains("duplicate key")
+        );
+        assert!(
+            refuses::<FeatureOperation>(&wire(&format!(r#","{first}":{{}}"#))).contains(second)
+        );
+    }
 }
 
 /// §2.5: a map with string keys writes an object, any other map sorted
@@ -282,7 +331,7 @@ fn the_design_root_writes_every_arena_in_order() {
     let text = json::to_string(&Design::default()).unwrap();
     assert_eq!(
         text,
-        r#"{"scopes":[],"containers":[],"features":[],"sketches":[],"sketch_entities":[],"sketch_constraints":[],"spatial_sketches":[],"spatial_sketch_entities":[],"spatial_sketch_constraints":[],"parameters":[],"spreadsheets":[],"sheet_metal_rules":[],"configurations":[],"arrangements":[],"evaluations":[],"names":[]}"#
+        r#"{"scopes":[],"containers":[],"features":[],"sketches":[],"sketch_entities":[],"sketch_constraints":[],"spatial_sketches":[],"spatial_sketch_entities":[],"spatial_sketch_constraints":[],"parameters":[],"spreadsheets":[],"sheet_metal_rules":[],"programs":[],"configurations":[],"arrangements":[],"publications":[],"evaluations":[],"names":[]}"#
     );
     refuses::<Design>(r#"{"scopes": []}"#);
     let mut extra = to_value(&Design::default());

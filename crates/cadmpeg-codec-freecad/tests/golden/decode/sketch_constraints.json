@@ -449,6 +449,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -3292,7 +3294,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#DimensionalRelations",
-          "name": "DimensionalRelations",
           "native_options": {},
           "native_ref": "fcstd:native:object#DimensionalRelations",
           "owner": "fcstd:design:feature#DimensionalRelations",
@@ -3334,7 +3335,6 @@
         },
         {
           "id": "fcstd:design:sketch#GeometricRelations",
-          "name": "GeometricRelations",
           "native_options": {},
           "native_ref": "fcstd:native:object#GeometricRelations",
           "owner": "fcstd:design:feature#GeometricRelations",
@@ -3376,7 +3376,6 @@
         },
         {
           "id": "fcstd:design:sketch#InactiveRelation",
-          "name": "InactiveRelation",
           "native_options": {},
           "native_ref": "fcstd:native:object#InactiveRelation",
           "owner": "fcstd:design:feature#InactiveRelation",
@@ -3418,7 +3417,6 @@
         },
         {
           "id": "fcstd:design:sketch#InternalAlignmentRelations",
-          "name": "InternalAlignmentRelations",
           "native_options": {},
           "native_ref": "fcstd:native:object#InternalAlignmentRelations",
           "owner": "fcstd:design:feature#InternalAlignmentRelations",
@@ -3460,7 +3458,6 @@
         },
         {
           "id": "fcstd:design:sketch#OpticalRelation",
-          "name": "OpticalRelation",
           "native_options": {},
           "native_ref": "fcstd:native:object#OpticalRelation",
           "owner": "fcstd:design:feature#OpticalRelation",
@@ -3502,7 +3499,6 @@
         },
         {
           "id": "fcstd:design:sketch#SplineWeightRelation",
-          "name": "SplineWeightRelation",
           "native_options": {},
           "native_ref": "fcstd:native:object#SplineWeightRelation",
           "owner": "fcstd:design:feature#SplineWeightRelation",
@@ -3544,7 +3540,6 @@
         },
         {
           "id": "fcstd:design:sketch#SymmetryRelation",
-          "name": "SymmetryRelation",
           "native_options": {},
           "native_ref": "fcstd:native:object#SymmetryRelation",
           "owner": "fcstd:design:feature#SymmetryRelation",
@@ -6617,7 +6612,6 @@
           "attachments": 7,
           "byte_coverage": 1,
           "carrier_census": 7,
-          "design_census": 7,
           "document": 1,
           "drawings": 0,
           "element_maps": 7,
@@ -6642,7 +6636,6 @@
           "applications": "c1ae10cdaf2a9aa84f8469deb166538485e3fe47df90b37db5f06d44733adaf0",
           "byte_coverage": "3c870ae7764eb76678a36be2a6cceedec74d2ba64019b13058614287ef6090d8",
           "carrier_census": "c0c65273b01071718bf37cf0fabb46d6c3f79c14caec0fe3fed69d2744c22079",
-          "design_census": "8d753684f9490cec0b47b7e069b35e4db1ba537ae6bd7804bb7423924f1c62e7",
           "document": "9aecca2c020ff365a29515f12f99b36e85ecb72d6c25223bf077b87a61699510",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "23da6edcce1151c6c48912794067182ab1215107ee759f082ddc45ee17c79a26",
@@ -7257,9 +7250,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -7328,7 +7335,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

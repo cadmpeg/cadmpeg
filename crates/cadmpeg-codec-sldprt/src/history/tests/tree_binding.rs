@@ -128,7 +128,7 @@ fn decode_types_non_modeling_feature_tree_nodes() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Annotations" Type="Annotations" id="101"/>
             <Feature Name="Ecuaciones" Type="Ecuaciones" id="102"/>
@@ -231,7 +231,7 @@ fn decode_leaves_position_allocated_tree_nodes_untyped() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Luces y camaras" Type="Localized" id="6"/>
             <Feature Name="Ambiental" Type="Localized" id="12"/>
@@ -259,7 +259,7 @@ fn reserved_tree_node_ids_require_builtin_record_shape() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Extrusion Name="Operation" Type="Localized" id="12"/>
             <Feature Name="Attributed" Type="Localized" id="19" State="custom"/>
@@ -295,7 +295,7 @@ fn decode_binds_duplicate_feature_names_by_native_object_id() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Folder" Type="Custom" id="41"/>
             <Feature Name="Folder" Type="Custom" id="42"/>
@@ -334,7 +334,7 @@ fn decode_propagates_unique_object_class_by_serialized_type_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Redondeo1" Type="Redondeo" id="41"/>
             <Feature Name="Redondeo2" Type="Redondeo" id="42"/>
@@ -361,7 +361,7 @@ fn decode_binds_repeated_instances_by_class_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="Seed" Type="LocalizedFillet" id="41"/>
             <Feature Name="TokenSeed" Type="LocalizedFillet" id="42"/>
@@ -406,7 +406,7 @@ fn decode_does_not_propagate_ambiguous_object_class_by_type_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="First" Type="Custom" id="41"/>
             <Feature Name="Second" Type="Custom" id="42"/>
@@ -434,7 +434,7 @@ fn decode_does_not_bind_ambiguous_repeated_class_token() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
             <Feature Name="FilletSeed" Type="FilletType" id="41"/>
             <Feature Name="PlaneSeed" Type="PlaneType" id="42"/>
@@ -483,7 +483,7 @@ fn decode_does_not_bind_object_class_by_display_name() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Plane" Type="Custom" id="41"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -510,7 +510,7 @@ fn keywords_root_id_does_not_create_feature_parentage() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords id="document"><Feature Name="Root" Type="Folder" id="1"><Feature Name="Nested" Type="Custom" id="2"/></Feature></Keywords>"#,
     ));
     let decoded = SldprtCodec

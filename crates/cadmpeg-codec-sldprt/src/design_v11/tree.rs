@@ -214,6 +214,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         .features_by_record
                         .insert(feature.id.clone(), id.clone());
                     timeline.features.push(Feature {
+                        unstated: None,
                         id,
                         name: (!feature.name.is_empty()).then(|| feature.name.clone()),
                         suppressed: Some(Dimension::Literal(feature.suppressed)),
@@ -225,6 +226,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         },
                         placement: None,
                         component: None,
+                        driven_by: None,
                         native_ref: Some(feature.id.clone()),
                     });
                 }

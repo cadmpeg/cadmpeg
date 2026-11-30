@@ -382,7 +382,7 @@ struct FindingProbe {
     entity: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossProbe {
     #[serde(default)]
     code: Option<LossCodeProbe>,
@@ -394,12 +394,12 @@ struct LossProbe {
 
 /// Wire loss code: `{ kind, value: { namespace, code, kind } }`; the loss
 /// kind is not projected.
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct LossCodeProbe {
     value: NamespacedLossCodeProbe,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 struct NamespacedLossCodeProbe {
     namespace: String,
     code: String,
@@ -493,16 +493,19 @@ struct CadirProbe {
     #[serde(default)]
     design: BTreeMap<String, ArenaLen>,
     #[serde(default)]
+    process: BTreeMap<String, ArenaLen>,
+    #[serde(default)]
     native: BTreeMap<String, BTreeMap<String, ArenaLen>>,
 }
 
 impl CadirProbe {
     /// The arena homes in wire order, each with its arenas.
-    fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 3] {
+    fn homes(&self) -> [(&'static str, &BTreeMap<String, ArenaLen>); 4] {
         [
             ("geometry", &self.geometry),
             ("model", &self.model),
             ("design", &self.design),
+            ("process", &self.process),
         ]
     }
 }
@@ -1287,7 +1290,13 @@ fn losses(artifact: &Artifact, args: &QueryArgs) -> Result<()> {
                         has_stage = true;
                     }
                     if let Some(loss) = stale {
-                        rows.push(loss);
+                        if ![decode, read]
+                            .into_iter()
+                            .flatten()
+                            .any(|section| section.losses.contains(loss))
+                        {
+                            rows.push(loss);
+                        }
                         has_stage = true;
                     }
                 }

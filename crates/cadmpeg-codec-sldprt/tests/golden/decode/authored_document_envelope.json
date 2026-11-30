@@ -24,6 +24,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -304,7 +306,7 @@
           ]
         },
         {
-          "id": "sldprt:metadata:part_record#1062:6",
+          "id": "sldprt:metadata:part_record#1067:6",
           "name": "part_record",
           "target": {
             "entity": {
@@ -464,7 +466,7 @@
         "sketch_input_entities": [],
         "unknowns": [
           {
-            "id": "sldprt:file:block#1062",
+            "id": "sldprt:file:block#1067",
             "links": []
           },
           {
@@ -484,15 +486,29 @@
             "links": []
           },
           {
-            "id": "sldprt:file:block#862",
+            "id": "sldprt:file:block#867",
             "links": []
           }
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -587,7 +603,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -694,8 +710,8 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "00_12"
         },
-        "sldprt:file:block#1062": {
-          "offset": 1062,
+        "sldprt:file:block#1067": {
+          "offset": 1067,
           "stream": "SWObjects/PartRoot",
           "tag": "sw-objects"
         },
@@ -716,11 +732,11 @@
         },
         "sldprt:file:block#742": {
           "offset": 742,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
-        "sldprt:file:block#862": {
-          "offset": 862,
+        "sldprt:file:block#867": {
+          "offset": 867,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
@@ -731,12 +747,12 @@
         },
         "sldprt:history:configuration#742:0": {
           "offset": 10,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "Configuration"
         },
         "sldprt:history:feature-history#742": {
           "offset": 0,
-          "stream": "Contents/Keywords",
+          "stream": "swXmlContents/KeyWords",
           "tag": "Keywords"
         },
         "sldprt:metadata:bounding_envelope#348:0": {
@@ -754,7 +770,7 @@
           "stream": "SWObjects",
           "tag": "moDefaultRefPlnData_c"
         },
-        "sldprt:metadata:part_record#1062:6": {
+        "sldprt:metadata:part_record#1067:6": {
           "offset": 6,
           "stream": "SWObjects/PartRoot",
           "tag": "moPart_c"
@@ -778,27 +794,16 @@
     },
     "codec_digests": {
       "brep_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_feature_states_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_configuration_parameter_values_local_sha256": "<elided: digest over tolerantly compared geometry>",
       "sldprt_linear_tolerance_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_native_configuration_sha256": "edcaaba54626b9cabf0779d7f2b92d2b36b731c08a43d20ac91f623db3468b84",
-      "sldprt_native_history_sha256": "8e4eaf2709958bd440d885a533b21b4f5d06331ad0b9b62bec8d81c50ed885d5",
-      "sldprt_native_parameter_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_native_sketch_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-      "sldprt_neutral_configuration_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_feature_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_parameter_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_constraint_local_sha256": "<elided: digest over tolerantly compared geometry>",
-      "sldprt_neutral_sketch_local_sha256": "<elided: digest over tolerantly compared geometry>",
       "sldprt_swobjects_local_sha256": "<elided: digest over tolerantly compared geometry>",
       "sldprt_swobjects_material_local_sha256": "<elided: digest over tolerantly compared geometry>",
       "sldprt_swobjects_metadata_identity_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "4c16f66a7989d8ed5e3ba227c21ea399f664b0c41840559604642b8a7fb1600c",
+    "decode_digest": "9d2337a7bb30e60422bfa699312f49d4885880eca5307f4af25cdb1b29d12884",
     "file_digests": {},
     "retained_records": {
-      "sldprt:file:block#1062": {
+      "sldprt:file:block#1067": {
         "bytes": {
           "data": "//8BAAgAbW9QYXJ0X2MqAAAAAAAAAOoHAAD//wEADABtb05vZGVOYW1lX2M=",
           "kind": "inline"
@@ -840,10 +845,10 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "Contents/Keywords",
+        "stream": "swXmlContents/KeyWords",
         "untyped": []
       },
-      "sldprt:file:block#862": {
+      "sldprt:file:block#867": {
         "bytes": {
           "data": "PHN3U29saWRXb3JrcyB4bWxucz0iaHR0cDovL3d3dy5zb2xpZHdvcmtzLmNvbS9zdzIwMDMvc2NoZW1hIj48c3dNb2RlbCBpZD0ibW9kZWwtMCIgc3dDb25maWd1cmF0aW9uTmFtZT0iRGVmYXVsdCIvPjxzd0NvbmZpZ3VyYXRpb25MaXN0Pjxzd0NvbmZpZ3VyYXRpb24gc3dJRD0iMCIgc3dNb2RlbFJlZj0ibW9kZWwtMCIgc3dNb3N0UmVjZW50Q29uZmlndXJhdGlvbj0iWUVTIi8+PC9zd0NvbmZpZ3VyYXRpb25MaXN0Pjwvc3dTb2xpZFdvcmtzPg==",
           "kind": "inline"
@@ -857,7 +862,7 @@
       },
       "sldprt:file:source-image#0": {
         "bytes": {
-          "data": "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",
+          "data": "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",
           "kind": "inline"
         },
         "offset": 0,

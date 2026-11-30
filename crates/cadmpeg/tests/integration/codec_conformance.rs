@@ -300,7 +300,7 @@ mod budget {
                     .decode(
                         &mut Cursor::new(case.bytes),
                         &DecodeOptions {
-                            depth: cadmpeg_core::decode::DecodeDepth::Full,
+                            depth: cadmpeg_core::decode::DecodeDepth::Design,
                             policy,
                             ..DecodeOptions::default()
                         },
@@ -419,7 +419,7 @@ mod sketch_profiles {
                 .decode(
                     &mut Cursor::new(&bytes),
                     &DecodeOptions {
-                        depth: DecodeDepth::Full,
+                        depth: DecodeDepth::Design,
                         policy,
                         ..DecodeOptions::default()
                     },
@@ -931,7 +931,6 @@ mod subset_carriers {
             geometry: CurveGeometry::Solved(source.1.clone().unwrap()),
             parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(RANGE),
             source_object: None,
-            native_ref: None,
         });
         let edge_curve = edge.curve().unwrap().clone();
         let mut span = 0.0;
@@ -947,7 +946,6 @@ mod subset_carriers {
                     geometry: CurveGeometry::Solved(line_placeholder()),
                     parameter_range: None,
                     source_object: None,
-                    native_ref: None,
                 });
                 curve_id
             };

@@ -9,6 +9,8 @@
         "features": [],
         "names": [],
         "parameters": [],
+        "programs": [],
+        "publications": [],
         "scopes": [],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
@@ -4742,16 +4744,26 @@
           ]
         }
       },
+      "process": {
+        "features": [],
+        "groups": [],
+        "machines": [],
+        "operations": [],
+        "parameters": [],
+        "presets": [],
+        "programs": [],
+        "setups": [],
+        "states": [],
+        "toolpaths": [],
+        "tools": []
+      },
       "scope": {
         "design": true,
-        "model": true
+        "model": true,
+        "process": false
       },
       "source": {
-        "attributes": {
-          "active_body_selector": "rmfastload_object_id_membership",
-          "rmfastload_active_body_count": "2",
-          "rmfastload_hits": "100"
-        },
+        "attributes": {},
         "identity": {
           "dialects": {
             "extra": [
@@ -6110,7 +6122,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []

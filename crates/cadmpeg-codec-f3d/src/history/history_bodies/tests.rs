@@ -1499,7 +1499,6 @@ fn link_attribute(body: i64, design_id: &str, design_reference: i64) -> SourceAt
             Some(AttributeValue::Integer(design_reference)),
             Some(AttributeValue::Integer(0)),
         ],
-        native_ref: None,
     }
 }
 
@@ -1684,7 +1683,7 @@ fn a_producer_of_equal_records_joins_the_nest_of_the_consumer() {
     let ctx = DecodeContext::new(
         &arena,
         &DecodePolicy::default(),
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let allowance = ctx.retained_bytes_available();
     let mut records = *cube_candidate().topology;

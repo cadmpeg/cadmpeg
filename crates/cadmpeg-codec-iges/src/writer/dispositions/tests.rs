@@ -1012,7 +1012,6 @@ fn a_binding_that_states_its_source_object_is_written_with_its_target_and_colour
     for (ordinal, binding) in ir.model.appearance_bindings.iter_mut().enumerate() {
         binding.appearance = paint.clone();
         binding.source_entity_id = Some(format!("#{}", ordinal + 40));
-        binding.object_type = Some("ADVANCED_FACE".to_owned());
         binding.channels = BTreeMap::from([(
             cadmpeg_core::nonblank_literal!("geometry"),
             "0123".to_owned(),
