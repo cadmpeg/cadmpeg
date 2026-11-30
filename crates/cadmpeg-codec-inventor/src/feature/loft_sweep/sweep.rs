@@ -2,6 +2,7 @@
 //! Solid sweep operands and first-refusal losses.
 
 use cadmpeg_ir::features::parameters::ParameterValue;
+use cadmpeg_ir::features::sweeps::SolidSweepOperation;
 
 use crate::design::PmDcParameter;
 use crate::feature::profile::selection::{SectionWire, SelectedPath};
