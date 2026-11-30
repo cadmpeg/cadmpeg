@@ -477,6 +477,28 @@ fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
     assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
+/// Stored geometry keeps the expressions its operation consumes.
+#[test]
+fn stored_geometry_binds_each_consumed_expression() {
+    let mut source = operation("brep", "BREP", Definition::StoredBrep);
+    source.uses = vec![parameter_use("brep", "p1")];
+    let mut ir = CadIr::empty();
+    install_expressions(&mut ir, &[("p1", "width", "10", None)]);
+    let losses = project_history(&mut ir, &history(vec![source]));
+    let FeatureOperation::Stored { native_options, .. } =
+        &ir.design.features[0].definition.operation
+    else {
+        panic!("stored geometry")
+    };
+    assert_eq!(
+        native_options["nx:feature-history:parameter-use#brep-p1"],
+        NativeOption::Length(parameter_of("p1"))
+    );
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::FeatureNativeValueOmitted.kind()));
+}
+
 /// A block size that a length expression gives is that expression's
 /// parameter, and the use is no option of the operation.
 #[test]
