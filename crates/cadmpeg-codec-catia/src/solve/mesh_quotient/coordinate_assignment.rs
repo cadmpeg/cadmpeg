@@ -1475,7 +1475,7 @@ pub(super) fn close_coordinate_roots_with_incidence(
     covered_points.clear();
     let mut singleton_covered_points = HashSet::new();
     for domain in &domains {
-        if global_prepruned {
+        if global_prepruned && incidence.is_none() {
             if let &[point] = domain.as_slice() {
                 singleton_covered_points.insert(point);
             }
@@ -1492,15 +1492,7 @@ pub(super) fn close_coordinate_roots_with_incidence(
         dependency.union(*left, *right)?;
     }
     let mut root_by_point = HashMap::new();
-    let mut singleton_root_by_point = HashMap::new();
     for (root, domain) in domains.iter().enumerate() {
-        if incidence.is_some() {
-            if let &[point] = domain.as_slice() {
-                if let Some(previous) = singleton_root_by_point.insert(point, root) {
-                    dependency.union(previous, root)?;
-                }
-            }
-        }
         for point in domain {
             if singleton_covered_points.contains(point) {
                 continue;
@@ -2036,5 +2028,84 @@ mod tests {
         assert!(!exhausted.get());
         assert_eq!(assignment.len(), point_count);
         assert!(budget.consumed() < 10_000);
+    }
+
+    #[test]
+    fn coordinate_closure_merges_single_point_roots_when_ordered_incidence_is_present() {
+        use super::{
+            close_coordinate_roots_with_incidence, CloseCoordinateRootsWithIncidenceInputs,
+        };
+        use crate::solve::mesh_quotient::quotient::MeshQuotient;
+        use crate::solve::missing_edge::MeshFaceBoundaryAssignment;
+        use std::cell::Cell;
+        use std::collections::HashSet;
+        use std::sync::Arc;
+
+        // One Ordered triangle face (0, 1, 2) with 6 ports:
+        // e0: port0 {0}, port1 {1} -> [[0, 1]]
+        // e1: port2 {0, 1}, port3 {2, 0} -> [[1, 2], [0, 2], [1, 0]]
+        // e2: port4 {2}, port5 {0} -> [[2, 0]]
+        let mut quotient = MeshQuotient::new(vec![
+            Arc::new(HashSet::from([0])),
+            Arc::new(HashSet::from([1])),
+            Arc::new(HashSet::from([0, 1])),
+            Arc::new(HashSet::from([2, 0])),
+            Arc::new(HashSet::from([2])),
+            Arc::new(HashSet::from([0])),
+        ]);
+        let edge_candidates = vec![vec![[0, 1]], vec![[1, 2], [0, 2], [1, 0]], vec![[2, 0]]];
+        let edge_faces = vec![[0, 0], [0, 0], [0, 0]];
+        let boundary_domains = vec![MeshFaceBoundaryDomain::Ordered(vec![
+            MeshFaceBoundaryAssignment {
+                boundaries: vec![vec![
+                    MeshBoundaryEdgeCandidate {
+                        edge: 0,
+                        start: 0,
+                        end: 1,
+                        reversed: Some(false),
+                    },
+                    MeshBoundaryEdgeCandidate {
+                        edge: 1,
+                        start: 1,
+                        end: 2,
+                        reversed: Some(false),
+                    },
+                    MeshBoundaryEdgeCandidate {
+                        edge: 2,
+                        start: 2,
+                        end: 3,
+                        reversed: Some(false),
+                    },
+                ]],
+            },
+        ])];
+        let ambiguous = Cell::new(false);
+        let exhausted = Cell::new(false);
+        let assignment = crate::test_support::with_service_context(|ctx| {
+            close_coordinate_roots_with_incidence(
+                ctx,
+                CloseCoordinateRootsWithIncidenceInputs {
+                    quotient: &mut quotient,
+                    point_count: 3,
+                    edge_candidates: &edge_candidates,
+                    incidence: Some((&edge_faces, &boundary_domains)),
+                    budget: None,
+                    component_search_budget: None,
+                    ambiguous: &ambiguous,
+                    exhausted: &exhausted,
+                },
+            )
+        })
+        .expect("ordered triangle closure succeeds")
+        .expect("unique ordered triangle assignment");
+        assert!(!ambiguous.get());
+        assert!(!exhausted.get());
+        let resolved: Vec<usize> = (0..6)
+            .map(|port| {
+                let root = quotient.union.find(port).expect("find port root");
+                assignment[&root]
+            })
+            .collect();
+        assert_eq!(resolved, vec![0, 1, 1, 2, 2, 0]);
     }
 }

@@ -1819,16 +1819,17 @@ pub(in crate::families) fn a5_surface_from_record_in_sources(
     let Some(payload) = record.payload_bytes(data, sources) else {
         return Ok(None);
     };
+    let source_pos = record.byte_offset();
     let frame = ConsolidatedFrame {
-        pos: record.byte_offset(),
+        pos: 0,
         payload: 0,
         end: payload.len(),
         header_token: record.header_token(),
     };
-    if let Some(surface) = a5_surface(&payload, frame, refusal, false)? {
+    if let Some(surface) = a5_surface_with_offset(&payload, frame, source_pos, refusal, false)? {
         return Ok(Some(surface));
     }
-    a5_surface(&payload, frame, refusal, true)
+    a5_surface_with_offset(&payload, frame, source_pos, refusal, true)
 }
 
 fn a5_surfaces_in_scope(
@@ -1852,16 +1853,27 @@ fn a5_surfaces_in_scope(
             end: end.end,
             header_token: record.header_token(),
         };
-        if let Some(surface) = a5_surface(data, frame, refusal, owned)? {
+        if let Some(surface) = a5_surface_with_offset(data, frame, frame.pos, refusal, owned)? {
             surfaces.push(surface);
         }
     }
     Ok(surfaces)
 }
 
+#[cfg(test)]
 fn a5_surface(
     data: &[u8],
     frame: ConsolidatedFrame,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    owned: bool,
+) -> Result<Option<FreeformSurface>, CodecError> {
+    a5_surface_with_offset(data, frame, frame.pos, refusal, owned)
+}
+
+fn a5_surface_with_offset(
+    data: &[u8],
+    frame: ConsolidatedFrame,
+    source_offset: usize,
     refusal: &mut crate::nurbs::LaneRefusals,
     owned: bool,
 ) -> Result<Option<FreeformSurface>, CodecError> {
@@ -1956,24 +1968,35 @@ fn a5_surface(
         v_distinct[0],
         v_distinct[v_distinct.len() - 1],
     ];
-    let identity_chart = {
-        let axis_matches_knot_span = |distinct: &[f64], low: f64, high: f64| -> bool {
-            low == 0.0
-                && distinct.windows(2).any(|w| {
-                    let span = w[1] - w[0];
-                    let scale = 1.0_f64.max(w[0].abs()).max(w[1].abs());
-                    (high - span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * scale
-                })
-        };
-        let matches_knot_span = axis_matches_knot_span(&u_distinct, parameters[0], parameters[1])
-            && axis_matches_knot_span(&v_distinct, parameters[2], parameters[3]);
-        let identity_affine = (parameters[4] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
-            && parameters[5] == 0.0
-            && (parameters[6] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
-            && parameters[7] == 0.0;
-        (parameters[..4] == full_limits || matches_knot_span) && identity_affine
+    let u_last_span = u_distinct[u_distinct.len() - 1] - u_distinct[u_distinct.len() - 2];
+    let v_last_span = v_distinct[v_distinct.len() - 1] - v_distinct[v_distinct.len() - 2];
+    let u_scale = 1.0_f64
+        .max(u_distinct[u_distinct.len() - 1].abs())
+        .max(u_distinct[u_distinct.len() - 2].abs());
+    let v_scale = 1.0_f64
+        .max(v_distinct[v_distinct.len() - 1].abs())
+        .max(v_distinct[v_distinct.len() - 2].abs());
+    let matches_terminal_span = parameters[0] == 0.0
+        && (parameters[1] - u_last_span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * u_scale
+        && parameters[2] == 0.0
+        && (parameters[3] - v_last_span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * v_scale;
+    let axis_matches_knot_span = |distinct: &[f64], low: f64, high: f64| -> bool {
+        low == 0.0
+            && distinct.windows(2).any(|w| {
+                let span = w[1] - w[0];
+                let scale = 1.0_f64.max(w[0].abs()).max(w[1].abs());
+                (high - span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * scale
+            })
     };
-    if !tail.fixed_suffix && !identity_chart {
+    let matches_knot_span = axis_matches_knot_span(&u_distinct, parameters[0], parameters[1])
+        && axis_matches_knot_span(&v_distinct, parameters[2], parameters[3]);
+    let identity_affine = (parameters[4] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
+        && parameters[5] == 0.0
+        && (parameters[6] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
+        && parameters[7] == 0.0;
+    let identity_chart =
+        (parameters[..4] == full_limits || matches_terminal_span) && identity_affine;
+    if !(tail.fixed_suffix || identity_chart || matches_knot_span && identity_affine) {
         return Ok(None);
     }
     let control_points = grid_rows(control_points, v_count)?;
@@ -1991,15 +2014,15 @@ fn a5_surface(
             false,
         ),
         refusal,
-        format_args!("a5 NURBS surface record at byte {pos}"),
+        format_args!("a5 NURBS surface record at byte {source_offset}"),
         crate::nurbs::SourceFrame {
             kind: A5_NURBS_SURFACE_PART,
-            offset: pos,
+            offset: source_offset,
             bytes: frame_bytes,
         },
     );
     if geometry.is_some() && !identity_chart {
-        refusal.push_surface_parameters_not_transferred(pos, parameters);
+        refusal.push_surface_parameters_not_transferred(source_offset, parameters);
     }
     let extrapolation = tail.descriptors.filter(|descriptors| {
         *descriptors != [(0, None); 2]
@@ -2008,17 +2031,17 @@ fn a5_surface(
     });
     if let (true, Some(descriptors)) = (geometry.is_some(), extrapolation) {
         refusal.push_surface_extrapolation_not_transferred(
-            pos,
+            source_offset,
             descriptors,
             tail.flags,
             &tail.continuation,
         );
     }
     if geometry.is_some() && inferred_weights {
-        refusal.push_surface_weights_inferred(pos);
+        refusal.push_surface_weights_inferred(source_offset);
     }
     Ok(geometry.map(|geometry| FreeformSurface {
-        pos,
+        pos: source_offset,
         identity: None,
         geometry,
     }))
