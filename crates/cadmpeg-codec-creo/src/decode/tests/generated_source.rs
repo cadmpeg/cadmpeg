@@ -2,7 +2,7 @@
 //! Tests: generated source.
 
 use super::{simple_drilled_recipe_surface_rows, simple_drilled_recipe_table, surface_row};
-use crate::decode::feature_history::draft::schema_feature_definition;
+use crate::decode::feature_history::draft::schema_operation;
 use crate::decode::feature_history::link::{
     analytic_surface_id_for_feature, generated_surface_id_for_feature,
     ordered_analytic_surface_id_for_feature, ordered_family_surface_bindings_for_feature,
@@ -17,23 +17,21 @@ use crate::decode::holes::counterbore::{
 };
 use crate::decode::holes::drilled::{
     clipped_drilled_hole_placement_from_cone_points, dimension_pair_matches_envelope_spans,
-    drilled_hole_placement_from_corner_envelopes, paired_corner_envelope_axis_spans,
-    simple_drilled_axis_placement_from_frames, simple_drilled_hole_dimension_values,
-    simple_drilled_hole_recipe, stepped_hole_form, SimpleDrilledDimensionFamily,
+    drilled_hole_placement_from_corner_envelopes, is_counterbore_hole,
+    paired_corner_envelope_axis_spans, simple_drilled_axis_placement_from_frames,
+    simple_drilled_hole_dimension_values, simple_drilled_hole_recipe, SimpleDrilledDimensionFamily,
 };
+use crate::decode::operation::{Hole, HoleForm, HolePlacement, Operation};
+use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::decode::surfaces::cylinders::rowless_round_table_candidates;
 
+use crate::decode::section::SectionGeometry;
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::holes::{HoleForm, HoleKind};
-use cadmpeg_ir::features::FeatureDefinition as IrFeatureDefinition;
-use cadmpeg_ir::features::FeatureOperation as IrFeatureOperation;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_GENERATED_CYLINDER_RADIUS: f64 = 1.0e-12;
@@ -229,10 +227,10 @@ fn generated_source_ids_bind_carriers_independently_of_table_position() {
     );
     assert_eq!(
         section_generated_profile_surface_kinds(
-            &SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(1.0, 2.0),
-                radius: Length::new(3.0).expect("finite length fixture"),
-            })
+            &SectionGeometry::circle(
+                Point2::new(1.0, 2.0),
+                Length::new(3.0).expect("finite length fixture")
+            )
             .expect("valid test fixture")
         ),
         Some(&[crate::surface::SurfaceKind::Cylinder][..])
@@ -343,20 +341,15 @@ fn paired_cylinder_sources_and_planar_support_identify_counterbore_form() {
         row(16, crate::surface::SurfaceKind::Cylinder),
     ];
 
-    assert_eq!(
-        stepped_hole_form(9, std::slice::from_ref(&table), &rows),
-        Some(HoleForm::Counterbore)
-    );
-    assert_eq!(
-        stepped_hole_form(9, &[table.clone(), table.clone()], &rows),
-        None
-    );
+    assert!(is_counterbore_hole(9, std::slice::from_ref(&table), &rows));
+    assert!(!is_counterbore_hole(
+        9,
+        &[table.clone(), table.clone()],
+        &rows
+    ));
 
     rows[4].kind = crate::surface::SurfaceKind::Cone;
-    assert_eq!(
-        stepped_hole_form(9, std::slice::from_ref(&table), &rows),
-        None
-    );
+    assert!(!is_counterbore_hole(9, std::slice::from_ref(&table), &rows));
 }
 
 fn split_patch_counterbore_fixture() -> (
@@ -420,29 +413,25 @@ fn split_patch_counterbore_fixture() -> (
 fn split_patch_cylinder_sources_and_planar_support_identify_counterbore_form() {
     let (table, mut rows) = split_patch_counterbore_fixture();
 
-    assert_eq!(
-        stepped_hole_form(9, std::slice::from_ref(&table), &rows),
-        Some(HoleForm::Counterbore)
-    );
-    assert_eq!(
-        stepped_hole_form(9, &[table.clone(), table.clone()], &rows),
-        None
-    );
+    assert!(is_counterbore_hole(9, std::slice::from_ref(&table), &rows));
+    assert!(!is_counterbore_hole(
+        9,
+        &[table.clone(), table.clone()],
+        &rows
+    ));
 
     let mut missing_plane_companion = table.clone();
     missing_plane_companion
         .entries
         .retain(|entry| entry.entity_id != 32);
-    assert_eq!(
-        stepped_hole_form(9, std::slice::from_ref(&missing_plane_companion), &rows),
-        None
-    );
+    assert!(!is_counterbore_hole(
+        9,
+        std::slice::from_ref(&missing_plane_companion),
+        &rows
+    ));
 
     rows[2].kind = crate::surface::SurfaceKind::Cylinder;
-    assert_eq!(
-        stepped_hole_form(9, std::slice::from_ref(&table), &rows),
-        None
-    );
+    assert!(!is_counterbore_hole(9, std::slice::from_ref(&table), &rows));
 }
 
 #[test]
@@ -874,7 +863,7 @@ fn unowned_drilled_templates_do_not_supply_dimensions_or_hide_independent_geomet
                 owner_feature_id: replay_owner,
             };
         assert!(matches!(
-            crate::decode::with_service_context(|ctx| schema_feature_definition(
+            crate::decode::with_service_context(|ctx| schema_operation(
                 ctx,
                 &scan,
                 &CadIr::empty(),
@@ -883,16 +872,14 @@ fn unowned_drilled_templates_do_not_supply_dimensions_or_hide_independent_geomet
                 Some(SchemaClass::Hole),
                 "Hole",
             )).expect("valid test fixture"),
-            IrFeatureDefinition::Operation(IrFeatureOperation::Hole {
-                shape,
-                extent: None,
-                bottom: None,
-                placements: None,
+            Operation::Hole(Hole {
+                form: HoleForm::Unread,
+                diameter: None,
+                depth: None,
+                flat_bottom: false,
+                ref placements,
                 ..
-            }) if matches!((shape.construction(), &shape.diameter()),
-                (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                    kind: HoleKind::Unresolved(None), ..
-                }, None))
+            }) if placements.is_empty()
         ));
     }
 
@@ -924,7 +911,7 @@ fn unowned_drilled_templates_do_not_supply_dimensions_or_hide_independent_geomet
         .rows
         .push(surface_row(24, 9, crate::surface::SurfaceKind::Cylinder));
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_feature_definition(
+        crate::decode::with_service_context(|ctx| schema_operation(
             ctx,
             &scan,
             &CadIr::empty(),
@@ -934,16 +921,13 @@ fn unowned_drilled_templates_do_not_supply_dimensions_or_hide_independent_geomet
             "Hole",
         ))
         .expect("valid test fixture"),
-        IrFeatureDefinition::Operation(
-            IrFeatureOperation::Hole {
-            shape,
-
-            extent: None,
+        Operation::Hole(Hole {
+            form: HoleForm::Simple,
+            diameter: None,
+            depth: None,
             ..
-        }) if matches!((shape.construction(), &shape.diameter(),), (cadmpeg_ir::features::holes::HoleConstruction::Form {
-                kind: HoleKind::Simple,
-                ..
-            }, None,))));
+        })
+    ));
 }
 
 #[test]
@@ -1255,7 +1239,7 @@ fn counterbore_bore_patches_inherit_the_unique_larger_cylinder_frame() {
         }));
     assert_eq!(
         counterbore_axis_placement_from_sources(&sources, &existing, 0.625),
-        Some(cadmpeg_ir::features::holes::HolePlacement::Axis {
+        Some(HolePlacement::Axis {
             origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                 .expect("finite point fixture"),
             axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
@@ -1330,7 +1314,7 @@ fn counterbore_step_support_supplies_only_its_unoriented_normal_axis() {
 
     assert_eq!(
         counterbore_support_axis_placement(9, &table, &rows, std::slice::from_ref(&frame)),
-        Some(cadmpeg_ir::features::holes::HolePlacement::Axis {
+        Some(HolePlacement::Axis {
             origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0))
                 .expect("finite point fixture"),
             axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
@@ -1368,7 +1352,7 @@ fn simple_drilled_axis_accepts_only_coaxial_dimension_matched_carriers() {
 
     assert_eq!(
         simple_drilled_axis_placement_from_frames(&[first, shifted], 0.5),
-        Some(cadmpeg_ir::features::holes::HolePlacement::Axis {
+        Some(HolePlacement::Axis {
             origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, -3.0, 4.0))
                 .expect("finite point fixture"),
             axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
@@ -1400,10 +1384,7 @@ fn counterbore_boundary_circles_define_the_directed_full_span() {
             65,
             Point3::new(0.0, 2.625, -1.0),
             Vector3::new(0.0, 0.0, 1.0),
-            LinearTermination::Blind {
-                length: cadmpeg_ir::scalar::NonZeroLength::new(1.0)
-                    .expect("nonzero length fixture"),
-            },
+            NonZeroLength::new(1.0).expect("nonzero length fixture"),
         ))
     );
     assert!(counterbore_directed_span(counterbore, bore, 1.1).is_none());
@@ -1434,9 +1415,7 @@ fn counterbore_corner_envelopes_define_the_directed_stepped_span() {
     let expected = Some((
         Point3::new(0.0, -40.0, -140.0),
         Vector3::new(0.0, 1.0, 0.0),
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(57.0).expect("nonzero length fixture"),
-        },
+        NonZeroLength::new(57.0).expect("nonzero length fixture"),
     ));
     assert_eq!(
         counterbore_placement_from_corner_envelopes(&[bore, counterbore], 40.0, 120.0, 8.0),
@@ -1465,10 +1444,7 @@ fn counterbore_corner_envelopes_define_the_directed_stepped_span() {
         Some((
             Point3::new(265.0, 200.0, -185.0),
             Vector3::new(-1.0, 0.0, 0.0),
-            LinearTermination::Blind {
-                length: cadmpeg_ir::scalar::NonZeroLength::new(40.0)
-                    .expect("nonzero length fixture"),
-            },
+            NonZeroLength::new(40.0).expect("nonzero length fixture"),
         ))
     );
 

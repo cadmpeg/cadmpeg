@@ -421,15 +421,14 @@ fn a_feature_after_the_delete_keeps_no_sheet() {
         ir
     };
     let delete = || delete_extrude(Retention::DeleteSelected, None);
-    let reshape = || {
-        let FeatureOperation::Extrude(mut extrude) = cutting() else {
-            unreachable!()
-        };
-        extrude.sheet_cut = None;
-        FeatureOperation::Extrude(extrude)
-    };
-    assert_eq!(ruled(&document(delete(), reshape()), rule), 1);
-    assert_eq!(ruled(&document(reshape(), delete()), rule), 0);
+    assert_eq!(
+        ruled(&document(delete(), FeatureOperation::MaterialRemoval), rule),
+        1
+    );
+    assert_eq!(
+        ruled(&document(FeatureOperation::MaterialRemoval, delete()), rule),
+        0
+    );
 }
 
 #[test]

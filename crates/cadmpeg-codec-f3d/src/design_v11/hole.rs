@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Holes in the v11 design layer (§6.4).
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::{
+    Construction, ConstructionInput, Relation, ScalarDimension, Subject,
+};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::dressup::{
+    Bore, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape, StandardSize,
+};
+use cadmpeg_ir::design::ops::shared::Limit;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
+use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::units::UnitVector3;
+
+use super::body::{construction, input, Source, MM_PER_CM};
+use super::{read, selections};
+use crate::design::feature_project::hole::{
+    hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
+};
+use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
+use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
+use crate::records::topology::extrude_selection::DesignOperandRole;
+
+fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
+    source
+        .role(role, &ValueKind::Quantity(quantity))
+        .map(|parameter| parameter.id.clone())
+}
+
+pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let diameter = parameter("HoleDiameter", Quantity::LENGTH, source);
+    if stored.point.is_none() && stored.extent.is_none() && diameter.is_none() {
+        return None;
+    }
+    let mut native_options = NativeOptions::new();
+    let control = stored
+        .extent
+        .as_ref()
+        .and_then(|extent| extent.direction_control.as_ref())
+        .map(|control| control.value);
+    let direction = stored.point.as_ref().and_then(|point| {
+        let [x, y, z] = match control {
+            Some(control) => point.drilling_direction(control)?,
+            None => point.direction.map(FiniteReal::get),
+        };
+        Some(Vector3::new(x, y, z))
+    });
+    let direction = match control {
+        Some(_) => direction.and_then(UnitVector3::normalized),
+        // The carrier normal without its control states an axis with no side.
+        None => {
+            if let Some(axis) = direction.and_then(FiniteVector3::new) {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("f3d:hole_axis"),
+                    NativeOption::Vector(axis),
+                );
+            }
+            None
+        }
+    };
+    if direction.is_none() {
+        source.unstated("the drilling direction");
+    }
+    let shape = HoleShape::Bore(bore(stored, diameter, source));
+    let extent = extent(stored, source);
+    let tap = stored
+        .extent
+        .as_ref()
+        .and_then(|extent| extent.leading_word.as_ref())
+        .map_or(HOLE_TAP_SIMPLE, |word| word.value);
+    let sized = matches!(tap, HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE);
+    if !sized {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:hole_tap_type"),
+            NativeOption::Integer(Dimension::Literal(i64::from(tap))),
+        );
+        if !source.read.threaded(source.scope) {
+            source.unstated("the thread");
+        }
+    }
+    let standard = stored
+        .extent
+        .as_ref()
+        .and_then(|extent| extent.standard.as_ref())
+        .filter(|_| sized)
+        .and_then(|names| {
+            let named = |name: &str| NonBlankString::new(name);
+            Some(StandardSize {
+                standard: named(&names.standard)?,
+                kind: named(&names.fastener),
+                size: named(&names.size).map(Dimension::Literal),
+                class: named(&names.fit),
+            })
+        });
+    Some(FeatureOperation::Hole(Box::new(Hole {
+        positions: positions(stored.point.as_ref(), source),
+        start: start(stored.point.as_ref(), source),
+        direction: direction.map(|direction| construction(Vec::new(), Some(direction))),
+        shape,
+        extent,
+        standard,
+        thread: None,
+        targets: Some(Targets::unread(Anchor::Input)),
+        series: Vec::new(),
+        native_options,
+        source_settings: NativeOptions::new(),
+    })))
+}
+
+/// The entry points of the hole: the sketch points that place it, else the
+/// stored points, with the edges that a distance measures a point from.
+fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> HolePositions {
+    let sketch = point
+        .filter(|point| point.placed_by_sketch_points())
+        .and_then(|point| {
+            point
+                .locations
+                .iter()
+                .map(|location| {
+                    let DesignWorkPointInputCarrier::SketchPoint { selection } =
+                        location.vertex_input.as_ref()?.carrier()?
+                    else {
+                        return None;
+                    };
+                    let target = source.read.sketch_entity(&selection.point_native_id)?;
+                    Some(read::named(target, location.record_index))
+                })
+                .collect::<Option<Vec<Picked>>>()
+        })
+        .and_then(|picks| selections::selection(picks).ok());
+    if let Some(points) = sketch {
+        return HolePositions::Points {
+            points,
+            centers: None,
+        };
+    }
+    let placed = point
+        .and_then(DesignHoleConstruction::entry_points)
+        .and_then(|points| {
+            points
+                .into_iter()
+                .map(|point| {
+                    let [x, y, z] = point.map(|value| value.get() * MM_PER_CM);
+                    Some(construction(
+                        Vec::new(),
+                        Some(FinitePoint3::new(Point3::new(x, y, z))?),
+                    ))
+                })
+                .collect::<Option<Vec<Construction<_>>>>()
+        });
+    let Some(mut placed) = placed else {
+        return HolePositions::Points {
+            points: source.unread("the positions"),
+            centers: None,
+        };
+    };
+    let references = references(source);
+    match placed.as_mut_slice() {
+        [point] => point.inputs = references,
+        _ if references.is_empty() => {}
+        _ => source.unstated("the distances of a position"),
+    }
+    HolePositions::Placed(placed)
+}
+
+/// The edges that a hole lies at a stored distance from. Which of two
+/// distances belongs to which of two edges is not read.
+fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
+    let edges = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .copied()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
+        .collect::<Vec<_>>();
+    let distance = parameter("RefDim1", Quantity::LENGTH, source)
+        .filter(|_| edges.len() == 1 && parameter("RefDim2", Quantity::LENGTH, source).is_none());
+    if distance.is_none() && !edges.is_empty() {
+        source.unstated("the distances of a position");
+    }
+    edges
+        .into_iter()
+        .map(|edge| {
+            let selection = source.members(Some(edge), "an edge of a position");
+            match &distance {
+                Some(distance) => ConstructionInput {
+                    value: Some(ScalarDimension::Length(Dimension::Parameter(
+                        distance.clone(),
+                    ))),
+                    ..input(selection, Some((Subject::Whole, Relation::Offset)))
+                },
+                None => input(selection, None),
+            }
+        })
+        .collect()
+}
+
+/// The face that the hole starts on: the first direct face operand of the
+/// scope, else the face selection of its carrier. A hole that sketch points
+/// place can start on no face.
+fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Option<SetSelection> {
+    let record = source
+        .read
+        .direct_faces(source.scope)
+        .first()
+        .map(|operand| operand.record_index())
+        .or_else(|| Some(point?.face_selection.as_ref()?.record_index));
+    match record {
+        Some(record) => Some(source.records([record], "the start face")),
+        None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
+        None => Some(source.unread("the start face")),
+    }
+}
+
+fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut Source<'_>) -> Bore {
+    const EPS_FLAT_TIP: f64 = 1e-9;
+    if diameter.is_none() && !source.read.threaded(source.scope) {
+        source.unstated("the diameter");
+    }
+    let [counterbore, depth, countersink] = ["CBDiameter", "CBDepth", "CSDiameter"]
+        .map(|role| parameter(role, Quantity::LENGTH, source).map(Dimension::Parameter));
+    let angle = parameter("CSAngle", Quantity::ANGLE, source).map(Dimension::Parameter);
+    let hole_type = stored
+        .extent
+        .as_ref()
+        .and_then(|extent| extent.hole_type.as_ref())
+        .map(|hole_type| hole_type.value);
+    let bored = counterbore.is_some() || depth.is_some();
+    let sunk = countersink.is_some() || angle.is_some();
+    let head = match (hole_type, bored, sunk) {
+        (Some(0), ..) | (None, false, false) => Some(HoleHead::Plain),
+        (Some(1), ..) | (None, true, false) => {
+            if counterbore.is_none() || depth.is_none() {
+                source.unstated("a size of the counterbore");
+            }
+            Some(HoleHead::Counterbore {
+                diameter: counterbore,
+                depth,
+            })
+        }
+        (Some(2), ..) | (None, false, true) => {
+            if countersink.is_none() || angle.is_none() {
+                source.unstated("a size of the countersink");
+            }
+            Some(HoleHead::Countersink(Cone {
+                diameter: countersink,
+                depth: None,
+                angle,
+            }))
+        }
+        _ => {
+            source.unstated("the head");
+            None
+        }
+    };
+    let bottom = source
+        .role("TipAngle", &ValueKind::Quantity(Quantity::ANGLE))
+        .and_then(|tip| {
+            let Some(ParameterValue::Number(angle)) = &tip.value else {
+                return None;
+            };
+            let flat = std::f64::consts::PI - angle.get();
+            if flat.abs() <= EPS_FLAT_TIP {
+                Some(HoleBottom::Flat)
+            } else {
+                (angle.get() > 0.0 && flat > 0.0).then(|| HoleBottom::DrillPoint {
+                    angle: Some(Dimension::Parameter(tip.id.clone())),
+                    depth_to: Some(DepthTo::Shoulder),
+                })
+            }
+        });
+    if bottom.is_none() {
+        source.unstated("the bottom");
+    }
+    Bore {
+        diameter: diameter.map(Dimension::Parameter),
+        head,
+        taper: None,
+        bottom,
+        near_chamfer: None,
+        neck_chamfer: None,
+        far_chamfer: None,
+    }
+}
+
+/// A hole with extent control 0 and a saved depth ends on the face of its
+/// sole group of role 0x5 where it has no depth of its own.
+fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
+    let Some(extent) = &stored.extent else {
+        source.unstated("the extent");
+        return None;
+    };
+    let depth = parameter("HoleDepth", Quantity::LENGTH, source);
+    let saved = extent.saved_non_distance_depth.is_some();
+    Some(match (extent.extent_control, depth) {
+        (Some(0), None) if saved => {
+            let face = source.group(DesignOperandRole::ROLE_0X5);
+            Limit::ToGeometry {
+                target: source.members(face, "the face of the extent"),
+                offset: None,
+                extend: None,
+                far: None,
+            }
+        }
+        (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
+        (Some(1), None)
+            if saved
+                && hole_start_faces_only(source.scope, source.read.face_operands) == Some(true) =>
+        {
+            Limit::ThroughAll
+        }
+        (Some(1), _) => Limit::Native(cadmpeg_core::nonblank_literal!("f3d:hole_extent")),
+        _ => {
+            source.unread.push("the extent");
+            Limit::Unread
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -121,7 +121,7 @@ enum LimitProfile {
 impl DecodeArgs {
     /// Options for a full decode, or a container-only one on request.
     fn options(&self) -> cadmpeg_ir::DecodeOptions {
-        self.options_at(cadmpeg_core::decode::DecodeDepth::Full)
+        self.options_at(cadmpeg_core::decode::DecodeDepth::Design)
     }
 
     /// Options for a decode at `depth`, or a container-only one on request.

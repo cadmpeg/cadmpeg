@@ -2,16 +2,15 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints, synchronize_skamp_count};
 use super::fixtures::base_definition;
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::coordinates::{resolved_section_coordinates, resolved_section_points};
 use crate::decode::sketch_transfer::loci::section_skamp_is_circular;
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use crate::feature::definitions::test_support::replace_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-    SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::BTreeMap;
 
 const EPS_ARC_MIDPOINT: f64 = 1e-12;
@@ -46,14 +45,13 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         .expect("skamp header")
         .declared_count = 1;
     assert_eq!(
-        *(section_skamp_constraints(
+        section_skamp_constraints(
             &collinear_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[0]
         .0
-        .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::Collinear {
+        .kind,
+        SectionRelationKind::Collinear {
             first: SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                 .expect("valid test fixture"),
             second: SketchEntityId::mint("creo:featdefs:sketch_entity#917:15".to_string())
@@ -87,15 +85,14 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         .expect("skamp header")
         .declared_count = 1;
     assert_eq!(
-        *(section_skamp_constraints(
+        section_skamp_constraints(
             &midpoint_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[0]
         .0
-        .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::Midpoint {
-            point: SketchLocus::Entity(
+        .kind,
+        SectionRelationKind::Midpoint {
+            point: SectionLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -402,15 +399,14 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
             .items[1],
     ));
     assert_eq!(
-        *(section_skamp_constraints(
+        section_skamp_constraints(
             &midpoint_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[0]
         .0
-        .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::Midpoint {
-            point: SketchLocus::Center(
+        .kind,
+        SectionRelationKind::Midpoint {
+            point: SectionLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
@@ -443,23 +439,17 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(2.0, 0.0),
-            })
-            .expect("valid test fixture"),
+            SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 0.0))
+                .expect("valid test fixture"),
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(1.0, 0.0),
-            })
-            .expect("valid test fixture"),
+            SectionGeometry::point(Point2::new(1.0, 0.0)).expect("valid test fixture"),
         ),
     ]);
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &midpoint_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -467,21 +457,17 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Midpoint { .. }
+            .kind,
+        SectionRelationKind::Midpoint { .. }
     ));
     let unresolved_midpoint_geometry = BTreeMap::from([(
         SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(2.0, 0.0),
-        })
-        .expect("valid test fixture"),
+        SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 0.0))
+            .expect("valid test fixture"),
     )]);
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &midpoint_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
@@ -489,9 +475,8 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Native { .. }
+            .kind,
+        SectionRelationKind::Native { .. }
     ));
     midpoint_definition
         .relations
@@ -506,15 +491,14 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         sense: 2,
     };
     assert_eq!(
-        *(section_skamp_constraints(
+        section_skamp_constraints(
             &midpoint_definition,
             &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
         )[0]
         .0
-        .definition)
-            .kind(),
-        SketchConstraintDefinitionInput::Midpoint {
-            point: SketchLocus::End(
+        .kind,
+        SectionRelationKind::Midpoint {
+            point: SectionLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),

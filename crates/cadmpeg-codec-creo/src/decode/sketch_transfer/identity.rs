@@ -4,8 +4,9 @@
 use super::super::sketch::geometry::saved_section_entity_geometry;
 use super::super::sketch_ids::{sketch_entity_id, sketch_identity_scope, sketch_native_ref};
 use super::super::sweep::nurbs::saved_spline_sketch_geometry;
+use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometry, SketchId};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn section_entity_external_ids(
@@ -166,7 +167,7 @@ pub(in super::super) fn unresolved_saved_section_entity(
     saved: &crate::feature::definitions::FeatureSavedEntity,
     unique_saved_ids: &BTreeSet<u32>,
     ambiguous_segment_ids: &BTreeSet<u32>,
-) -> Result<Option<(SketchEntity, usize)>, cadmpeg_core::CodecError> {
+) -> Result<Option<(SectionEntity, usize)>, cadmpeg_core::CodecError> {
     let (internal_id, offset, kind) = saved_section_entity_identity(saved);
     let unique_internal_id = internal_id.filter(|id| unique_saved_ids.contains(id));
     let external_id = if let Some(internal_id) = unique_internal_id {
@@ -216,17 +217,18 @@ pub(in super::super) fn unresolved_saved_section_entity(
     };
     let native_kind = format!("saved_{}", kind.name());
     Ok(Some((
-        SketchEntity::new(
+        SectionEntity {
             id,
-            sketch.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new(native_kind).ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed("saved native kind must not be empty")
-                })?,
-            ),
-        )
-        .with_construction(true)
-        .with_native_ref(Some(sketch_native_ref(sketch))),
+            geometry: SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).ok_or_else(
+                    || cadmpeg_core::CodecError::malformed("saved native kind must not be empty"),
+                )?,
+            },
+            construction: true,
+            endpoint_refs: Vec::new(),
+            geometry_ref: None,
+            native_ref: Some(sketch_native_ref(sketch)),
+        },
         offset,
     )))
 }
@@ -396,7 +398,7 @@ mod tests {
         .expect("saved dummy entity");
         assert_eq!(offset, 9);
         assert_eq!(
-            entity.id().as_str(),
+            entity.id.as_str(),
             "creo:featdefs:saved_dummy#5:saved:offset:9"
         );
     }

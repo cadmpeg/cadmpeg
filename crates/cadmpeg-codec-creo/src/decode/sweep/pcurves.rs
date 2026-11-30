@@ -7,10 +7,11 @@ use super::nurbs::{oriented_sketch_nurbs_curve, placed_section_nurbs};
 use super::profiles::{circular_pcurve, line_pcurve, profile_arc};
 use super::surfaces::{revolved_nurbs_surface, revolved_section_surface};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
+use crate::decode::operation::RevolutionAxis;
+use crate::decode::section::SectionGeometry;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::revolve::RevolutionAxis;
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
@@ -18,7 +19,6 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{PcurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -264,16 +264,13 @@ fn revolution_boundary_pcurve(
 
 pub(in super::super) fn revolved_brep_surface(
     transform: &crate::placement::FeatureSectionTransform,
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
     reversed: bool,
     axis: &RevolutionAxis,
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<SurfaceGeometry> {
-    if matches!(
-        geometry.definition(),
-        SketchGeometryDefinition::Nurbs { .. }
-    ) {
+    if matches!(geometry, SectionGeometry::Nurbs { .. }) {
         let directrix = oriented_sketch_nurbs_curve(geometry, reversed)?;
         let placed_directrix = placed_section_nurbs(transform, &directrix)?;
         let surface = revolved_nurbs_surface(&placed_directrix, axis, record, refusal)?;

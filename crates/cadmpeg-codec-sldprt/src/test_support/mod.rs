@@ -308,7 +308,7 @@ pub(crate) fn write_in_native_envelope(
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     write_records(&ir, &fidelity, &records, &ctx, writer)
 }
@@ -382,6 +382,7 @@ pub(crate) mod appearance;
 pub(crate) mod cadir;
 pub(crate) mod carchive;
 pub(crate) mod container;
+pub(crate) mod datums;
 pub(crate) mod history;
 pub(crate) mod ir;
 pub(crate) mod native;
