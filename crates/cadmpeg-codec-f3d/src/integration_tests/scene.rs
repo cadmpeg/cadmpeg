@@ -26,8 +26,8 @@ fn scene_local_paths_bind_without_changing_occurrences_or_joints() {
         displayed.ir().model.occurrences
     );
     assert_eq!(
-        original.ir().model.assembly_joints,
-        displayed.ir().model.assembly_joints
+        original.ir().design.features,
+        displayed.ir().design.features
     );
     let native = crate::test_support::native_fixture::f3d_native(displayed.ir());
     assert_eq!(native.display_poses.len(), 3);
@@ -103,7 +103,7 @@ fn scene_fully_tagged_local_paths_bind_without_changing_stored_placements() {
         displayed.ir().model.occurrences
     );
     assert_eq!(
-        original.ir().model.assembly_joints,
-        displayed.ir().model.assembly_joints
+        original.ir().design.features,
+        displayed.ir().design.features
     );
 }

@@ -367,6 +367,26 @@ fn cache_only_materializes_requested_members_and_resets() {
 }
 
 #[test]
+fn the_states_that_hold_a_body_are_named() {
+    let mut history = chain();
+    assert_eq!(
+        history.body_states(),
+        ["state-0", "state-1", "state-2", "state-3"]
+    );
+    // Without the body of the oldest state, the state that deletes it has no
+    // topology.
+    let oldest = history
+        .states
+        .iter_mut()
+        .find(|state| state.state_id == 0)
+        .and_then(|state| state.transition.as_mut())
+        .expect("the oldest transition");
+    oldest.topology.bodies.inserted.clear();
+    history.invalidate_all_caches();
+    assert_eq!(history.body_states(), ["state-1"]);
+}
+
+#[test]
 fn advancing_moves_the_nearest_older_materialization_forward() {
     let mut history = chain();
     let index = |history: &AsmHistory, state_id| {

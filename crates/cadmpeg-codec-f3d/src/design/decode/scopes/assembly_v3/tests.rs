@@ -553,7 +553,7 @@ fn version_three_decoder_keeps_qualified_scope_connectors_and_reports_partial_bi
     );
     assert_eq!(projection.joints.len(), 1);
     let joint = &projection.joints[0];
-    let connectors = joint.connectors().collect::<Vec<_>>();
+    let connectors = &joint.connectors;
     assert_eq!(
         connectors[0].operand.object,
         "f3d:Design/BulkStream.dat:design-parameter-scope#0"
@@ -570,12 +570,10 @@ fn version_three_decoder_keeps_qualified_scope_connectors_and_reports_partial_bi
         connectors[1].operand.subelements,
         ["construction-record#20"]
     );
-    for connector in &connectors {
+    for connector in connectors {
         assert_eq!(
             connector.operand.container,
-            cadmpeg_ir::products::OperandContainer::External {
-                external_document: cadmpeg_ir::products::ExternalDocument::default(),
-            }
+            crate::records::feature::scope_joint::OperandContainer::External { document: None }
         );
     }
     let rows = connectors[1].frame.rows();
@@ -586,19 +584,10 @@ fn version_three_decoder_keeps_qualified_scope_connectors_and_reports_partial_bi
         assert!((actual - expected).abs() < EPS_ALIGNMENT);
     }
     assert_eq!(
-        joint.frame_sense(),
-        Some(cadmpeg_ir::products::PlaneSense::Opposed)
+        joint.sense,
+        Some(crate::records::feature::assembly::DesignJointFrameSense::Opposed)
     );
-    assert!(!joint.suppressed);
-    let cadmpeg_ir::products::JointOperands::Pair {
-        kind:
-            cadmpeg_ir::products::PairedJointKind::Fixed {
-                angle: Some(angle),
-                translation_offset: Some(offset),
-                ..
-            },
-        ..
-    } = joint.operands()
+    let crate::records::feature::scope_joint::JointForm::Fixed { angle, offset, .. } = &joint.form
     else {
         panic!("fixed relation with scope alignment");
     };
@@ -942,7 +931,6 @@ fn version_four_joint_with_a_zero_tail_projects_as_assumed_active() {
         &[],
     );
     assert_eq!(projected.joints.len(), 1);
-    assert!(!projected.joints[0].suppressed);
     let [activation] = projected.losses.as_slice() else {
         panic!("one activation loss");
     };

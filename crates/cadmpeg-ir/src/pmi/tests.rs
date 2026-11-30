@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::edit;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use std::num::NonZeroU32;
 
 use super::{
-    AngleSelection, DatumReference, DatumReferences, DimensionDisplay, DimensionModifier,
-    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
-    Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
+    AngleSelection, DatumReference, DimensionDisplay, DimensionModifier, FitStandard, FitZone,
+    GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn, Movable, Placement,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity,
+    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 use crate::design::dimension::Dimension;
 use crate::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
@@ -94,11 +93,8 @@ fn datum_system_references_resolve_with_precedence() {
             references: vec![DatumReference {
                 datum: datum_id,
                 precedence: NonZeroU32::MIN,
-                common_group: None,
                 modifiers: Vec::new(),
-            }]
-            .try_into()
-            .expect("valid datum compartments"),
+            }],
         },
     ));
     ir.finalize();
@@ -388,7 +384,7 @@ fn an_other_zone_form_naming_a_typed_form_is_a_finding() {
             "flat",
             PmiDefinition::GeometricTolerance {
                 tolerance: GeometricToleranceKind::Flatness,
-                magnitude: PmiMagnitude::new(length(0.1)).expect("nonnegative magnitude"),
+                magnitude: Some(PmiMagnitude::new(length(0.1)).expect("nonnegative magnitude")),
                 defined_unit: None,
                 defined_area_unit: None,
                 defined_area_second_unit: None,
@@ -418,7 +414,7 @@ fn composite_tolerance_requires_a_matching_parent_and_no_cycle() {
             id,
             PmiDefinition::GeometricTolerance {
                 tolerance: characteristic,
-                magnitude: PmiMagnitude::new(length(0.1)).unwrap(),
+                magnitude: Some(PmiMagnitude::new(length(0.1)).unwrap()),
                 defined_unit: None,
                 defined_area_unit: None,
                 defined_area_second_unit: None,
@@ -548,18 +544,15 @@ fn datum_references_are_type_checked() {
             references: vec![DatumReference {
                 datum: dimension_id.clone(),
                 precedence: NonZeroU32::MIN,
-                common_group: None,
                 modifiers: Vec::new(),
-            }]
-            .try_into()
-            .expect("valid datum compartments"),
+            }],
         },
     ));
     ir.model.pmi.push(annotation(
         "tolerance",
         PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::Position,
-            magnitude: PmiMagnitude::new(length(0.1)).expect("nonnegative magnitude"),
+            magnitude: Some(PmiMagnitude::new(length(0.1)).expect("nonnegative magnitude")),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
@@ -644,59 +637,24 @@ fn an_unresolved_target_keeps_a_nonblank_source_name() {
 }
 
 #[test]
-fn datum_compartments_are_checked_at_construction_wire_and_replacement() {
-    let reference = |id: &str, precedence, common_group| DatumReference {
+fn references_of_one_precedence_state_no_group() {
+    let reference = |id: &str, precedence| DatumReference {
         datum: PmiId::mint(format!("test:model:pmi#{id}")).expect("valid identity"),
         precedence: NonZeroU32::new(precedence).expect("positive precedence"),
-        common_group,
         modifiers: Vec::new(),
     };
-    let valid = vec![
-        reference("c", 2, None),
-        reference("a", 1, Some(0)),
-        reference("b", 1, Some(0)),
-    ];
-    let mut admitted = DatumReferences::try_from(valid.clone()).expect("valid compartments");
-    assert_eq!(admitted.as_slice(), valid);
-    let wire = json!({"kind": "datum_system", "references": valid});
-    let definition: PmiDefinition = json::from_value(wire.clone()).expect("valid wire");
-    assert_eq!(json::to_value(definition).expect("serialize"), wire);
-    assert!(DatumReferences::try_from(Vec::new())
-        .expect("empty system")
-        .as_slice()
-        .is_empty());
-    for invalid in [
-        vec![reference("a", 1, Some(7))],
-        vec![reference("a", 1, None), reference("b", 1, None)],
-        vec![reference("a", 1, Some(7)), reference("b", 1, None)],
-        vec![reference("a", 1, Some(7)), reference("b", 1, Some(8))],
-        vec![
-            reference("a", 1, Some(7)),
-            reference("b", 1, Some(7)),
-            reference("c", 2, Some(7)),
-            reference("d", 2, Some(7)),
-        ],
+    for references in [
+        Vec::new(),
+        vec![reference("c", 2), reference("a", 1), reference("b", 1)],
     ] {
-        assert!(DatumReferences::try_from(invalid.clone()).is_err());
-        let error = json::from_value::<PmiDefinition>(
-            json!({"kind": "datum_system", "references": invalid}),
-        )
-        .expect_err("invalid compartments");
-        assert!(error.to_string().contains("references"));
-        assert!({
-            let replacement = invalid;
-            edit::replace(&mut admitted, |_| DatumReferences::try_from(replacement))
-        }
-        .is_err());
-        assert_eq!(admitted.as_slice(), valid);
+        let wire = json!({"kind": "datum_system", "references": references});
+        let definition = PmiDefinition::DatumSystem { references };
+        assert_eq!(round_trip(&definition), wire);
     }
-    let replacement = vec![reference("z", 3, None)];
-    {
-        let replacement = replacement.clone();
-        edit::replace(&mut admitted, |_| DatumReferences::try_from(replacement))
-    }
-    .expect("valid replacement");
-    assert_eq!(admitted.as_slice(), replacement);
+    assert!(json::from_value::<DatumReference>(json!({
+        "datum": "test:model:pmi#a", "precedence": 1, "common_group": 1, "modifiers": []
+    }))
+    .is_err());
 }
 
 fn round_trip<T>(value: &T) -> serde_json::Value
