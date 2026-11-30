@@ -224,7 +224,7 @@ pub(crate) mod dimension_compact {
 
 /// Byte offsets for the `hole_prop_data` record.
 ///
-/// Spec §7.2. Record length 80 B.
+/// Spec §7.2. Record length 100 B.
 pub(crate) mod hole_prop_data {
     /// Offset of `hole_type` (`u32`, little-endian). Spec §7.2.
     pub(crate) const HOLE_TYPE: usize = 8;
@@ -238,6 +238,8 @@ pub(crate) mod hole_prop_data {
     pub(crate) const SINK_ANGLE: usize = 36;
     /// Offset of `depth` (`f64`, little-endian). Spec §7.2.
     pub(crate) const DEPTH: usize = 72;
+    /// Offset of `thread_depth` (`f64`, little-endian). Spec §7.2.
+    pub(crate) const THREAD_DEPTH: usize = 92;
 }
 
 /// Byte offsets for the `hole_2d` record.
@@ -383,4 +385,24 @@ pub(crate) mod variable_record {
     pub(crate) const RESERVED_VALUE: u16 = 0x0000;
     /// Offset of `value` (`f64`, little-endian). Spec §10.1.
     pub(crate) const VALUE: usize = 16;
+}
+
+/// Byte offsets for the `parts_lite_body_entry` record.
+///
+/// Spec §13.2. Record length 32 B.
+pub(crate) mod parts_lite_body_entry {
+    /// Record length in bytes. Spec §13.2.
+    pub(crate) const LEN: usize = 32;
+    /// Stated value of `magic` (`bytes[4]`). Spec §13.2.
+    pub(crate) const MAGIC_VALUE: [u8; 4] = *b"QQQQ";
+    /// Stated value of `marker_word` (`u32`). Spec §13.2.
+    pub(crate) const MARKER_WORD_VALUE: u32 = 8;
+    /// Offset of `flags` (`u32`, little-endian). Spec §13.2.
+    pub(crate) const FLAGS: usize = 8;
+    /// Offset of `kind` (`u32`, little-endian). Spec §13.2.
+    pub(crate) const KIND: usize = 16;
+    /// Offset of `body_id` (`u32`, little-endian). Spec §13.2.
+    pub(crate) const BODY_ID: usize = 20;
+    /// Offset of `name_count` (`u32`, little-endian). Spec §13.2.
+    pub(crate) const NAME_COUNT: usize = 28;
 }
