@@ -173,6 +173,7 @@ pub(super) fn linear(
         cadmpeg_ir::features::extents::LinearTermination::Blind { length } => Limit::Amount(
             Dimension::Literal(Length::new(length.get()).ok_or("the length is invalid")?),
         ),
+        cadmpeg_ir::features::extents::LinearTermination::Unresolved {} => Limit::Unread,
         cadmpeg_ir::features::extents::LinearTermination::ThroughAll {} => Limit::ThroughAll,
         cadmpeg_ir::features::extents::LinearTermination::ToFirst {} => Limit::Next,
         cadmpeg_ir::features::extents::LinearTermination::ThroughNext {} => {

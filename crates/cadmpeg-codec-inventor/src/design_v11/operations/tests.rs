@@ -1041,7 +1041,7 @@ fn cleanup_and_boolean_tolerance_survive_projection() {
 }
 
 #[test]
-fn unresolved_termination_stays_native() {
+fn unresolved_termination_keeps_typed_extrude_with_unread_limit() {
     let mut operation = extrude();
     let LegacyOperation::Extrude { extent, .. } = &mut operation else {
         panic!("extrude");
@@ -1052,12 +1052,60 @@ fn unresolved_termination_stays_native() {
             draft: None,
         },
     };
+    let FeatureOperation::Extrude(mut expected) =
+        typed(&extrude(), selections::SketchData::default(), &[]).expect("extrude")
+    else {
+        panic!("extrude");
+    };
+    expected.span = Some(Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Unread),
+    });
     let mut ir = part(operation);
-    assert_eq!(project_part(&mut ir).len(), 1);
-    assert!(matches!(
+    let losses = project_part(&mut ir);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+    assert_eq!(
         ir.design.features[0].definition.operation,
-        FeatureOperation::Native { .. }
-    ));
+        FeatureOperation::Extrude(expected)
+    );
+    assert!(ir.design.features[0].unstated.is_none());
+}
+
+#[test]
+fn unread_second_termination_keeps_the_first_limit() {
+    let mut operation = extrude();
+    let LegacyOperation::Extrude { extent, .. } = &mut operation else {
+        panic!("extrude");
+    };
+    let cadmpeg_ir::features::extents::ExtrudeExtent::TwoSided { second, .. } = extent else {
+        panic!("two sides");
+    };
+    second.termination = cadmpeg_ir::features::extents::LinearTermination::Unresolved {};
+    let FeatureOperation::Extrude(mut expected) =
+        typed(&extrude(), selections::SketchData::default(), &[]).expect("extrude")
+    else {
+        panic!("extrude");
+    };
+    expected.span = Some(Span::Between {
+        start: Box::new(Limit::Unread),
+        end: Box::new(Limit::Amount(Dimension::Literal(length(8.0)))),
+    });
+    let mut ir = part(operation);
+    let losses = project_part(&mut ir);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+    assert_eq!(
+        ir.design.features[0].definition.operation,
+        FeatureOperation::Extrude(expected)
+    );
+    assert!(ir.design.features[0].unstated.is_none());
 }
 
 #[test]
@@ -1084,7 +1132,7 @@ fn first_face_termination_projects_as_the_next_limit() {
 }
 
 #[test]
-fn next_material_exit_stays_native_when_v11_has_a_first_face_limit() {
+fn next_material_exit_has_no_equivalent_first_face_limit() {
     let mut operation = extrude();
     let LegacyOperation::Extrude { extent, .. } = &mut operation else {
         panic!("extrude");

@@ -223,7 +223,26 @@ fn definition(
 ) -> Result<(FeatureDefinition, Option<&'static str>), CodecError> {
     let operation = source.evaluation.definition().operation();
     let (mut operation, reason) = match typed(operation, sketches, inputs) {
-        Ok(value) => (value, None),
+        Ok(value) => {
+            use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
+            let unread_limit = if let LegacyOperation::Extrude { extent, .. } = operation {
+                let unread = |side: &cadmpeg_ir::features::extents::ExtrudeSide| {
+                    matches!(side.termination, LinearTermination::Unresolved {})
+                };
+                match extent {
+                    ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => {
+                        unread(side)
+                    }
+                    ExtrudeExtent::TwoSided { first, second } => unread(first) || unread(second),
+                }
+            } else {
+                false
+            };
+            (
+                value,
+                unread_limit.then_some("the extrusion termination is unread"),
+            )
+        }
         Err(reason) => {
             let mut partial = operation.clone();
             if let LegacyOperation::Extrude {
