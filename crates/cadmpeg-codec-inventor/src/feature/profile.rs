@@ -552,7 +552,6 @@ impl<'a> ProfileIndex<'a> {
             if missing && !crate::sketch::marks_construction(entity) {
                 if let Some(sketch) = entity.sketch.record_ordinal() {
                     let curve = crate::sketch::read_geometry(entity, &raw_geometry)
-                        .filter(crate::sketch::read::admits)
                         .and_then(|curve| LoopCurve::of(&curve, false));
                     incomplete_sketches
                         .entry((entity.identity.segment_token.as_str(), sketch))

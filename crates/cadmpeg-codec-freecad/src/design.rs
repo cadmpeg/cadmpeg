@@ -2203,10 +2203,19 @@ fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
 fn read_alignment(
     node: roxmltree::Node<'_, '_>,
     resolved: &[SketchLocus],
+    entities: &[ReadEntity],
 ) -> Option<StoredAlignment> {
     let helper = locus_entity(resolved.first()?).clone();
     let parent = locus_entity(resolved.get(1)?).clone();
-    let (name, index, role) = match int_attr(node, "InternalAlignmentType")? {
+    let turned = entities
+        .iter()
+        .any(|entity| entity.id == parent && entity.geometry.is_turned_ellipse());
+    let kind = match int_attr(node, "InternalAlignmentType")? {
+        1 if turned => 2,
+        2 if turned => 1,
+        kind => kind,
+    };
+    let (name, index, role) = match kind {
         1 => ("EllipseMajorDiameter", None, DefiningRole::MajorAxis),
         2 => ("EllipseMinorDiameter", None, DefiningRole::MinorAxis),
         3 => ("EllipseFocus1", None, DefiningRole::Focus(1)),
@@ -2857,7 +2866,7 @@ fn parse_constraints(
         }
         let (loci, all_resolved) = constraint_loci(type_code, &stored_operands, entities);
         let alignment = if type_code == Some(15) && all_resolved {
-            read_alignment(node, &loci)
+            read_alignment(node, &loci, entities)
         } else {
             None
         };
@@ -3741,12 +3750,19 @@ fn sketch_geometry(
                     (Some(x), Some(y), Some(angle), Some(major), Some(minor), Some(bounds))
                         if major > 0.0 && minor > 0.0 =>
                     {
+                        let stored = cadmpeg_ir::math::planar::EllipseAxes {
+                            angle,
+                            radii: [major, minor],
+                            range: bounds,
+                        };
+                        let axes = stored.major_first();
                         SketchCurve::Ellipse {
                             center: Point2::new(x, y),
-                            major_angle: cadmpeg_ir::scalar::Angle::new(angle)?,
-                            major_radius: Length::new(major)?,
-                            minor_radius: Length::new(minor)?,
-                            bounds: match bounds {
+                            major_angle: cadmpeg_ir::scalar::Angle::new(axes.angle)?,
+                            major_radius: Length::new(axes.radii[0])?,
+                            minor_radius: Length::new(axes.radii[1])?,
+                            turned: stored.is_minor_first(),
+                            bounds: match axes.range {
                                 Some([start, end]) => Some([
                                     cadmpeg_ir::scalar::Angle::new(start)?,
                                     cadmpeg_ir::scalar::Angle::new(end)?,

@@ -602,6 +602,7 @@ impl SketchCurve {
                 major_radius,
                 minor_radius,
                 bounds,
+                turned: _,
             } => Definition::Ellipse {
                 center: *center,
                 major_angle: *major_angle,

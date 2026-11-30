@@ -43,14 +43,18 @@ fn an_even_run_has_one_step_and_no_locations() {
 
 #[test]
 fn the_arenas_stay_empty_where_they_cannot_hold_a_record() {
-    let copied = |major: f64| {
+    let copied = |second: &str| {
         let document = format!(
             r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">
-<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1">
-<Geometry type="Part::GeomEllipse"><Ellipse CenterX="3" CenterY="4" MajorRadius="{major}" MinorRadius="2" MajorAxisX="0" MajorAxisY="1"/></Geometry>
+<ObjectData Count="1"><Object name="Sketch"><Properties Count="2">
+<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="2">
+<Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" EndX="1" EndY="0"/></Geometry>
+<Geometry type="Part::GeomLineSegment"><LineSegment StartX="1" StartY="0" EndX="1" EndY="1"/></Geometry>
 </GeometryList></Property>
+<Property name="Constraints" type="Sketcher::PropertyConstraintList"><ConstraintList count="1">
+<Constrain Type="1" First="0" FirstPos="2"{second}/>
+</ConstraintList></Property>
 </Properties></Object></ObjectData></Document>"#
         );
         let result = FcstdCodec
@@ -64,8 +68,8 @@ fn the_arenas_stay_empty_where_they_cannot_hold_a_record() {
         assert_eq!(ir.design.containers.len(), 1);
         (ir.model.sketches.len(), ir.model.sketch_entities.len())
     };
-    assert_eq!(copied(6.0), (1, 1));
-    assert_eq!(copied(1.0), (0, 0));
+    assert_eq!(copied(r#" Second="1" SecondPos="1""#), (1, 2));
+    assert_eq!(copied(""), (0, 0));
 }
 
 #[test]

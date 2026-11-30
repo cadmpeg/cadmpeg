@@ -294,15 +294,6 @@ pub(crate) fn quantity(dimension: PmDcUnitDimension) -> Quantity {
     }
 }
 
-/// Whether the sketch admits the values of `curve`. An ellipse whose major
-/// radius is below its minor radius is not one that the record can store.
-pub(crate) fn admits(curve: &ReadCurve) -> bool {
-    !matches!(
-        &curve.planar,
-        Some(PlanarCurve::Ellipse { radii: [major, minor], .. }) if major.get() < minor.get()
-    )
-}
-
 /// The frame of the stored origin and unit axes. `None` when either axis
 /// does not normalize; the sketch placement can still be admitted.
 pub(crate) fn frame_value(

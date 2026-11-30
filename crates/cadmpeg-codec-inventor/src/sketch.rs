@@ -1883,10 +1883,6 @@ pub(crate) fn project(
             native_ref: Some(entity.id()),
             endpoint_refs: entity_endpoint_refs(entity, &raw_entities),
         };
-        if !read::admits(&read_entity.curve) {
-            unresolved_entities += 1;
-            continue;
-        }
         ctx.charge_entities(1, "project Inventor sketch entity")?;
         read_entities.push(read_entity);
     }
@@ -2983,7 +2979,13 @@ fn read_placed_geometry(
             if !norm.is_finite() || norm <= f64::EPSILON {
                 return None;
             }
-            let major_angle = Angle::new(major_direction[1].get().atan2(major_direction[0].get()))?;
+            let axes = cadmpeg_ir::math::planar::EllipseAxes {
+                angle: major_direction[1].get().atan2(major_direction[0].get()),
+                radii: [major_radius.get(), minor_radius.get()],
+                range: None,
+            }
+            .major_first();
+            let major_angle = Angle::new(axes.angle)?;
             let (sin, cos) =
                 cadmpeg_ir::math::portable::Portable::portable_sin_cos(major_angle.get());
             let major = cadmpeg_ir::units::UnitVector2::new([cos, sin])?;
@@ -2992,8 +2994,8 @@ fn read_placed_geometry(
                     center: cadmpeg_ir::units::FinitePoint2::new(neutral_point(center))?,
                     major,
                     radii: [
-                        cadmpeg_ir::scalar::PositiveLength::new(major_radius.get() * 10.0)?,
-                        cadmpeg_ir::scalar::PositiveLength::new(minor_radius.get() * 10.0)?,
+                        cadmpeg_ir::scalar::PositiveLength::new(axes.radii[0] * 10.0)?,
+                        cadmpeg_ir::scalar::PositiveLength::new(axes.radii[1] * 10.0)?,
                     ],
                     range: None,
                 },
@@ -3555,9 +3557,6 @@ fn place_block_curves(
             native_ref: Some(curve.id()),
             endpoint_refs: placed_endpoint_refs(curve, entities, &placement),
         };
-        if !read::admits(&read_entity.curve) {
-            return None;
-        }
         placed.push(read_entity);
     }
     Some((placed, native))

@@ -871,9 +871,18 @@ fn elliptical_arc_regions_keep_the_source_interval_and_closing_chord() {
 // Synthetic ellipse cut by two solved chords. Both sides of the middle region
 // use the same ellipse carrier, with distinct imprint intervals across its seam.
 fn repeated_ellipse_region(response: &mut Value) {
+    cut_ellipse_region(
+        response,
+        &json!({"btType":"BTCurveGeometryEllipse-1189","radius":0.010,"minorRadius":0.005,"xDir":1.0}),
+        [1, 0],
+        [1, 0],
+    );
+}
+
+// `left` and `right` are the orders of the start and the end of that side.
+fn cut_ellipse_region(response: &mut Value, oval: &Value, left: [u8; 2], right: [u8; 2]) {
     response["features"][0]["entities"] = json!([
-        {"btType":"BTMSketchCurve-4","entityId":"oval","geometry":{
-            "btType":"BTCurveGeometryEllipse-1189","radius":0.010,"minorRadius":0.005,"xDir":1.0}},
+        {"btType":"BTMSketchCurve-4","entityId":"oval","geometry":oval},
         {"btType":"BTMSketchCurveSegment-155","entityId":"upper","startParam":0.0,"endParam":0.016,
             "geometry":{"btType":"BTCurveGeometryLine-117","pntX":-0.008,"pntY":0.003,"dirX":1.0}},
         {"btType":"BTMSketchCurveSegment-155","entityId":"lower","startParam":0.0,"endParam":0.016,
@@ -910,12 +919,62 @@ fn repeated_ellipse_region(response: &mut Value) {
             "operationId":[format!("{operation}.imprint")],"derivedFrom":source(name)},side])
     };
     value["disambiguationData"][0]["entities"] = json!([
-        ellipse(json!([vertex("upper", 1, 1), vertex("lower", 0, -1)])),
-        ellipse(json!([vertex("lower", 1, 1), vertex("upper", 0, -1)])),
+        ellipse(json!([
+            vertex("upper", left[0], 1),
+            vertex("lower", left[1], -1)
+        ])),
+        ellipse(json!([
+            vertex("lower", right[0], 1),
+            vertex("upper", right[1], -1)
+        ])),
         line("upper", -1),
         line("lower", 1)
     ]);
     replace_query(query, &value);
+}
+
+#[test]
+fn an_ellipse_stored_smaller_radius_first_bounds_the_same_region() {
+    let region = |wire: &Value| {
+        wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]["regions"]
+            [0]["outer_boundary"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|edge| edge["entity"].as_str().unwrap().ends_with("/oval"))
+            .map(|edge| {
+                let range = [0, 1].map(|end| edge["parameter_range"][end].as_f64().unwrap());
+                range.map(|end| (end.cos(), end.sin()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let (ordered, _) = read(&changed(repeated_ellipse_region));
+    let (turned, report) = read(&changed(|response| {
+        cut_ellipse_region(
+            response,
+            &json!({"btType":"BTCurveGeometryEllipse-1189","radius":0.005,"minorRadius":0.010,
+                "xDir":0.0,"yDir":-1.0}),
+            [1, 1],
+            [0, 0],
+        );
+    }));
+    assert_eq!(
+        kinds(&turned),
+        ["sketch", "extrude"],
+        "{:?}",
+        report.losses()
+    );
+    let (ordered, turned) = (region(&ordered), region(&turned));
+    assert_eq!(turned.len(), 2);
+    for side in turned {
+        assert!(
+            ordered.iter().any(|expected| expected
+                .iter()
+                .zip(&side)
+                .all(|(a, b)| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12)),
+            "{side:?} {ordered:?}"
+        );
+    }
 }
 
 #[test]

@@ -7,6 +7,7 @@ const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
+use cadmpeg_ir::math::planar::EllipseAxes;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use serde_json::Value;
@@ -307,15 +308,24 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 }
                 bounds = Some([start, end]);
             }
+            let axes = EllipseAxes {
+                angle: y.atan2(x),
+                radii: [
+                    number(geometry, "radius")? * 1000.0,
+                    number(geometry, "minorRadius")? * 1000.0,
+                ],
+                range: bounds,
+            }
+            .major_first();
             Ok(SolvedGeometry::Ellipse {
                 center: point(
                     coordinate(geometry, "xCenter")? * 1000.0,
                     coordinate(geometry, "yCenter")? * 1000.0,
                 ),
-                major_angle: y.atan2(x),
-                major_radius: number(geometry, "radius")? * 1000.0,
-                minor_radius: number(geometry, "minorRadius")? * 1000.0,
-                bounds,
+                major_angle: axes.angle,
+                major_radius: axes.radii[0],
+                minor_radius: axes.radii[1],
+                bounds: axes.range,
             })
         }
         "BTCurveGeometrySpline-118" | "BTCurveGeometryControlPointSpline-2197" => {

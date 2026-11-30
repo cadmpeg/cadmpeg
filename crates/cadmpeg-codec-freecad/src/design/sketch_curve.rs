@@ -44,6 +44,8 @@ pub(super) enum SketchCurve {
         major_radius: Length,
         minor_radius: Length,
         bounds: Option<[Angle; 2]>,
+        /// The element stores the smaller radius as its major radius.
+        turned: bool,
     },
     Hyperbola {
         center: Point2,
@@ -75,8 +77,7 @@ impl SketchCurve {
 }
 
 /// The planar curve of `curve`, where it is a point, a line, a circle, an
-/// arc, a conic, or a NURBS curve whose directions have a length. An ellipse
-/// states its major radius first.
+/// arc, a conic, or a NURBS curve whose directions have a length.
 pub(super) fn stated_curve(curve: &SketchCurve) -> Option<PlanarCurve> {
     let point = |position: Point2| FinitePoint2::new(position);
     let positive = |length: Length| PositiveLength::new(length.get());
@@ -115,10 +116,8 @@ pub(super) fn stated_curve(curve: &SketchCurve) -> Option<PlanarCurve> {
             major_radius,
             minor_radius,
             bounds,
+            ..
         } => {
-            if major_radius.get() < minor_radius.get() {
-                return None;
-            }
             let (sin, cos) = major_angle.get().portable_sin_cos();
             PlanarCurve::Ellipse {
                 center: point(*center)?,
@@ -265,6 +264,12 @@ impl ReadGeometry {
 
     pub(super) fn is_circle(&self) -> bool {
         matches!(self, Self::Curve(SketchCurve::Circle { .. }))
+    }
+
+    /// Whether it is an ellipse that the element stores with the smaller
+    /// radius first.
+    pub(super) fn is_turned_ellipse(&self) -> bool {
+        matches!(self, Self::Curve(SketchCurve::Ellipse { turned: true, .. }))
     }
 
     /// A center locus the neutral symmetry constraint accepts.

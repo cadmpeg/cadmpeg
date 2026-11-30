@@ -10,6 +10,40 @@ use crate::scalar::FiniteReal;
 use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 
+/// The axes of an ellipse. Its point at the parameter `t` is the center plus
+/// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
+/// times `sin t` along that direction turned a quarter counterclockwise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EllipseAxes {
+    /// The angle of the first axis.
+    pub angle: f64,
+    /// The radii along the first and the second axis.
+    pub radii: [f64; 2],
+    /// The parameters of the ends. `None` is the full ellipse.
+    pub range: Option<[f64; 2]>,
+}
+
+impl EllipseAxes {
+    /// Whether the second radius is the larger one.
+    pub fn is_minor_first(self) -> bool {
+        self.radii[0] < self.radii[1]
+    }
+
+    /// The same curve, traced the same way, with the larger radius first.
+    #[must_use]
+    pub fn major_first(self) -> Self {
+        if !self.is_minor_first() {
+            return self;
+        }
+        let quarter = std::f64::consts::FRAC_PI_2;
+        Self {
+            angle: self.angle + quarter,
+            radii: [self.radii[1], self.radii[0]],
+            range: self.range.map(|range| range.map(|end| end - quarter)),
+        }
+    }
+}
+
 /// Orientation of three finite points. Returns `None` for nonfinite input.
 /// The exact-product fallback preserves the sign at extreme scales and at cancellation.
 pub fn orientation(a: Point2, b: Point2, p: Point2) -> Option<Ordering> {
@@ -563,6 +597,33 @@ mod tests {
     use super::{circle_intersections, line_circle_intersections, orientation, Point2};
     use crate::scalar::FiniteReal;
     use crate::units::FinitePoint2;
+
+    fn ellipse_point(axes: super::EllipseAxes, parameter: f64) -> [f64; 2] {
+        let (sin, cos) = axes.angle.sin_cos();
+        let along = axes.radii[0] * parameter.cos();
+        let across = axes.radii[1] * parameter.sin();
+        [along * cos - across * sin, along * sin + across * cos]
+    }
+
+    #[test]
+    fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
+        let stored = super::EllipseAxes {
+            angle: 0.3,
+            radii: [2.0, 5.0],
+            range: Some([0.25, 1.75]),
+        };
+        let ordered = stored.major_first();
+        assert_eq!(ordered.radii, [5.0, 2.0]);
+        let ([from, to], [start, end]) = (stored.range.unwrap(), ordered.range.unwrap());
+        for step in [0.0, 0.25, 0.5, 1.0] {
+            let expected = ellipse_point(stored, from + step * (to - from));
+            let actual = ellipse_point(ordered, start + step * (end - start));
+            for (expected, actual) in expected.into_iter().zip(actual) {
+                assert!((expected - actual).abs() < 1e-14);
+            }
+        }
+        assert_eq!(ordered.major_first(), ordered);
+    }
 
     #[test]
     fn numerical_audit_projection_preserves_underflowed_product_ratio() {

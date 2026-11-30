@@ -260,16 +260,7 @@ impl SolvedGeometry {
 
     /// Whether the reader states the geometry.
     pub(in crate::reader) fn admit(&self) -> Mapping<()> {
-        match self {
-            Self::Ellipse {
-                major_radius,
-                minor_radius,
-                ..
-            } if major_radius < minor_radius => {
-                Err("the sketch ellipse's major radius is below its minor radius".into())
-            }
-            _ => self.design().map(|_| ()),
-        }
+        self.design().map(|_| ())
     }
 
     pub(in crate::reader) fn at(&self, key: &str) -> Mapping<Point2> {
