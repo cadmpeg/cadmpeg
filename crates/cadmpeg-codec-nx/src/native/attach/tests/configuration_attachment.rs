@@ -8,6 +8,7 @@ use cadmpeg_ir::AnnotationBuilder;
 
 #[test]
 fn configuration_attachment_preserves_active_relation() {
+    let mut arrangements = Vec::new();
     let ir = {
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         ir.model.parameters.push(DesignParameter {
@@ -30,6 +31,7 @@ fn configuration_attachment_preserves_active_relation() {
         let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
         super::super::attach_configurations(
             &mut ir,
+            &mut arrangements,
             std::iter::once((
                 "nx:arrangements:configuration#0",
                 "Primary",
@@ -42,6 +44,14 @@ fn configuration_attachment_preserves_active_relation() {
         .unwrap();
         ir
     };
+    let [arrangement] = arrangements.as_slice() else {
+        panic!("one arrangement");
+    };
+    assert_eq!(arrangement.name, "Primary");
+    assert_eq!(
+        arrangement.active_use.as_deref(),
+        Some("nx:arrangements:attribute-use#0")
+    );
     let [configuration] = ir.model.configurations.as_slice() else {
         panic!("one configuration");
     };

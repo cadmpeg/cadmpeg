@@ -253,14 +253,12 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: generatrix_id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(generatrix)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.points.extend([
         Point::new(
@@ -279,13 +277,11 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             id: start_vertex.clone(),
             point: start_point,
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex.clone(),
             point: end_point,
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.push(Edge {
@@ -297,7 +293,6 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
             end_vertex,
         )),
         tolerance: None,
-        native_ref: None,
     });
 
     let arena = DecodeArena::new();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use cadmpeg_asm::kernel_header::RefWidth;
@@ -591,6 +591,32 @@ fn stored(feature: &PmDcFeature, tag: &str) -> cadmpeg_ir::features::Feature {
     )
 }
 
+/// The record of a Base.
+fn base_record() -> crate::feature::operation::Operation {
+    crate::feature::operation::Operation::Stored {
+        keys: Vec::new(),
+        bodies: Vec::new(),
+    }
+}
+
+/// The record of a blind extrusion.
+fn extrude_record() -> crate::feature::operation::Operation {
+    use crate::feature::operation::{BodyBoolean, Extent, ExtrudeOrigin, Side, Termination};
+    crate::feature::operation::Operation::Extrude {
+        profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
+        direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        origin: ExtrudeOrigin::ProfilePlane,
+        extent: Box::new(Extent::One(Side {
+            termination: Termination::Blind(
+                cadmpeg_ir::scalar::NonZeroLength::new(1.0).expect("length"),
+            ),
+            draft: None,
+        })),
+        op: BodyBoolean::NewBody,
+        solid: true,
+    }
+}
+
 fn wrapper_link(wrapper: &PmDcFeatureProperty, link: &PmDcKernelEntityLink) -> WrapperLink {
     WrapperLink {
         id: format!("body-wrapper-link#{}", wrapper.identity.record_ordinal),
@@ -638,10 +664,26 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         wrapper_link(&wrappers[2], &links[1]),
         wrapper_link(&wrappers[3], &links[1]),
     ];
+    let split_id = split.id();
     let features = [split, base, native_base, plain, untagged];
+    let mut operations = BTreeMap::new();
+    operations.insert(
+        split_id,
+        crate::feature::operation::Operation::SplitBody {
+            targets: crate::feature::maps::BodyOperand::one(wrappers[0].id()),
+            tool: crate::feature::operation::SplitTool::Surface {
+                native: "tool".to_owned(),
+            },
+            extend: None,
+        },
+    );
+    operations.insert(features[1].id(), base_record());
+    for feature in &features[3..] {
+        operations.insert(feature.id(), extrude_record());
+    }
     let inputs = |wrapper_links| Inputs {
         features: &features,
-        model_features: &model,
+        nodes: crate::test_support::records::read_with(&model, &operations),
         kernel_links: &links,
         wrapper_links,
         properties: &wrappers,
@@ -690,11 +732,12 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     let short = source(2, 5, &[(0, 11)]);
     let features = [short];
     let model = [stored(&features[0], BASE_TAG)];
+    let operations = BTreeMap::from([(features[0].id(), base_record())]);
     let records = join(
         &index(),
         &Inputs {
             features: &features,
-            model_features: &model,
+            nodes: crate::test_support::records::read_with(&model, &operations),
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
@@ -724,12 +767,27 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
         }),
     )];
     let joins = [wrapper_link(&wrappers[0], &links[0])];
+    let split_id = split.id();
     let features = [split];
+    let mut operations = BTreeMap::new();
+    operations.insert(
+        split_id,
+        crate::feature::operation::Operation::SplitBody {
+            targets: crate::feature::maps::BodyOperand::local(
+                wrappers[0].id(),
+                vec![wrappers[0].id()],
+            ),
+            tool: crate::feature::operation::SplitTool::Surface {
+                native: "tool".to_owned(),
+            },
+            extend: None,
+        },
+    );
     let records = join(
         &index(),
         &Inputs {
             features: &features,
-            model_features: &model,
+            nodes: crate::test_support::records::read_with(&model, &operations),
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
@@ -746,7 +804,7 @@ fn a_validated_arena_refuses_a_forged_record() {
     let model = [stored(&features[0], "extrude")];
     let inputs = Inputs {
         features: &features,
-        model_features: &model,
+        nodes: crate::test_support::records::read_with(&model, &BTreeMap::new()),
         kernel_links: &[],
         wrapper_links: &[],
         properties: &[],

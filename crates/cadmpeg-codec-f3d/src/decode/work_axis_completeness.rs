@@ -16,11 +16,21 @@ pub(super) fn incomplete(axis: &DatumAxis) -> bool {
         || inputs(axis.inputs(), 0)
 }
 fn options(values: &NativeOptions, depth: usize) -> bool {
-    values.values().any(|v| match v {
-        NativeOption::Selection(s) => selection(s, depth),
-        NativeOption::OrderedSelection(s) => selection(s, depth),
-        _ => false,
-    })
+    let mut pending: Vec<_> = values.values().map(|value| (value, depth)).collect();
+    while let Some((value, depth)) = pending.pop() {
+        match value {
+            NativeOption::Selection(s) if selection(s, depth) => return true,
+            NativeOption::OrderedSelection(s) if selection(s, depth) => return true,
+            NativeOption::List(values) => {
+                if depth >= 64 {
+                    return true;
+                }
+                pending.extend(values.iter().map(|value| (value, depth + 1)));
+            }
+            _ => {}
+        }
+    }
+    false
 }
 fn inputs(values: &[ConstructionInput], depth: usize) -> bool {
     depth >= 64

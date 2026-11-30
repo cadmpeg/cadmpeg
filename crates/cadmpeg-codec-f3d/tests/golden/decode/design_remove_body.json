@@ -4,7 +4,8 @@
     "fragment": false,
     "scope": {
       "model": true,
-      "design": true
+      "design": true,
+      "process": false
     },
     "source": {
       "identity": {
@@ -306,7 +307,6 @@
           },
           "appearance": "f3d:design:appearance#11111111-2222-3333-4444-555555555555",
           "source_entity_id": "0_985",
-          "object_type": "Body",
           "channels": {
             "Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
             "PhysicalMaterial": "cccccccc-1111-2222-3333-dddddddddddd"
@@ -339,10 +339,25 @@
       "parameters": [],
       "spreadsheets": [],
       "sheet_metal_rules": [],
+      "programs": [],
       "configurations": [],
       "arrangements": [],
+      "publications": [],
       "evaluations": [],
       "names": []
+    },
+    "process": {
+      "setups": [],
+      "operations": [],
+      "features": [],
+      "groups": [],
+      "tools": [],
+      "presets": [],
+      "machines": [],
+      "programs": [],
+      "parameters": [],
+      "toolpaths": [],
+      "states": []
     },
     "native": {
       "f3d": {
@@ -1641,7 +1656,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},

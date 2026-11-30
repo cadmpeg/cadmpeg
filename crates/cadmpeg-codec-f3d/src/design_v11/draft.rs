@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Drafts in the v11 design layer (§6.4).
+
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, InputRole, PlaneValue, PostStep, Relation, Subject,
+};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::dressup::{Draft, DraftAngle, DraftSet};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::scalar::SlopeAngle;
+use cadmpeg_ir::units::UnitVector3;
+
+use super::body::{construction, expanded, input, Source};
+use crate::records::feature::direct_face::{
+    DesignDraftOperation, DesignDraftParting, DesignDraftTwoSided,
+};
+use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::extrude_selection::DesignOperandRole;
+
+/// The groups that fix a draft.
+enum Anchor<'a> {
+    Neutral(Option<&'a DesignConstructionOperandGroup>),
+    Parting {
+        pull: Option<&'a DesignConstructionOperandGroup>,
+        tool: Option<&'a DesignConstructionOperandGroup>,
+    },
+}
+
+pub(super) fn draft(
+    stored: Option<&DesignDraftOperation>,
+    source: &mut Source<'_>,
+) -> FeatureOperation {
+    let flags = stored.and_then(|stored| stored.flags);
+    let parting = flags.and_then(|flags| flags.parting);
+    let mut native_options = NativeOptions::new();
+    let mut faces = match parting {
+        Some(parting) => source.listed([parting.faces.value], "the drafted faces"),
+        None => {
+            let group = source.group(DesignOperandRole::ROLE_0X10);
+            source.members(group, "the drafted faces")
+        }
+    };
+    if let Some(flags) = flags {
+        faces = expanded(faces, flags.tangent_chain, &mut native_options);
+    }
+    let anchor = anchor(parting.as_ref(), source);
+    let flipped = flags.is_some_and(|flags| flags.flipped);
+    let mut fixed = None;
+    let angle = match (stored, &parting) {
+        (Some(stored), Some(controls)) => {
+            fixed = controls
+                .fixed_edges
+                .map(|group| source.listed([group.value], "the fixed edges"));
+            native_options.extend(controls_of(stored, controls, source));
+            angle(stored.angle.get(), stored.angle_record_index, source).map(DraftAngle::One)
+        }
+        (Some(stored), None) => angles(stored, flipped, source),
+        (None, _) => source
+            .read
+            .local_owner(source.scope, 0)
+            .and_then(|owner| angle(owner.evaluated_value().get(), owner.record_index(), source))
+            .map(DraftAngle::One),
+    };
+    if angle.is_none() {
+        source.unstated("the angle");
+    }
+    let (pull, neutral, parting) = match anchor {
+        Anchor::Neutral(group) => {
+            let neutral = plane(group, "the neutral plane", source);
+            let mut pull = direction(&neutral);
+            turn(&mut pull, flipped);
+            (pull, Some(neutral), None)
+        }
+        Anchor::Parting { pull, tool } => {
+            let plane = plane(pull, "the pull direction", source);
+            let mut pull = direction(&plane);
+            turn(&mut pull, flipped);
+            let tool: SetSelection = source.members(tool, "the parting tool");
+            (pull, None, Some(tool))
+        }
+    };
+    FeatureOperation::Draft(Box::new(Draft {
+        sets: vec![DraftSet {
+            faces: Some(faces),
+            fixed,
+            angle,
+        }],
+        pull: Some(pull),
+        neutral,
+        parting,
+        steps: None,
+        native_options,
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// The groups that fix the draft. Two anchor groups, one of them a plane, are
+/// the pull plane and the parting tool of the legacy operand layout.
+fn anchor<'a>(controls: Option<&DesignDraftParting>, source: &Source<'a>) -> Anchor<'a> {
+    let groups = source.read.groups(source.scope);
+    let named = |record: u32| {
+        groups
+            .iter()
+            .copied()
+            .find(|group| group.record_index == record)
+    };
+    let anchors = groups
+        .iter()
+        .copied()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X21 && !group.members().is_empty())
+        .collect::<Vec<_>>();
+    if let [first, second] = *anchors.as_slice() {
+        match [first, second].map(|group| plane_of(group, source).is_some()) {
+            [true, false] => {
+                return Anchor::Parting {
+                    pull: Some(first),
+                    tool: Some(second),
+                }
+            }
+            [false, true] => {
+                return Anchor::Parting {
+                    pull: Some(second),
+                    tool: Some(first),
+                }
+            }
+            _ => {}
+        }
+    }
+    match (controls, anchors.as_slice()) {
+        (Some(controls), _) => Anchor::Parting {
+            pull: named(controls.pull.value),
+            tool: named(controls.tool.value),
+        },
+        (None, [group]) => Anchor::Neutral(Some(*group)),
+        (None, _) => Anchor::Neutral(None),
+    }
+}
+
+fn plane_of(group: &DesignConstructionOperandGroup, source: &Source<'_>) -> Option<PlaneValue> {
+    let [member] = group.members() else {
+        return None;
+    };
+    source.read.plane(source.scope, member.value)
+}
+
+/// The plane that the one member of `group` selects.
+fn plane(
+    group: Option<&DesignConstructionOperandGroup>,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Construction<kinds::Plane> {
+    let resolved = group.and_then(|group| plane_of(group, source));
+    let selection = source.members(group, operand);
+    construction(
+        vec![input(
+            selection,
+            Some((Subject::Whole, Relation::Coincident)),
+        )],
+        resolved,
+    )
+}
+
+/// The normal of `plane`.
+fn direction(plane: &Construction<kinds::Plane>) -> Construction<kinds::Direction> {
+    construction(
+        plane
+            .inputs
+            .iter()
+            .cloned()
+            .map(|normal| ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Perpendicular,
+                }),
+                ..normal
+            })
+            .collect(),
+        plane.resolved.as_ref().map(|plane| plane.normal),
+    )
+}
+
+fn turn(pull: &mut Construction<kinds::Direction>, flipped: bool) {
+    if flipped {
+        pull.after = vec![PostStep::Flip(Dimension::Literal(true))];
+        pull.resolved = pull.resolved.map(UnitVector3::negated);
+    }
+}
+
+fn angle(value: f64, record: u32, source: &Source<'_>) -> Option<Dimension<SlopeAngle>> {
+    let angle = SlopeAngle::new(value)?;
+    Some(source.owned(angle, value, Quantity::ANGLE, record))
+}
+
+/// The angles of a draft about a plane. The first lane drafts the side that
+/// the plane normal points to. A flipped pull points to the other side.
+fn angles(stored: &DesignDraftOperation, flipped: bool, source: &Source<'_>) -> Option<DraftAngle> {
+    let sign = if flipped { -1.0 } else { 1.0 };
+    let first = (stored.angle.get(), stored.angle_record_index);
+    let lane = |(value, record): (f64, u32)| angle(0.0 + sign * value, record, source);
+    Some(match stored.flags.and_then(|flags| flags.two_sided) {
+        None => DraftAngle::One(angle(first.0, first.1, source)?),
+        Some(DesignDraftTwoSided::Symmetric) => DraftAngle::Symmetric(lane(first)?),
+        Some(DesignDraftTwoSided::TwoAngles) => {
+            let second = (
+                stored.opposite_angle?.get(),
+                stored.opposite_angle_record_index,
+            );
+            let [first, second] = if flipped {
+                [second, first]
+            } else {
+                [first, second]
+            };
+            DraftAngle::Two {
+                first: Some(lane(first)?),
+                second: Some(lane(second)?),
+            }
+        }
+    })
+}
+
+/// The stored controls of a parting draft whose meaning is not established.
+fn controls_of(
+    stored: &DesignDraftOperation,
+    controls: &DesignDraftParting,
+    source: &Source<'_>,
+) -> NativeOptions {
+    let integer = |value: u32| NativeOption::Integer(Dimension::Literal(i64::from(value)));
+    let mut options = NativeOptions::from([
+        (
+            cadmpeg_ir::codec_name!("f3d:draft_anchor"),
+            integer(controls.form),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:draft_mode"),
+            integer(controls.mode),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:draft_boundary"),
+            NativeOption::Bool(Dimension::Literal(controls.boundary_flag)),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:draft_scalars"),
+            NativeOption::List(
+                controls
+                    .prefix_scalars
+                    .map(|scalar| NativeOption::Real(Dimension::Literal(scalar)))
+                    .to_vec(),
+            ),
+        ),
+    ]);
+    if let Some(opposite) = stored.opposite_angle {
+        let value = opposite.get();
+        options.insert(
+            cadmpeg_ir::codec_name!("f3d:draft_opposite_angle"),
+            NativeOption::Angle(source.owned(
+                opposite,
+                value,
+                Quantity::ANGLE,
+                stored.opposite_angle_record_index,
+            )),
+        );
+    }
+    options
+}
+
+#[cfg(test)]
+mod tests;

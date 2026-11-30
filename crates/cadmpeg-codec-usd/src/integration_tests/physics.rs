@@ -9,7 +9,6 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
 use cadmpeg_ir::physics::PhysicsTarget;
-use cadmpeg_ir::products::{DriveAxis, FrameAxis, JointLimits, JointOperands, PairedJointKind};
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use crate::test_support::{decode, encode};
@@ -32,11 +31,288 @@ fn joint_feature<'ir>(ir: &'ir mut cadmpeg_ir::CadIr, path: &str) -> &'ir mut Jo
     joint
 }
 
+fn joints(ir: &cadmpeg_ir::CadIr) -> Vec<&Joint> {
+    ir.design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Joint(joint) => Some(joint.as_ref()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn close(found: f64, expected: f64) -> bool {
     (found - expected).abs() <= FLOAT_TOLERANCE * expected.abs().max(1.0)
 }
 
 const LAYER: &str = "#usda 1.0\n(\n    metersPerUnit = 0.01\n    kilogramsPerUnit = 2\n)\ndef Xform \"A\" (\n    prepend apiSchemas = [\"PhysicsArticulationRootAPI\"]\n)\n{\n    def Xform \"Base\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsMassAPI\"]\n    )\n    {\n        float physics:mass = 3\n        point3f physics:centerOfMass = (0, 0, 1)\n        float3 physics:diagonalInertia = (1, 2, 3)\n        quatf physics:principalAxes = (1, 0, 0, 0)\n    }\n    def Xform \"Arm\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n        bool physics:kinematicEnabled = 1\n    }\n    def PhysicsRevoluteJoint \"Hinge\" (\n        prepend apiSchemas = [\"PhysicsDriveAPI:angular\"]\n    )\n    {\n        rel physics:body0 = </A/Base>\n        rel physics:body1 = </A/Arm>\n        uniform token physics:axis = \"X\"\n        point3f physics:localPos0 = (1, 2, 3)\n        float physics:lowerLimit = -90\n        float physics:upperLimit = 90\n        float drive:angular:physics:stiffness = 10\n        float drive:angular:physics:targetPosition = 45\n    }\n}\n";
+
+#[test]
+fn a_joint_with_unread_operands_is_not_written() {
+    let mut ir = decode(LAYER).ir().clone();
+    let id = crate::ids::joint_feature("/A/Hinge");
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == id)
+        .unwrap()
+        .unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let (text, report) = encode(&ir);
+    assert!(!text.contains("PhysicsRevoluteJoint"), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(id.as_str()) && loss.message.contains("operands")),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn joint_records_state_authored_frame_and_drive_in_design() {
+    let result = decode(LAYER);
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == crate::ids::joint_feature("/A/Hinge"))
+        .expect("hinge feature");
+    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+        panic!("joint feature");
+    };
+    let cadmpeg_ir::design::ops::shared::JointConnector::Frame(frame) = &joint.connectors[0] else {
+        panic!("frame connector");
+    };
+    let origin = frame
+        .resolved
+        .as_ref()
+        .expect("resolved frame")
+        .origin
+        .get();
+    assert!(close(origin.x, 10.0) && close(origin.y, 20.0) && close(origin.z, 30.0));
+    let JointKind::Motion { motion, drives, .. } = &joint.kind else {
+        panic!("motion joint");
+    };
+    assert_eq!(
+        *motion,
+        JointMotion::Revolute {
+            axis: DesignAxis::X
+        }
+    );
+    let [drive] = drives.as_slice() else {
+        panic!("one drive");
+    };
+    assert!(matches!(
+        drive.axis,
+        cadmpeg_ir::design::ops::shared::DriveAxis::Rotation {
+            axis: DesignAxis::X
+        }
+    ));
+    assert!(close(
+        drive.target_position.unwrap().get(),
+        std::f64::consts::FRAC_PI_4
+    ));
+    assert!(close(
+        drive.stiffness.unwrap().get(),
+        2000.0 * 180.0 / std::f64::consts::PI
+    ));
+}
+
+#[test]
+fn joint_write_matches_after_json_with_offset_and_bound_limit() {
+    let (mut ir, _, _) = decode(LAYER).into_parts();
+    let joint = joint_feature(&mut ir, "/A/Hinge");
+    let JointKind::Motion { offset, limits, .. } = &mut joint.kind else {
+        panic!("motion joint")
+    };
+    offset.x = Some(Dimension::Literal(Length::new(3.0).unwrap()));
+    let [AxisLimits::Rotation {
+        limits: Some(bounds),
+        ..
+    }] = limits.as_mut_slice()
+    else {
+        panic!("rotation bounds")
+    };
+    bounds.min = Some(Dimension::Parameter(
+        cadmpeg_ir::features::ParameterId::mint("test:design:parameter#limit").unwrap(),
+    ));
+    let (direct, direct_report) = encode(&ir);
+    let json = ir.to_canonical_json().expect("serialize CADIR");
+    let saved = cadmpeg_ir::CadIr::from_json(&json).expect("deserialize CADIR");
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(direct, through_json);
+    assert_eq!(direct_report.losses, json_report.losses);
+    assert!(
+        direct_report
+            .losses
+            .iter()
+            .any(|loss| loss.message.starts_with("2 joint properties")),
+        "{:#?}",
+        direct_report.losses
+    );
+}
+
+#[test]
+fn joint_writes_and_losses_match_through_cadir_json() {
+    let generic = generic_joint(&[
+        ("transX", 1.0, -1.0),
+        ("rotX", 1.0, -1.0),
+        ("rotY", 1.0, -1.0),
+    ]);
+    let negative_zero = LAYER
+        .replace("physics:lowerLimit = -90", "physics:lowerLimit = -0")
+        .replace("physics:targetPosition = 45", "physics:targetPosition = -0")
+        .replace(
+            "physics:localPos0 = (1, 2, 3)",
+            "physics:localPos0 = (-0, 2, 3)",
+        );
+    for source in [LAYER, COUPLINGS, generic.as_str(), negative_zero.as_str()] {
+        let result = decode(source);
+        let (direct, direct_report) = encode(result.ir());
+        let json = result.ir().to_canonical_json().unwrap();
+        let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
+        let (roundtrip, json_report) = encode(&saved);
+        assert_eq!(direct, roundtrip);
+        assert_eq!(direct_report.losses, json_report.losses);
+    }
+}
+
+#[test]
+fn joint_conversion_normalizes_signed_zero_in_occurrence_placement() {
+    let mut ir = decode(LAYER).ir().clone();
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id == crate::ids::occurrence("/A"))
+        .unwrap();
+    occurrence.transform = cadmpeg_ir::transform::Transform::affine([
+        [1.0, -0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    let (direct, report) = encode(&ir);
+    let saved = cadmpeg_ir::CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(direct, through_json);
+    assert_eq!(report.losses, json_report.losses);
+}
+
+#[test]
+fn linear_drive_targets_keep_their_units_through_a_write() {
+    let source = LAYER
+        .replace("PhysicsRevoluteJoint", "PhysicsPrismaticJoint")
+        .replace("PhysicsDriveAPI:angular", "PhysicsDriveAPI:linear")
+        .replace("drive:angular:", "drive:linear:")
+        .replace(
+            "physics:targetPosition = 45",
+            "physics:targetPosition = 2\n        float drive:linear:physics:targetVelocity = 3",
+        );
+    let first = decode(&source);
+    let JointKind::Motion { drives, .. } = &joints(first.ir())[0].kind else {
+        panic!("motion")
+    };
+    assert!(close(drives[0].target_position.unwrap().get(), 20.0));
+    assert!(close(drives[0].target_velocity.unwrap().get(), 30.0));
+    let (text, report) = encode(first.ir());
+    assert!(
+        text.contains("float drive:linear:physics:targetPosition = 0.02"),
+        "{text}"
+    );
+    assert!(
+        text.contains("float drive:linear:physics:targetVelocity = 0.03"),
+        "{text}"
+    );
+    let second = decode(&text);
+    let JointKind::Motion { drives, .. } = &joints(second.ir())[0].kind else {
+        panic!("motion")
+    };
+    assert!(close(drives[0].target_position.unwrap().get(), 20.0));
+    assert!(close(drives[0].target_velocity.unwrap().get(), 30.0));
+    let json = first.ir().to_canonical_json().unwrap();
+    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(text, through_json);
+    assert_eq!(report.losses, json_report.losses);
+}
+
+#[test]
+fn unwritable_motion_limit_and_alignment_are_reported() {
+    let (mut ir, _, _) = decode(LAYER).into_parts();
+    let joint = joint_feature(&mut ir, "/A/Hinge");
+    joint.alignment = Some(cadmpeg_ir::design::ops::shared::Alignment::Opposed);
+    let JointKind::Motion { motion, drives, .. } = &mut joint.kind else {
+        panic!("motion joint")
+    };
+    *motion = JointMotion::Rigid;
+    drives.clear();
+    let (direct, report) = encode(&ir);
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.message.starts_with("2 joint properties")),
+        "{:#?}",
+        report.losses
+    );
+    let json = ir.to_canonical_json().unwrap();
+    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
+    let (after, saved_report) = encode(&saved);
+    assert_eq!(direct, after);
+    assert_eq!(report.losses, saved_report.losses);
+}
+
+#[test]
+fn distance_joint_retains_both_authored_bounds() {
+    let source = "#usda 1.0\n(\n    metersPerUnit = 0.01\n)\ndef Xform \"A\" {}\ndef Xform \"B\" {}\ndef PhysicsDistanceJoint \"Range\" {\n    rel physics:body0 = </A>\n    rel physics:body1 = </B>\n    float physics:minDistance = 2\n    float physics:maxDistance = 5\n}\n";
+    let first = decode(source);
+    let joint = joints(first.ir())[0];
+    let JointKind::Distance {
+        distance: None,
+        limits:
+            Some(Bounds {
+                min: Some(Dimension::Literal(min)),
+                max: Some(Dimension::Literal(max)),
+            }),
+    } = &joint.kind
+    else {
+        panic!("distance bounds: {:?}", joint.kind)
+    };
+    assert!(close(min.get(), 20.0) && close(max.get(), 50.0));
+    let (text, report) = encode(first.ir());
+    assert!(text.contains("float physics:minDistance = 0.02"), "{text}");
+    assert!(text.contains("float physics:maxDistance = 0.05"), "{text}");
+    let json = first.ir().to_canonical_json().unwrap();
+    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(text, through_json);
+    assert_eq!(report.losses, json_report.losses);
+    let reversed = decode(&source.replace("minDistance = 2", "minDistance = 6"));
+    assert!(reversed.report().losses.iter().any(|loss| loss
+        .message
+        .contains("physics:minDistance and physics:maxDistance (reversed)")));
+}
+
+#[test]
+fn zero_coupling_ratios_survive_design_and_json() {
+    let source = COUPLINGS
+        .replace("physics:gearRatio = 2", "physics:gearRatio = 0")
+        .replace("physics:ratio = 36", "physics:ratio = 0");
+    let result = decode(&source);
+    assert_eq!(coupling(result.ir(), true).0, 0.0);
+    assert_eq!(coupling(result.ir(), false).0, 0.0);
+    let (direct, report) = encode(result.ir());
+    assert!(direct.contains("float physics:gearRatio = 0"), "{direct}");
+    assert!(direct.contains("float physics:ratio = 0"), "{direct}");
+    let json = result.ir().to_canonical_json().unwrap();
+    let saved = cadmpeg_ir::CadIr::from_json(&json).unwrap();
+    let (after, saved_report) = encode(&saved);
+    assert_eq!(direct, after);
+    assert_eq!(report.losses, saved_report.losses);
+}
 
 #[test]
 fn world_joints_under_moved_prims_use_the_stage_frame() {
@@ -117,38 +393,21 @@ def Xform "Robot" {
     }
     let (written, _) = encode(ir);
     let again = decode(&written);
-    assert_eq!(again.ir().model.assembly_joints.len(), 2);
-    let bodies: Vec<_> = again
-        .ir()
-        .model
-        .assembly_joints
+    let written = joints(again.ir());
+    assert_eq!(written.len(), 2);
+    let sides: Vec<_> = written
         .iter()
         .map(|joint| {
-            joint
-                .connectors()
-                .find_map(|connector| match &connector.operand.container {
-                    cadmpeg_ir::products::OperandContainer::Occurrence { occurrence, .. } => {
-                        Some(occurrence)
-                    }
-                    _ => None,
-                })
-                .expect("body")
+            [
+                crate::joint::side(&joint.connectors[0]).unwrap(),
+                crate::joint::side(&joint.connectors[1]).unwrap(),
+            ]
         })
         .collect();
-    assert_eq!(bodies[0], bodies[1]);
-    let mut world_positions: Vec<_> = again
-        .ir()
-        .model
-        .assembly_joints
+    assert_eq!(sides[0][1].0, sides[1][1].0);
+    let mut world_positions: Vec<_> = sides
         .iter()
-        .map(|joint| match joint.operands() {
-            JointOperands::Grounded {
-                offset_frame: Some(frame),
-                ..
-            } => frame.affine_rows()[0][3],
-            JointOperands::Pair { connectors, .. } => connectors[0].frame.affine_rows()[0][3],
-            JointOperands::Grounded { .. } => panic!("world frame"),
-        })
+        .map(|sides| sides[0].1.affine_rows()[0][3])
         .collect();
     world_positions.sort_by(f64::total_cmp);
     assert!(close(world_positions[0], 3.0));
@@ -211,7 +470,6 @@ def Xform "Second" (
 }
 "#;
     let result = decode(source);
-    assert!(!result.ir().model.assembly_joints.is_empty());
     assert!(result
         .ir()
         .design
@@ -229,7 +487,46 @@ def Xform "Second" (
     );
     let (written, _) = encode(result.ir());
     let again = decode(&written);
-    assert!(again.ir().model.assembly_joints.len() <= result.ir().model.assembly_joints.len());
+    assert!(joints(again.ir()).is_empty());
+}
+
+#[test]
+fn an_assembly_joint_without_a_design_feature_is_named_omitted() {
+    let mut ir = decode("#usda 1.0\ndef Xform \"A\" {}\n").ir().clone();
+    let id = cadmpeg_ir::products::JointId::mint("test:model:joint#orphan").unwrap();
+    ir.model
+        .assembly_joints
+        .push(cadmpeg_ir::products::AssemblyJoint::grounded(
+            id.clone(),
+            cadmpeg_ir::products::JointConnector {
+                operand: cadmpeg_ir::products::JointOperand::root("/", Vec::new()),
+                frame: cadmpeg_ir::transform::Transform::identity(),
+                detached: false,
+            },
+            None,
+        ));
+    let (direct, report) = encode(&ir);
+    assert!(
+        !direct.contains("Physics"),
+        "the old joint arena is not written: {direct}"
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.to_string().ends_with("arena.omitted")
+                && loss.message.contains("assembly_joints")
+                && loss.message.contains(id.as_str())
+        }),
+        "{:#?}",
+        report.losses
+    );
+    let saved = cadmpeg_ir::CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
+    assert!(saved.model.assembly_joints.is_empty());
+    let (through_json, json_report) = encode(&saved);
+    assert_eq!(direct, through_json);
+    assert!(json_report
+        .losses
+        .iter()
+        .all(|loss| !loss.message.contains("assembly_joints")));
 }
 
 #[test]
@@ -247,32 +544,44 @@ fn physics_records_decode_in_ir_units() {
     let moments = mass.inertia.as_ref().unwrap().moments;
     assert!(close(moments[2].get(), 3.0 * 2.0 * 100.0));
     assert!(mass.inertia.as_ref().unwrap().axes.is_none());
-    let joint = &model.assembly_joints[0];
-    let JointOperands::Pair {
-        kind:
-            PairedJointKind::Revolute {
-                angular_limits: Some(JointLimits::Range(range)),
-                ..
-            },
-        connectors,
+    let joint = joints(result.ir())[0];
+    let JointKind::Motion {
+        motion: JointMotion::Revolute {
+            axis: DesignAxis::X,
+        },
+        limits,
+        drives,
         ..
-    } = joint.operands()
+    } = &joint.kind
     else {
         panic!("a revolute joint");
     };
-    assert!(close(range.maximum().get(), std::f64::consts::FRAC_PI_2));
-    // The frame's z axis is the joint's X axis; its origin is in millimetres.
-    let rows = connectors[0].frame.affine_rows();
-    assert!(close(rows[0][2], 1.0));
+    let [AxisLimits::Rotation {
+        limits:
+            Some(Bounds {
+                max: Some(Dimension::Literal(maximum)),
+                ..
+            }),
+        ..
+    }] = limits.as_slice()
+    else {
+        panic!("rotation limits");
+    };
+    assert!(close(maximum.get(), std::f64::consts::FRAC_PI_2));
+    let (_, frame) = crate::joint::side(&joint.connectors[0]).unwrap();
+    let rows = frame.affine_rows();
     assert!(close(rows[0][3], 10.0) && close(rows[2][3], 30.0));
-    let drive = &joint.drives[0];
-    assert_eq!(drive.axis, DriveAxis::Rotation { axis: FrameAxis::Z });
+    let drive = &drives[0];
+    assert!(matches!(
+        drive.axis,
+        cadmpeg_ir::design::ops::shared::DriveAxis::Rotation {
+            axis: DesignAxis::X
+        }
+    ));
     assert!(close(
         drive.target_position.unwrap().get(),
         std::f64::consts::FRAC_PI_4
     ));
-    // Torque per degree in kilograms and centimetres, to kilogram square
-    // millimetres per second squared per radian.
     let expected = 10.0 * 2.0 * 10.0 * 10.0 * 180.0 / std::f64::consts::PI;
     assert!(close(drive.stiffness.unwrap().get(), expected));
 }
@@ -286,7 +595,7 @@ fn physics_records_survive_a_write() {
     let (before, after) = (&first.ir().model, &second.ir().model);
     assert_eq!(before.rigid_bodies.len(), after.rigid_bodies.len());
     assert_eq!(before.articulations.len(), after.articulations.len());
-    assert_eq!(before.assembly_joints.len(), after.assembly_joints.len());
+    assert_eq!(joints(first.ir()).len(), joints(second.ir()).len());
     let masses = |model: &cadmpeg_ir::document::Model| {
         model
             .mass_properties
@@ -295,17 +604,20 @@ fn physics_records_survive_a_write() {
             .collect::<Vec<_>>()
     };
     assert_eq!(masses(before), masses(after));
-    let (one, two) = (&before.assembly_joints[0], &after.assembly_joints[0]);
-    let stiffness =
-        |joint: &cadmpeg_ir::products::AssemblyJoint| joint.drives[0].stiffness.unwrap().get();
+    let one = joints(first.ir())[0];
+    let two = joints(second.ir())[0];
+    let stiffness = |joint: &Joint| match &joint.kind {
+        JointKind::Motion { drives, .. } => drives[0].stiffness.unwrap().get(),
+        _ => panic!("motion joint"),
+    };
     assert!(close(stiffness(one), stiffness(two)));
-    for (left, right) in one.connectors().zip(two.connectors()) {
-        for (row_left, row_right) in left
-            .frame
-            .affine_rows()
-            .iter()
-            .zip(right.frame.affine_rows())
-        {
+    let turn =
+        cadmpeg_ir::transform::Transform::affine(crate::joint::alignment(DesignAxis::X)).unwrap();
+    for (left, right) in one.connectors.iter().zip(&two.connectors) {
+        let (_, left) = crate::joint::side(left).unwrap();
+        let (_, right) = crate::joint::side(right).unwrap();
+        let expected = left.compose(turn).unwrap();
+        for (row_left, row_right) in expected.affine_rows().iter().zip(right.affine_rows()) {
             for (a, b) in row_left.iter().zip(row_right) {
                 assert!(close(*a, b), "{a} != {b}");
             }
@@ -588,7 +900,6 @@ fn a_geometry_decode_of_joints_charges_the_undelivered_design() {
     let ir = result.ir();
     assert!(!ir.scope().design);
     assert!(ir.design.features.is_empty());
-    assert_eq!(ir.model.assembly_joints.len(), 2);
     assert!(solver_value(ir, "PhysxJointAPI", "physxJoint:armature").is_none());
     assert!(ir.model.solver_settings.iter().all(|settings| !matches!(
         settings.target.entity,
@@ -627,7 +938,7 @@ fn a_stage_without_joints_charges_no_depth_loss() {
     let layer = "#usda 1.0\ndef Xform \"Base\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n)\n{\n}\n";
     for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
         let result = decode_at(layer, depth);
-        assert!(result.ir().model.assembly_joints.is_empty());
+        assert!(joints(result.ir()).is_empty());
         assert!(
             depth_losses(&result).is_empty(),
             "{depth}: {:#?}",
@@ -649,7 +960,6 @@ fn joints_and_their_physx_settings_survive_a_saved_document() {
             .expect("serialize the document"),
     )
     .expect("read the document");
-    assert!(saved.model.assembly_joints.is_empty());
     let (text, report) = encode(&saved);
     assert!(
         report.losses.iter().all(|loss| {
@@ -660,11 +970,7 @@ fn joints_and_their_physx_settings_survive_a_saved_document() {
     );
     let second = decode(&text);
     let ir = second.ir();
-    assert_eq!(
-        ir.model.assembly_joints.len(),
-        first.ir().model.assembly_joints.len(),
-        "{text}"
-    );
+    assert_eq!(joints(ir).len(), joints(first.ir()).len(), "{text}");
     assert_eq!(
         ir.model.solver_settings.len(),
         first.ir().model.solver_settings.len(),
@@ -694,47 +1000,58 @@ fn joints_and_their_physx_settings_survive_a_saved_document() {
 
 const COUPLINGS: &str = "#usda 1.0\n(\n    metersPerUnit = 0.01\n)\ndef Xform \"Rig\"\n{\n    def Xform \"Base\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n    }\n    def Xform \"A\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n    }\n    def Xform \"B\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n    }\n    def Xform \"Rack\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n    }\n    def PhysicsRevoluteJoint \"HingeA\"\n    {\n        rel physics:body0 = </Rig/Base>\n        rel physics:body1 = </Rig/A>\n    }\n    def PhysicsRevoluteJoint \"HingeB\"\n    {\n        rel physics:body0 = </Rig/Base>\n        rel physics:body1 = </Rig/B>\n    }\n    def PhysicsPrismaticJoint \"Track\"\n    {\n        rel physics:body0 = </Rig/Base>\n        rel physics:body1 = </Rig/Rack>\n    }\n    def PhysxPhysicsGearJoint \"Gear\"\n    {\n        rel physics:body0 = </Rig/A>\n        rel physics:body1 = </Rig/B>\n        float physics:gearRatio = 2\n        rel physics:hinge0 = </Rig/HingeA>\n        rel physics:hinge1 = </Rig/HingeB>\n    }\n    def PhysxPhysicsRackAndPinionJoint \"Pinion\"\n    {\n        rel physics:body0 = </Rig/A>\n        rel physics:body1 = </Rig/Rack>\n        float physics:ratio = 36\n        rel physics:hinge = </Rig/HingeA>\n        rel physics:prismatic = </Rig/Track>\n    }\n}\n";
 
-fn coupling(model: &cadmpeg_ir::document::Model, gear: bool) -> (f64, Vec<String>) {
-    model
-        .assembly_joints
-        .iter()
-        .find_map(|joint| match joint.operands() {
-            JointOperands::Pair {
-                kind:
-                    PairedJointKind::Gears {
-                        ratio,
-                        coupled_joints,
-                        ..
-                    },
-                ..
-            } if gear => Some((ratio.unwrap().get(), coupled_joints.clone())),
-            JointOperands::Pair {
-                kind:
-                    PairedJointKind::RackPinion {
-                        ratio,
-                        coupled_joints,
-                        ..
-                    },
-                ..
-            } if !gear => Some((ratio.unwrap().get(), coupled_joints.clone())),
-            _ => None,
+fn coupling(ir: &cadmpeg_ir::CadIr, gear: bool) -> (f64, Vec<String>) {
+    joints(ir)
+        .into_iter()
+        .find_map(|joint| {
+            let JointKind::Coupling {
+                coupling,
+                joints: Some(selection),
+            } = &joint.kind
+            else {
+                return None;
+            };
+            let ratio = match coupling {
+                Coupling::Gear {
+                    ratio: Some(Dimension::Literal(ratio)),
+                    ..
+                } if gear => ratio.get(),
+                Coupling::RackPinion {
+                    ratio: Some(Dimension::Literal(ratio)),
+                    ..
+                } if !gear => ratio.get(),
+                _ => return None,
+            };
+            let Picks::Named(members) = &selection.picks else {
+                return None;
+            };
+            let targets = members
+                .as_slice()
+                .iter()
+                .map(|pick| match &pick.target {
+                    cadmpeg_ir::design::selection::PickTarget::Feature(feature) => {
+                        feature.to_string()
+                    }
+                    _ => panic!("coupled feature"),
+                })
+                .collect();
+            Some((ratio, targets))
         })
-        .map(|(ratio, coupled)| (ratio, coupled.iter().map(ToString::to_string).collect()))
         .expect("a coupling joint")
 }
 
 #[test]
 fn gear_and_rack_joints_couple_their_joints_and_survive_a_write() {
     let first = decode(COUPLINGS);
-    let model = &first.ir().model;
+    let model = first.ir();
     // PhysX turns B the other way at twice A's angle: a ratio of -2.
     let (gear_ratio, gear_joints) = coupling(model, true);
     assert!(close(gear_ratio, -2.0));
     assert_eq!(
         gear_joints,
         [
-            crate::ids::joint("/Rig/HingeA"),
-            crate::ids::joint("/Rig/HingeB")
+            crate::ids::joint_feature("/Rig/HingeA"),
+            crate::ids::joint_feature("/Rig/HingeB")
         ]
         .map(|id| id.to_string())
     );
@@ -744,8 +1061,8 @@ fn gear_and_rack_joints_couple_their_joints_and_survive_a_write() {
     assert_eq!(
         rack_joints,
         [
-            crate::ids::joint("/Rig/HingeA"),
-            crate::ids::joint("/Rig/Track")
+            crate::ids::joint_feature("/Rig/HingeA"),
+            crate::ids::joint_feature("/Rig/Track")
         ]
         .map(|id| id.to_string())
     );
@@ -754,7 +1071,7 @@ fn gear_and_rack_joints_couple_their_joints_and_survive_a_write() {
     assert!(text.contains("float physics:gearRatio = 2"), "{text}");
     assert!(text.contains("float physics:ratio = 3600"), "{text}");
     let second = decode(&text);
-    let again = &second.ir().model;
+    let again = second.ir();
     assert!(close(coupling(again, true).0, -2.0));
     assert!(close(coupling(again, false).0, rack_ratio));
     assert_eq!(coupling(again, true).1.len(), 2);
@@ -783,16 +1100,7 @@ fn couplings_of_a_given_up_hinge_are_dropped_with_it() {
     assert_ne!(text, COUPLINGS);
     let result = decode(&text);
     let gone = ["/Rig/HingeA", "/Rig/Gear", "/Rig/Pinion"];
-    let model = &result.ir().model;
     for path in gone {
-        let joint = crate::ids::joint(path);
-        assert!(
-            model
-                .assembly_joints
-                .iter()
-                .all(|record| record.id != joint),
-            "{path}"
-        );
         let feature = crate::ids::joint_feature(path);
         assert!(
             result
@@ -805,12 +1113,14 @@ fn couplings_of_a_given_up_hinge_are_dropped_with_it() {
         );
     }
     for path in ["/Rig/HingeB", "/Rig/Track"] {
-        let joint = crate::ids::joint(path);
+        let feature = crate::ids::joint_feature(path);
         assert!(
-            model
-                .assembly_joints
+            result
+                .ir()
+                .design
+                .features
                 .iter()
-                .any(|record| record.id == joint),
+                .any(|record| record.id == feature),
             "{path}"
         );
     }
@@ -854,10 +1164,14 @@ fn a_coupling_whose_relationship_names_no_joint_is_given_up() {
     );
     assert_ne!(text, COUPLINGS);
     let result = decode(&text);
-    let model = &result.ir().model;
     let gear = crate::ids::joint("/Rig/Gear");
-    assert!(model.assembly_joints.iter().all(|joint| joint.id != gear));
-    assert_eq!(coupling(model, false).1.len(), 2);
+    assert!(result
+        .ir()
+        .design
+        .features
+        .iter()
+        .all(|feature| feature.id != crate::ids::joint_feature("/Rig/Gear")));
+    assert_eq!(coupling(result.ir(), false).1.len(), 2);
     let charges: Vec<&str> = result
         .report()
         .losses
@@ -883,7 +1197,7 @@ fn couplings_that_turn_the_same_way_keep_their_sign() {
         .replace("physics:gearRatio = 2", "physics:gearRatio = -0.5")
         .replace("physics:ratio = 36", "physics:ratio = -36");
     let first = decode(&source);
-    let model = &first.ir().model;
+    let model = first.ir();
     assert!(close(coupling(model, true).0, 0.5));
     assert!(close(
         coupling(model, false).0,
@@ -1120,25 +1434,43 @@ const LOCKED: [(&str, f64, f64); 4] = [
     ("rotY", 1.0, -1.0),
 ];
 
-fn joint_kind(source: &str) -> (PairedJointKind, Vec<String>) {
+fn joint_kind(source: &str) -> (JointKind, Vec<String>) {
     let result = decode(source);
-    let JointOperands::Pair { kind, .. } = result.ir().model.assembly_joints[0].operands() else {
-        panic!("a paired joint");
-    };
+    let kind = joints(result.ir())[0].kind.clone();
     let losses = result
         .report()
         .losses
         .iter()
         .map(|loss| loss.message.clone())
         .collect();
-    (kind.clone(), losses)
+    (kind, losses)
 }
 
-fn range(limits: Option<&JointLimits>) -> (f64, f64) {
-    let Some(JointLimits::Range(range)) = limits else {
-        panic!("a range: {limits:?}");
-    };
-    (range.minimum().get(), range.maximum().get())
+fn range(limits: &[AxisLimits], rotation: bool) -> (f64, f64) {
+    limits
+        .iter()
+        .find_map(|limit| match limit {
+            AxisLimits::Rotation {
+                axis: DesignAxis::Z,
+                limits:
+                    Some(Bounds {
+                        min: Some(Dimension::Literal(min)),
+                        max: Some(Dimension::Literal(max)),
+                    }),
+                ..
+            } if rotation => Some((min.get(), max.get())),
+            AxisLimits::Translation {
+                axis: DesignAxis::Z,
+                limits:
+                    Some(Bounds {
+                        min: Some(Dimension::Literal(min)),
+                        max: Some(Dimension::Literal(max)),
+                    }),
+                ..
+            } if !rotation => Some((min.get(), max.get())),
+            _ => None,
+        })
+        .expect("a range")
 }
 
 /// A generic joint that locks every axis but `rotZ` and `transZ` is a
@@ -1150,17 +1482,19 @@ fn a_generic_joint_free_along_and_about_z_is_a_cylindrical_joint() {
     let mut limits = LOCKED.to_vec();
     limits.extend([("rotZ", -30.0, 60.0), ("transZ", 0.0, 2.0)]);
     let (kind, losses) = joint_kind(&generic_joint(&limits));
-    let PairedJointKind::Cylindrical {
-        angular_limits,
-        linear_limits,
+    let JointKind::Motion {
+        motion: JointMotion::Cylindrical {
+            axis: DesignAxis::Z,
+        },
+        limits,
         ..
     } = kind
     else {
         panic!("a cylindrical joint: {kind:?}");
     };
-    let (low, high) = range(angular_limits.as_ref());
+    let (low, high) = range(&limits, true);
     assert!(close(low, -std::f64::consts::PI / 6.0) && close(high, std::f64::consts::PI / 3.0));
-    let (low, high) = range(linear_limits.as_ref());
+    let (low, high) = range(&limits, false);
     assert!(close(low, 0.0) && close(high, 20.0));
     assert!(
         losses
@@ -1177,10 +1511,17 @@ fn a_generic_joint_free_about_or_along_z_is_a_revolute_or_slider_joint() {
     let mut limits = LOCKED.to_vec();
     limits.extend([("rotZ", -90.0, 90.0), ("transZ", 1.0, -1.0)]);
     let (kind, _) = joint_kind(&generic_joint(&limits));
-    let PairedJointKind::Revolute { angular_limits, .. } = kind else {
+    let JointKind::Motion {
+        motion: JointMotion::Revolute {
+            axis: DesignAxis::Z,
+        },
+        limits,
+        ..
+    } = kind
+    else {
         panic!("a revolute joint: {kind:?}");
     };
-    let (low, high) = range(angular_limits.as_ref());
+    let (low, high) = range(&limits, true);
     assert!(close(low, -std::f64::consts::FRAC_PI_2) && close(high, std::f64::consts::FRAC_PI_2));
     let mut limits = LOCKED.to_vec();
     limits.push(("rotZ", 1.0, -1.0));
@@ -1188,10 +1529,7 @@ fn a_generic_joint_free_about_or_along_z_is_a_revolute_or_slider_joint() {
     assert!(
         matches!(
             kind,
-            PairedJointKind::Slider {
-                linear_limits: None,
-                ..
-            }
+            JointKind::Motion { motion: JointMotion::Slider { axis: DesignAxis::Z }, ref limits, .. } if limits.is_empty()
         ),
         "{kind:?}"
     );
@@ -1243,14 +1581,24 @@ fn generic_native_joint_preserves_freedoms_and_limits() {
     } if close(value.get(), 50.0))));
 }
 
-/// A distance limit has no place on a cylindrical joint: the joint stays
-/// native and the distance limit is reported lost.
+/// A distance limit is reported lost while the stated freedoms remain.
 #[test]
-fn a_generic_joint_with_a_distance_limit_stays_native() {
+fn a_generic_joint_with_a_distance_limit_reports_it_lost() {
     let mut limits = LOCKED.to_vec();
     limits.push(("distance", 0.0, 5.0));
     let (kind, losses) = joint_kind(&generic_joint(&limits));
-    assert!(matches!(kind, PairedJointKind::Native { .. }), "{kind:?}");
+    assert!(
+        matches!(
+            kind,
+            JointKind::Motion {
+                motion: JointMotion::Cylindrical {
+                    axis: DesignAxis::Z
+                },
+                ..
+            }
+        ),
+        "{kind:?}"
+    );
     for lost in ["limit:distance:physics:low", "limit:distance:physics:high"] {
         assert!(
             losses.iter().any(|loss| loss.contains(lost)),
@@ -1269,17 +1617,19 @@ fn a_cylindrical_joint_survives_a_write() {
     let (text, _) = encode(first.ir());
     assert!(text.contains("def PhysicsJoint"), "{text}");
     let (kind, _) = joint_kind(&text);
-    let PairedJointKind::Cylindrical {
-        angular_limits,
-        linear_limits,
+    let JointKind::Motion {
+        motion: JointMotion::Cylindrical {
+            axis: DesignAxis::Z,
+        },
+        limits,
         ..
     } = kind
     else {
         panic!("a cylindrical joint: {kind:?}");
     };
-    let (low, high) = range(angular_limits.as_ref());
+    let (low, high) = range(&limits, true);
     assert!(close(low, -std::f64::consts::PI / 6.0) && close(high, std::f64::consts::PI / 3.0));
-    let (low, high) = range(linear_limits.as_ref());
+    let (low, high) = range(&limits, false);
     assert!(close(low, 0.0) && close(high, 20.0));
 }
 
@@ -1294,10 +1644,7 @@ fn an_infinite_lock_bound_locks_the_axis_as_a_revolute_joint() {
     assert!(
         matches!(
             kind,
-            PairedJointKind::Revolute {
-                angular_limits: None,
-                ..
-            }
+            JointKind::Motion { motion: JointMotion::Revolute { axis: DesignAxis::Z }, ref limits, .. } if limits.is_empty()
         ),
         "{kind:?}"
     );
@@ -1324,7 +1671,7 @@ fn a_nan_limit_bound_is_reported_lost_under_a_pinned_decode() {
         .decode(&mut std::io::Cursor::new(source.as_bytes()), &options)
         .expect("a pinned decode");
     let losses = &result.report().losses;
-    assert_eq!(result.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(result.ir()).len(), 1);
     assert!(
         losses.iter().any(
             |loss| loss.code == UsdLossCode::JointPropertyNotTransferred.kind()
@@ -1389,7 +1736,7 @@ fn a_joint_to_a_prim_left_out_is_left_out_with_it() {
         report.losses
     );
     let read = decode(&text);
-    assert!(read.ir().model.assembly_joints.is_empty());
+    assert!(joints(read.ir()).is_empty());
     assert_eq!(read.ir().model.rigid_bodies.len(), 1);
 }
 
@@ -1409,7 +1756,7 @@ fn a_mass_past_the_binary32_range_is_left_out_and_its_body_stays() {
     );
     let read = decode(&text);
     assert_eq!(read.ir().model.rigid_bodies.len(), 2);
-    assert_eq!(read.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(read.ir()).len(), 1);
     assert!(read
         .ir()
         .model

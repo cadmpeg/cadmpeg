@@ -43,7 +43,7 @@ fn source(terminals: &[u32]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Configuration Name="Alternate" SourceIndex="1"/><Feature Name="Old" Type="Imported" id="75"/><Feature Name="Round" Type="Fillet" id="92"><Dimension Name="Radius">1mm</Dimension></Feature><Feature Name="Later" Type="Imported" id="114"/></Keywords>"#,
     ));
     for (index, terminal) in terminals.iter().copied().enumerate() {

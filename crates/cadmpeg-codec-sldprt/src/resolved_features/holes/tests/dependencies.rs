@@ -74,8 +74,7 @@ fn a_hole_with_placements_depends_on_its_position_sketch() {
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane_with_position_reference(6)),
-    )
-    .unwrap();
+    );
 
     assert_eq!(features[0].evaluation.definition(), &placed);
     assert_eq!(features[0].dependencies.as_slice(), [position_sketch]);

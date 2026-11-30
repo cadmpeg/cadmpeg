@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
-mod attributes;
+pub(crate) mod attributes;
 mod dimensions;
 mod elements;
 pub(super) mod tags;
 mod targets;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -307,15 +308,18 @@ pub(super) fn transfer(
                         Exactness::Derived,
                     )?;
                     ir.model.pmi.push(PmiAnnotation {
+                        unstated: None,
                         id,
                         name: None,
                         visible: None,
                         targets: target_faces.into_iter().map(Into::into).collect(),
-                        definition: PmiDefinition::Presentation {
-                            text: Some(text.to_owned()),
-                            placement: None,
-                            semantics,
-                        },
+                        definition: PmiDefinition::Presentation(
+                            cadmpeg_ir::pmi::Presentation::new(
+                                Some(text.to_owned()),
+                                None,
+                                semantics,
+                            ),
+                        ),
                         native_ref: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
@@ -581,12 +585,13 @@ fn datum_system(
                     Exactness::Inferred,
                 )?;
                 ir.model.pmi.push(PmiAnnotation {
+                    unstated: None,
                     id: id.clone(),
                     name: None,
                     visible: None,
                     targets: Vec::new(),
                     definition: PmiDefinition::Datum {
-                        identification: label.to_owned(),
+                        identification: cadmpeg_core::text::NonBlankString::new(label.to_owned()),
                     },
                     native_ref: None,
                     native_options: NativeOptions::new(),
@@ -622,6 +627,7 @@ fn datum_system(
         Exactness::Inferred,
     )?;
     ir.model.pmi.push(PmiAnnotation {
+        unstated: None,
         id: id.clone(),
         name: None,
         visible: None,
@@ -689,6 +695,7 @@ fn push_tolerance(
         Exactness::Derived,
     )?;
     ir.model.pmi.push(PmiAnnotation {
+        unstated: None,
         id: id.clone(),
         name: None,
         visible: None,
@@ -707,6 +714,7 @@ fn push_tolerance(
             },
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,
@@ -732,7 +740,9 @@ fn kind(value: &[u8]) -> Option<GeometricToleranceKind> {
         b"SYMMETRY" => GeometricToleranceKind::Symmetry,
         b"CIRCULAR RUNOUT" => GeometricToleranceKind::CircularRunout,
         b"TOTAL RUNOUT" => GeometricToleranceKind::TotalRunout,
-        _ => GeometricToleranceKind::Other(std::str::from_utf8(value).ok()?.to_owned()),
+        _ => GeometricToleranceKind::Other(NonBlankString::new(
+            std::str::from_utf8(value).ok()?.to_owned(),
+        )?),
     })
 }
 

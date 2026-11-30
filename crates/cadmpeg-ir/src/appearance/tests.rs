@@ -28,7 +28,9 @@ fn appearance_asset_and_binding_round_trip() {
         base_color: Some(crate::topology::Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color")),
         properties: std::collections::BTreeMap::new(),
         textures: vec![TextureRef {
-            asset_guid: "texture-guid".into(),
+            asset_guid: crate::appearance::TextureAssetId::Guid(
+                cadmpeg_core::text::NonBlankString::new("texture-guid".to_owned()).expect("guid"),
+            ),
             slot: "generic_bump_map".into(),
             schema: "BumpMapSchema".into(),
             paths: vec!["cloud/resource/texture.png".into()],
@@ -50,12 +52,11 @@ fn appearance_asset_and_binding_round_trip() {
                 coordinates: None,
             },
             bump: Some(BumpMap {
-                normal_map: true,
+                normal_map: Some(true),
                 depth: Some(length(2.54)),
                 normal_scale: Some(real(0.75)),
             }),
         }],
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "synthetic:test:appearance-binding#0"
@@ -66,7 +67,6 @@ fn appearance_asset_and_binding_round_trip() {
             .expect("valid identity"),
         precedence: None,
         source_entity_id: Some("0_1".into()),
-        object_type: Some("Body".into()),
         visible: Some(false),
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -80,7 +80,6 @@ fn appearance_asset_and_binding_round_trip() {
             .expect("valid identity"),
         precedence: None,
         source_entity_id: Some("0_1".into()),
-        object_type: Some("Edge".into()),
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -94,7 +93,6 @@ fn appearance_asset_and_binding_round_trip() {
             .expect("valid identity"),
         precedence: None,
         source_entity_id: Some("0_1".into()),
-        object_type: Some("Vertex".into()),
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -155,7 +153,6 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     let binding = |group: &str| AppearanceBinding {
         id: "synthetic:test:appearance-binding#group"
@@ -169,7 +166,6 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
         appearance: appearance.clone(),
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -199,8 +195,8 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
 }
 
 #[test]
-fn occurrence_and_record_targets_and_native_refs_read_back() {
-    use crate::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+fn occurrence_and_record_targets_and_a_bindings_native_ref_read_back() {
+    use crate::appearance::{AppearanceBinding, AppearanceTarget};
     use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_core::json;
     use serde_json::Value;
@@ -239,18 +235,6 @@ fn occurrence_and_record_targets_and_native_refs_read_back() {
         "channels": {}
     }))
     .is_err());
-    let appearance = json!({
-        "id": "test:model:appearance#1", "properties": {}, "textures": [],
-        "native_ref": "test:native:record#1"
-    });
-    let read_appearance = |wire: &Value| {
-        crate::design::read::from_str::<Appearance>(&wire.to_string(), &ResourceLimits::desktop())
-    };
-    let read_back = read_appearance(&appearance).unwrap();
-    assert_eq!(json::to_value(&read_back).unwrap(), appearance);
-    let mut null_ref = appearance.clone();
-    null_ref["native_ref"] = Value::Null;
-    assert!(read_appearance(&null_ref).is_err());
 }
 
 #[test]
@@ -341,7 +325,7 @@ fn unstated_texture_controls_are_omitted_and_null_is_refused() {
     let bump = cadmpeg_core::json!({"normal_map": true});
     let read = json::from_value::<BumpMap>(bump.clone()).unwrap();
     assert_eq!(json::to_value(read).unwrap(), bump);
-    for key in ["depth", "normal_scale"] {
+    for key in ["normal_map", "depth", "normal_scale"] {
         let mut invalid = bump.clone();
         invalid[key] = serde_json::Value::Null;
         assert!(json::from_value::<BumpMap>(invalid).is_err(), "{key}");

@@ -34,17 +34,18 @@ fn pattern_scalar(name: &str, value: f64) -> PropertyRecord {
 }
 
 #[test]
-fn uniform_pattern_intervals_yield_one_location_per_occurrence() {
+fn an_extent_is_held_as_it_is_stored() {
     let length = pattern_scalar("Length", 12.0);
     let properties = [&length];
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).expect("context");
-    let admitted =
-        crate::design::pattern_locations(&ctx, &properties, "", 4, 0, ("Length", "Offset"), &[])
-            .expect("compute the pattern locations")
-            .expect("uniform locations");
-    assert_eq!(admitted.len(), 4);
+    let spacing =
+        crate::design::pattern::read_spacing(&ctx, &properties, ("Length", ""), 4, 0, &[])
+            .expect("read the pattern spacing")
+            .expect("uniform spacing");
+    let extent = cadmpeg_ir::scalar::FiniteReal::new(12.0).unwrap();
+    assert_eq!(spacing, crate::design::pattern::ReadSpacing::Extent(extent));
 }
 
 #[test]
@@ -422,53 +423,6 @@ pub(crate) fn transfers_uniform_irregular_and_two_axis_patterns() {
         "feature.operand-not-transferred"
     );
     assert_valid_document(result.ir());
-    let census = result
-        .ir()
-        .native
-        .namespace("fcstd")
-        .expect("native namespace")
-        .arena_as::<crate::native::DesignCensusRecord>("design_census")
-        .expect("design census");
-    assert_eq!(census.len(), 6);
-    assert!(census.iter().any(|record| {
-        record.object == "fcstd:native:object#Seed"
-            && record.semantic_kind == "stored_geometry"
-            && record.neutral()
-            && !record.post_processed
-    }));
-    assert!(census.iter().any(|record| {
-        record.object == "fcstd:native:object#Custom"
-            && record.semantic_kind == "pattern"
-            && record.neutral()
-    }));
-    let baseline_findings = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model")
-        .findings;
-    assert!(
-        baseline_findings
-            .iter()
-            .all(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity),
-        "{baseline_findings:?}"
-    );
-    let mut corrupted = result.ir().clone();
-    let mut stale_census = census;
-    stale_census[0].semantic_kind = "native".to_owned();
-    corrupted
-        .native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "design_census",
-            &stale_census,
-        )
-        .expect("replace design census");
-    let corrupted_findings = crate::test_support::validate_native(&corrupted);
-    assert!(
-        corrupted_findings.iter().any(|finding| finding
-            .message
-            .contains("design census does not match projected feature semantics")),
-        "{corrupted_findings:?}"
-    );
 }
 
 #[test]
@@ -1380,19 +1334,6 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
     assert_eq!(
         losses[0].code.local_code(),
         "feature.operand-not-transferred"
-    );
-}
-
-#[test]
-fn audit_regression_distinct_tiny_pattern_steps_stay_explicit() {
-    let finite = |value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap();
-    assert_eq!(
-        crate::design::uniform_step(&[finite(0.), finite(1e-16), finite(3e-16)]),
-        None
-    );
-    assert_eq!(
-        crate::design::uniform_step(&[finite(0.), finite(1e-16), finite(2e-16)]),
-        Some(finite(1e-16))
     );
 }
 

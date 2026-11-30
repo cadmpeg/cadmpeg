@@ -1016,7 +1016,6 @@ fn neutral_form_cage(id: &str, uuid: &str) -> cadmpeg_ir::SubdSurface {
             instance_path: Vec::new(),
         }),
         cage: cadmpeg_ir::subd::SubdCage::default(),
-        native_ref: None,
     }
 }
 
@@ -1341,6 +1340,10 @@ fn form_body_records_bind_the_owning_scope_cages_in_body_record_order() {
             .collect::<Vec<_>>(),
         ["f3d:model:subd#1", "f3d:model:subd#2"]
     );
+    assert_eq!(
+        super::every_cage(&construction),
+        Some(vec![cages[1].id.clone(), cages[0].id.clone()])
+    );
     let partial = body_construction(
         &bytes,
         &two_body_form_meta(),
@@ -1348,6 +1351,7 @@ fn form_body_records_bind_the_owning_scope_cages_in_body_record_order() {
         &cages[..1],
     );
     assert!(!partial.membership_is_complete());
+    assert_eq!(super::every_cage(&partial), None);
     assert_eq!(
         partial
             .committed_cages()

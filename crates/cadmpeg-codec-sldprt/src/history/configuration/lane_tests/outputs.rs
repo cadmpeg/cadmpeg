@@ -32,7 +32,6 @@ fn push_body_with_face(ir: &mut cadmpeg_ir::CadIr, index: u32) {
         id: shell.clone(),
         region,
         members: Vec::new(),
-        native_ref: None,
         unstated: None,
     });
     ir.geometry.faces.push(Face {
@@ -47,7 +46,6 @@ fn push_body_with_face(ir: &mut cadmpeg_ir::CadIr, index: u32) {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
 }
 
@@ -67,7 +65,11 @@ fn document(memberships: &[Option<Vec<BodyId>>]) -> (cadmpeg_ir::CadIr, Vec<Feat
         ],
     }];
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features = project_features(&histories).unwrap();
+    ir.model.features = project_features(
+        &histories,
+        &crate::resolved_features::datums::Datums::default(),
+    )
+    .unwrap();
     push_body_with_face(&mut ir, 1);
     push_body_with_face(&mut ir, 2);
     for (index, membership) in memberships.iter().enumerate() {

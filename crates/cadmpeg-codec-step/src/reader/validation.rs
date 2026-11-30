@@ -186,8 +186,7 @@ pub(super) fn decode(
                 IdentityKey::from(property_id).dash(item_id),
             ));
             let mut measure = DeclaredMeasure::new(id.clone(), target.clone(), quantity)
-                .with_basis(MeasureBasis::Validation)
-                .with_native_ref(format!("#{item_id}"));
+                .with_basis(MeasureBasis::Validation);
             if let Some(description) = description {
                 measure = measure.with_label(description.clone());
             }

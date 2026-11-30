@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::test_support::test_fixtures::{content_at, parse};
+use cadmpeg_ir::features::direct_edit::FaceMotion;
+use cadmpeg_ir::features::FeatureOperation;
 
 #[test]
 fn selection_properties_end_after_the_two_versioned_references() {
@@ -179,6 +181,7 @@ impl Operands {
         }
     }
 
+    /// The v10 copy of the operation record.
     fn operation(&self) -> Result<FeatureOperation, NativeReason> {
         operation(
             &self.source,
@@ -212,6 +215,7 @@ impl Operands {
                     .map(|p| p.identity.type_id.as_str())
             },
         )
+        .map(|operation| operation.arena().expect("arena"))
     }
 
     fn change_slot(&mut self, slot: usize, change: impl FnOnce(&mut PmDcFeaturePropertyKind)) {

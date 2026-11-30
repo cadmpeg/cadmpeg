@@ -231,9 +231,9 @@ impl ChainBack {
         }
     }
 
-    /// The names held at the last stated position.
-    pub fn names(&self) -> &BTreeMap<EntityRef, NameEntry> {
-        &self.later.names
+    /// The state held at the last stated position.
+    pub fn state(&self) -> &HeldState {
+        &self.later
     }
 
     /// Advance through an unchanged kernel partition. Clear structured names

@@ -270,3 +270,79 @@ fn a_design_native_ref_with_no_held_namespace_is_accepted() {
         .iter()
         .all(|finding| finding.rule.as_str() != "design.native-ref-does-not-resolve"));
 }
+
+#[test]
+fn design_ids_have_a_known_scope_qualifier() {
+    let mut ir = document();
+    let mut record = unresolved("qualified", OperationFamily::Datum);
+    record.id = crate::FeatureId::mint("test:missing@design:feature#qualified").unwrap();
+    ir.design.features.push(record);
+    let findings = crate::validate::validate_neutral(&ir, Vec::new())
+        .unwrap()
+        .findings;
+    assert!(findings
+        .iter()
+        .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
+    ir.design.features.pop();
+    ir.design
+        .features
+        .push(unresolved("qualified", OperationFamily::Datum));
+    let findings = crate::validate::validate_neutral(&ir, Vec::new())
+        .unwrap()
+        .findings;
+    assert!(!findings
+        .iter()
+        .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
+
+    let mut file = crate::products::ProductDefinition::new(
+        "test:model:product-definition#pin".try_into().unwrap(),
+        crate::products::Storage::File {
+            document: crate::products::ExternalDocument::default(),
+            source: Some(crate::document::SourceMeta::classified(
+                cadmpeg_core::dialect::DialectLayers::of(
+                    cadmpeg_core::dialect::DialectMatch::admitted(cadmpeg_core::dialect_id!(
+                        "test:root"
+                    )),
+                ),
+                BTreeMap::new(),
+            )),
+        },
+    );
+    file.kind = Some(crate::products::ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(file);
+    ir.model
+        .product_definitions
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    let mut held = unresolved("held", OperationFamily::Datum);
+    held.id = crate::FeatureId::mint("test:pin@design:feature#held").unwrap();
+    ir.design.features.push(held);
+    let findings = crate::validate::validate_neutral(&ir, Vec::new())
+        .unwrap()
+        .findings;
+    assert!(!findings
+        .iter()
+        .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
+}
+
+#[test]
+fn design_ids_do_not_share_native_record_ids() {
+    let mut ir = document();
+    let record = unresolved("native-collision", OperationFamily::Datum);
+    let shared = record.id.as_str().to_owned();
+    ir.design.features.push(record);
+    let has_collision = |ir: &CadIr| {
+        design_findings(ir)
+            .iter()
+            .any(|f| f.rule.as_str() == "design.record-id-shared-native-record")
+    };
+    assert!(!has_collision(&ir));
+    ir.native
+        .namespace_mut(crate::codec_id!("sldprt"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::nonblank_literal!("records"),
+            vec![NativeRecord::new(Identity::new(&shared).unwrap(), Map::new()).unwrap()],
+        );
+    ir.native.finalize();
+    assert!(has_collision(&ir));
+}

@@ -11,10 +11,12 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::serde_erase::json as json_wire;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::report::decode::DecodeTransfer;
 
 use cadmpeg_test_support::wire;
 
@@ -26,6 +28,7 @@ use super::super::{
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
 use crate::records::feature::scope::DesignParameterScope;
+const TRANSFERRED_DESIGN: DecodeTransfer = DecodeTransfer::at(DecodeDepth::Design, true);
 
 mod fillet;
 
@@ -76,7 +79,7 @@ fn active_face_substitutions_have_a_distinct_loss_note() {
         .expect("active face operand"),
     );
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -133,7 +136,7 @@ fn sketch_geometry_flag_is_retained_with_a_loss_note() {
         .visibility
         .is_some_and(|visibility| visibility.sketch_flag));
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -173,7 +176,7 @@ fn history_past_its_binding_bound_reports_a_loss() {
             Vec::new(),
         ));
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -239,7 +242,7 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
         });
     native.design_face_operands.push(operand);
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -298,7 +301,7 @@ fn capped_rectangular_pattern_instance_search_reports_a_loss() {
     }
     native.design_parameter_scopes.push(scope);
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -1480,7 +1483,7 @@ fn refused_edge_flange_payload_reports_its_retained_scope_loss() {
             70,
         ));
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -1512,8 +1515,7 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
     );
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     native.design_parameter_scopes.push(scope.clone());
-    let mut report =
-        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::full(true));
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_design_projection_gaps(
         &mut report,
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -1555,8 +1557,7 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
         })
         .unwrap();
     native.design_parameter_scopes = vec![scope];
-    let mut report =
-        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::full(true));
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_design_projection_gaps(
         &mut report,
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -1638,7 +1639,7 @@ fn move_transform_refusal_reports_exact_loss_for_transform_or_selection() {
             });
         }
         let mut report = cadmpeg_ir::codec::DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+            transfer: TRANSFERRED_DESIGN,
             coverage: Default::default(),
             losses: Vec::new(),
             notes: Vec::new(),
@@ -1693,7 +1694,7 @@ fn typed_profile_ambiguous_selection_retains_profile_loss() {
         product_definition: None,
     });
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: Default::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -1774,7 +1775,7 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
     native.design_parameter_scopes.push(scope);
     native.design_parameter_scopes.push(box_scope);
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: Default::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -1828,7 +1829,7 @@ fn counted_partial_profile_selection_reports_one_loss() {
         product_definition: None,
     });
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: Default::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -1865,7 +1866,7 @@ fn refused_assemble_payloads_report_the_retained_scope_loss() {
             ));
     }
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: Default::default(),
         losses: Vec::new(),
         notes: Vec::new(),
@@ -1952,7 +1953,7 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
     ];
     native.design_feature_timelines = vec![timeline(&[100, 200, 500])];
     let mut report = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
+        transfer: TRANSFERRED_DESIGN,
         coverage: cadmpeg_ir::report::decode::Coverage::default(),
         losses: Vec::new(),
         notes: Vec::new(),

@@ -186,11 +186,11 @@ fn width_modes() -> Vec<WidthMode> {
         WidthMode::Centered,
         WidthMode::Free,
         WidthMode::Gap {
-            distance: literal(non_negative(2.0)),
+            distance: Some(literal(non_negative(2.0))),
             from: Some(PairElement::Second),
         },
         WidthMode::Gap {
-            distance: parameter(65),
+            distance: Some(parameter(65)),
             from: None,
         },
         WidthMode::Native(text("sldprt:percent")),
@@ -209,15 +209,15 @@ fn path_positions() -> Vec<PathPosition> {
     vec![
         PathPosition::Free,
         PathPosition::Distance {
-            distance: literal(non_negative(12.0)),
+            distance: Some(literal(non_negative(12.0))),
             from_end: Some(literal(true)),
         },
         PathPosition::Distance {
-            distance: literal(non_negative(0.0)),
+            distance: Some(literal(non_negative(0.0))),
             from_end: None,
         },
         PathPosition::Percent {
-            fraction: literal(Fraction::new(0.25).unwrap()),
+            fraction: Some(literal(Fraction::new(0.25).unwrap())),
             from_end: Some(parameter(66)),
         },
     ]

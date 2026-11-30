@@ -443,7 +443,6 @@ mod tests {
                     name: Some("f3d:brep:entity#1".into()),
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 }],
                 points: vec![Point::new(
@@ -533,7 +532,6 @@ mod tests {
             id: support.clone(),
             geometry: geometry.surfaces[0].geometry.clone(),
             source_object: None,
-            native_ref: None,
         });
         let definition = ProceduralSurface::new(
             "f3d:brep:procedure#replica".try_into().unwrap(),

@@ -1278,7 +1278,9 @@ fn generated_two_sided_offset_decodes_and_writes_source_less() {
     assert_eq!(context.parameter_range().endpoints(), [-1.0, 2.0]);
     assert!(*discontinuity_flag);
     assert_eq!(
-        cadmpeg_ir::scalar::FiniteReal::raw_lanes(context.discontinuities()),
+        cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+            context.discontinuities().expect("stated discontinuities")
+        ),
         [vec![0.25, 0.75], vec![], vec![0.5]]
     );
     assert!(context
@@ -1301,8 +1303,9 @@ fn generated_two_sided_offset_decodes_and_writes_source_less() {
         edit::replace(context, |previous| {
             let sides = previous.sides().clone();
             let mut range = previous.parameter_range().endpoints();
-            let mut discontinuities =
-                cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+            let mut discontinuities = cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+                previous.discontinuities().expect("stated discontinuities"),
+            );
             {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
                 let context_discontinuities: &mut [Vec<f64>; 3] = &mut discontinuities;
@@ -1427,8 +1430,9 @@ fn generated_embedded_offset_supports_decode_and_write_source_less() {
         edit::replace(context, |previous| {
             let sides = previous.sides().clone();
             let mut range = previous.parameter_range().endpoints();
-            let mut discontinuities =
-                cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+            let mut discontinuities = cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+                previous.discontinuities().expect("stated discontinuities"),
+            );
             {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
                 let context_discontinuities: &mut [Vec<f64>; 3] = &mut discontinuities;
@@ -1576,7 +1580,7 @@ fn generated_mixed_offset_supports_write_source_less() {
                 let mut sides = previous.sides().clone();
                 let range = previous.parameter_range().endpoints();
                 let discontinuities =
-                    cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                    cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                 let output = {
                     let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                         &mut sides;
@@ -1773,15 +1777,12 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
             )
             .expect("surface intersection decode"),
     );
-    let ProceduralCurveDefinition::Intersection {
-        context,
-        discontinuity_flag,
-        ..
-    } = &result.ir().geometry.procedural_curves[0].definition()
+    let ProceduralCurveDefinition::Intersection { context, asm, .. } =
+        &result.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("expected surface intersection")
     };
-    assert!(*discontinuity_flag);
+    assert!(asm.is_some_and(|form| form.discontinuity_flag));
     let expected_geometries = context.sides().each_ref().map(|side| {
         result
             .ir()
@@ -1807,24 +1808,22 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
 
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
-        let ProceduralCurveDefinition::Intersection {
-            context,
-            discontinuity_flag,
-            ..
-        } = definition
-        else {
+        let ProceduralCurveDefinition::Intersection { context, asm, .. } = definition else {
             unreachable!()
         };
         edit::replace(context, |previous| {
             let sides = previous.sides().clone();
             let mut range = previous.parameter_range().endpoints();
-            let discontinuities =
-                cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+            let discontinuities = cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+                previous.discontinuities().expect("stated discontinuities"),
+            );
             {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
 
                 (*context_parameter_range) = [-1.0, 2.0];
-                *discontinuity_flag = false;
+                *asm = Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
+                    discontinuity_flag: false,
+                });
             };
             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                 sides,
@@ -1844,7 +1843,9 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
         regenerated.ir().geometry.procedural_curves[0].definition(),
         ProceduralCurveDefinition::Intersection {
             ref context,
-            discontinuity_flag: false,
+            asm: Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
+                discontinuity_flag: false,
+            }),
         ..
     } if context.parameter_range().endpoints() == [-1.0, 2.0]
     ));
@@ -1866,15 +1867,12 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
     let round_trip = F3dCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .expect("source-less surface intersection round trip");
-    let ProceduralCurveDefinition::Intersection {
-        context,
-        discontinuity_flag,
-        ..
-    } = &round_trip.ir().geometry.procedural_curves[0].definition()
+    let ProceduralCurveDefinition::Intersection { context, asm, .. } =
+        &round_trip.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("expected round-trip surface intersection")
     };
-    assert!(*discontinuity_flag);
+    assert!(asm.is_some_and(|form| form.discontinuity_flag));
     for (side, expected) in context.sides().iter().zip(expected_geometries) {
         let actual = round_trip
             .ir()

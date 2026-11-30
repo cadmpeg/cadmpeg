@@ -55,21 +55,7 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
                 connectors: [true, false],
             },
         )]);
-        let mut origin = legacy("member-origin", &pair);
-        let frame = cadmpeg_ir::features::geometry::FeatureCoordinateFrame::new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        )
-        .unwrap();
-        origin
-            .evaluation
-            .set_definition(LegacyDefinition::Operation(
-                LegacyOperation::DatumCoordinateSystem { frame },
-            ));
-        let datum = crate::design_v11::datum::project(&origin, &mut Vec::new()).unwrap();
-        let mut datum_feature = design("member-origin", datum);
+        let mut datum_feature = unresolved("member-origin");
         datum_feature.id = crate::ids::qualify(datum_feature.id.as_str(), "member")
             .and_then(|id| FeatureId::mint(id).ok())
             .unwrap();

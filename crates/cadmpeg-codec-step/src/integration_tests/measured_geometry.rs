@@ -577,7 +577,6 @@ fn with_wrapped_sphere(
             construction: construction.clone(),
             cache: None,
         },
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,

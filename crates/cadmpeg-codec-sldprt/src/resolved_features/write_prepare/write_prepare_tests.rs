@@ -1,14 +1,22 @@
 //! Tests for the `write_prepare` module.
 
 use super::super::markers::spatial_vertex_coordinates;
-use super::{
-    append_spatial_vertex, arc_angle_relation_kind, first_marker_offsets_by_id,
-    patch_spatial_vertex, solved_tangent,
-};
-use crate::records::{SketchInputEntity, SketchInputKind, SketchRelationKind};
-use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
+use super::super::SPATIAL_VERTEX_PREFIX;
+use super::{first_marker_offsets_by_id, patch_spatial_vertex};
+use crate::records::{SketchInputEntity, SketchInputKind};
+use cadmpeg_ir::math::Point3;
+
+/// One spatial vertex record of a feature-input lane (sldprt.md, spatial
+/// sketches): its prefix, the `0e 00` at +43 and the point at +45.
+fn append_spatial_vertex(payload: &mut Vec<u8>, point: Point3) {
+    let start = payload.len();
+    payload.resize(start + 69, 0);
+    payload[start..start + SPATIAL_VERTEX_PREFIX.len()].copy_from_slice(SPATIAL_VERTEX_PREFIX);
+    payload[start + 43..start + 45].copy_from_slice(&[0x0e, 0x00]);
+    payload[start + 45..start + 53].copy_from_slice(&point.x.to_le_bytes());
+    payload[start + 53..start + 61].copy_from_slice(&point.y.to_le_bytes());
+    payload[start + 61..start + 69].copy_from_slice(&point.z.to_le_bytes());
+}
 
 #[test]
 fn spatial_vertex_patch_preserves_record_shape_and_order() {
@@ -30,48 +38,6 @@ fn spatial_vertex_patch_preserves_record_shape_and_order() {
         ]
     );
     assert_eq!(payload.len(), 138);
-}
-
-#[test]
-fn generated_arc_angles_use_only_exact_native_quadrants() {
-    assert_eq!(
-        arc_angle_relation_kind(std::f64::consts::FRAC_PI_2),
-        Some(SketchRelationKind::ArcAngle90)
-    );
-    assert_eq!(
-        arc_angle_relation_kind(std::f64::consts::PI),
-        Some(SketchRelationKind::ArcAngle180)
-    );
-    assert_eq!(
-        arc_angle_relation_kind(3.0 * std::f64::consts::FRAC_PI_2),
-        Some(SketchRelationKind::ArcAngle270)
-    );
-    assert_eq!(arc_angle_relation_kind(std::f64::consts::FRAC_PI_3), None);
-}
-
-#[test]
-fn solved_tangent_treats_arcs_as_bounded_circles() {
-    use cadmpeg_ir::scalar::Angle;
-
-    let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(-2.0, 1.0),
-        end: Point2::new(2.0, 1.0),
-    })
-    .unwrap();
-    let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(0.0, 0.0),
-        radius: Length::new(1.0).unwrap(),
-        start_angle: Angle::new(0.0).unwrap(),
-        end_angle: Angle::new(std::f64::consts::PI).unwrap(),
-    })
-    .unwrap();
-    let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(2.0, 0.0),
-        radius: Length::new(1.0).unwrap(),
-    })
-    .unwrap();
-    assert_eq!(solved_tangent(&line, &arc), Some(true));
-    assert_eq!(solved_tangent(&arc, &circle), Some(true));
 }
 
 #[test]

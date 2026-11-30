@@ -92,7 +92,7 @@ fn decode_binds_profile_stream_by_feature_object_interval() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
 
@@ -129,7 +129,7 @@ fn decode_binds_uniquely_enclosed_profile_stream_to_sweep() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sweep Name="Sketch1" Type="Sweep"/></Keywords>"#,
     ));
 
@@ -189,7 +189,7 @@ fn sweep_with_enclosed_general_curve_profiles(count: usize, alternate: bool) -> 
     }
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         if alternate {
             br#"<Keywords><Configuration Name="Default"/><Configuration Name="Alternate"/><Sweep Name="Sweep" Type="Sweep" id="137"/></Keywords>"#
         } else {
@@ -276,7 +276,7 @@ fn decode_does_not_bind_ambiguous_enclosed_profile_streams_to_sweep() {
     let mut source = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sweep Name="Sketch1" Type="Sweep"/></Keywords>"#,
     ));
 
@@ -305,7 +305,7 @@ fn decode_binds_uniquely_enclosed_profile_stream_to_extrusion() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Sketch1" Type="Boss-Extrude"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
     ));
 
@@ -338,7 +338,7 @@ fn decode_binds_configuration_sketch_state_after_geometry_projection() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default" id="0"/><Sketch Name="Sketch1" Type="Sketch" id="0"/></Keywords>"#,
     ));
 
@@ -369,7 +369,7 @@ fn decode_does_not_bind_ambiguous_enclosed_profile_streams_to_extrusion() {
     let mut source = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Sketch1" Type="Boss-Extrude"><Dimension Name="D1">25</Dimension></Extrusion></Keywords>"#,
     ));
 
@@ -399,7 +399,7 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="21"/><Rib Name="Web" Type="Rib" id="22" Profile="21" Direction="0,1,0" BothSides="false" Operation="Join"><Dimension Name="Thickness">2mm</Dimension></Rib></Keywords>"#,
     ));
     let decoded = EditableDecodeResult::from(
@@ -618,7 +618,7 @@ fn decode_binds_multiple_sketch_history_nodes_by_exact_name() {
     let mut source = sldprt_with_nested_nurbs_sketches(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="feature input spline sketch" Type="Sketch" id="21"/><Sketch Name="feature input rational spline sketch" Type="Sketch" id="22"/><Sweep Name="Pipe" Type="Sweep" id="23" Profile="21" Path="22" Operation="NewBody"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
@@ -681,7 +681,7 @@ fn decode_does_not_bind_duplicate_sketch_names_by_order() {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Duplicate" Type="Sketch" id="21"/><Sketch Name="Duplicate" Type="Sketch" id="22"/></Keywords>"#,
     ));
     let decoded = SldprtCodec
