@@ -32,11 +32,11 @@ fn increments() -> Vec<Increment> {
     vec![
         Increment {
             parameter: id("parameter", 4),
-            step: ScalarDimension::Length(literal(length(2.0))),
+            step: Some(ScalarDimension::Length(literal(length(2.0)))),
         },
         Increment {
             parameter: id("parameter", 5),
-            step: ScalarDimension::Angle(parameter(6)),
+            step: Some(ScalarDimension::Angle(parameter(6))),
         },
     ]
 }
@@ -73,23 +73,25 @@ fn length_spacings() -> Vec<Spacing<Length>> {
             span: Some(parameter(2)),
         },
         Spacing::PitchSpan {
-            pitch: literal(length(2.0)),
-            span: literal(length(10.0)),
+            pitch: Some(literal(length(2.0))),
+            span: Some(literal(length(10.0))),
         },
-        Spacing::Fit { count: literal(6) },
+        Spacing::Fit {
+            count: Some(literal(6)),
+        },
         Spacing::UpTo {
             reference: Box::new(ordered(5)),
-            fill: UpToFill::Pitch(literal(length(3.0))),
+            fill: Some(UpToFill::Pitch(literal(length(3.0)))),
             offset: Some(literal(length(1.0))),
             from: Some(Locus::Centroid),
         },
         Spacing::UpTo {
             reference: Box::new(unread()),
-            fill: UpToFill::Count(literal(3)),
+            fill: Some(UpToFill::Count(literal(3))),
             offset: None,
             from: None,
         },
-        Spacing::List(vec![literal(length(1.0)), literal(length(2.0))]),
+        Spacing::List(vec![Some(literal(length(1.0))), Some(literal(length(2.0)))]),
         Spacing::Native(text("f3d:path_spacing")),
     ]
 }
@@ -104,7 +106,9 @@ fn angle_spacings() -> Vec<Spacing<Angle>> {
             count: Some(literal(4)),
             span: Some(literal(angle(3.0))),
         },
-        Spacing::Fit { count: literal(8) },
+        Spacing::Fit {
+            count: Some(literal(8)),
+        },
         Spacing::List(Vec::new()),
     ]
 }
@@ -135,7 +139,9 @@ fn angle_sides() -> Vec<RunSides<Angle>> {
             count: Some(SymmetricMeasure::PerSide),
             extent: None,
         },
-        RunSides::Reverse(Box::new(Spacing::Fit { count: literal(3) })),
+        RunSides::Reverse(Box::new(Spacing::Fit {
+            count: Some(literal(3)),
+        })),
     ]
 }
 
@@ -151,7 +157,9 @@ fn length_runs() -> Vec<PatternRun<Length>> {
             increments: increments(),
         },
         PatternRun {
-            spacing: Spacing::Fit { count: literal(5) },
+            spacing: Spacing::Fit {
+                count: Some(literal(5)),
+            },
             sides: None,
             seed: None,
             increments: Vec::new(),
@@ -224,11 +232,11 @@ fn orientations() -> Vec<InstanceOrientation> {
 fn dimension_runs() -> Vec<DimensionRun> {
     vec![
         DimensionRun {
-            count: literal(4),
+            count: Some(literal(4)),
             increments: increments(),
         },
         DimensionRun {
-            count: parameter(7),
+            count: Some(parameter(7)),
             increments: Vec::new(),
         },
     ]
@@ -334,13 +342,13 @@ fn mirror_layouts() -> Vec<MirrorLayout> {
 fn scale_layouts() -> Vec<ScaleLayout> {
     vec![
         ScaleLayout {
-            factor: literal(PositiveReal::new(2.0).unwrap()),
-            count: literal(2),
+            factor: Some(literal(PositiveReal::new(2.0).unwrap())),
+            count: Some(literal(2)),
             center: Locus::Centroid,
         },
         ScaleLayout {
-            factor: parameter(12),
-            count: literal(3),
+            factor: Some(parameter(12)),
+            count: Some(literal(3)),
             center: Locus::Point(Box::new(point_construction())),
         },
     ]
@@ -628,7 +636,9 @@ fn an_empty_arm_is_its_tag_alone() {
 #[test]
 fn options_are_omitted_and_lists_are_written() {
     let run = PatternRun::<Length> {
-        spacing: Spacing::Fit { count: literal(2) },
+        spacing: Spacing::Fit {
+            count: Some(literal(2)),
+        },
         sides: None,
         seed: None,
         increments: Vec::new(),

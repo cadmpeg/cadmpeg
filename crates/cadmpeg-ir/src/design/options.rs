@@ -241,7 +241,12 @@ pub enum Thickness {
     /// The whole thickness on one side.
     OneSide {
         /// The thickness.
-        value: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_value"
+        )]
+        value: Option<Dimension<PositiveLength>>,
         /// The side.
         #[serde(
             default,
@@ -255,9 +260,19 @@ pub enum Thickness {
     /// A thickness on each side.
     Offsets {
         /// The thickness outside.
-        outside: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_outside"
+        )]
+        outside: Option<Dimension<Length>>,
         /// The thickness inside.
-        inside: Dimension<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_inside"
+        )]
+        inside: Option<Dimension<Length>>,
     },
     /// A source thickness whose meaning is not established.
     Native(NonBlankString),
@@ -605,3 +620,6 @@ cadmpeg_core::named_optional_field!(deserialize_solid, Solidify, "solid");
 cadmpeg_core::named_optional_field!(deserialize_support, Support, "support");
 cadmpeg_core::named_optional_field!(deserialize_targets, Targets, "targets");
 cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>, "weight");
+cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
+cadmpeg_core::named_optional_field!(deserialize_outside<T>, T, "outside");
+cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");

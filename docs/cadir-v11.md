@@ -1233,9 +1233,9 @@ pub enum FuzzyTolerance { KernelDefault, Automatic, Explicit(Dimension<PositiveL
 ```
 
 - `suppressed` is a literal or bound to a parameter (CATIA activity formulas, design tables); `None` means the source does not state it.
-- `unstated: members` states that the source holds operands of this operation that the document does not state. An absent operand of a marked operation is unknown, not the target's default or an option that is off. A writer does not write the operation as complete: it omits the operation, or writes only what the mark cannot affect, and charges a loss naming the feature. An operand with its own unread form (`Picks::Unread`, `Limit::Unread`) does not need the mark. The mark holds for the feature's operation in every configuration and for the sketches the feature owns. An operand an operation needs (a member of `Spacing::Pitch` or `Span`, of a `HelixLaw` or `SpiralLaw::PitchTurns`, a size of a `PrimitiveShape`) is absent only under the mark. A decoder states the typed operation wherever it establishes the operation's kind, and marks the feature where it did not read an operand it knows the source to hold. Replacing the feature's definition clears the mark; other edits keep it.
+- `unstated: members` states that the source holds operands of this operation that the document does not state. An absent operand of a marked operation is unknown, not the target's default or an option that is off. A writer does not write the operation as complete: it omits the operation, or writes only what the mark cannot affect, and charges a loss naming the feature. An operand with its own unread form (`Picks::Unread`, `Limit::Unread`) does not need the mark. The mark holds for the feature's operation in every configuration and for the sketches the feature owns. A needed operand, a value without which the operation's stated form has no meaning (a member of a `Spacing`, `HelixLaw`, `SpiralLaw` or `ChamferSize`, the amount of a symmetric span, a size of a `PrimitiveShape`, the height of a stamp), is absent only under the mark, and the operation's other members stay. In a list or an array an unread entry is `null` and the others keep their places. Where the value is the whole of an optional field (`FilletSize::Radius`), the field is absent. An unread scalar of a construction is an `Unread` input, and an unread expression a `Source` with no tokens (§5.13). A decoder states the typed operation wherever it establishes the operation's kind, and marks the feature where it did not read an operand it knows the source to hold. Replacing the feature's definition clears the mark; other edits keep it.
 - `placement` is the placement a source applies to the feature's own result after the operation (a FreeCAD object's `Placement` on a Part feature such as an extrusion, a sweep, or a fuse), as a construction, so its components can be bound. `None` where the source has no such placement, or stores the identity with no binding (§2.4). The placement of an ordered `Body` container is its `placement` (§5.2). The placement of a primitive is `Primitive.placement` (§6.3), its local frame, and its `Feature.placement` is `None`. The placement of a component is `Occurrence.transform` (§8.1), which its `Place` feature's `placement` defines where the source stores a placement that can be bound (§6.7, D56); `Feature.placement` is `None` on a `Place`.
-- `definition` holds the feature's one operation, the assembly context it runs in, and the cleanup the source states for its result. `assembly` states that the feature runs its operation in an assembly over participants, as an assembly feature (§6.7); it is `None` on every other feature. `refine` states whether redundant splitter boundaries are removed (FreeCAD `Refine`, stored on every PartDesign feature, `false` as `Some(false)`, §2.4). `fuzzy_tolerance` is the Boolean tolerance the feature carries (`FuzzyTolerance`, §5.10): a FreeCAD `FuzzyTolerance` below zero (−1) is `Automatic`, zero is `KernelDefault`, and a positive value is `Explicit` (`docs/formats/freecad_fcstd.md`). `refine` and `fuzzy_tolerance` are independent: a feature states either without the other. A definition has no wrapper level; on the wire it is `{"operation": …}`, with `assembly`, `refine`, and `fuzzy_tolerance` beside `operation` where the source states them; `assembly` is omitted where it is `None` (§2.4). The operation vocabulary (part 6) holds typed operations, `Unresolved { family }` for an operation known without its operands, and `Native` for one whose meaning is not established (Rule N case (a), §3.1).
+- `definition` holds the feature's one operation, the assembly context it runs in, and the cleanup the source states for its result. `assembly` states that the feature runs its operation in an assembly over participants, as an assembly feature (§6.7); it is `None` on every other feature. `refine` states whether redundant splitter boundaries are removed (FreeCAD `Refine`, stored on every PartDesign feature, `false` as `Some(false)`, §2.4). `fuzzy_tolerance` is the Boolean tolerance the feature carries (`FuzzyTolerance`, §5.10): a FreeCAD `FuzzyTolerance` below zero (−1) is `Automatic`, zero is `KernelDefault`, and a positive value is `Explicit` (`docs/formats/freecad_fcstd.md`). `refine` and `fuzzy_tolerance` are independent: a feature states either without the other. A definition has no wrapper level; on the wire it is `{"operation": …}`, with `assembly`, `refine`, and `fuzzy_tolerance` beside `operation` where the source states them; `assembly` is omitted where it is `None` (§2.4). The operation vocabulary (part 6) holds typed operations, `Unresolved { family, native_options, source_settings }` for an operation whose typed form the decoder cannot build, and `Native` for one whose meaning is not established (Rule N case (a), §3.1).
 - A feature changes the bodies its selections reach, in any definition. An assembly feature states what it changes by `assembly.participants`, whose picks carry occurrence contexts (§6.7); its results are instance bodies of the assembly's definition (§8.1) or features of the participants' definitions, as the effect of each participant states.
 - A feature holds no copy of its source record's child sequence (a SolidWorks feature record's text between its child records, the positions of its dimension records, and its nested feature records). Each fact of it has a home (D4): a dimension's parameter is owned by the feature (`DesignParameter.owner`, §5.12); a nested feature is a member of its container (§5.2), a sketch its owner's (§6.1), a pattern or template member its generator's (part 6); and the sequence itself, its text and the order of its children, is layout and stays in the feature's native record (Rule N case (b)), which a writer to the same codec re-emits under W2.
 
@@ -1700,9 +1700,9 @@ pub enum BodyForm { Solid, Thin(ThinWall), Sheet }
 pub struct ThinWall { pub thickness: Thickness, pub ends: Option<ThinEnds>, pub corner_round: Option<CornerRound> }
 pub enum CornerRound { Sharp, Round(Dimension<PositiveLength>) }
 pub enum Thickness {
-    OneSide   { value: Dimension<PositiveLength>, side: Option<WallSide> },
+    OneSide   { value: Option<Dimension<PositiveLength>>, side: Option<WallSide> },
     Symmetric(Dimension<PositiveLength>),
-    Offsets   { outside: Dimension<Length>, inside: Dimension<Length> },
+    Offsets   { outside: Option<Dimension<Length>>, inside: Option<Dimension<Length>> },
     Native(NonBlankString),
 }
 pub enum WallSide { Inside, Outside, Left, Right, Native(NonBlankString) }
@@ -1728,7 +1728,7 @@ pub enum Solidify { Sheet, IfClosed, CapPlanarOpenings }
 ```rust
 pub enum Span<Q> {
     Between   { start: Limit<Q>, end: Limit<Q> },
-    Symmetric { amount: Dimension<Q>, measure: Option<SymmetricMeasure> },
+    Symmetric { amount: Option<Dimension<Q>>, measure: Option<SymmetricMeasure> },
 }
 pub enum SymmetricMeasure { PerSide, Total }
 pub enum Limit<Q> {
@@ -1756,7 +1756,7 @@ A span places material along a direction (`Q = Length`) or about an axis (`Q = A
 ```rust
 pub enum Law<Q> {
     Constant(Dimension<Q>),
-    Linear { start: Dimension<Q>, end: Dimension<Q> },
+    Linear { start: Option<Dimension<Q>>, end: Option<Dimension<Q>> },
     Curve(OrderedSelection),
     Expression(Expression),
     Native(NonBlankString),
@@ -2089,7 +2089,7 @@ pub struct ExtrudeDraft {
     pub holes: Option<HoleDraft>,
 }
 pub enum DraftNeutral { Origin, Start }
-pub enum HoleDraft { WithRegion, WithOuter, Angles { end: Dimension<Angle>, start: Option<Dimension<Angle>> } }
+pub enum HoleDraft { WithRegion, WithOuter, Angles { end: Option<Dimension<Angle>>, start: Option<Dimension<Angle>> } }
 pub struct ProfileFit {
     pub outer: Option<Dimension<Length>>,
     pub inner: Option<Dimension<Length>>,
@@ -2148,9 +2148,9 @@ pub enum SectionTurn {
     ZStart,
 }
 pub enum SectionShape {
-    Circle   { diameter: Dimension<PositiveLength>, inner_diameter: Option<Dimension<PositiveLength>> },
-    Square   { size: Dimension<PositiveLength> },
-    Triangle { size: Dimension<PositiveLength>, apex: Option<Apex> },
+    Circle   { diameter: Option<Dimension<PositiveLength>>, inner_diameter: Option<Dimension<PositiveLength>> },
+    Square   { size: Option<Dimension<PositiveLength>> },
+    Triangle { size: Option<Dimension<PositiveLength>>, apex: Option<Apex> },
     Native(NonBlankString),
 }
 pub enum Apex { Outward, Inward }
@@ -2205,7 +2205,7 @@ pub struct Helix {
     pub hand: Option<Dimension<Hand>>,
 }
 pub enum HelixStart {
-    Radius { radius: RadialDimension<PositiveLength>, angle: Option<Dimension<Angle>> },
+    Radius { radius: Option<RadialDimension<PositiveLength>>, angle: Option<Dimension<Angle>> },
     Point(Construction<Point>),
     Circle(OrderedSelection),
 }
@@ -2223,14 +2223,14 @@ pub enum HelixLaw {
 pub enum HelixTaper { Angle(Dimension<Angle>), Growth(Dimension<Length>), Radius(Law<Length>) }
 pub enum SpiralLaw {
     PitchTurns     { pitch: Option<Dimension<NonZeroLength>>, turns: Option<Dimension<PositiveReal>> },
-    EndRadiusTurns { end: Dimension<PositiveLength>, turns: Dimension<PositiveReal> },
-    EndRadiusPitch { end: Dimension<PositiveLength>, pitch: Dimension<NonZeroLength> },
+    EndRadiusTurns { end: Option<Dimension<PositiveLength>>, turns: Option<Dimension<PositiveReal>> },
+    EndRadiusPitch { end: Option<Dimension<PositiveLength>>, pitch: Option<Dimension<NonZeroLength>> },
 }
 ```
 
 - A helical sweep moves a section along a helix that the operation defines (FreeCAD additive and subtractive helix; Inventor coil). A coil is a helical sweep of a generated section (Fusion coil): the helix's `start` holds the coil diameter, and `placement` puts the section inside, on, or outside the helix. For a triangle, `Center` puts the midpoint of its altitude on the helix. Fusion stores the placement as a section-position word (1 inside, 2 center, 3 outside), whose offset depends on the record form (92, 88, 220, or 216). No stored file known to the project settles which point of a triangle `Inside` and `Outside` put on the helix (part 11). A helix curve feature holds the same `Helix` (§6.6).
 - **Placement and start.** The placement's z axis is the helix axis and its advance direction. `start` fixes where the helix starts and its radius: `Radius` on the placement's x axis rotated by `angle` (FreeCAD, SolidWorks, a Fusion coil diameter); `Point` at a constructed point, which fixes radius and start direction (CATIA); `Circle` on a selected circle, which fixes both (SolidWorks helix on a sketch circle). `None` states that the swept profile fixes them (FreeCAD helix).
-- **Shape.** `HelixLaw` holds the two values the source drives (FreeCAD `Mode`, Fusion and Inventor coil type; CATIA, SolidWorks, and FreeCAD helix curves); the third follows from them. A value is absent only where the decoder did not read it (§5.10), and so is one of `SpiralLaw::PitchTurns`. `HelixTaper` makes the helix conical by a cone angle (FreeCAD `Angle`, Fusion taper, CATIA `Angle1/2`), by radial growth per turn (FreeCAD `Growth`), or by a radius law (CATIA `RadiusLaw`). `Spiral` is planar: `pitch` is the radial growth per turn and `end` the end radius (CATIA spiral; SolidWorks spiral).
+- **Shape.** `HelixLaw` holds the two values the source drives (FreeCAD `Mode`, Fusion and Inventor coil type; CATIA, SolidWorks, and FreeCAD helix curves); the third follows from them. A value is absent only where the decoder did not read it (§5.10), and so is one of a `SpiralLaw`. `HelixTaper` makes the helix conical by a cone angle (FreeCAD `Angle`, Fusion taper, CATIA `Angle1/2`), by radial growth per turn (FreeCAD `Growth`), or by a radius law (CATIA `RadiusLaw`). `Spiral` is planar: `pitch` is the radial growth per turn and `end` the end radius (CATIA spiral; SolidWorks spiral).
 - `hand` states the turning sense (FreeCAD `LeftHanded`, Fusion and Inventor rotation, CATIA, SolidWorks). Fusion clockwise, seen looking along the axis direction, is `Right` and counterclockwise `Left` (the compact coil's left-hand flag, the legacy `SpirePrimitive` clockwise flag; the ten-reference form's fixed counterclockwise is `Left`). Inventor's coil rotation is the helix's hand (API `CoilFeature.ClockwiseRotation`, which the Coil dialog names Rotation Left or Right); the flag is the slot-3 Boolean of the coil's property record, true for a right-handed coil (part 11).
 
 #### Rib
@@ -2272,12 +2272,12 @@ pub enum PrimitiveShape {
     Box      { size: [Option<Dimension<PositiveLength>>; 3] },
     Cylinder { radius: Option<RadialDimension<PositiveLength>>, height: Option<Dimension<PositiveLength>>, angle: Option<Dimension<Angle>> },
     Cone     { radii: [Option<RadialDimension<NonNegativeLength>>; 2], height: Option<Dimension<PositiveLength>>, angle: Option<Dimension<Angle>> },
-    Sphere   { radius: Option<RadialDimension<PositiveLength>>, latitudes: Option<[Dimension<Angle>; 2]>, longitude: Option<Dimension<Angle>> },
-    Torus    { radii: [Option<RadialDimension<PositiveLength>>; 2], latitudes: Option<[Dimension<Angle>; 2]>, longitude: Option<Dimension<Angle>> },
-    Ellipsoid { radii: [Option<Dimension<PositiveLength>>; 3], latitudes: Option<[Dimension<Angle>; 2]>, longitude: Option<Dimension<Angle>> },
+    Sphere   { radius: Option<RadialDimension<PositiveLength>>, latitudes: Option<[Option<Dimension<Angle>>; 2]>, longitude: Option<Dimension<Angle>> },
+    Torus    { radii: [Option<RadialDimension<PositiveLength>>; 2], latitudes: Option<[Option<Dimension<Angle>>; 2]>, longitude: Option<Dimension<Angle>> },
+    Ellipsoid { radii: [Option<Dimension<PositiveLength>>; 3], latitudes: Option<[Option<Dimension<Angle>>; 2]>, longitude: Option<Dimension<Angle>> },
     Prism    { sides: Option<Dimension<u32>>, circumradius: Option<Dimension<PositiveLength>>, height: Option<Dimension<PositiveLength>> },
     Wedge    { y: [Option<Dimension<Length>>; 2], base: [Option<Dimension<Length>>; 4], top: [Option<Dimension<Length>>; 4] },
-    Plane    { size: [Dimension<PositiveLength>; 2] },
+    Plane    { size: [Option<Dimension<PositiveLength>>; 2] },
     Native(NonBlankString),
 }
 ```
@@ -2333,7 +2333,7 @@ pub enum Spine {
     Centerline { path: PathRef, sections: Option<Dimension<u32>>, stations: Vec<AreaStation> },
     Computed,
 }
-pub struct AreaStation { pub at: CenterlineAt, pub area: Dimension<PositiveArea>, pub driving: bool }
+pub struct AreaStation { pub at: Option<CenterlineAt>, pub area: Option<Dimension<PositiveArea>>, pub driving: Option<bool> }
 pub enum CenterlineAt { Fraction(Dimension<Fraction>), Distance(Dimension<NonNegativeLength>) }
 pub struct Correspondence { pub mode: Option<CouplingMode>, pub connectors: Vec<Connector> }
 pub enum CouplingMode { Ratio, Tangency, TangencyThenCurvature, Vertices, ArcLength, Parameter, BySegment, Native(NonBlankString) }
@@ -2379,8 +2379,8 @@ A dress-up operation changes bodies that earlier features made: it rounds or bev
 
 ```rust
 pub struct Stations<Q> { pub points: Vec<ValueStation<Q>>, pub law: Option<Interpolation>, pub chain_start: Option<SetSelection> }
-pub struct ValueStation<Q> { pub at: StationAt, pub value: Dimension<Q> }
-pub enum StationAt { Parameter { along: Along, fraction: Dimension<Fraction> }, Point(Construction<Point>), Native(NonBlankString) }
+pub struct ValueStation<Q> { pub at: StationAt, pub value: Option<Dimension<Q>> }
+pub enum StationAt { Parameter { along: Along, fraction: Option<Dimension<Fraction>> }, Point(Construction<Point>), Native(NonBlankString) }
 pub enum Along { Chain, Edge(OrderedSelection) }
 pub enum Interpolation { Linear, Smooth, Native(NonBlankString) }
 ```
@@ -2409,7 +2409,7 @@ pub struct FilletSection { pub size: Option<FilletSize>, pub profile: Option<Fil
 pub enum FilletSize {
     Radius(Dimension<PositiveLength>),
     Chord(Dimension<PositiveLength>),
-    Offsets { first: Dimension<PositiveLength>, second: Dimension<PositiveLength> },
+    Offsets { first: Option<Dimension<PositiveLength>>, second: Option<Dimension<PositiveLength>> },
     Variable(Stations<NonNegativeLength>),
     Held,
     ByProfile,
@@ -2423,8 +2423,8 @@ pub enum FilletProfile {
 }
 pub enum ConicShape {
     Rho { rho: Option<Dimension<Fraction>> },
-    BoundaryAndCenter { center: Dimension<PositiveLength> },
-    CenterAndRho { center: Dimension<PositiveLength>, rho: Dimension<Fraction> },
+    BoundaryAndCenter { center: Option<Dimension<PositiveLength>> },
+    CenterAndRho { center: Option<Dimension<PositiveLength>>, rho: Option<Dimension<Fraction>> },
     ShoulderRadius(Dimension<PositiveLength>),
     Native(NonBlankString),
 }
@@ -2452,10 +2452,10 @@ pub struct ChamferSet {
 }
 pub enum ChamferSize {
     Distance(Dimension<PositiveLength>),
-    Distances { first: Dimension<PositiveLength>, second: Dimension<PositiveLength> },
-    DistanceAngle { distance: Dimension<PositiveLength>, angle: Dimension<InteriorAngle> },
-    WidthAngle    { width: Dimension<PositiveLength>, angle: Dimension<InteriorAngle> },
-    HeightAngle   { height: Dimension<PositiveLength>, angle: Dimension<InteriorAngle> },
+    Distances { first: Option<Dimension<PositiveLength>>, second: Option<Dimension<PositiveLength>> },
+    DistanceAngle { distance: Option<Dimension<PositiveLength>>, angle: Option<Dimension<InteriorAngle>> },
+    WidthAngle    { width: Option<Dimension<PositiveLength>>, angle: Option<Dimension<InteriorAngle>> },
+    HeightAngle   { height: Option<Dimension<PositiveLength>>, angle: Option<Dimension<InteriorAngle>> },
     Vertex(Vec<EdgeSetback>),
     Native(NonBlankString),
 }
@@ -2485,7 +2485,7 @@ pub struct BlendControls {
 pub enum CornerStyle { RollingBall, Setback, Native(NonBlankString) }
 pub struct Corner { pub vertex: SetSelection, pub setbacks: Option<Setbacks> }
 pub enum Setbacks { Uniform(Dimension<NonNegativeLength>), PerEdge(Vec<EdgeSetback>) }
-pub struct EdgeSetback { pub edge: SetSelection, pub distance: Dimension<NonNegativeLength> }
+pub struct EdgeSetback { pub edge: SetSelection, pub distance: Option<Dimension<NonNegativeLength>> }
 pub struct BlendLimit { pub at: LimitAt, pub reversed: Option<Dimension<bool>> }
 pub enum LimitAt { Element(SetSelection), Point(Construction<Point>) }
 pub struct Transition {
@@ -2499,7 +2499,7 @@ pub enum TransitionKind {
     Intersect,
     Stop,
     StopAt(LimitAt),
-    CornerSphere { radius: Option<Dimension<PositiveLength>>, lengths: Vec<Dimension<NonNegativeLength>> },
+    CornerSphere { radius: Option<Dimension<PositiveLength>>, lengths: Vec<Option<Dimension<NonNegativeLength>>> },
     /// A ball of radius r stays tangent to the listed pieces and to the faces in `against`, inside every listed
     /// piece and outside only a piece in `against`, its centre at ρ − r from the centre locus of a piece it lies
     /// inside and ρ + r from one it lies outside (a cylinder's axis, a torus's centre circle, a fillet's ball-centre
@@ -2550,7 +2550,7 @@ pub struct ShellFeature {
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
 }
-pub struct FaceThickness { pub faces: SetSelection, pub thickness: Dimension<PositiveLength> }
+pub struct FaceThickness { pub faces: SetSelection, pub thickness: Option<Dimension<PositiveLength>> }
 pub enum OffsetJoin { Round, Sharp, Native(NonBlankString) }
 pub enum FaceMeeting { Neighbours, All }
 pub struct Thicken { pub faces: SetSelection, pub thickness: Option<Thickness>, pub boolean: Option<Boolean>, pub native_options: NativeOptions, pub source_settings: NativeOptions }
@@ -2587,7 +2587,7 @@ pub struct Draft {
 pub struct DraftSet { pub faces: Option<SetSelection>, pub fixed: Option<SetSelection>, pub angle: Option<DraftAngle> }
 pub enum DraftAngle {
     One(Dimension<SlopeAngle>),
-    Two { first: Dimension<SlopeAngle>, second: Dimension<SlopeAngle> },
+    Two { first: Option<Dimension<SlopeAngle>>, second: Option<Dimension<SlopeAngle>> },
     Symmetric(Dimension<SlopeAngle>),
     Variable(Stations<SlopeAngle>),
     Native(NonBlankString),
@@ -2634,7 +2634,7 @@ pub enum CenterSource { Points, Circles, Arcs }
 pub enum HoleShape {
     Bore(Bore),
     Revolved(ProfileRef),
-    Slot { bore: Bore, length: Dimension<PositiveLength>, measure: Option<SlotLength>, direction: Construction<Direction> },
+    Slot { bore: Bore, length: Option<Dimension<PositiveLength>>, measure: Option<SlotLength>, direction: Construction<Direction> },
 }
 pub enum SlotLength { CenterToCenter, TangentToTangent }
 pub struct Bore {
@@ -2762,9 +2762,9 @@ pub struct Decal {
 }
 pub struct DecalPlacement {
     pub frame: Construction<Frame>,
-    pub width: Dimension<PositiveLength>,
-    pub height: Dimension<PositiveLength>,
-    pub mirrored: bool,
+    pub width: Option<Dimension<PositiveLength>>,
+    pub height: Option<Dimension<PositiveLength>>,
+    pub mirrored: Option<bool>,
 }
 ```
 
@@ -2823,7 +2823,7 @@ pub struct CircularLayout {
     pub orientation: Option<InstanceOrientation>,
 }
 pub struct MirrorLayout { pub plane: Construction<Plane>, pub stitch_tolerance: Option<Dimension<Length>> }
-pub struct ScaleLayout { pub factor: Dimension<PositiveReal>, pub count: Dimension<u32>, pub center: Locus }
+pub struct ScaleLayout { pub factor: Option<Dimension<PositiveReal>>, pub count: Option<Dimension<u32>>, pub center: Locus }
 pub struct ChainLayout { pub path: PathRef, pub links: ChainLinks }
 pub enum ChainLinks { Connected(Vec<ChainLink>), Native { kind: NonBlankString, picks: OrderedSelection } }
 pub struct ChainLink { pub pins: [Construction<Axis>; 2] }
@@ -2843,10 +2843,10 @@ pub enum RunSides<Q> {
 pub enum Spacing<Q> {
     Pitch     { count: Option<Dimension<u32>>, pitch: Option<Dimension<Q>> },
     Span      { count: Option<Dimension<u32>>, span: Option<Dimension<Q>> },
-    PitchSpan { pitch: Dimension<Q>, span: Dimension<Q> },
-    Fit       { count: Dimension<u32> },
-    UpTo      { reference: OrderedSelection, fill: UpToFill<Q>, offset: Option<Dimension<Q>>, from: Option<Locus> },
-    List(Vec<Dimension<Q>>),
+    PitchSpan { pitch: Option<Dimension<Q>>, span: Option<Dimension<Q>> },
+    Fit       { count: Option<Dimension<u32>> },
+    UpTo      { reference: OrderedSelection, fill: Option<UpToFill<Q>>, offset: Option<Dimension<Q>>, from: Option<Locus> },
+    List(Vec<Option<Dimension<Q>>>),
     Native(NonBlankString),
 }
 pub enum UpToFill<Q> { Count(Dimension<u32>), Pitch(Dimension<Q>) }
@@ -2857,8 +2857,8 @@ pub enum InstanceOrientation {
     Native(NonBlankString),
 }
 pub enum PathReference { PlaneNormal, Direction(Construction<Direction>) }
-pub struct Increment { pub parameter: ParameterId, pub step: ScalarDimension }
-pub struct DimensionRun { pub count: Dimension<u32>, pub increments: Vec<Increment> }
+pub struct Increment { pub parameter: ParameterId, pub step: Option<ScalarDimension> }
+pub struct DimensionRun { pub count: Option<Dimension<u32>>, pub increments: Vec<Increment> }
 pub struct DimensionTable { pub parameters: Vec<ParameterId>, pub rows: Vec<TableRow> }
 pub struct TableRow { pub instance: u32, pub values: Vec<Option<ScalarDimension>> }
 
@@ -2893,7 +2893,7 @@ pub struct PatternMember { pub index: InstanceIndex, pub features: Vec<FeatureId
 
 **Runs and spacing.**
 - Every count includes the seed.
-- `Pitch` is count and spacing between neighbours. `Span` is count and the distance or angle from the first instance to the last. A member of either is absent only where the decoder did not read it (§5.10). `PitchSpan` is spacing and total extent, with the count derived (CATIA spacing and length, NX pitch and span). `List` holds the spacing between each neighbour pair, in order, so the count is its length plus one (CATIA unequal spacing, FreeCAD `Spacings`, NX list).
+- `Pitch` is count and spacing between neighbours. `Span` is count and the distance or angle from the first instance to the last. A member of a spacing other than `UpTo`'s `offset` and `from` is absent only where the decoder did not read it (§5.10). `PitchSpan` is spacing and total extent, with the count derived (CATIA spacing and length, NX pitch and span). `List` holds the spacing between each neighbour pair, in order, so the count is its length plus one (CATIA unequal spacing, FreeCAD `Spacings`, NX list).
 - An angular `Span` of a full turn spaces the instances periodically: the last instance does not repeat the first. Any other span places the first and last instance at its ends.
 - `Fit` spreads `count` instances over the whole path or the whole turn (CATIA complete crown, FreeCAD path array, Inventor fit to path).
 - `UpTo` fills a linear run up to `reference`, measured from `from` on the seed and stopping `offset` short of the reference, with either a count or a spacing (SolidWorks up to reference).
@@ -2996,15 +2996,15 @@ pub enum Retention { DeleteSelected, KeepSelected }
 pub struct Extract { pub source: SetSelection, pub reversed: Option<bool>, pub native_options: NativeOptions, pub source_settings: NativeOptions }
 
 pub struct TransformBodies { pub bodies: SetSelection, pub transformation: Transformation, pub mode: Option<TransformMode>, pub native_options: NativeOptions, pub source_settings: NativeOptions }
-pub enum TransformMode { Move, Copy { count: Dimension<u32>, divisions: Option<Dimension<u32>> } }
+pub enum TransformMode { Move, Copy { count: Option<Dimension<u32>>, divisions: Option<Dimension<u32>> } }
 pub struct Transformation { pub steps: Vec<TransformStep>, pub resolved: Option<Transform> }
 pub enum TransformStep {
-    Translate    { direction: Construction<Direction>, distance: Dimension<Length> },
-    Components   { frame: Option<Construction<Frame>>, delta: [Dimension<Length>; 3] },
+    Translate    { direction: Construction<Direction>, distance: Option<Dimension<Length>> },
+    Components   { frame: Option<Construction<Frame>>, delta: [Option<Dimension<Length>>; 3] },
     PointToPoint { from: Construction<Point>, to: Construction<Point> },
-    Rotate       { axis: Construction<Axis>, angle: Dimension<Angle> },
+    Rotate       { axis: Construction<Axis>, angle: Option<Dimension<Angle>> },
     FrameToFrame { from: Construction<Frame>, to: Construction<Frame> },
-    Scale        { center: Option<Locus>, factors: ScaleFactors },
+    Scale        { center: Option<Locus>, factors: Option<ScaleFactors> },
     Fixed(Transform),
     Constrained { mates: Vec<BodyMate> },
     Native(NonBlankString),
@@ -3012,7 +3012,7 @@ pub enum TransformStep {
 pub struct BodyMate { pub connectors: [JointConnector; 2], pub kind: JointKind, pub alignment: Option<Alignment> }
 pub enum ScaleFactors {
     Uniform(Dimension<NonZeroReal>),
-    PerAxis { factors: [Dimension<NonZeroReal>; 3], frame: Option<Construction<Frame>> },
+    PerAxis { factors: [Option<Dimension<NonZeroReal>>; 3], frame: Option<Construction<Frame>> },
 }
 
 pub struct MoveFaces { pub faces: SetSelection, pub transformation: Transformation, pub native_options: NativeOptions, pub source_settings: NativeOptions }
@@ -3068,10 +3068,10 @@ pub struct Flex {
     pub source_settings: NativeOptions,
 }
 pub enum FlexKind {
-    Bend    { angle: Dimension<Angle>, radius: Option<Dimension<PositiveLength>> },
-    Twist   { angle: Dimension<Angle> },
-    Taper   { factor: Dimension<FiniteReal> },
-    Stretch { distance: Dimension<Length> },
+    Bend    { angle: Option<Dimension<Angle>>, radius: Option<Dimension<PositiveLength>> },
+    Twist   { angle: Option<Dimension<Angle>> },
+    Taper   { factor: Option<Dimension<FiniteReal>> },
+    Stretch { distance: Option<Dimension<Length>> },
     Native(NonBlankString),
 }
 ```
@@ -3204,12 +3204,12 @@ pub enum CurveRelation { TowardReference }
 pub enum LineLength { Law(Law<Length>), UpTo(SetSelection), Native(NonBlankString) }
 pub enum CircleMode {
     ThreeGuides        { guides: [PathRef; 3] },
-    TwoGuidesRadius    { guides: [PathRef; 2], radius: Law<Length> },
+    TwoGuidesRadius    { guides: [PathRef; 2], radius: Option<Law<Length>> },
     CenterAngles       { center: PathRef, reference: PathRef, from: Option<CurveRelation>, angles: [Option<Law<Angle>>; 2] },
-    CenterRadius       { center: PathRef, radius: Law<Length> },
+    CenterRadius       { center: PathRef, radius: Option<Law<Length>> },
     TangentTwoGuides   { passing: PathRef, limit: PathRef, surface: SetSelection },
-    TangentGuideRadius { passing: PathRef, surface: SetSelection, radius: Law<Length>, trim: Option<Dimension<bool>> },
-    TangentLimitRadius { limit: PathRef, surface: SetSelection, radius: Law<Length>, angles: [Option<Law<Angle>>; 2] },
+    TangentGuideRadius { passing: PathRef, surface: SetSelection, radius: Option<Law<Length>>, trim: Option<Dimension<bool>> },
+    TangentLimitRadius { limit: PathRef, surface: SetSelection, radius: Option<Law<Length>>, angles: [Option<Law<Angle>>; 2] },
     Native(NonBlankString),
 }
 ```
@@ -3259,14 +3259,14 @@ pub enum CurveDefinition {
     Text(TextCurve),
     Constructed(Construction<Curve>),
     Corner { arc: Construction<Curve>, trim: Option<Dimension<bool>> },
-    Polygon { placement: Construction<Frame>, sides: Dimension<u32>, circumradius: Dimension<PositiveLength> },
+    Polygon { placement: Construction<Frame>, sides: Option<Dimension<u32>>, circumradius: Option<Dimension<PositiveLength>> },
     Point(Construction<Point>),
     Equation { frame: Construction<Frame>, coordinates: EquationCoordinates },
     Combined { first: CombineOperand, second: CombineOperand, nearest: Option<Dimension<bool>> },
     Offset {
         curve: OrderedSelection,
         support: SetSelection,
-        offset: CurveOffset,
+        offset: Option<CurveOffset>,
         measure: Option<OffsetMeasure>,
         corner: Option<CornerTransition>,
         smoothing: Option<Continuity>,
@@ -3424,12 +3424,12 @@ pub enum SheetMetalKind {
     },
     Rip(Rip),
     Convert(Convert),
-    BreakCorner { corners: SetSelection, size: Dimension<PositiveLength>, shape: CornerBreak },
+    BreakCorner { corners: SetSelection, size: Option<Dimension<PositiveLength>>, shape: CornerBreak },
     ExtendWall { edge: SetSelection, to: Construction<Plane> },
     ExtrudedHole {
         bore: StampOutline,
         entry: Option<SetSelection>,
-        height: Dimension<PositiveLength>,
+        height: Option<Dimension<PositiveLength>>,
         root_fillet: Option<Dimension<PositiveLength>>,
         rule: Option<SheetMetalRuleId>,
     },
@@ -3461,12 +3461,12 @@ pub enum RipPath {
     Sketched { profile: ProfileRef, through: SketchedRipDepth },
 }
 pub enum SketchedRipDepth { SketchWall, Projected }
-pub enum RipWidth { Tear, Gap { gap: Dimension<PositiveLength>, side: Option<KerfSide> } }
+pub enum RipWidth { Tear, Gap { gap: Option<Dimension<PositiveLength>>, side: Option<KerfSide> } }
 pub enum KerfSide { Centered, Left, Right }
 pub struct Convert {
     pub body: SetSelection,
     pub fixed: SetSelection,
-    pub thickness: Dimension<PositiveLength>,
+    pub thickness: Option<Dimension<PositiveLength>>,
     pub from: ConvertFrom,
     pub rips: Vec<ConvertRip>,
     pub bend: BendSpec,
@@ -3477,7 +3477,7 @@ pub enum ConvertFrom {
     Faces { side: Option<ConvertSide>, bends: Vec<ConvertBend> },
     ThinSolid,
 }
-pub struct ConvertRip { pub path: RipPath, pub gap: Dimension<PositiveLength> }
+pub struct ConvertRip { pub path: RipPath, pub gap: Option<Dimension<PositiveLength>> }
 pub enum ConvertSide { Inside, Outside }
 pub enum CornerBreak { Round, Chamfer, Native(NonBlankString) }
 pub enum ConvertBend {
@@ -3485,25 +3485,25 @@ pub enum ConvertBend {
     Face { face: SetSelection },
 }
 pub enum NormalSide { Along, Against, Symmetric }
-pub struct VertexBend { pub vertex: SetSelection, pub radius: Dimension<PositiveLength>, pub radius_side: Option<RadiusSide> }
+pub struct VertexBend { pub vertex: SetSelection, pub radius: Option<Dimension<PositiveLength>>, pub radius_side: Option<RadiusSide> }
 pub enum StampOutline {
     Profile(ProfileRef),
-    Circle { center: Construction<Point>, diameter: Dimension<PositiveLength> },
+    Circle { center: Construction<Point>, diameter: Option<Dimension<PositiveLength>> },
 }
 pub enum StampForm {
     Raised {
         outline: StampOutline,
-        height: Dimension<PositiveLength>,
-        wall_angle: Dimension<Angle>,
+        height: Option<Dimension<PositiveLength>>,
+        wall_angle: Option<Dimension<Angle>>,
         rim_radius: Option<Dimension<PositiveLength>>,
         floor_radius: Option<Dimension<PositiveLength>>,
     },
     Bridge {
         placement: Option<Construction<Frame>>,
-        height: Dimension<PositiveLength>,
-        wall_angle: Dimension<Angle>,
-        length: Dimension<PositiveLength>,
-        width: Dimension<PositiveLength>,
+        height: Option<Dimension<PositiveLength>>,
+        wall_angle: Option<Dimension<Angle>>,
+        length: Option<Dimension<PositiveLength>>,
+        width: Option<Dimension<PositiveLength>>,
         rim_radius: Option<Dimension<PositiveLength>>,
         floor_radius: Option<Dimension<PositiveLength>>,
         relief_length: [Option<Dimension<PositiveLength>>; 2],
@@ -3511,24 +3511,24 @@ pub enum StampForm {
     Louver {
         profile: ProfileRef,
         open_edge: SetSelection,
-        depth: Dimension<PositiveLength>,
-        flap_angle: Dimension<Angle>,
-        wall_angle: Dimension<Angle>,
+        depth: Option<Dimension<PositiveLength>>,
+        flap_angle: Option<Dimension<Angle>>,
+        wall_angle: Option<Dimension<Angle>>,
         rim_radius: Option<Dimension<PositiveLength>>,
     },
     Bead {
         path: ProfileRef,
-        height: Dimension<PositiveLength>,
-        section_radius: Dimension<PositiveLength>,
-        end_radius: Dimension<PositiveLength>,
+        height: Option<Dimension<PositiveLength>>,
+        section_radius: Option<Dimension<PositiveLength>>,
+        end_radius: Option<Dimension<PositiveLength>>,
     },
     StiffeningRib {
         bend: SetSelection,
         at: Construction<Point>,
-        length: Dimension<PositiveLength>,
-        bottom_radius: Dimension<PositiveLength>,
-        wall_angle: Dimension<Angle>,
-        rim_radius: Dimension<PositiveLength>,
+        length: Option<Dimension<PositiveLength>>,
+        bottom_radius: Option<Dimension<PositiveLength>>,
+        wall_angle: Option<Dimension<Angle>>,
+        rim_radius: Option<Dimension<PositiveLength>>,
     },
 }
 pub enum BendSet { All, Selected(SetSelection) }
@@ -3555,11 +3555,11 @@ pub struct Flange {
 pub enum FlangeHeight { Distance(Dimension<PositiveLength>), UpTo { target: SetSelection, offset: Option<Dimension<Length>> } }
 pub enum FlangeWidth {
     Full,
-    Centered { width: Dimension<PositiveLength> },
-    FromEnds { first: Dimension<NonNegativeLength>, second: Dimension<NonNegativeLength> },
-    FromReference { from: Construction<Point>, offset: Dimension<Length>, width: Dimension<PositiveLength>, reversed: bool },
-    PerEdge(Vec<[Dimension<PositiveLength>; 2]>),
-    CenteredPerEdge(Vec<Dimension<PositiveLength>>),
+    Centered { width: Option<Dimension<PositiveLength>> },
+    FromEnds { first: Option<Dimension<NonNegativeLength>>, second: Option<Dimension<NonNegativeLength>> },
+    FromReference { from: Construction<Point>, offset: Option<Dimension<Length>>, width: Option<Dimension<PositiveLength>>, reversed: Option<bool> },
+    PerEdge(Vec<[Option<Dimension<PositiveLength>>; 2]>),
+    CenteredPerEdge(Vec<Option<Dimension<PositiveLength>>>),
 }
 pub enum HeightDatum { InnerSharp, OuterSharp, TangentToBend }
 pub enum BendPosition { MaterialInside, MaterialOutside, AtEdge, TangentToSide }
@@ -3584,10 +3584,10 @@ pub struct Hem {
 }
 pub enum HemSide { SelectedEdgeFace, OppositeFace }
 pub enum HemForm {
-    Flat     { length: Dimension<PositiveLength>, gap: Option<Dimension<PositiveLength>> },
-    Open     { length: Dimension<PositiveLength>, gap: Dimension<PositiveLength> },
-    Teardrop { radius: Dimension<PositiveLength>, length: Dimension<PositiveLength>, gap: Dimension<PositiveLength> },
-    Rolled   { radius: Dimension<PositiveLength>, angle: Dimension<Angle> },
+    Flat     { length: Option<Dimension<PositiveLength>>, gap: Option<Dimension<PositiveLength>> },
+    Open     { length: Option<Dimension<PositiveLength>>, gap: Option<Dimension<PositiveLength>> },
+    Teardrop { radius: Option<Dimension<PositiveLength>>, length: Option<Dimension<PositiveLength>>, gap: Option<Dimension<PositiveLength>> },
+    Rolled   { radius: Option<Dimension<PositiveLength>>, angle: Option<Dimension<Angle>> },
     Native(NonBlankString),
 }
 ```
@@ -3767,12 +3767,12 @@ pub struct JointDrive {
 pub enum DriveAxis { Rotation { axis: FrameAxis }, Translation { axis: FrameAxis } }
 pub enum DriveMode { Force, Acceleration }
 pub enum TangentContact { Outside, Inside }
-pub enum WidthMode { Centered, Free, Gap { distance: Dimension<NonNegativeLength>, from: Option<PairElement> }, Native(NonBlankString) }
+pub enum WidthMode { Centered, Free, Gap { distance: Option<Dimension<NonNegativeLength>>, from: Option<PairElement> }, Native(NonBlankString) }
 pub enum SlotPosition { Free, Centered, Native(NonBlankString) }
 pub enum PathPosition {
     Free,
-    Distance { distance: Dimension<NonNegativeLength>, from_end: Option<Dimension<bool>> },
-    Percent  { fraction: Dimension<Fraction>, from_end: Option<Dimension<bool>> },
+    Distance { distance: Option<Dimension<NonNegativeLength>>, from_end: Option<Dimension<bool>> },
+    Percent  { fraction: Option<Dimension<Fraction>>, from_end: Option<Dimension<bool>> },
 }
 pub enum PathAxisControl { Free, FollowPath { axis: FrameAxis, flip: Option<Dimension<bool>> } }
 pub enum PathRollControl { Free, UpVector { vector: Construction<Direction>, axis: FrameAxis, flip: Option<Dimension<bool>> } }

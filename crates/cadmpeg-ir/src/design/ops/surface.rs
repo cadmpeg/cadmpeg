@@ -594,7 +594,12 @@ pub enum CircleMode {
         /// The guides.
         guides: [PathRef; 2],
         /// The radius.
-        radius: Law<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Law<Length>>,
     },
     /// The circle centred at the center curve's point through the reference
     /// curve's point, between the two `angles` measured from the direction
@@ -620,7 +625,12 @@ pub enum CircleMode {
         /// The center curve.
         center: PathRef,
         /// The radius.
-        radius: Law<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Law<Length>>,
     },
     /// The circle through the `passing` guide's point that touches `surface`
     /// tangentially along the `limit` guide.
@@ -640,7 +650,12 @@ pub enum CircleMode {
         /// The tangency surface.
         surface: SetSelection,
         /// The radius.
-        radius: Law<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Law<Length>>,
         /// Whether the tangency surface is trimmed by the sweep and assembled
         /// with it, keeping the portion that makes the result tangent.
         #[serde(
@@ -661,7 +676,12 @@ pub enum CircleMode {
         /// The tangency surface.
         surface: SetSelection,
         /// The radius.
-        radius: Law<Length>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Law<Length>>,
         /// The two angles.
         angles: [Option<Law<Angle>>; 2],
     },
@@ -821,9 +841,19 @@ pub enum CurveDefinition {
         /// The frame.
         placement: Construction<kinds::Frame>,
         /// The number of vertices.
-        sides: Dimension<u32>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_sides"
+        )]
+        sides: Option<Dimension<u32>>,
         /// The radius of the circle through the vertices.
-        circumradius: Dimension<PositiveLength>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_circumradius"
+        )]
+        circumradius: Option<Dimension<PositiveLength>>,
     },
     /// A wire body that holds one free vertex at the constructed point.
     Point(Construction<kinds::Point>),
@@ -858,7 +888,12 @@ pub enum CurveDefinition {
         /// The support.
         support: SetSelection,
         /// The offset.
-        offset: CurveOffset,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_offset"
+        )]
+        offset: Option<CurveOffset>,
         /// How the distance is measured.
         #[serde(
             default,
@@ -1395,6 +1430,10 @@ cadmpeg_core::named_optional_field!(deserialize_tension<T>, T, "tension");
 cadmpeg_core::named_optional_field!(deserialize_tolerance<T>, T, "tolerance");
 cadmpeg_core::named_optional_field!(deserialize_tools_after<T>, T, "tools_after");
 cadmpeg_core::named_optional_field!(deserialize_trim<T>, T, "trim");
+cadmpeg_core::named_optional_field!(deserialize_sides<T>, T, "sides");
+cadmpeg_core::named_optional_field!(deserialize_circumradius<T>, T, "circumradius");
+cadmpeg_core::named_optional_field!(deserialize_offset<T>, T, "offset");
+cadmpeg_core::named_optional_field!(deserialize_radius<T>, T, "radius");
 
 #[cfg(test)]
 mod tests;

@@ -153,7 +153,7 @@ fn check_fillet_set(site: Site<'_, '_>, set: &FilletSet, findings: &mut Vec<Find
             check_stations(site, stations, findings);
             site.bound(findings, |values| {
                 for station in &stations.points {
-                    if values.get(&station.value)?.get() > 0.0 {
+                    if values.get(station.value.as_ref()?)?.get() > 0.0 {
                         return None;
                     }
                 }
@@ -177,7 +177,7 @@ fn check_fillet_set(site: Site<'_, '_>, set: &FilletSet, findings: &mut Vec<Find
         );
     }
     if let Some(FilletProfile::Conic(
-        ConicShape::Rho { rho: Some(rho) } | ConicShape::CenterAndRho { rho, .. },
+        ConicShape::Rho { rho: Some(rho) } | ConicShape::CenterAndRho { rho: Some(rho), .. },
     )) = &section.profile
     {
         site.bound(findings, |values| {
@@ -210,7 +210,11 @@ fn check_stations<Q>(site: Site<'_, '_>, stations: &Stations<Q>, findings: &mut 
     site.bound(findings, |values| {
         let mut last: Vec<(&Along, f64)> = Vec::new();
         for station in &stations.points {
-            let StationAt::Parameter { along, fraction } = &station.at else {
+            let StationAt::Parameter {
+                along,
+                fraction: Some(fraction),
+            } = &station.at
+            else {
                 continue;
             };
             let Some(fraction) = values.get(fraction) else {
@@ -734,10 +738,12 @@ fn check_hole_shape(
             if let (Some(SlotLength::TangentToTangent), Some(diameter)) = (measure, &bore.diameter)
             {
                 site.bound(findings, |values| {
-                    (values.get(length)?.get() <= values.get(diameter)?.get()).then(|| {
-                        "a TangentToTangent slot's length does not exceed its bore diameter"
-                            .to_owned()
-                    })
+                    (values.get(length.as_ref()?)?.get() <= values.get(diameter)?.get()).then(
+                        || {
+                            "a TangentToTangent slot's length does not exceed its bore diameter"
+                                .to_owned()
+                        },
+                    )
                 });
             }
             bore

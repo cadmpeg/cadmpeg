@@ -400,11 +400,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "start",
-                "end"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -965,11 +961,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "pitch",
-                "span"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -994,10 +986,7 @@
                   "$ref": "#/$defs/Dimension_Count_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -1036,8 +1025,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "reference",
-                "fill"
+                "reference"
               ]
             }
           },
@@ -1058,7 +1046,14 @@
             "value": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -1134,8 +1129,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "amount"
+            "kind"
           ]
         }
       ]
@@ -2157,12 +2151,7 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "at",
-        "area",
-        "driving"
-      ]
+      "additionalProperties": false
     },
     "Arrangement": {
       "description": "A named set of overrides of a scope's occurrences, constraint values, and\ndisplay that the user activates independently of a configuration.",
@@ -5267,11 +5256,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "first",
-                "second"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -5300,11 +5285,7 @@
                   "$ref": "#/$defs/Dimension_InteriorAngle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "distance",
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -5333,11 +5314,7 @@
                   "$ref": "#/$defs/Dimension_InteriorAngle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "width",
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -5366,11 +5343,7 @@
                   "$ref": "#/$defs/Dimension_InteriorAngle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "height",
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -5550,8 +5523,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "guides",
-                "radius"
+                "guides"
               ]
             }
           },
@@ -5637,8 +5609,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "center",
-                "radius"
+                "center"
               ]
             }
           },
@@ -5717,8 +5688,7 @@
               "additionalProperties": false,
               "required": [
                 "passing",
-                "surface",
-                "radius"
+                "surface"
               ]
             }
           },
@@ -5772,7 +5742,6 @@
               "required": [
                 "limit",
                 "surface",
-                "radius",
                 "angles"
               ]
             }
@@ -6866,10 +6835,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "center"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -6898,11 +6864,7 @@
                   "$ref": "#/$defs/Dimension_Fraction_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "center",
-                "rho"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -7333,7 +7295,6 @@
       "required": [
         "body",
         "fixed",
-        "thickness",
         "from",
         "rips",
         "bend"
@@ -7446,8 +7407,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "path",
-        "gap"
+        "path"
       ]
     },
     "ConvertSide": {
@@ -8375,9 +8335,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "placement",
-                "sides",
-                "circumradius"
+                "placement"
               ]
             }
           },
@@ -8514,8 +8472,7 @@
               "additionalProperties": false,
               "required": [
                 "curve",
-                "support",
-                "offset"
+                "support"
               ]
             }
           },
@@ -9420,10 +9377,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "frame",
-        "width",
-        "height",
-        "mirrored"
+        "frame"
       ]
     },
     "DeclaredMeasure": {
@@ -11523,7 +11477,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "count",
         "increments"
       ]
     },
@@ -12998,11 +12951,7 @@
                   "$ref": "#/$defs/Dimension_SlopeAngle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "first",
-                "second"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -13651,8 +13600,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "edge",
-        "distance"
+        "edge"
       ]
     },
     "Emboss": {
@@ -15325,8 +15273,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "faces",
-        "thickness"
+        "faces"
       ]
     },
     "Feature": {
@@ -16805,11 +16752,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "first",
-                "second"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -16973,11 +16916,7 @@
                   "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "start",
-                "end"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -17344,10 +17283,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "width"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -17376,11 +17312,7 @@
                   "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "first",
-                "second"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -17419,10 +17351,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "from",
-                "offset",
-                "width",
-                "reversed"
+                "from"
               ]
             }
           },
@@ -17445,7 +17374,14 @@
               "items": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "minItems": 2,
                 "maxItems": 2
@@ -17469,7 +17405,14 @@
             "value": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -17567,10 +17510,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -17595,10 +17535,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -17623,10 +17560,7 @@
                   "$ref": "#/$defs/Dimension_FiniteReal_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "factor"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -17651,10 +17585,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "distance"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -17835,11 +17766,7 @@
                   "$ref": "#/$defs/Dimension_Fraction_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "start",
-                "end"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19342,8 +19269,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "radius"
+            "kind"
           ]
         },
         {
@@ -19635,10 +19561,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "length"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19667,11 +19590,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "length",
-                "gap"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19704,12 +19623,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "radius",
-                "length",
-                "gap"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -19738,11 +19652,7 @@
                   "$ref": "#/$defs/Dimension_Angle_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "radius",
-                "angle"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -20004,8 +19914,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "end"
+            "kind"
           ]
         }
       ]
@@ -20350,7 +20259,6 @@
           "required": [
             "kind",
             "bore",
-            "length",
             "direction"
           ]
         }
@@ -20583,8 +20491,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "parameter",
-        "step"
+        "parameter"
       ]
     },
     "InlineCurve": {
@@ -23571,11 +23478,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "start",
-                "end"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -24018,11 +23921,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "pitch",
-                "span"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -24047,10 +23946,7 @@
                   "$ref": "#/$defs/Dimension_Count_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "count"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -24089,8 +23985,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "reference",
-                "fill"
+                "reference"
               ]
             }
           },
@@ -24111,7 +24006,14 @@
             "value": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Dimension_Length_ParameterId"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           },
@@ -24187,8 +24089,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "amount"
+            "kind"
           ]
         }
       ]
@@ -27874,8 +27775,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "at",
-        "value"
+        "at"
       ]
     },
     "NonNegativeReal": {
@@ -29694,8 +29594,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "distance"
+            "kind"
           ]
         },
         {
@@ -29717,8 +29616,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "fraction"
+            "kind"
           ]
         }
       ]
@@ -36219,7 +36117,14 @@
                   "description": "Latitudes from the xy plane toward +z, in increasing order.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -36269,7 +36174,14 @@
                   "description": "Minor-circle angles from the outward radial direction toward +z, in increasing order.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -36322,7 +36234,14 @@
                   "description": "The latitudes that bound it, as they bound the sphere before the\nscaling.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Angle_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -36466,7 +36385,14 @@
                   "description": "The sizes along x and y.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 2,
                   "maxItems": 2
@@ -41516,8 +41442,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "gap"
+            "kind"
           ]
         }
       ]
@@ -42365,7 +42290,14 @@
                   "description": "The factors along the x, y, and z axes.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_NonZeroReal_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_NonZeroReal_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 3,
                   "maxItems": 3
@@ -42428,8 +42360,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "factor",
-        "count",
         "center"
       ]
     },
@@ -43186,10 +43116,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "diameter"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -43214,10 +43141,7 @@
                   "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "size"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -43246,10 +43170,7 @@
                   "$ref": "#/$defs/Apex"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "size"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -44215,7 +44136,6 @@
               "additionalProperties": false,
               "required": [
                 "corners",
-                "size",
                 "shape"
               ]
             }
@@ -44293,8 +44213,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "bore",
-                "height"
+                "bore"
               ]
             }
           },
@@ -45227,8 +45146,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "at",
-        "value"
+        "at"
       ]
     },
     "SlotKind": {
@@ -48807,9 +48725,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "end",
-            "turns"
+            "kind"
           ]
         },
         {
@@ -48831,9 +48747,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "end",
-            "pitch"
+            "kind"
           ]
         }
       ]
@@ -49650,9 +49564,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "outline",
-            "height",
-            "wall_angle"
+            "outline"
           ]
         },
         {
@@ -49711,10 +49623,6 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "height",
-            "wall_angle",
-            "length",
-            "width",
             "relief_length"
           ]
         },
@@ -49755,10 +49663,7 @@
           "required": [
             "kind",
             "profile",
-            "open_edge",
-            "depth",
-            "flap_angle",
-            "wall_angle"
+            "open_edge"
           ]
         },
         {
@@ -49789,10 +49694,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "path",
-            "height",
-            "section_radius",
-            "end_radius"
+            "path"
           ]
         },
         {
@@ -49832,11 +49734,7 @@
           "required": [
             "kind",
             "bend",
-            "at",
-            "length",
-            "bottom_radius",
-            "wall_angle",
-            "rim_radius"
+            "at"
           ]
         }
       ]
@@ -49892,8 +49790,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
-            "center",
-            "diameter"
+            "center"
           ]
         }
       ]
@@ -50176,8 +50073,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "along",
-                "fraction"
+                "along"
               ]
             }
           },
@@ -53930,10 +53826,7 @@
                   "$ref": "#/$defs/WallSide"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "value"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -53980,11 +53873,7 @@
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "outside",
-                "inside"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -55143,8 +55032,7 @@
           },
           "additionalProperties": false,
           "required": [
-            "kind",
-            "count"
+            "kind"
           ]
         }
       ]
@@ -55174,8 +55062,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "direction",
-                "distance"
+                "direction"
               ]
             }
           },
@@ -55204,7 +55091,14 @@
                   "description": "The distances along the frame's x, y, and z axes.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_Length_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_Length_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "minItems": 3,
                   "maxItems": 3
@@ -55277,8 +55171,7 @@
               },
               "additionalProperties": false,
               "required": [
-                "axis",
-                "angle"
+                "axis"
               ]
             }
           },
@@ -55341,10 +55234,7 @@
                   "$ref": "#/$defs/ScaleFactors"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "factors"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [
@@ -55564,7 +55454,14 @@
                   "description": "The transition distances along the edges.",
                   "type": "array",
                   "items": {
-                    "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               },
@@ -57252,8 +57149,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "vertex",
-        "radius"
+        "vertex"
       ]
     },
     "VertexBlendBoundary": {
@@ -57786,10 +57682,7 @@
                   "$ref": "#/$defs/PairElement"
                 }
               },
-              "additionalProperties": false,
-              "required": [
-                "distance"
-              ]
+              "additionalProperties": false
             }
           },
           "required": [

@@ -614,7 +614,7 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
             occurrences: vec![occurrence_path()],
             step: TransformStep::Translate {
                 direction: fixtures::direction_constructions().remove(0),
-                distance: Dimension::Literal(fixtures::length(25.0)),
+                distance: Some(Dimension::Literal(fixtures::length(25.0))),
             },
         },
         ArrangementMove {
@@ -625,7 +625,7 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
                     fixtures::axis_value(),
                 )
                 .remove(0),
-                angle: Dimension::Parameter(id("parameter", 1)),
+                angle: Some(Dimension::Parameter(id("parameter", 1))),
             },
         },
     ]

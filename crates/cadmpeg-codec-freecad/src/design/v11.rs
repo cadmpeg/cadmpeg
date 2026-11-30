@@ -642,7 +642,7 @@ fn scale_factors(factors: [f64; 3]) -> Option<ScaleFactors> {
         ScaleFactors::Uniform(Dimension::Literal(x))
     } else {
         ScaleFactors::PerAxis {
-            factors: [x, y, z].map(Dimension::Literal),
+            factors: [x, y, z].map(|factor| Some(Dimension::Literal(factor))),
             frame: None,
         }
     })

@@ -561,7 +561,7 @@ fn extrude(
     }
     let span = match end {
         Limit::Amount(amount) if symmetric => Span::Symmetric {
-            amount,
+            amount: Some(amount),
             measure: Some(SymmetricMeasure::Total),
         },
         end => Span::Between {
@@ -814,7 +814,7 @@ fn revolve(
                 .usage
                 .account(&["hasStartBound", "startBound", "angleBack"]);
             Span::Symmetric {
-                amount,
+                amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
             }
         }
@@ -1038,14 +1038,14 @@ fn sweep(
         .flag("hasScale")?
         .then(|| {
             Ok::<_, String>(ScalingLaw::Law(Law::Linear {
-                start: Dimension::Literal(FiniteReal::ONE),
-                end: signed(
+                start: Some(Dimension::Literal(FiniteReal::ONE)),
+                end: Some(signed(
                     source,
                     "scaleFactor",
                     context.owned(feature, &["ScaleFactor"]),
                     || source.quantity_value("scaleFactor", FiniteReal::new),
                     false,
-                )?,
+                )?),
             }))
         })
         .transpose()?;
