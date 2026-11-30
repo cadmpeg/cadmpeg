@@ -8,7 +8,7 @@ use super::picks::{self, Class};
 use super::{body, boolean_field, error, BooleanField, Site};
 use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
-use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
+use crate::design::feature::{Driver, Feature, FeatureOperation, OperationFamily};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Place, PlaceSet,
     PlacementBase, RigidGroup,
@@ -1037,6 +1037,117 @@ pub(super) fn check_component(
                 component.as_str()
             ),
         );
+    }
+}
+
+/// A driving feature is a feature of the design, in a scope other than the
+/// driven one's.
+pub(super) fn check_driven_by(
+    index: &DesignRecords<'_>,
+    feature: &Feature,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(Driver::Feature(driver)) = &feature.driven_by else {
+        return;
+    };
+    if !index.features.contains_key(driver.as_str()) {
+        error(
+            findings,
+            feature.id.as_str(),
+            crate::rule!(
+                "design.feature-driven-names-no-feature-design",
+                "the feature is driven by {}, which is no feature of the design",
+                driver.as_str()
+            ),
+        );
+        return;
+    }
+    let own = index.scope_of(MemberKey::Feature(feature.id.as_str()));
+    let driver_scope = index.scope_of(MemberKey::Feature(driver.as_str()));
+    if own.is_some() && own == driver_scope {
+        error(
+            findings,
+            feature.id.as_str(),
+            crate::rule!(
+                "design.feature-driven-feature-own-scope",
+                "the feature is driven by {}, a feature of its own scope",
+                driver.as_str()
+            ),
+        );
+    }
+}
+
+/// Part 10 (§6.7): "A feature whose `driven_by` names an assembly feature that
+/// holds no `Native` participants is a feature of the definition one of its
+/// `Definitions` participants resolves in." The definitions the driver's
+/// configuration overrides state are read with its own; a context with an
+/// unstated effect, or whose selections do not list their participants, is
+/// not checked.
+pub(super) fn check_driven_definition(
+    index: &DesignRecords<'_>,
+    feature: &Feature,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(Driver::Feature(driver)) = &feature.driven_by else {
+        return;
+    };
+    let Some(record) = index.features.get(driver.as_str()) else {
+        return;
+    };
+    let design = &index.ir.design;
+    let overrides = design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        )
+        .filter_map(|overrides| overrides.features.get(driver)?.definition.as_ref());
+    let mut targets = BTreeSet::new();
+    let mut stated = false;
+    for definition in std::iter::once(&record.definition).chain(overrides) {
+        let Some(context) = &definition.assembly else {
+            continue;
+        };
+        stated = true;
+        if context
+            .participants
+            .keys()
+            .any(|key| matches!(key, None | Some(ContextEffect::Native(_))))
+        {
+            return;
+        }
+        let Some(paths) = participant_paths(context, |key| {
+            matches!(key, Some(ContextEffect::Definitions))
+        }) else {
+            return;
+        };
+        targets.extend(
+            paths
+                .into_iter()
+                .filter_map(|path| path_prototype(index, path)),
+        );
+    }
+    let own = feature
+        .component
+        .as_ref()
+        .map(crate::ids::ProductDefinitionId::as_str)
+        .or_else(|| index.scope_of(MemberKey::Feature(feature.id.as_str())));
+    if let (true, Some(own)) = (stated, own) {
+        if !targets.contains(own) {
+            error(
+                findings,
+                feature.id.as_str(),
+                crate::rule!(
+                    "design.feature-driven-definitions-participants-resolve-no",
+                    "the feature is driven by {}, whose Definitions participants resolve in no definition it belongs to",
+                    driver.as_str()
+                ),
+            );
+        }
     }
 }
 

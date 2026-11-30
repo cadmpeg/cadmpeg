@@ -1290,6 +1290,8 @@ fn bind_with(
     })
     .unwrap();
     for (extrude, extrusion) in features.iter_mut().zip(extrusions) {
+        let bound = extrusion.profile != extrude.profile;
+        assert_eq!(extrusion.inferred, bound);
         extrude.profile = extrusion.profile;
     }
     losses

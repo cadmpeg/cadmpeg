@@ -298,6 +298,7 @@ fn resolved_item(stored: &Stored<'_>) -> Feature {
         definition: definition(operation::family(&stored.scope.kind())),
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some(stored.scope.id.clone()),
     }
 }
@@ -330,6 +331,7 @@ fn unprojected_item(
         )),
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some(timeline.id().clone()),
     }
 }

@@ -247,7 +247,6 @@ fn source_less_writer_writes_the_part_and_names_its_saved_properties() {
         target: AttributeTarget::Document.into(),
         name: "Saved".into(),
         values: vec![Some(AttributeValue::Integer(7))],
-        native_ref: None,
     });
     let plan = crate::test_support::plan_fixture_with_native_envelope(
         cadmpeg_ir::codec::write::EncodeInput::new(&ir, None),

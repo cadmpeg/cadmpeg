@@ -442,33 +442,24 @@ pub(crate) fn bind(
         }) = selected.get(&group.id)
         {
             let members = members(group, operands, identities);
+            let whole = unresolved.is_empty();
             group.selected = Some(DesignGroupSelection {
                 entity: DesignGroupEntity::Edge,
                 state_id: *state_id,
-                member_slots: member_slots(&members, slots, unresolved),
-                slots: if unresolved.is_empty() {
-                    slots.clone()
-                } else {
-                    Vec::new()
-                },
+                member_slots: member_slots(&members, slots, whole),
+                slots: if whole { slots.clone() } else { Vec::new() },
                 inferred: *inferred,
             });
         }
     }
 }
 
-/// The operand records of one member: the edge that they state alone, and
-/// their ids.
-struct Member<'a> {
-    own: Option<i64>,
-    ids: Vec<&'a str>,
-}
-
-fn members<'a>(
+/// The edge that the operand records of each member state alone.
+fn members(
     group: &DesignConstructionOperandGroup,
-    operands: &'a [DesignEdgeOperand],
-    identities: &'a [DesignEdgeIdentityOperand],
-) -> Vec<Member<'a>> {
+    operands: &[DesignEdgeOperand],
+    identities: &[DesignEdgeIdentityOperand],
+) -> Vec<Option<i64>> {
     let stream = native_stream(&group.id);
     group
         .members()
@@ -489,57 +480,24 @@ fn members<'a>(
                 operand.and_then(resolved_edge_operand),
                 identity.and_then(|identity| identity.resolved_edge_slot),
             ];
-            Member {
-                own: match stated {
-                    [Some(recipe), Some(identity)] if recipe != identity => None,
-                    [recipe, identity] => recipe.or(identity),
-                },
-                ids: operand
-                    .map(|operand| operand.id.as_str())
-                    .into_iter()
-                    .chain(identity.map(|identity| identity.id.as_str()))
-                    .collect(),
+            match stated {
+                [Some(recipe), Some(identity)] if recipe != identity => None,
+                [recipe, identity] => recipe.or(identity),
             }
         })
         .collect()
 }
 
-/// The edge of each member. An edge that no member states alone belongs to the
-/// member that is left, in member order, where a selection names the members
-/// that it leaves out.
-fn member_slots<T: AsRef<str>>(
-    members: &[Member<'_>],
-    slots: &[i64],
-    unresolved: &[T],
-) -> Vec<Option<i64>> {
-    let mut held = members
-        .iter()
-        .map(|member| member.own.filter(|slot| slots.contains(slot)))
-        .collect::<Vec<_>>();
-    let taken = held.iter().copied().flatten().collect::<BTreeSet<_>>();
-    let free = slots
-        .iter()
-        .copied()
-        .filter(|slot| !taken.contains(slot))
-        .collect::<Vec<_>>();
-    let open = members
-        .iter()
-        .enumerate()
-        .filter(|(index, member)| {
-            held[*index].is_none()
-                && !unresolved
-                    .iter()
-                    .any(|id| member.ids.contains(&id.as_ref()))
-        })
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let ordered = !unresolved.is_empty() || members.len() == 1;
-    if ordered && open.len() == free.len() {
-        for (index, slot) in open.into_iter().zip(free) {
-            held[index] = Some(slot);
-        }
+/// The selected edge of each member. The sole member of a `whole` set takes its
+/// sole edge. Other edges that no member states alone belong to the set.
+fn member_slots(members: &[Option<i64>], slots: &[i64], whole: bool) -> Vec<Option<i64>> {
+    if let ([None], [slot], true) = (members, slots, whole) {
+        return vec![Some(*slot)];
     }
-    held
+    members
+        .iter()
+        .map(|own| own.filter(|slot| slots.contains(slot)))
+        .collect()
 }
 
 #[cfg(test)]

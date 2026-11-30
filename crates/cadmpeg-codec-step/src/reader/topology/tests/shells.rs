@@ -435,14 +435,6 @@ fn a_failed_root_keeps_the_shell_a_second_root_built() {
     assert!(serde_json::to_string(&ir.model.appearance_bindings)
         .unwrap()
         .contains(&format!("\"{}\"", face.id.as_str())));
-    assert!(
-        ir.model
-            .appearance_bindings
-            .iter()
-            .any(|binding| binding.source_entity_id.as_deref() == Some("#30")),
-        "{:#?}",
-        ir.model.appearance_bindings
-    );
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::units::{Quantity, Unit as IrUnit, UnitFactor, UnitSymbol};
 
-pub(in crate::design) mod formula;
+pub(crate) mod formula;
 
 /// What a cell's content states.
 pub(super) enum CellContent<'a> {
@@ -181,7 +181,7 @@ fn value(text: &str) -> Option<CellValue> {
 /// A unit as `FreeCAD` writes it: its exponents of length, mass, angle, and
 /// time, its factor to their canonical units, and its symbols.
 #[derive(Debug, Clone)]
-pub(in crate::design) struct Unit {
+pub(crate) struct Unit {
     exponents: [i8; 4],
     scale: f64,
     compound: bool,
@@ -266,7 +266,7 @@ impl Unit {
     }
 
     /// The unit in neutral expression syntax.
-    pub(in crate::design) fn spelling(&self) -> Option<String> {
+    pub(crate) fn spelling(&self) -> Option<String> {
         let symbols = self.symbols.as_ref()?;
         let factors = symbols
             .iter()

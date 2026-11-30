@@ -26,7 +26,7 @@ pub(crate) fn valid_direction(direction: Vector3) -> bool {
     direction.norm().is_finite() && direction.norm() > f64::EPSILON
 }
 
-pub(super) fn parse_length_mm(value: &str) -> Option<Length> {
+pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
     let value = value.trim();
     let (value, display_length) = value
         .strip_prefix(['R', 'r', '\u{2300}', '\u{00d8}'])

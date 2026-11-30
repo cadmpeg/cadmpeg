@@ -87,7 +87,8 @@
             },
             "id": "nx:feature-history:feature#0000000000-0000000000",
             "name": "SKETCH",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000",
+            "unstated": "members"
           },
           {
             "definition": {
@@ -98,14 +99,36 @@
             },
             "id": "nx:feature-history:feature#0000000000-0000000001",
             "name": "SKETCH",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000001"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000001",
+            "unstated": "members"
           },
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "datum",
                 "value": {
-                  "family": "datum",
+                  "element": {
+                    "kind": "frame",
+                    "value": {
+                      "after": [],
+                      "inputs": [
+                        {
+                          "reference": {
+                            "kind": "picks",
+                            "value": {
+                              "at": {
+                                "kind": "input"
+                              },
+                              "picks": {
+                                "kind": "unread"
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "resolved_in": {}
+                    }
+                  },
                   "native_options": {},
                   "source_settings": {}
                 }
@@ -118,9 +141,30 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "datum",
                 "value": {
-                  "family": "datum",
+                  "element": {
+                    "kind": "plane",
+                    "value": {
+                      "after": [],
+                      "inputs": [
+                        {
+                          "reference": {
+                            "kind": "picks",
+                            "value": {
+                              "at": {
+                                "kind": "input"
+                              },
+                              "picks": {
+                                "kind": "unread"
+                              }
+                            }
+                          }
+                        }
+                      ],
+                      "resolved_in": {}
+                    }
+                  },
                   "native_options": {},
                   "source_settings": {}
                 }
@@ -133,9 +177,32 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "datum",
                 "value": {
-                  "family": "datum",
+                  "element": {
+                    "kind": "points",
+                    "value": [
+                      {
+                        "after": [],
+                        "inputs": [
+                          {
+                            "reference": {
+                              "kind": "picks",
+                              "value": {
+                                "at": {
+                                  "kind": "input"
+                                },
+                                "picks": {
+                                  "kind": "unread"
+                                }
+                              }
+                            }
+                          }
+                        ],
+                        "resolved_in": {}
+                      }
+                    ]
+                  },
                   "native_options": {},
                   "source_settings": {}
                 }
@@ -148,17 +215,29 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "draft",
                 "value": {
-                  "family": "draft",
                   "native_options": {},
+                  "sets": [
+                    {
+                      "faces": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "unread"
+                        }
+                      }
+                    }
+                  ],
                   "source_settings": {}
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000005",
             "name": "DRAFT",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000005"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000005",
+            "unstated": "members"
           },
           {
             "definition": {
@@ -208,69 +287,127 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "extrude",
                 "value": {
-                  "family": "extrude",
                   "native_options": {},
+                  "output": {},
+                  "profile": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
                   "source_settings": {}
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000009",
             "name": "EXTRUDE",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000009"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000009",
+            "unstated": "members"
           },
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "extrude",
                 "value": {
-                  "family": "extrude",
                   "native_options": {},
+                  "output": {},
+                  "profile": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
                   "source_settings": {}
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000010",
             "name": "EXTRUDE",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000010"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000010",
+            "unstated": "members"
           },
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "extrude",
                 "value": {
-                  "family": "extrude",
                   "native_options": {},
+                  "output": {},
+                  "profile": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
                   "source_settings": {}
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000011",
             "name": "EXTRUDE",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000011"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000011",
+            "unstated": "members"
           },
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "primitive",
                 "value": {
-                  "family": "primitive",
                   "native_options": {},
+                  "output": {},
+                  "shape": {
+                    "kind": "box",
+                    "value": {
+                      "size": [
+                        null,
+                        null,
+                        null
+                      ]
+                    }
+                  },
                   "source_settings": {}
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000012",
             "name": "BLOCK",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000012"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000012",
+            "unstated": "members"
           },
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "curve",
                 "value": {
-                  "family": "curve",
+                  "definition": {
+                    "kind": "projection",
+                    "value": {
+                      "onto": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "unread"
+                        }
+                      },
+                      "source": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "unread"
+                        }
+                      }
+                    }
+                  },
                   "native_options": {},
                   "source_settings": {}
                 }
@@ -278,22 +415,48 @@
             },
             "id": "nx:feature-history:feature#0000000000-0000000013",
             "name": "CPROJ",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000013"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000013",
+            "unstated": "members"
           },
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "hole",
                 "value": {
-                  "family": "hole",
+                  "extent": {
+                    "kind": "through_all"
+                  },
                   "native_options": {},
+                  "positions": {
+                    "kind": "points",
+                    "value": {
+                      "points": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "unread"
+                        }
+                      }
+                    }
+                  },
+                  "series": [],
+                  "shape": {
+                    "far_chamfer": {},
+                    "head": {
+                      "kind": "plain"
+                    },
+                    "kind": "bore",
+                    "near_chamfer": {}
+                  },
                   "source_settings": {}
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000014",
             "name": "SIMPLE HOLE",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000014"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000014",
+            "unstated": "members"
           }
         ],
         "names": [],
@@ -4307,6 +4470,54 @@
             }
           },
           "message": "1 of 1 bounded offset-store control block(s) have no admitted complete grammar.",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.suppression-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no suppression state of the 15 NX feature operation(s).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.family-construction-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads the family and no operand of these NX feature operations: Geometry Instance (1), Pattern Feature (1), SKIN (1).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.construction-incomplete",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder does not read every operand of these NX feature operations: BLOCK (1), CPROJ (1), DATUM_CSYS (1), DATUM_PLANE (1), DRAFT (1), EXTRUDE (3), POINT (1), SIMPLE HOLE (1), SKETCH (2).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "sketch.native-semantics",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "3 NX sketch entit(ies) state their native class and no solved curve.",
           "severity": "warning"
         }
       ],

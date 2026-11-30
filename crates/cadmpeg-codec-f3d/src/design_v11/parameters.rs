@@ -298,6 +298,7 @@ fn record(
             Display::Radius => DimensionDisplay::Radius,
         }),
         tolerance: None,
+        decimals: None,
         comment: parameter.comment.clone(),
         native_options: NativeOptions::new(),
         source_settings,

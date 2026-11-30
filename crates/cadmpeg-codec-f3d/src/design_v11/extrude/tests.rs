@@ -12,7 +12,8 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::Exactness;
 
 use super::*;
 use crate::design_v11::body::tests::{
@@ -255,6 +256,43 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
     };
     document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![face])];
     document
+}
+
+/// The sketch of [`over_face`], with the one entity `rim`.
+fn add_sketch(document: &mut Document) -> SketchId {
+    let placement = &document.records.design_sketch_placements[0];
+    let sketch = crate::ids::neutral_sketch_id(placement);
+    document.sketches.records = vec![Sketch {
+        id: sketch.clone(),
+        owner: document.id(),
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    }];
+    document.sketches.entities = vec![SketchEntity {
+        id: SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
+        sketch: sketch.clone(),
+        definition: EntityDefinition::Defined {
+            form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
+                "f3d:rim"
+            ))),
+            solved: None,
+        },
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    }];
+    sketch
 }
 
 const UP: Vector3 = Vector3 {
@@ -690,11 +728,154 @@ fn the_taper_of_a_cut_is_an_option_and_a_zero_taper_is_none() {
 fn the_wall_thickness_is_an_option() {
     let document = length(document(DISTANCE), "AlongDistance", 8.0);
     let stated = length(document, "Side1WallThickness", 1.0).stated();
-    assert!(stated.complete());
+    assert!(stated.marked && stated.lost("the wall thickness"));
     assert_eq!(
         extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1WallThickness")],
         NativeOption::Length(parameter(1))
     );
+}
+
+/// A taper of a side that the extent does not have has no field.
+#[test]
+fn a_taper_of_no_side_is_not_stated() {
+    for extent in [
+        DesignExtrudeExtent::OneSidedDistance,
+        DesignExtrudeExtent::SymmetricDistance,
+        DesignExtrudeExtent::TwoSidedDistance,
+    ] {
+        let document = length(document(to(extent)), "AlongDistance", 8.0);
+        let document = length(document, "AgainstDistance", -3.0);
+        let document = angle(document, "TaperAngle", 0.1);
+        let stated = angle(document, "Side2TaperAngle", 0.2).stated();
+        assert!(stated.marked && stated.lost("the taper"), "{extent:?}");
+        assert_eq!(extrude(&stated).draft, None);
+    }
+}
+
+/// Each state that the operation does not hold marks the feature.
+#[test]
+fn a_stored_number_that_is_not_read_is_not_stated() {
+    let document = || length(super::tests::document(DISTANCE), "AlongDistance", 8.0);
+    assert!(document().stated().complete());
+    let repeated = angle(angle(document(), "TaperAngle", 0.1), "TaperAngle", 0.2);
+    let kind = length(document(), "TaperAngle", 0.1);
+    let text = ParameterValue::Text("wide".to_owned());
+    let text = document().parameter("TaperAngle", ANGLE, text);
+    for document in [repeated, kind, text] {
+        let stated = document.stated();
+        assert!(stated.marked && stated.lost("TaperAngle"));
+        assert_eq!(extrude(&stated).draft, None);
+    }
+    for role in ["ProfileOffset", "Side1Offset", "Side2Offset"] {
+        assert!(length(document(), role, 0.0).stated().complete());
+        let stated = length(document(), role, 2.0).stated();
+        assert!(stated.marked && stated.lost(role));
+    }
+    let stated = length(document(), "AgainstDistance", 2.0).stated();
+    assert!(stated.marked && stated.lost("AgainstDistance"));
+    let stated = length(document(), "SideThreeOffset", 2.0).stated();
+    assert!(stated.marked && stated.lost("a parameter of another role"));
+}
+
+/// A number has one value in its parameter and in its fixed lane.
+#[test]
+fn a_number_that_disagrees_with_its_fixed_lane_is_not_stated() {
+    for (lane, marked) in [(0.1, false), (0.2, true)] {
+        let mut stored = stored(DISTANCE);
+        stored.fixed_extrude_parameters = Some(
+            json::from_value(cadmpeg_core::json!({
+                "taper_angle": { "value": lane, "record_index": 20, "value_offset": 2 }
+            }))
+            .unwrap(),
+        );
+        let document = length(with(extrusion(stored)), "AlongDistance", 8.0);
+        let stated = angle(document, "TaperAngle", 0.1).stated();
+        assert_eq!(stated.marked, marked);
+        assert_eq!(stated.lost("TaperAngle"), marked);
+    }
+}
+
+#[test]
+fn a_group_that_no_limit_and_no_start_reads_is_not_stated() {
+    let offset = Form {
+        start: DesignExtrudeStart::OffsetProfilePlane,
+        ..DISTANCE
+    };
+    let start = || faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+    let bodies = || group(1, 120, &[121], DesignOperandRole::BODIES_A);
+    for (form, held, operand) in [
+        (DISTANCE, start(), "the start faces"),
+        (offset, start(), "the start faces"),
+        (DISTANCE, end(1, 120, 121), "the end faces"),
+        (DISTANCE, bodies(), "the bodies of a new body"),
+    ] {
+        let document = length(document(form), "AlongDistance", 8.0);
+        let document = length(
+            document,
+            "ProfileOffset",
+            if form.start == offset.start { 2.0 } else { 0.0 },
+        );
+        let stated = document.groups([held]).stated();
+        assert!(stated.marked && stated.lost(operand), "{operand}");
+    }
+}
+
+/// A group of bodies does not take the place of the face that the offset of a
+/// start on no face is for.
+#[test]
+fn a_start_on_no_face_is_an_offset_only_before_a_face() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..to(DesignExtrudeExtent::OneSidedToFace)
+    };
+    let bodies = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    for (held, offset) in [(end(1, 120, 121), true), (bodies, false)] {
+        let document = length(document(form), "ProfileOffset", 2.0);
+        let stated = document.groups([held]).stated();
+        let origin = extrude(&stated).origin.as_ref();
+        assert_eq!(matches!(origin, Some(ExtrudeOrigin::Offset(_))), offset);
+    }
+}
+
+#[test]
+fn the_offset_of_an_inclined_target_is_an_option() {
+    let inclined = Vector3::new(0.8, 0.0, 0.6);
+    let form = to(DesignExtrudeExtent::OneSidedToFace);
+    let document = over_face(form, inclined, false).groups([end(1, 120, 121)]);
+    let stated = length(document, "Side1Offset", 2.0).stated();
+    assert!(!stated.marked && stated.lost("the side of a target offset"));
+    assert_eq!(target(limits(&stated).1).1, None);
+    assert_eq!(
+        extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1Offset")],
+        NativeOption::Length(parameter(0))
+    );
+}
+
+/// A part of a sketch that the states show is computed. A whole sketch is what
+/// the records name.
+#[test]
+fn a_profile_that_the_states_show_has_an_exactness() {
+    let rim = SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap();
+    for (inferred, exactness) in [(false, Exactness::Derived), (true, Exactness::Inferred)] {
+        let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+        add_sketch(&mut document);
+        document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+            profile: Some(DesignSelectedProfile::Entities(vec![rim.clone()])),
+            axis: None,
+            inferred,
+        });
+        let stated = document.stated();
+        let profile = json::to_value(&extrude(&stated).profile).unwrap();
+        assert_eq!(stated.inexact(), [(profile, exactness)]);
+        let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+        let sketch = add_sketch(&mut document);
+        document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+            profile: Some(DesignSelectedProfile::Sketch(sketch)),
+            axis: None,
+            inferred,
+        });
+        assert!(document.stated().marks.is_empty());
+    }
 }
 
 #[test]
@@ -759,6 +940,7 @@ fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
     extrusion.swept_selection = Some(DesignSweptSelection {
         profile: Some(DesignSelectedProfile::Sketch(sketch)),
         axis: None,
+        inferred: false,
     });
     let stated = with(extrusion).stated();
     assert_eq!(names(&extrude(&stated).profile), [101]);
@@ -768,8 +950,7 @@ fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
 #[test]
 fn a_profile_names_the_regions_that_its_operand_selects() {
     let mut document = over_face(DISTANCE, UP, false);
-    let placement = &document.records.design_sketch_placements[0];
-    let sketch = crate::ids::neutral_sketch_id(placement);
+    let sketch = add_sketch(&mut document);
     let region = cadmpeg_core::json!({
         "outer": [{"entity": "f3d:model:sketch-entity#rim"}], "holes": []
     });
@@ -777,36 +958,6 @@ fn a_profile_names_the_regions_that_its_operand_selects() {
         "record_index": 11, "byte_offset": 0, "class_tag": "301", "region_count_offset": 0,
         "regions": [], "companion_class_tag": "302", "companion_byte_offset": 0
     });
-    document.sketches.records = vec![Sketch {
-        id: sketch.clone(),
-        owner: document.id(),
-        name: None,
-        plane: SketchPlane::Block,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
-    document.sketches.entities = vec![SketchEntity {
-        id: SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
-        sketch: sketch.clone(),
-        definition: EntityDefinition::Defined {
-            form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
-                "f3d:rim"
-            ))),
-            solved: None,
-        },
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
     let scope = &mut document.records.design_parameter_scopes[0];
     let operand = scope.extrude_mut().unwrap().extrude_profile.as_mut();
     operand.unwrap().region_selection = Some(json::from_value(selection).unwrap());

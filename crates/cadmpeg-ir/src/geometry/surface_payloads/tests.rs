@@ -4,7 +4,7 @@ use cadmpeg_core::serde_erase::json;
 
 use super::{OffsetSurfaceConstruction, SubSurfaceConstruction, SubsetSurfaceConstruction};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use crate::geometry::{LegacyExtensionFlags, OffsetExtension};
+use crate::geometry::{LegacyExtensionFlags, OffsetAsm};
 use crate::ids::SurfaceId;
 
 mod range_admissions;
@@ -72,10 +72,9 @@ fn offset_distance_mutation_preserves_the_previous_value_on_rejection() {
     let mut payload = OffsetSurfaceConstruction::try_new(
         support(),
         -2.0,
-        None,
-        None,
-        false,
-        OffsetExtension::Legacy {
+        OffsetAsm::Legacy {
+            u_sense: 0,
+            v_sense: 0,
             flags: LegacyExtensionFlags::Absent {},
             cache: None,
         },
@@ -89,10 +88,7 @@ fn offset_distance_mutation_preserves_the_previous_value_on_rejection() {
                 crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     previous.support().clone(),
                     replacement,
-                    *previous.u_sense(),
-                    *previous.v_sense(),
-                    previous.linear_support_extension(),
-                    previous.extension().to_raw(),
+                    previous.asm().expect("stated ASM form").to_raw(),
                 )
             })
         }
@@ -105,10 +101,7 @@ fn offset_distance_mutation_preserves_the_previous_value_on_rejection() {
             crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                 previous.support().clone(),
                 replacement,
-                *previous.u_sense(),
-                *previous.v_sense(),
-                previous.linear_support_extension(),
-                previous.extension().to_raw(),
+                previous.asm().expect("stated ASM form").to_raw(),
             )
         })
     }
@@ -133,33 +126,52 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         tail_flag: false,
         trailing_flags: Vec::new(),
     };
-    let offset = |extension| {
-        OffsetSurfaceConstruction::try_new(support(), 1.0, None, None, false, extension).unwrap()
-    };
-    let legacy = offset(OffsetExtension::Legacy {
+    let offset = |asm| OffsetSurfaceConstruction::try_new(support(), 1.0, asm).unwrap();
+    let neutral =
+        OffsetSurfaceConstruction::neutral(support(), crate::scalar::FiniteReal::new(1.0).unwrap());
+    let legacy = offset(OffsetAsm::Legacy {
+        u_sense: 0,
+        v_sense: 0,
         flags: LegacyExtensionFlags::Enabled {
             secondary: true,
             tertiary: None,
         },
         cache: None,
     });
-    let revision = offset(OffsetExtension::Revision {
+    let revision = offset(OffsetAsm::Revision {
         form: Box::new(form.clone()),
     });
 
+    let neutral_wire = json::to_value(&neutral).unwrap();
+    assert!(neutral_wire.get("asm").is_none());
+    assert!(neutral_wire.get("u_sense").is_none());
+    assert!(neutral_wire.get("linear_support_extension").is_none());
+    assert!(neutral_wire.get("extension").is_none());
     let legacy_wire = json::to_value(&legacy).unwrap();
+    let extended_wire = json::to_value(neutral.with_linear_support_extension(true)).unwrap();
+    assert_eq!(extended_wire["linear_support_extension"], true);
+    assert!(extended_wire.get("asm").is_none());
+    assert_eq!(legacy_wire["asm"]["kind"], cadmpeg_core::json!("legacy"));
     assert_eq!(
-        legacy_wire["extension"]["kind"],
-        cadmpeg_core::json!("legacy")
-    );
-    assert_eq!(
-        legacy_wire["extension"]["flags"],
+        legacy_wire["asm"]["flags"],
         cadmpeg_core::json!({"kind": "enabled", "secondary": true})
     );
     assert!(legacy_wire.get("extension_flags").is_none());
+    let mut null_asm = neutral_wire;
+    null_asm["asm"] = cadmpeg_core::json!(null);
+    let error = json::from_value::<OffsetSurfaceConstruction>(null_asm)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("asm"), "{error}");
+    let mut both_homes = legacy_wire.clone();
+    both_homes["cache"] = cadmpeg_core::json!({"fit_tolerance": 1.0e-5});
+    let error = json::from_value::<OffsetSurfaceConstruction>(both_homes)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("fit tolerance"), "{error}");
     let revision_wire = json::to_value(&revision).unwrap();
     assert_eq!(
-        revision_wire["extension"]["kind"],
+        revision_wire["asm"]["kind"],
         cadmpeg_core::json!("revision")
     );
     assert!(revision_wire.get("extension_flags").is_none());
@@ -174,8 +186,8 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
     );
 
     let mut legacy_with_form = legacy_wire;
-    legacy_with_form["extension"]["flags"] = cadmpeg_core::json!({"kind": "absent"});
-    legacy_with_form["extension"]["form"] = json::to_value(&form).unwrap();
+    legacy_with_form["asm"]["flags"] = cadmpeg_core::json!({"kind": "absent"});
+    legacy_with_form["asm"]["form"] = json::to_value(&form).unwrap();
     let error = json::from_value::<OffsetSurfaceConstruction>(legacy_with_form)
         .unwrap_err()
         .to_string();
@@ -199,7 +211,7 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
     }
 
     let mut short_run = revision_wire;
-    short_run["extension"]["form"]["flags"] = cadmpeg_core::json!([true, true, true]);
+    short_run["asm"]["form"]["flags"] = cadmpeg_core::json!([true, true, true]);
     let error = json::from_value::<OffsetSurfaceConstruction>(short_run)
         .unwrap_err()
         .to_string();
@@ -228,56 +240,81 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
         tail_flag: false,
         trailing_flags: Vec::new(),
     };
-    let legacy = ExactSurfacePayload::try_new(ExactSpline::Legacy {
-        ranges: [[0.0, 1.0]; 2],
-        extension: 0,
-        cache: None,
-    })
-    .unwrap();
+    let unstated = ExactSurfacePayload::try_new(Some([[0.0, 1.0]; 2]), None).unwrap();
     let interval = crate::topology::IncreasingParameterInterval::between(
         crate::scalar::FiniteReal::new(0.0).unwrap(),
         crate::scalar::FiniteReal::new(1.0).unwrap(),
     )
     .unwrap();
     assert_eq!(
-        ExactSurfacePayload::from_legacy_intervals(interval, interval, 0, None),
-        legacy
+        ExactSurfacePayload::from_intervals(interval, interval),
+        unstated
     );
-    let revision = ExactSurfacePayload::try_new(ExactSpline::Revision {
+    let legacy_spline = ExactSpline::Legacy {
+        extension: 0,
+        cache: None,
+    };
+    let legacy =
+        ExactSurfacePayload::try_new(Some([[0.0, 1.0]; 2]), Some(legacy_spline.clone())).unwrap();
+    let revision_spline = ExactSpline::Revision {
         intervals: [[Some(0.0), Some(1.0)]; 2],
         extension: 0,
         form: Box::new(form.clone()),
-    })
-    .unwrap();
+    };
+    let revision = ExactSurfacePayload::try_new(None, Some(revision_spline.clone())).unwrap();
 
+    let unstated_wire = json::to_value(&unstated).unwrap();
+    assert_eq!(
+        unstated_wire,
+        cadmpeg_core::json!({"parameter_ranges": [[0.0, 1.0], [0.0, 1.0]]})
+    );
     let legacy_wire = json::to_value(&legacy).unwrap();
-    assert_eq!(legacy_wire["spline"]["kind"], cadmpeg_core::json!("legacy"));
-    assert!(legacy_wire.get("parameters").is_none());
-    assert!(legacy_wire.get("revision_form").is_none());
+    assert_eq!(
+        legacy_wire,
+        cadmpeg_core::json!({
+            "parameter_ranges": [[0.0, 1.0], [0.0, 1.0]],
+            "asm": {"kind": "legacy", "extension": 0}
+        })
+    );
     let revision_wire = json::to_value(&revision).unwrap();
     assert_eq!(
-        revision_wire["spline"]["kind"],
+        revision_wire["asm"]["kind"],
         cadmpeg_core::json!("revision")
     );
-    assert!(revision_wire["spline"].get("form").is_some());
-    assert_eq!(
-        json::from_value::<ExactSurfacePayload>(legacy_wire.clone()).unwrap(),
-        legacy
-    );
-    assert_eq!(
-        json::from_value::<ExactSurfacePayload>(revision_wire.clone()).unwrap(),
-        revision
-    );
+    assert!(revision_wire.get("parameter_ranges").is_none());
+    for (wire, payload) in [
+        (&unstated_wire, &unstated),
+        (&legacy_wire, &legacy),
+        (&revision_wire, &revision),
+    ] {
+        assert_eq!(
+            &json::from_value::<ExactSurfacePayload>(wire.clone()).unwrap(),
+            payload
+        );
+    }
+
+    // One record states the rectangle, and one states the tolerance.
+    assert!(ExactSurfacePayload::try_new(None, None).is_err());
+    assert!(ExactSurfacePayload::try_new(None, Some(legacy_spline)).is_err());
+    assert!(ExactSurfacePayload::try_new(Some([[0.0, 1.0]; 2]), Some(revision_spline)).is_err());
+    let cache = cadmpeg_core::json!({"fit_tolerance": 0.5});
+    let mut own_cache = unstated_wire;
+    own_cache["cache"] = cache.clone();
+    let own_cache = json::from_value::<ExactSurfacePayload>(own_cache).unwrap();
+    assert_eq!(own_cache.legacy_cache().unwrap().fit_tolerance.get(), 0.5);
+    let mut both = legacy_wire.clone();
+    both["cache"] = cache;
+    assert!(json::from_value::<ExactSurfacePayload>(both).is_err());
 
     let mut legacy_with_form = legacy_wire;
-    legacy_with_form["spline"]["form"] = json::to_value(&form).unwrap();
+    legacy_with_form["asm"]["form"] = json::to_value(&form).unwrap();
     let error = json::from_value::<ExactSurfacePayload>(legacy_with_form)
         .unwrap_err()
         .to_string();
     assert!(error.contains("form"), "{error}");
 
     let mut revision_without_form = revision_wire;
-    revision_without_form["spline"]
+    revision_without_form["asm"]
         .as_object_mut()
         .unwrap()
         .remove("form");
@@ -291,15 +328,8 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
 fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
     use super::{CompoundSurfacePayload, ExactSurfacePayload};
     use crate::geometry::procedural_curves::CompoundComponent;
-    use crate::geometry::procedural_surfaces::ExactSpline;
 
-    let exact = |range| {
-        ExactSurfacePayload::try_new(ExactSpline::Legacy {
-            ranges: [range, [0.0, 1.0]],
-            extension: 0,
-            cache: None,
-        })
-    };
+    let exact = |range| ExactSurfacePayload::try_new(Some([range, [0.0, 1.0]]), None);
     let valid = ProceduralSurfaceDefinition::Exact(exact([1.0, 1.0]).unwrap());
     let wire = json::to_value(&valid).unwrap();
     assert_eq!(
@@ -310,7 +340,7 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
         assert!(exact(range).is_err());
     }
     let mut invalid = wire;
-    invalid["spline"]["ranges"][0] = cadmpeg_core::json!([2.0, 1.0]);
+    invalid["parameter_ranges"][0] = cadmpeg_core::json!([2.0, 1.0]);
     assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
     assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_ok());
     for parameter in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -327,36 +357,38 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
 
 #[test]
 fn loft_payload_admits_only_finite_entries_and_bridge_doubles() {
-    use super::LoftSurfacePayload;
+    use super::{LoftClosure, LoftLayout, LoftSurfacePayload};
     use crate::geometry::lofts::{LoftBridgeToken, LoftPath, LoftSection, LoftSectionEntry};
-    use crate::geometry::procedural_surfaces::SplineSurfaceParameters;
 
+    let sections = |parameter| {
+        [
+            LoftSection {
+                entries: vec![LoftSectionEntry {
+                    parameter,
+                    profile: Vec::new(),
+                    path: LoftPath {
+                        path: None,
+                        auxiliaries: Vec::new(),
+                        flag: 0,
+                    },
+                }],
+            },
+            LoftSection {
+                entries: Vec::new(),
+            },
+        ]
+    };
     let loft = |parameter, bridge| {
         LoftSurfacePayload::try_new(
-            [
-                LoftSection {
-                    entries: vec![LoftSectionEntry {
-                        parameter,
-                        profile: Vec::new(),
-                        path: LoftPath {
-                            path: None,
-                            auxiliaries: Vec::new(),
-                            flag: 0,
-                        },
-                    }],
-                },
-                LoftSection {
-                    entries: Vec::new(),
-                },
-            ],
-            SplineSurfaceParameters::OrderedRanges {
+            sections(parameter),
+            LoftLayout::Legacy {
                 ranges: [[0.0, 0.0], [0.0, 1.0]],
+                closures: [LoftClosure::Open {}; 2],
+                singularities: [0; 2],
+                mode: 0,
+                bridge: vec![LoftBridgeToken::Double(bridge)],
+                cache: None,
             },
-            [0; 2],
-            [0; 2],
-            0,
-            vec![LoftBridgeToken::Double(bridge)],
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
         )
     };
     let valid = ProceduralSurfaceDefinition::Loft(loft(-1.0, -2.0).unwrap());
@@ -370,7 +402,7 @@ fn loft_payload_admits_only_finite_entries_and_bridge_doubles() {
         assert!(loft(0.0, value).is_err());
     }
     let mut invalid = wire;
-    invalid["parameters"]["ranges"][0] = cadmpeg_core::json!([1.0, 0.0]);
+    invalid["layout"]["ranges"][0] = cadmpeg_core::json!([1.0, 0.0]);
     assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
 }
 
@@ -444,15 +476,14 @@ fn a_compound_loft_scale_member_direction_is_refused_by_the_payload_admission() 
 #[test]
 fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admissions() {
     use super::{
-        LoftSurfacePayload, LoftSurfacePayloadWire, NetSurfacePayload, NetSurfacePayloadWire,
+        LoftClosure, LoftLayout, LoftSurfacePayload, LoftSurfacePayloadWire, NetSurfacePayload,
+        NetSurfacePayloadWire,
     };
     use crate::geometry::laws::LawFormula;
-    use crate::geometry::legacy_cache::CacheContract;
     use crate::geometry::lofts::{
         LoftMemberForm, LoftPath, LoftPathCurve, LoftProfileMember, LoftSection, LoftSectionEntry,
         LoftSubdata,
     };
-    use crate::geometry::procedural_surfaces::SplineSurfaceParameters;
     use crate::geometry::skin_surfaces::NetSurfaceConstruction;
     use crate::ids::CurveId;
     use crate::math::Vector3;
@@ -505,29 +536,21 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
             },
         ]
     };
-    let parameters = || SplineSurfaceParameters::OrderedRanges {
+    let legacy = || LoftLayout::Legacy {
         ranges: [[0.0, 1.0], [0.0, 1.0]],
+        closures: [LoftClosure::Open {}; 2],
+        singularities: [0; 2],
+        mode: 0,
+        bridge: Vec::new(),
+        cache: None,
     };
     let loft = |support_direction, pair_direction| {
-        LoftSurfacePayload::try_new(
-            sections(support_direction, pair_direction),
-            parameters(),
-            [0; 2],
-            [0; 2],
-            0,
-            Vec::new(),
-            CacheContract::from_form(None),
-        )
+        LoftSurfacePayload::try_new(sections(support_direction, pair_direction), legacy())
     };
     let loft_wire = |support_direction, pair_direction| {
         LoftSurfacePayload::try_from(LoftSurfacePayloadWire {
             sections: sections(support_direction, pair_direction),
-            parameters: parameters(),
-            closures: [0; 2],
-            singularities: [0; 2],
-            mode: 0,
-            bridge: Vec::new(),
-            cache: CacheContract::from_form(None),
+            layout: legacy(),
         })
     };
     let construction = |support_direction, pair_direction| {
@@ -593,15 +616,14 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
 #[test]
 fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
     use super::{
-        LoftSurfacePayload, LoftSurfacePayloadWire, NetSurfacePayload, NetSurfacePayloadWire,
+        LoftClosure, LoftLayout, LoftSurfacePayload, LoftSurfacePayloadWire, NetSurfacePayload,
+        NetSurfacePayloadWire,
     };
     use crate::geometry::laws::LawFormula;
-    use crate::geometry::legacy_cache::CacheContract;
     use crate::geometry::lofts::{
         LoftMemberForm, LoftPath, LoftPathCurve, LoftProfileMember, LoftRevisionForm, LoftSection,
         LoftSectionEntry, LoftSubdata, LoftSubdataRow,
     };
-    use crate::geometry::procedural_surfaces::SplineSurfaceParameters;
     use crate::geometry::revision_forms::{RevisionCacheForm, RevisionSurfaceParameterization};
     use crate::geometry::skin_surfaces::NetSurfaceConstruction;
     use crate::ids::CurveId;
@@ -618,6 +640,7 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
         u_interval: [Option<f64>; 2],
         v_interval: [Option<f64>; 2],
         discontinuity: f64,
+        intervals: [[Option<f64>; 2]; 2],
     }
     let admitted = Fields {
         extra: Some([0.0, 1.0]),
@@ -627,6 +650,7 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
         u_interval: [Some(0.0), Some(1.0)],
         v_interval: [None, Some(2.0)],
         discontinuity: 3.0,
+        intervals: [[Some(0.0), Some(1.0)], [None, Some(4.0)]],
     };
     let curve = || CurveId::mint("synthetic:test:curve#profile").unwrap();
     // `extra` is stored by the table form only; type 211 has no row to carry it.
@@ -674,53 +698,39 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
             },
         ]
     };
-    let cache = |fields: Fields| {
-        CacheContract::from_form(Some(LoftRevisionForm {
-            revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
-            flags: [false; 4],
-            ints: [0; 2],
-            cache: RevisionCacheForm::Parameterization(RevisionSurfaceParameterization {
-                u_interval: fields.u_interval,
-                v_interval: fields.v_interval,
-                u_closure: 0,
-                v_closure: 0,
-                u_singularity: 0,
-                v_singularity: 0,
-            }),
-            discontinuities: [
-                vec![fields.discontinuity],
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            ],
-            tail_flag: false,
-        }))
-    };
-    let parameters = || SplineSurfaceParameters::OrderedRanges {
-        ranges: [[0.0, 1.0], [0.0, 1.0]],
-    };
-    let loft = |fields: Fields| {
-        LoftSurfacePayload::try_new(
-            sections(fields),
-            parameters(),
-            [0; 2],
-            [0; 2],
-            0,
+    let form = |fields: Fields| LoftRevisionForm {
+        revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
+        flags: [false; 4],
+        ints: [0; 2],
+        cache: RevisionCacheForm::Parameterization(RevisionSurfaceParameterization {
+            u_interval: fields.u_interval,
+            v_interval: fields.v_interval,
+            u_closure: 0,
+            v_closure: 0,
+            u_singularity: 0,
+            v_singularity: 0,
+        }),
+        discontinuities: [
+            vec![fields.discontinuity],
             Vec::new(),
-            cache(fields),
-        )
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ],
+        tail_flag: false,
     };
+    let layout = |fields: Fields| LoftLayout::Revision {
+        closures: fields.intervals.map(|interval| LoftClosure::Closed {
+            interval: Some(interval),
+        }),
+        form: Box::new(form(fields)),
+    };
+    let loft = |fields: Fields| LoftSurfacePayload::try_new(sections(fields), layout(fields));
     let loft_wire = |fields: Fields| {
         LoftSurfacePayload::try_from(LoftSurfacePayloadWire {
             sections: sections(fields),
-            parameters: parameters(),
-            closures: [0; 2],
-            singularities: [0; 2],
-            mode: 0,
-            bridge: Vec::new(),
-            cache: cache(fields),
+            layout: layout(fields),
         })
     };
     // The net construction states no revision cache form, so it carries the
@@ -746,7 +756,7 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
 
     let definition = ProceduralSurfaceDefinition::Loft(loft(admitted).unwrap());
     let wire = json::to_value(&definition).unwrap();
-    assert_positive_revision_lane(&wire, "/cache/form/revision");
+    assert_positive_revision_lane(&wire, "/layout/form/revision");
     let entry = &wire["sections"][0]["entries"][0];
     let member = &entry["profile"][0];
     assert_eq!(
@@ -766,15 +776,22 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
         cadmpeg_core::json!([null, 1.0])
     );
     assert_eq!(
-        wire["cache"]["form"]["cache"]["u_interval"],
+        wire["layout"]["form"]["cache"]["u_interval"],
         cadmpeg_core::json!([0.0, 1.0])
     );
     assert_eq!(
-        wire["cache"]["form"]["cache"]["v_interval"],
+        wire["layout"]["form"]["cache"]["v_interval"],
         cadmpeg_core::json!([null, 2.0])
     );
     assert_eq!(
-        wire["cache"]["form"]["discontinuities"][0],
+        wire["layout"]["closures"],
+        cadmpeg_core::json!([
+            {"kind": "closed", "interval": [0.0, 1.0]},
+            {"kind": "closed", "interval": [null, 4.0]}
+        ])
+    );
+    assert_eq!(
+        wire["layout"]["form"]["discontinuities"][0],
         cadmpeg_core::json!([3.0])
     );
     assert_eq!(
@@ -823,6 +840,10 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
             },
             Fields {
                 discontinuity: value,
+                ..admitted
+            },
+            Fields {
+                intervals: [[Some(0.0), None], [None, Some(value)]],
                 ..admitted
             },
         ] {
@@ -990,10 +1011,7 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
         OffsetSurfaceConstruction::try_new(
             support(),
             1.0,
-            None,
-            None,
-            false,
-            OffsetExtension::Revision {
+            OffsetAsm::Revision {
                 form: Box::new(offset_form(fields)),
             },
         )
@@ -1003,10 +1021,12 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
         extension: 0,
         form: Box::new(form(fields)),
     };
-    let exact = |fields: Fields| ExactSurfacePayload::try_new(spline(fields));
+    let exact = |fields: Fields| ExactSurfacePayload::try_new(None, Some(spline(fields)));
     let exact_wire = |fields: Fields| {
         ExactSurfacePayload::try_from(ExactSurfacePayloadWire {
-            spline: spline(fields),
+            parameter_ranges: None,
+            cache: None,
+            asm: Some(spline(fields)),
         })
     };
     let deformable_construction = |fields: Fields| {
@@ -1031,8 +1051,8 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
 
     let definition = ProceduralSurfaceDefinition::Exact(exact(admitted).unwrap());
     let wire = json::to_value(&definition).unwrap();
-    assert_positive_revision_lane(&wire, "/spline/form/revision");
-    let stored = &wire["spline"]["form"];
+    assert_positive_revision_lane(&wire, "/asm/form/revision");
+    let stored = &wire["asm"]["form"];
     assert_eq!(
         stored["support_bounds"],
         cadmpeg_core::json!([0.0, null, 1.0, null])
@@ -1338,7 +1358,6 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
 fn the_blend_admission_refuses_a_non_finite_radius_law() {
     use super::{BlendSurfacePayload, BlendSurfacePayloadWire};
     use crate::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
-    use crate::geometry::legacy_cache::CacheContract;
 
     let blend_new = |radius: BlendRadiusLaw| {
         BlendSurfacePayload::try_new(
@@ -1346,7 +1365,7 @@ fn the_blend_admission_refuses_a_non_finite_radius_law() {
             None,
             radius,
             BlendCrossSection::Circular,
-            CacheContract::legacy(),
+            None,
         )
     };
     let blend_wire = |radius: BlendRadiusLaw| {
@@ -1355,7 +1374,7 @@ fn the_blend_admission_refuses_a_non_finite_radius_law() {
             spine: None,
             radius,
             cross_section: BlendCrossSection::Circular,
-            cache: CacheContract::legacy(),
+            cache: None,
         })
     };
 
@@ -1432,7 +1451,6 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
         admit_revolution_axis, RevolutionSurfaceConstruction, RevolutionSurfaceConstructionWire,
     };
     use crate::features::geometry::FinitePoint3;
-    use crate::geometry::legacy_cache::CacheContract;
     use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
@@ -1447,7 +1465,7 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
         angular_parameter_interval: None,
         parameter_interval: None,
         transposed: false,
-        cache: CacheContract::from_form(None),
+        cache: None,
     };
     let admitted = RevolutionSurfaceConstruction::try_new(
         directrix.clone(),
@@ -1456,7 +1474,7 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
         None,
         None,
         false,
-        CacheContract::from_form(None),
+        None,
     )
     .unwrap();
     let admitted_wire =
@@ -1506,7 +1524,7 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
             None,
             None,
             false,
-            CacheContract::from_form(None),
+            None,
         )
         .unwrap()
     );
@@ -1538,7 +1556,6 @@ fn admitted_revolution_axis_keeps_its_finite_origin_and_unit_refusal() {
 fn a_revolution_replaces_its_origin_and_keeps_the_admitted_fields() {
     use super::RevolutionSurfaceConstruction;
     use crate::features::geometry::FinitePoint3;
-    use crate::geometry::legacy_cache::CacheContract;
     use crate::ids::CurveId;
     use crate::math::Point3;
     use crate::units::UnitVector3;
@@ -1552,7 +1569,7 @@ fn a_revolution_replaces_its_origin_and_keeps_the_admitted_fields() {
             Some([1.0, 3.0]),
             Some([-1.0, 4.0]),
             true,
-            CacheContract::from_form(None),
+            None,
         )
         .unwrap()
     };
@@ -1587,7 +1604,7 @@ fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
     let raw = |angular: [f64; 2],
                angular_parameter: Option<[f64; 2]>,
                parameter: Option<[f64; 2]>,
-               cache: CacheContract<RevisionSurfaceForm>| {
+               cache: Option<CacheContract<RevisionSurfaceForm>>| {
         RevolutionSurfaceConstruction::try_new(
             directrix.clone(),
             axis,
@@ -1601,31 +1618,19 @@ fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
 
     // Each interval refusal names its interval.
     assert_eq!(
-        raw([1.0, 1.0], None, None, CacheContract::from_form(None))
-            .unwrap_err()
-            .to_string(),
+        raw([1.0, 1.0], None, None, None).unwrap_err().to_string(),
         "revolution angular_interval must be finite and strictly increasing"
     );
     assert_eq!(
-        raw(
-            [0.0, 2.0],
-            Some([f64::NAN, 1.0]),
-            None,
-            CacheContract::from_form(None)
-        )
-        .unwrap_err()
-        .to_string(),
+        raw([0.0, 2.0], Some([f64::NAN, 1.0]), None, None)
+            .unwrap_err()
+            .to_string(),
         "revolution angular_parameter_interval must be finite and strictly increasing"
     );
     assert_eq!(
-        raw(
-            [0.0, 2.0],
-            Some([1.0, 3.0]),
-            Some([4.0, -1.0]),
-            CacheContract::from_form(None)
-        )
-        .unwrap_err()
-        .to_string(),
+        raw([0.0, 2.0], Some([1.0, 3.0]), Some([4.0, -1.0]), None)
+            .unwrap_err()
+            .to_string(),
         "revolution parameter_interval must be finite and strictly increasing"
     );
 
@@ -1659,44 +1664,9 @@ fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
 }
 
 #[test]
-fn a_legacy_offset_from_admitted_parts_matches_its_raw_admission() {
-    use crate::scalar::FiniteReal;
-
-    for (distance, u_sense, v_sense, linear) in
-        [(-2.0, None, None, false), (0.0, Some(1), Some(-1), true)]
-    {
-        let flags = LegacyExtensionFlags::Enabled {
-            secondary: true,
-            tertiary: None,
-        };
-        let built = OffsetSurfaceConstruction::legacy(
-            support(),
-            FiniteReal::new(distance).expect("finite distance"),
-            u_sense,
-            v_sense,
-            linear,
-            flags,
-            None,
-        );
-        assert_eq!(
-            OffsetSurfaceConstruction::try_new(
-                support(),
-                distance,
-                u_sense,
-                v_sense,
-                linear,
-                OffsetExtension::Legacy { flags, cache: None },
-            ),
-            Ok(built)
-        );
-    }
-}
-
-#[test]
 fn a_legacy_revolution_from_admitted_parts_matches_its_raw_admission() {
     use super::RevolutionSurfaceConstruction;
     use crate::features::geometry::FinitePoint3;
-    use crate::geometry::legacy_cache::CacheContract;
     use crate::ids::CurveId;
     use crate::topology::IncreasingParameterInterval;
     use crate::units::UnitVector3;
@@ -1720,7 +1690,7 @@ fn a_legacy_revolution_from_admitted_parts_matches_its_raw_admission() {
                 angular_parameter.map(IncreasingParameterInterval::endpoints),
                 parameter.map(IncreasingParameterInterval::endpoints),
                 transposed,
-                CacheContract::from_form(None),
+                None,
             ),
             Ok(RevolutionSurfaceConstruction::legacy(
                 directrix.clone(),
@@ -1754,7 +1724,7 @@ fn a_legacy_extrusion_from_admitted_parts_matches_its_raw_admission() {
             Some(interval.endpoints()),
             *direction.as_raw(),
             None,
-            CacheContract::from_form(None),
+            None,
         ),
         Ok(ExtrusionSurfaceConstruction::legacy(
             directrix.clone(),
@@ -1773,7 +1743,7 @@ fn a_legacy_extrusion_from_admitted_parts_matches_its_raw_admission() {
             None,
             sweep,
             Some(position),
-            CacheContract::Legacy { cache: Some(cache) },
+            Some(CacheContract::Legacy { cache }),
         ),
         Ok(ExtrusionSurfaceConstruction::legacy(
             directrix,
@@ -1783,4 +1753,63 @@ fn a_legacy_extrusion_from_admitted_parts_matches_its_raw_admission() {
             Some(cache),
         ))
     );
+}
+
+#[test]
+fn a_loft_closure_states_only_what_its_own_record_holds() {
+    use super::{LoftClosure, LoftLayout, LoftSurfacePayload};
+    use crate::geometry::lofts::{LoftRevisionForm, LoftSection};
+
+    let section = || LoftSection {
+        entries: Vec::new(),
+    };
+    let closed = LoftClosure::Closed { interval: None };
+    let wrapped = |interval| LoftClosure::Closed {
+        interval: Some(interval),
+    };
+    let legacy = |closure| LoftLayout::Legacy {
+        ranges: [[0.0, 1.0]; 2],
+        closures: [LoftClosure::Open {}, closure],
+        singularities: [0; 2],
+        mode: 0,
+        bridge: Vec::new(),
+        cache: None,
+    };
+    let revision = |closure| LoftLayout::Revision {
+        closures: [LoftClosure::Open {}, closure],
+        form: Box::new(LoftRevisionForm {
+            revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
+            flags: [false; 4],
+            ints: [0; 2],
+            cache: crate::geometry::revision_forms::RevisionCacheForm::Parameterization(
+                crate::geometry::revision_forms::RevisionSurfaceParameterization::default(),
+            ),
+            discontinuities: Default::default(),
+            tail_flag: false,
+        }),
+    };
+    let admits = |layout| LoftSurfacePayload::try_new([section(), section()], layout).is_ok();
+
+    assert!(admits(legacy(LoftClosure::Open {})));
+    assert!(admits(legacy(closed)));
+    assert!(admits(legacy(LoftClosure::Periodic {})));
+    assert!(!admits(legacy(wrapped([Some(0.0), Some(1.0)]))));
+    assert!(admits(revision(LoftClosure::Open {})));
+    assert!(admits(revision(wrapped([Some(0.0), Some(1.0)]))));
+    assert!(admits(revision(wrapped([None, Some(1.0)]))));
+    // An open direction has one spelling.
+    assert!(!admits(revision(wrapped([Some(1.0), Some(0.0)]))));
+    assert!(!admits(revision(closed)));
+    assert!(!admits(revision(LoftClosure::Periodic {})));
+}
+
+#[test]
+fn a_legacy_cache_contract_states_its_tolerance() {
+    use crate::geometry::legacy_cache::CacheContract;
+
+    type Contract = CacheContract<bool>;
+    assert!(json::from_value::<Contract>(cadmpeg_core::json!({"kind": "legacy"})).is_err());
+    let stated = cadmpeg_core::json!({"kind": "legacy", "cache": {"fit_tolerance": 0.5}});
+    let contract = json::from_value::<Contract>(stated.clone()).unwrap();
+    assert_eq!(json::to_value(&contract).unwrap(), stated);
 }

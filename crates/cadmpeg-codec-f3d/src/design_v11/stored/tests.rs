@@ -30,7 +30,6 @@ fn bound(mut document: Document, keys: &[&str], pairs: &[(u64, &str)]) -> Docume
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         })
         .collect();
@@ -87,6 +86,7 @@ fn contributed(stated: &Stated) -> Option<&[BodyId]> {
             bodies,
             tessellations,
             origin: StoredOrigin::Base {},
+            ..
         } => {
             assert!(tessellations.is_empty());
             bodies.as_deref()
@@ -178,6 +178,7 @@ fn a_mesh_import_contributes_the_mesh_of_each_of_its_bodies() {
             bodies,
             tessellations,
             origin: StoredOrigin::Base {},
+            ..
         } = &stated.operation
         else {
             panic!("expected stored geometry")
@@ -204,7 +205,6 @@ fn a_form_states_its_cages_where_every_one_is_read() {
         scheme: cadmpeg_ir::subd::SubdScheme::TSpline,
         source_object: None,
         cage: cadmpeg_ir::subd::SubdCage::default(),
-        native_ref: None,
     };
     let form = |named: &[u32]| {
         let mut scope = scope(DesignFeatureKind::Form);

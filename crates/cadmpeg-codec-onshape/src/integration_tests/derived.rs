@@ -351,6 +351,10 @@ fn derived_insert_accepts_the_import_derived_parameter_set_at_its_defaults() {
         "{:?}",
         report.losses()
     );
+    assert!(!report
+        .losses()
+        .iter()
+        .any(|loss| loss.detail.contains("parameter buildFunction")));
 }
 
 #[test]

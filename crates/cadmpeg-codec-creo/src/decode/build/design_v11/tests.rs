@@ -3,34 +3,34 @@ use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::container::Rollback;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{FeatureContent, FeatureId};
+use cadmpeg_ir::design::feature::OperationFamily;
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::report::check::Check;
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::*;
+use crate::decode::feature_record::{GeneratedEntity, RowClass, RowParameter, RowValue};
+use crate::decode::section::test_support::section;
+use crate::feature::schema::SchemaClass;
 
-fn feature(key: &str, ordinal: u64, operation: LegacyOperation) -> LegacyFeature {
-    LegacyFeature {
-        product_definition: None,
-        id: FeatureId::mint(format!("creo:model:feature#{key}")).expect("feature id"),
-        ordinal,
+fn feature_id(key: u32) -> FeatureId {
+    FeatureId::mint(format!("creo:model:feature#{key}")).expect("feature id")
+}
+
+fn record(key: u32, operation: Operation) -> FeatureRecord {
+    FeatureRecord {
         name: Some(format!("Feature {key}")),
-        suppressed: Some(false),
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(LegacyDefinition::Operation(operation)),
         native_ref: Some(format!("creo:featdefs:feature_definition#{key}")),
+        ..FeatureRecord::new(feature_id(key), operation)
     }
 }
 
-fn unresolved(family: UnresolvedFamily) -> LegacyOperation {
-    LegacyOperation::Unresolved { family }
+fn unread() -> Operation {
+    Operation::Native {
+        kind: "Future Feature".to_owned(),
+    }
 }
 
 fn body(key: &str) -> cadmpeg_ir::topology::Body {
@@ -41,9 +41,8 @@ fn body(key: &str) -> cadmpeg_ir::topology::Body {
     .expect("body")
 }
 
-fn part(features: Vec<LegacyFeature>, bodies: &[&str]) -> (CadIr, ProductDefinitionId) {
+fn part(bodies: &[&str]) -> (CadIr, ProductDefinitionId) {
     let mut ir = CadIr::empty();
-    ir.model.features = features;
     ir.geometry.bodies = bodies.iter().map(|key| body(key)).collect();
     let definition = crate::decode::with_service_context(|ctx| {
         root_definition(ctx, &mut ir, ProductDefinitionKind::Part)
@@ -52,90 +51,394 @@ fn part(features: Vec<LegacyFeature>, bodies: &[&str]) -> (CadIr, ProductDefinit
     (ir, definition)
 }
 
-fn no_names(ir: &CadIr) -> names::Names {
-    names::Names::new(
-        &crate::test_support::empty_container_scan(),
-        regeneration_order(ir).map(|feature| &feature.id),
-    )
+fn feature_carriers(records: Vec<FeatureRecord>) -> SourceUnitCarriers {
+    let mut carriers = SourceUnitCarriers::default();
+    for record in records {
+        carriers.admit_feature(record).expect("feature");
+    }
+    carriers
 }
 
-fn timeline(ir: &CadIr) -> (&[Member], Option<&Rollback>) {
-    let root = &ir.design.scopes[0].roots[0];
-    match ir.design.containers.iter().find(|c| c.id() == root) {
-        Some(Container::Ordered {
-            members,
-            rollback,
-            kind: OrderedKind::Timeline,
+/// The design of a model with `records`, `sections`, and one body, and the
+/// losses of its projection.
+fn project_model(
+    records: Vec<FeatureRecord>,
+    sections: Vec<crate::decode::section::Section>,
+) -> (CadIr, Vec<LossNote>) {
+    let carriers = &mut feature_carriers(records);
+    let (mut ir, definition) = part(&["1"]);
+    for section in sections {
+        carriers.admit_section(&mut ir, section).expect("section");
+    }
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        project(
+            ctx,
+            &crate::test_support::empty_container_scan(),
+            carriers,
+            &mut ir,
+            &definition,
+            &mut losses,
+        )
+    })
+    .expect("projection");
+    let findings = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
+        .expect("validation")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == Check::Design)
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+    assert!(findings.is_empty(), "{findings:?}");
+    (ir, losses)
+}
+
+fn stated(ir: &CadIr, key: u32) -> &Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| feature.id == feature_id(key))
+        .expect("projected feature")
+}
+
+fn native(ir: &CadIr, key: u32) -> (&str, &cadmpeg_ir::design::options::NativeOptions) {
+    match &stated(ir, key).definition.operation {
+        FeatureOperation::Native {
+            kind,
+            native_options,
             ..
-        }) => (members, rollback.as_ref()),
-        _ => panic!("the scope root is no timeline"),
+        } => (kind.as_str(), native_options),
+        other => panic!("no native operation: {other:?}"),
     }
 }
 
 #[test]
-fn timeline_follows_regeneration_order_and_leaves_the_model_unchanged() {
-    let extrude = feature("40", 1, unresolved(UnresolvedFamily::Extrude));
-    let plane = feature("1", 0, unresolved(UnresolvedFamily::DatumPlane));
-    let (mut ir, definition) = part(vec![extrude.clone(), plane.clone()], &["1"]);
-    let model = ir.model.clone();
-    let names = no_names(&ir);
-    crate::decode::with_service_context(|ctx| {
-        project_timeline(ctx, &mut ir, &definition, &BTreeMap::new(), &names)
-    })
-    .expect("timeline");
-    let (members, rollback) = timeline(&ir);
-    assert_eq!(
-        members,
-        [
-            Member::Feature(plane.id.clone()),
-            Member::Feature(extrude.id.clone())
-        ]
-    );
-    assert_eq!(rollback, None, "the decoder reads no insert position");
+fn the_timeline_lists_the_records_in_their_order() {
+    let (ir, _) = project_model(vec![record(40, unread()), record(1, unread())], Vec::new());
     let scope = &ir.design.scopes[0];
-    assert_eq!(scope.definition, definition);
+    assert_eq!(scope.roots.len(), 1);
+    let [Container::Ordered {
+        kind: OrderedKind::Timeline,
+        members,
+        rollback,
+        ..
+    }] = ir.design.containers.as_slice()
+    else {
+        panic!("no timeline: {:?}", ir.design.containers);
+    };
+    assert_eq!(
+        *members,
+        [40, 1].map(|key| Member::Feature(feature_id(key)))
+    );
+    assert_eq!(*rollback, None, "the decoder reads no insert position");
     assert_eq!(scope.current.len(), 1);
     assert_eq!(
         scope.current[0].at,
         Position::After(Member::Container(scope.roots[0].clone()))
     );
     assert_eq!(scope.current[0].bodies, [ir.geometry.bodies[0].id.clone()]);
-    assert_eq!(ir.model, model);
-    let projected = ir
-        .design
-        .features
-        .iter()
-        .find(|projected| projected.id == extrude.id)
-        .expect("projected extrude");
-    assert_eq!(projected.name, extrude.name);
-    assert_eq!(projected.native_ref, extrude.native_ref);
+    let feature = stated(&ir, 40);
+    assert_eq!(feature.name.as_deref(), Some("Feature 40"));
     assert_eq!(
-        projected.suppressed, None,
+        feature.native_ref.as_deref(),
+        Some("creo:featdefs:feature_definition#40")
+    );
+    assert_eq!(
+        feature.suppressed, None,
         "the decoder does not read Creo suppression"
     );
 }
 
 #[test]
-fn an_empty_timeline_holds_its_current_state_at_its_start() {
-    let (mut ir, definition) = part(Vec::new(), &[]);
-    let names = no_names(&ir);
-    crate::decode::with_service_context(|ctx| {
-        project_timeline(ctx, &mut ir, &definition, &BTreeMap::new(), &names)
-    })
-    .expect("timeline");
-    let (_, rollback) = timeline(&ir);
-    assert_eq!(
-        rollback,
-        Some(&Rollback::End),
-        "a timeline with no member has no member to stand before"
+fn a_section_no_feature_lists_is_a_sketch_feature_outside_the_timeline() {
+    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
+    let owner = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
+    let (ir, _) = project_model(
+        vec![
+            record(40, unread()),
+            FeatureRecord::new(owner.clone(), Operation::Section(sketch.clone())),
+        ],
+        vec![section(&sketch, Vec::new(), Vec::new())],
     );
-    let root = ir.design.scopes[0].roots[0].clone();
-    assert_eq!(ir.design.scopes[0].current[0].at, Position::Start(root));
+    assert_eq!(ir.design.scopes[0].roots.len(), 2);
+    assert!(ir.design.containers.iter().any(|container| matches!(
+        container,
+        Container::Unordered { members, .. }
+            if *members == BTreeSet::from([Member::Feature(owner.clone())])
+    )));
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == owner)
+        .expect("sketch feature");
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::Sketch(sketch.clone())
+    );
+    assert_eq!(feature.name, None);
+    assert_eq!(ir.design.sketches[0].owner, owner);
+}
+
+#[test]
+fn sections_alone_state_no_timeline_and_leave_the_bodies_unproduced() {
+    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
+    let owner = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
+    let (ir, _) = project_model(
+        vec![FeatureRecord::new(
+            owner,
+            Operation::Section(sketch.clone()),
+        )],
+        vec![section(&sketch, Vec::new(), Vec::new())],
+    );
+    let scope = &ir.design.scopes[0];
+    assert!(matches!(
+        ir.design.containers.as_slice(),
+        [Container::Unordered { .. }]
+    ));
+    assert!(scope.current.is_empty());
+    assert_eq!(
+        scope.unproduced,
+        BTreeSet::from([ir.geometry.bodies[0].id.clone()])
+    );
+}
+
+#[test]
+fn the_one_feature_that_consumes_a_section_owns_it() {
+    use crate::decode::operation::{Effect, Extrude, Profile, Travel};
+    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
+    let copy = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
+    let extrude = Operation::Extrude(Extrude {
+        profile: Profile::Sketch(sketch.clone()),
+        travel: Travel::Unread,
+        extent: None,
+        effect: Effect::Unread,
+        solid: None,
+    });
+    let records = |count: u32| {
+        (40..40 + count)
+            .map(|key| record(key, extrude.clone()))
+            .chain([FeatureRecord::new(
+                copy.clone(),
+                Operation::Section(sketch.clone()),
+            )])
+            .collect()
+    };
+    let sections = || vec![section(&sketch, Vec::new(), Vec::new())];
+    let (ir, _) = project_model(records(1), sections());
+    assert_eq!(ir.design.sketches[0].owner, feature_id(40));
+    assert_eq!(ir.design.features.len(), 1);
+    let (ir, _) = project_model(records(2), sections());
+    assert_eq!(ir.design.sketches[0].owner, copy);
+    let FeatureOperation::Extrude(extrude) = &stated(&ir, 40).definition.operation else {
+        panic!("extrude");
+    };
+    assert!(matches!(extrude.profile.picks, Picks::Unread));
+    assert!(extrude.profile.native.is_some());
+}
+
+#[test]
+fn a_typed_operation_is_marked_where_the_rows_hold_choices() {
+    let plane = || Operation::DatumPlane(None);
+    let (ir, _) = project_model(
+        vec![
+            record(1, plane()),
+            FeatureRecord {
+                choices: true,
+                ..record(2, plane())
+            },
+            FeatureRecord {
+                choices: true,
+                ..record(3, unread())
+            },
+        ],
+        Vec::new(),
+    );
+    assert_eq!(stated(&ir, 1).unstated, None);
+    assert_eq!(stated(&ir, 2).unstated, Some(Unstated::Members));
+    assert_eq!(
+        stated(&ir, 3).unstated,
+        None,
+        "a native operation has no members to leave out"
+    );
+}
+
+#[test]
+fn a_feature_states_the_parents_that_precede_it() {
+    let child = FeatureRecord {
+        dependencies: vec![feature_id(1), feature_id(50), feature_id(99)],
+        ..record(40, unread())
+    };
+    let (ir, losses) = project_model(
+        vec![record(1, unread()), child, record(50, unread())],
+        Vec::new(),
+    );
+    let (_, options) = native(&ir, 40);
+    let [(key, NativeOption::OrderedSelection(parents))] = options.iter().collect::<Vec<_>>()[..]
+    else {
+        panic!("one selection: {options:?}");
+    };
+    assert_eq!(key.as_str(), "creo:parents");
+    let Picks::Named(picks) = &parents.picks else {
+        panic!("named parents");
+    };
+    assert_eq!(
+        picks
+            .as_slice()
+            .iter()
+            .map(|pick| pick.target.clone())
+            .collect::<Vec<_>>(),
+        [PickTarget::Feature(feature_id(1))]
+    );
+    assert!(native(&ir, 1).1.is_empty(), "a feature with no parent");
+    assert_eq!(
+        losses[0].code,
+        CreoLossCode::FeatureParentAfterFeature
+            .note(String::new())
+            .code
+    );
+    let messages = losses
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        messages,
+        [
+            "feature creo:model:feature#40 builds on creo:model:feature#50, \
+          which the stored order puts after it"
+        ]
+    );
+}
+
+#[test]
+fn row_values_are_native_options_under_their_names() {
+    let parameter = |name: &str, value| RowParameter {
+        name: name.to_owned(),
+        value,
+    };
+    let holder = FeatureRecord {
+        class: RowClass::Several(BTreeSet::from([
+            SchemaClass::Protrusion,
+            SchemaClass::Round,
+        ])),
+        parameters: vec![
+            parameter("affected_edge_ids", RowValue::Integers(vec![7, 9])),
+            parameter("replay", RowValue::Integer(1)),
+            parameter("replay", RowValue::Blank),
+            parameter("direction", RowValue::Reals(vec![0.5, f64::INFINITY])),
+            parameter("revolution_extent", RowValue::FullTurn),
+            parameter(
+                "generated_entities",
+                RowValue::Generated(vec![GeneratedEntity {
+                    entity: 5,
+                    source: 6,
+                    class: 7,
+                }]),
+            ),
+        ],
+        ..record(40, unread())
+    };
+    let (ir, _) = project_model(vec![holder], Vec::new());
+    let (kind, options) = native(&ir, 40);
+    assert_eq!(kind, "creo:feature", "rows that establish no class");
+    let options = options
+        .iter()
+        .map(|(key, value)| (key.as_str(), json::to_value(value).expect("option wire")))
+        .collect::<BTreeMap<_, _>>();
+    let integer = |value: i64| json::to_value(NativeOption::Integer(literal(value))).expect("wire");
+    let list =
+        |values: &[serde_json::Value]| cadmpeg_core::json!({"kind": "list", "value": values});
+    assert_eq!(
+        options["creo:affected_edge_ids"],
+        list(&[integer(7), integer(9)])
+    );
+    assert_eq!(options["creo:replay"]["value"][0], integer(1));
+    assert_eq!(options["creo:replay"]["value"][1]["kind"], "blank");
+    assert_eq!(options["creo:direction"]["value"][0]["kind"], "real");
+    assert_eq!(options["creo:direction"]["value"][1]["kind"], "text");
+    assert_eq!(options["creo:revolution_extent"]["kind"], "text");
+    assert_eq!(
+        options["creo:generated_entities"],
+        list(&[list(&[integer(5), integer(6), integer(7)])])
+    );
+    assert_eq!(
+        options["creo:row_classes"]["value"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+}
+
+#[test]
+fn operations_keep_their_native_kind() {
+    let classed = FeatureRecord {
+        class: RowClass::One(SchemaClass::Round),
+        ..record(1, unread())
+    };
+    let (ir, _) = project_model(
+        vec![
+            classed,
+            record(2, unread()),
+            record(3, Operation::StoredGeometry),
+            record(
+                4,
+                Operation::Merge {
+                    faces: crate::decode::operation::Faces::Unread,
+                },
+            ),
+            record(
+                5,
+                Operation::TreeNode(crate::decode::operation::TreeNode::Annotations),
+            ),
+            FeatureRecord {
+                family: Some("Divide Surface".to_owned()),
+                ..record(6, unread())
+            },
+        ],
+        Vec::new(),
+    );
+    assert_eq!(
+        [1, 2, 3, 4, 5, 6].map(|key| native(&ir, key).0.to_owned()),
+        [
+            format!("creo:{}", SchemaClass::Round),
+            "creo:feature".to_owned(),
+            "creo:stored_geometry".to_owned(),
+            "creo:merge".to_owned(),
+            "creo:annotations".to_owned(),
+            "creo:Divide Surface".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_kind_with_no_typed_form_for_what_is_read_keeps_its_family() {
+    let (ir, _) = project_model(
+        vec![
+            record(1, Operation::BoundaryBlend),
+            record(2, Operation::Mirror),
+            record(3, Operation::Sketch(None)),
+        ],
+        Vec::new(),
+    );
+    for (key, expected) in [
+        (1, OperationFamily::Loft),
+        (2, OperationFamily::Pattern),
+        (3, OperationFamily::Sketch),
+    ] {
+        assert!(matches!(
+            stated(&ir, key).definition.operation,
+            FeatureOperation::Unresolved { family, .. } if family == expected
+        ));
+    }
+}
+
+fn literal<T>(value: T) -> cadmpeg_ir::design::dimension::Dimension<T> {
+    cadmpeg_ir::design::dimension::Dimension::Literal(value)
 }
 
 #[test]
 fn a_model_with_no_feature_list_states_no_design_records() {
-    let (mut ir, definition) = part(Vec::new(), &["1", "2"]);
+    let (mut ir, definition) = part(&["1", "2"]);
     let scan = crate::test_support::empty_container_scan();
     crate::decode::with_service_context(|ctx| {
         project(
@@ -153,7 +456,7 @@ fn a_model_with_no_feature_list_states_no_design_records() {
 
 #[test]
 fn the_root_definition_is_stated_once_and_owns_every_body() {
-    let (mut ir, definition) = part(Vec::new(), &["1"]);
+    let (mut ir, definition) = part(&["1"]);
     assert_eq!(definition.as_str(), "creo:model:product_definition#root");
     assert!(ir.model.product_definitions[0].is_root());
     assert_eq!(
@@ -170,85 +473,6 @@ fn the_root_definition_is_stated_once_and_owns_every_body() {
     .expect("root definition");
     assert_eq!(again, definition);
     assert_eq!(ir.model.product_definitions.len(), 1);
-}
-
-#[test]
-fn operations_keep_their_family_or_their_native_kind() {
-    let owner = FeatureId::mint("creo:model:feature#40").expect("feature id");
-    assert_eq!(
-        operation(
-            &unresolved(UnresolvedFamily::Fillet),
-            &owner,
-            &BTreeMap::new()
-        )
-        .expect("family"),
-        FeatureOperation::unresolved(OperationFamily::Fillet)
-    );
-    assert_eq!(
-        operation(
-            &LegacyOperation::Native {
-                kind: cadmpeg_ir::features::NativeFeatureKind::Other("Future Feature".to_owned()),
-                parameters: BTreeMap::new(),
-            },
-            &owner,
-            &BTreeMap::new()
-        )
-        .expect("native"),
-        native("Future Feature").expect("native")
-    );
-    assert_eq!(
-        operation(
-            &LegacyOperation::StoredGeometry {},
-            &owner,
-            &BTreeMap::new()
-        )
-        .expect("stored"),
-        native("stored_geometry").expect("native")
-    );
-    assert_eq!(
-        operation(
-            &LegacyOperation::KnitSurface {
-                faces: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-                merge_entities: Some(true),
-                create_solid: Some(false),
-                gap_tolerance: None,
-            },
-            &owner,
-            &BTreeMap::new()
-        )
-        .expect("merge"),
-        native("merge").expect("native")
-    );
-}
-
-#[test]
-fn a_sketch_feature_states_the_stated_sketch_it_owns() {
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch id");
-    let owner = FeatureId::mint("creo:model:sketch_feature#917").expect("feature id");
-    let other = FeatureId::mint("creo:model:feature#40").expect("feature id");
-    let feature = LegacyOperation::Sketch {
-        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-    };
-    let stated = BTreeMap::from([(sketch.clone(), owner.clone())]);
-    assert_eq!(
-        operation(&feature, &owner, &stated).expect("sketch"),
-        FeatureOperation::Sketch(sketch.clone())
-    );
-    let unnamed = LegacyOperation::Sketch {
-        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-    };
-    assert_eq!(
-        operation(&unnamed, &owner, &stated).expect("sketch"),
-        FeatureOperation::Sketch(sketch)
-    );
-    assert_eq!(
-        operation(&feature, &other, &stated).expect("sketch"),
-        FeatureOperation::unresolved(OperationFamily::Sketch)
-    );
-    assert_eq!(
-        operation(&feature, &owner, &BTreeMap::new()).expect("sketch"),
-        FeatureOperation::unresolved(OperationFamily::Sketch)
-    );
 }
 
 /// Every committed fixture with a feature list decodes to one scope over the
@@ -280,7 +504,17 @@ fn fixture_decodes_state_a_scope_that_passes_the_design_checks() {
             ir.design.scopes[0].definition.as_str(),
             "creo:model:product_definition#root"
         );
-        assert_eq!(ir.design.features.len(), ir.model.features.len());
+        for sketch in &ir.design.sketches {
+            assert!(
+                ir.design
+                    .features
+                    .iter()
+                    .any(|feature| feature.id == sketch.owner),
+                "{}: {} has no owner",
+                path.display(),
+                sketch.id
+            );
+        }
         assert_eq!(ir.design.parameters.len(), ir.model.parameters.len());
         assert_eq!(ir.design.sketches.len(), ir.model.sketches.len());
         let findings = cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
@@ -303,4 +537,89 @@ fn fixture_decodes_state_a_scope_that_passes_the_design_checks() {
             }
         }
     }
+}
+
+#[test]
+fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
+    use crate::decode::operation::{Effect, Extrude, Profile, Revolve, Travel};
+    let extrude = |effect| {
+        Operation::Extrude(Extrude {
+            profile: Profile::Unread,
+            travel: Travel::Unread,
+            extent: None,
+            effect,
+            solid: None,
+        })
+    };
+    let revolve = Operation::Revolve(Revolve {
+        profile: Profile::Unread,
+        axis: None,
+        angle: None,
+        effect: Effect::Join,
+        solid: None,
+    });
+    let records = vec![
+        record(1, extrude(Effect::NewBody)),
+        record(2, revolve),
+        record(3, extrude(Effect::Cut)),
+        record(4, extrude(Effect::Unread)),
+    ];
+    let carriers = feature_carriers(records.clone());
+    let (ir, _) = project_model(records, Vec::new());
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.operations = (1..=4)
+        .map(|feature_id| crate::feature::operations::FeatureOperation {
+            feature_id,
+            kind: crate::feature::operations::OperationKind::Native,
+            name: crate::feature::operations::OperationName::Derived,
+            recipe: crate::feature::operations::RecipeResolution::None,
+            display_state_conflict: false,
+            depdb: None,
+            offset: 0,
+        })
+        .collect();
+    let marks = |scan: &ContainerScan| {
+        let mut annotations = AnnotationBuilder::new();
+        mark_inferred(scan, &carriers, &ir, &mut annotations).expect("marks");
+        let annotations = annotations.build();
+        let unresolved =
+            cadmpeg_ir::validate::validate_neutral_with_annotations(&ir, &annotations, Vec::new())
+                .expect("validation")
+                .findings
+                .into_iter()
+                .filter(|finding| finding.check == Check::Annotations)
+                .map(|finding| finding.message)
+                .collect::<Vec<_>>();
+        assert!(unresolved.is_empty(), "{unresolved:?}");
+        annotations
+            .exactness()
+            .iter()
+            .flat_map(|(key, note)| {
+                note.fields()
+                    .iter()
+                    .map(|(field, mark)| (key.to_string(), field.as_str().to_owned(), *mark))
+            })
+            .collect::<Vec<_>>()
+    };
+    let boolean = |key: u32| {
+        (
+            feature_id(key).to_string(),
+            "definition.operation.value.output.boolean".to_owned(),
+            Exactness::Inferred,
+        )
+    };
+    assert_eq!(marks(&scan), [boolean(1), boolean(2)]);
+    scan.features.operations.pop();
+    assert_eq!(
+        marks(&scan),
+        [
+            boolean(1),
+            boolean(2),
+            (
+                "creo:model:timeline#root".to_owned(),
+                "value.members".to_owned(),
+                Exactness::Inferred,
+            ),
+        ]
+    );
 }

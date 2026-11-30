@@ -301,6 +301,66 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                 }),
             ),
         ),
+        ("presentation text style and other names", {
+            let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
+            document["model"]["pmi"] = json!([
+                {
+                    "id": "test:sweep:pmi#other",
+                    "targets": [],
+                    "definition": {
+                        "kind": "dimension",
+                        "dimension": {"kind": "other", "value": "chamfer"},
+                        "modifiers": [],
+                    },
+                    "native_options": {},
+                    "source_settings": {},
+                },
+                {
+                    "id": "test:sweep:pmi#styled",
+                    "targets": [],
+                    "definition": {
+                        "kind": "presentation",
+                        "semantics": [],
+                        "curves": [],
+                        "assets": [],
+                        "text_style": {"height": 2.5, "font_family": "iso"},
+                        "form": {"kind": "dimension", "anchors": []},
+                    },
+                    "native_options": {},
+                    "source_settings": {},
+                },
+                {
+                    "id": "test:sweep:pmi#tolerance",
+                    "targets": [],
+                    "definition": {
+                        "kind": "geometric_tolerance",
+                        "magnitude": {"quantity": "length", "value": 0.05},
+                        "modifiers": [],
+                        "tolerance": {"kind": "other", "value": "vendor"},
+                        "zones": [],
+                    },
+                    "native_options": {},
+                    "source_settings": {},
+                },
+            ]);
+            document
+        }),
+        ("drawn edge classes", {
+            let mut document = json::to_value(CadIr::empty()).expect("a CadIr serializes");
+            document["model"]["drawings"] = json!([{
+                "id": "test:sweep:drawing#view",
+                "definition": {
+                    "kind": "view",
+                    "shows": [],
+                    "edge_classes": {"hidden_hard": false, "visible_seam": true},
+                    "curves": [],
+                },
+                "assets": [],
+                "native_options": {},
+                "source_settings": {},
+            }]);
+            document
+        }),
         (
             "turning limits and a neutral process expression",
             process_limits_document(),

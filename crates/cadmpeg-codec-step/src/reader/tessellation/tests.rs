@@ -479,7 +479,8 @@ fn repositioned_annotation_mesh_transfers_one_placement() {
         loss.code == StepLossCode::TessellationItemBodyUnresolved.kind()
             && loss.message.contains("tessellation item #7")
     }));
-    assert!(decoded
+    // The mesh and its placement are all that the set states.
+    assert!(!decoded
         .ir()
         .native_unknowns("step")
         .expect("STEP native namespace")

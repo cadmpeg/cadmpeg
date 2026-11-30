@@ -230,6 +230,7 @@ fn binding_with_regions(
         stored: &stored,
         group: profile_group.id.clone(),
         profile: None,
+        inferred: false,
         axis: None,
     }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {

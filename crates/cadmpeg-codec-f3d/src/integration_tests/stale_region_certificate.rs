@@ -447,6 +447,7 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
         )
     })
     .unwrap();
+    assert_eq!(extrusion.inferred, !losses.is_empty());
     let profile = extrusion.profile;
     (profile, losses, entities)
 }

@@ -18,14 +18,21 @@ fn dimensions(ir: &cadmpeg_ir::CadIr) -> Vec<(&PmiAnnotation, &PmiDimension)> {
 }
 
 fn aspect(id: &str) -> InstanceTarget<PmiTarget> {
-    PmiTarget::ShapeAspect {
-        source_id: cadmpeg_core::text::NonBlankString::new(id).expect("nonempty source identity"),
-    }
+    PmiTarget::unresolved(
+        cadmpeg_ir::codec_id!("step"),
+        cadmpeg_core::text::NonBlankString::new(id).expect("nonempty source identity"),
+    )
     .into()
 }
 
+fn other(name: &str) -> DimensionKind {
+    DimensionKind::Other(
+        cadmpeg_core::text::NonBlankString::new(name.to_owned()).expect("nonblank kind"),
+    )
+}
+
 fn directed_location() -> DimensionKind {
-    DimensionKind::Other("directed_dimensional_location".to_owned())
+    other("directed_dimensional_location")
 }
 
 #[test]
@@ -65,6 +72,7 @@ fn dimension_subtype_names_keep_their_kind() {
 #10=DIMENSIONAL_SIZE_WITH_PATH(#6,'width',#7);
 #11=DIMENSIONAL_LOCATION_WITH_PATH('pitch','',#6,#7,#7);
 #12=ANGULAR_LOCATION('turn','',#6,#7,.EQUAL.);
+#13=ANGULAR_SIZE(#6,'angle',.SMALL.);
 #99=UNRESOLVED_PRODUCT();",
     );
     let mut kinds = dimensions(result.ir())
@@ -72,12 +80,16 @@ fn dimension_subtype_names_keep_their_kind() {
         .map(|(annotation, relation)| (annotation.name.clone(), relation.dimension.clone()))
         .collect::<Vec<_>>();
     kinds.sort_by(|a, b| a.0.cmp(&b.0));
+    let along = |path| DimensionKind::CurveLength {
+        path: vec![aspect(path)],
+    };
     assert_eq!(
         kinds,
         vec![
-            (Some("pitch".to_owned()), DimensionKind::Location),
-            (Some("turn".to_owned()), DimensionKind::Angular),
-            (Some("width".to_owned()), DimensionKind::Size),
+            (Some("angle".to_owned()), DimensionKind::AngularSize),
+            (Some("pitch".to_owned()), along("#7")),
+            (Some("turn".to_owned()), DimensionKind::AngularLocation),
+            (Some("width".to_owned()), along("#7")),
         ]
     );
 }
@@ -126,7 +138,7 @@ fn a_size_dimension_with_a_ratio_nominal_keeps_its_entity_kind() {
         assert_eq!(dimensions.len(), 1, "{dimension}");
         assert_eq!(
             dimensions[0].1.dimension,
-            DimensionKind::Other("dimensional_size".to_owned()),
+            other("dimensional_size"),
             "{dimension}"
         );
         assert!(dimensions[0]
@@ -190,37 +202,38 @@ fn has_loss(
 
 #[test]
 fn a_mismatched_subtype_or_angular_dimension_keeps_its_own_entity_name() {
-    for (dimension, nominal, kind, replaced) in [
-        (
-            "DIMENSIONAL_SIZE_WITH_PATH(#6,'w',#6)",
-            "POSITIVE_RATIO_MEASURE(7.5)",
-            "dimensional_size_with_path",
-            "in place of Size",
+    let result = measured_dimension(
+        "DIMENSIONAL_SIZE_WITH_PATH(#6,'w',#6)",
+        &[("nominal value", "POSITIVE_RATIO_MEASURE(7.5)")],
+    );
+    let path_dimensions = dimensions(result.ir());
+    assert_eq!(path_dimensions.len(), 1);
+    assert_eq!(
+        path_dimensions[0].1.dimension,
+        other("dimensional_size_with_path")
+    );
+    assert!(has_loss(
+        &result,
+        crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
+        "in place of CurveLength"
+    ));
+    let result = measured_dimension(
+        "ANGULAR_SIZE(#6,'w',.EQUAL.)",
+        &[("nominal value", "LENGTH_MEASURE(7.5)")],
+    );
+    let decoded = dimensions(result.ir());
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].1.dimension, DimensionKind::AngularSize);
+    assert!(decoded[0].1.nominal.is_none());
+    assert!(
+        has_loss(
+            &result,
+            crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
+            "keeps AngularSize and no nominal"
         ),
-        (
-            "ANGULAR_SIZE(#6,'w',.EQUAL.)",
-            "LENGTH_MEASURE(7.5)",
-            "angular_size",
-            "in place of Angular",
-        ),
-    ] {
-        let result = measured_dimension(dimension, &[("nominal value", nominal)]);
-        let dimensions = dimensions(result.ir());
-        assert_eq!(dimensions.len(), 1, "{dimension}");
-        assert_eq!(
-            dimensions[0].1.dimension,
-            DimensionKind::Other(kind.to_owned()),
-            "{dimension}"
-        );
-        assert!(
-            has_loss(
-                &result,
-                crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
-                replaced
-            ),
-            "{dimension}"
-        );
-    }
+        "{:?}",
+        result.report().losses
+    );
 }
 
 #[test]
@@ -250,7 +263,7 @@ fn limits_that_no_kind_accepts_are_omitted_from_the_dimension() {
                 ("lower limit", "LENGTH_MEASURE(7.0)"),
                 ("upper limit", "LENGTH_MEASURE(8.0)"),
             ],
-            DimensionKind::Other("dimensional_size".to_owned()),
+            other("dimensional_size"),
             true,
         ),
     ];
@@ -301,10 +314,7 @@ fn a_size_dimension_with_angle_limits_keeps_its_entity_kind() {
     );
     let dimensions = dimensions(result.ir());
     assert_eq!(dimensions.len(), 1);
-    assert_eq!(
-        dimensions[0].1.dimension,
-        DimensionKind::Other("dimensional_size".to_owned())
-    );
+    assert_eq!(dimensions[0].1.dimension, other("dimensional_size"));
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind()
             && loss.message.contains("in place of Size")

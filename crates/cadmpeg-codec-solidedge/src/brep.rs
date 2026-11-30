@@ -532,7 +532,6 @@ pub(crate) fn project(
             color: None,
             visible: None,
             unstated: None,
-            native_ref: None,
         });
         let mut candidates = Vec::new();
         for region in nodes
@@ -806,7 +805,6 @@ pub(crate) fn project(
                 id: surface_id(stream, surface),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             });
             continue;
         };
@@ -826,7 +824,6 @@ pub(crate) fn project(
             id: surface_id(stream, surface),
             geometry,
             source_object: None,
-            native_ref: None,
         });
     }
     for face in &surfaceless {
@@ -838,7 +835,6 @@ pub(crate) fn project(
             id: surface_id(stream, *face),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
     }
     for vertex in vertices {
@@ -860,7 +856,6 @@ pub(crate) fn project(
             id: vertex_id(stream, vertex),
             point: point_id(stream, point),
             tolerance: tolerance(node, losses),
-            native_ref: None,
         });
     }
     let mut dropped_edges = BTreeSet::new();
@@ -934,22 +929,18 @@ pub(crate) fn project(
                                     ));
                                 }
                             }
-                            match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                                chart.supports.map(|support| {
+                            match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(chart.supports.map(|support| {
                                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                                         surface: Some(surface_id(stream, support)),
                                         pcurve: None,
                                     }
-                                }),
-                                chart.range,
-                                [Vec::new(), Vec::new(), Vec::new()],
-                            ) {
+                                }), chart.range) {
                                 Ok(context) => {
                                     definition = Some(cadmpeg_ir::geometry::ProceduralCurve::new(
                                         construction_id(stream, curve_index),
                                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
                                             context,
-                                            discontinuity_flag: false,
+                                            asm: None,
                                             cache: chart.fit,
                                         },
                                     ));
@@ -1003,7 +994,6 @@ pub(crate) fn project(
                         geometry,
                         parameter_range: None,
                         source_object: None,
-                        native_ref: None,
                     },
                 );
                 if let Some(definition) = definition {
@@ -1041,7 +1031,6 @@ pub(crate) fn project(
                             )),
                             parameter_range: None,
                             source_object: None,
-                            native_ref: None,
                         },
                     );
                     losses.push(SolidEdgeLossCode::EdgeCarrierSampled.note(
@@ -1089,7 +1078,6 @@ pub(crate) fn project(
             carrier,
             ends,
             tolerance: widened(stated, departure, document_linear),
-            native_ref: None,
         });
     }
     let mut fins = BTreeMap::new();
@@ -1133,7 +1121,6 @@ pub(crate) fn project(
                 id: loop_id(stream, loop_index),
                 face: face_id(stream, face.index),
                 boundary,
-                native_ref: None,
             });
         }
         if let Some((bad_loop, edge)) = unusable {
@@ -1219,7 +1206,6 @@ pub(crate) fn project(
             name: None,
             color: None,
             tolerance: tolerance(face_node, losses),
-            native_ref: None,
         });
     }
     drop_unused_surfaces(&nodes, &mut ir, stream, &supports, dropped_faces, losses);
@@ -1284,7 +1270,6 @@ pub(crate) fn project(
             sense: use_sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     trim_edges(ctx, &mut ir, &fit_tolerances, document_linear, losses)?;
@@ -1387,7 +1372,6 @@ fn swept_surface(
                 geometry,
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             },
         );
     }
@@ -1411,7 +1395,6 @@ fn swept_surface(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     };
     ir.geometry.surfaces.push(carrier);
     let admitted = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
@@ -1480,7 +1463,6 @@ fn ring_vertex(
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
@@ -1640,7 +1622,6 @@ mod tests {
             id: vertex_id(0, 1),
             point,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             id: curve_id(0, 1),
@@ -1650,14 +1631,12 @@ mod tests {
             )),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id(0, 1),
             carrier: EdgeCarrier::Curve(curve_id(0, 1)),
             ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 1))),
             tolerance: None,
-            native_ref: None,
         });
         let mut losses = Vec::new();
         trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");

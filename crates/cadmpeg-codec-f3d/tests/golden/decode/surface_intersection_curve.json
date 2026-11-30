@@ -407,7 +407,9 @@
                 []
               ]
             },
-            "discontinuity_flag": true
+            "asm": {
+              "discontinuity_flag": true
+            }
           }
         }
       ]

@@ -57,6 +57,8 @@ pub(in crate::validate) struct States<'a> {
     extents_by_scope: HashMap<&'a str, Vec<usize>>,
     extent_by_scope_position: HashMap<(&'a str, PositionKey<'a>), usize>,
     pub(super) instances: Vec<Instance<'a>>,
+    /// The records the unproduced bodies of each scope reach.
+    unproduced: HashMap<&'a str, HashSet<&'a str>>,
 }
 
 /// A stored evaluation's chain of deltas, from its own down.
@@ -100,9 +102,16 @@ impl<'a> States<'a> {
             .any(|scope| !scope.current.is_empty());
         let mut extents: Vec<Rc<Extent<'a>>> = Vec::new();
         let mut instances: Vec<Instance<'a>> = Vec::new();
+        let mut unproduced: HashMap<&'a str, HashSet<&'a str>> = HashMap::new();
         if has_extents {
             let reach = Reach::new(&ir.geometry);
             for scope in &ir.design.scopes {
+                unproduced
+                    .entry(scope.definition.as_str())
+                    .or_default()
+                    .extend(
+                        reach.reached_from(scope.unproduced.iter().map(crate::ids::BodyId::as_str)),
+                    );
                 for state in &scope.current {
                     extents.push(Rc::new(Extent {
                         scope: scope.definition.as_str(),
@@ -139,7 +148,17 @@ impl<'a> States<'a> {
             extents_by_scope,
             extent_by_scope_position,
             instances,
+            unproduced,
         }
+    }
+
+    /// Whether `entity` is a record the unproduced bodies of `scope` reach.
+    pub(super) fn unproduced_holds(&self, scope: &str, entity: &EntityRef) -> bool {
+        self.geometry_holds(entity)
+            && self
+                .unproduced
+                .get(scope)
+                .is_some_and(|records| records.contains(entity.id()))
     }
 
     /// The extent of `scope`'s current state at `at`.

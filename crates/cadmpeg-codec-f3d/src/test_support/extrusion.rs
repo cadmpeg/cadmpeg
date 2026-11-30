@@ -52,6 +52,7 @@ pub(crate) fn extrusion(
         scope,
         feature: crate::ids::neutral_feature_id(scope),
         profile,
+        inferred: false,
         travel,
         properties: BTreeMap::new(),
     }

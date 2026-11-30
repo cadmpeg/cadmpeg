@@ -196,6 +196,7 @@ fn bind_one(
     let Extrusion {
         scope,
         profile,
+        inferred,
         travel,
         ..
     } = extrusion;
@@ -368,6 +369,7 @@ fn bind_one(
         faces,
         native: native_ids,
     });
+    *inferred = true;
     let mut losses = vec![inference];
     if unresolved > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(

@@ -158,6 +158,21 @@ pub(crate) struct BoundingBox {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Xform(pub(crate) FiniteVector<16>);
 
+impl Xform {
+    /// The transform of positions in millimetres that this transform of
+    /// positions in file units is. `None` where an entry overflows.
+    pub(crate) fn to_millimetres(self, scale: MillimeterScale) -> Option<Self> {
+        let mut entries = self.0.get();
+        for index in [3, 7, 11] {
+            entries[index] *= scale.value();
+        }
+        for index in [12, 13, 14] {
+            entries[index] /= scale.value();
+        }
+        FiniteVector::new(entries).map(Self)
+    }
+}
+
 /// A UTF-16 UTC time tuple as written by Rhino.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UtcTime {

@@ -510,7 +510,6 @@ fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
                     .expect("source cylinder"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         )
     })
@@ -559,7 +558,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid CylinderSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
@@ -575,7 +573,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid ConeSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#33".to_string()).expect("identity grammar"),
@@ -589,7 +586,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid SphereSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
     ]);
     let full_turn = PositiveAngle::new(std::f64::consts::TAU).expect("valid test fixture");
@@ -847,7 +843,6 @@ fn named_revolve_transfers_profile_axis() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -887,7 +882,6 @@ fn named_extrude_with_evaluated_body_is_new_body() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -921,7 +915,6 @@ fn schema_numbered_extrude_with_evaluated_body_is_new_body() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -1434,9 +1427,28 @@ fn nonplanar_saved_spline_places_as_model_curve() {
 }
 
 #[test]
-fn transferred_geometry_is_derived_from_ir_arenas() {
+fn transferred_geometry_is_read_from_geometry_and_sections() {
+    use crate::decode::section::{test_support, SectionGeometry};
+
     let mut ir = CadIr::empty();
-    assert!(!has_transferred_geometry(&ir));
+    assert!(!has_transferred_geometry(&ir, &[]));
+    let section = |geometry| {
+        let id = cadmpeg_ir::sketches::SketchEntityId::mint("creo:model:sketch_entity#917:1")
+            .expect("identity grammar");
+        test_support::section(
+            &SketchId::mint("creo:model:sketch#917").expect("identity grammar"),
+            vec![test_support::entity(&id, geometry)],
+            Vec::new(),
+        )
+    };
+    let native = section(SectionGeometry::Native {
+        native_kind: cadmpeg_core::text::NonBlankString::new("conic".to_owned()).expect("kind"),
+    });
+    assert!(!has_transferred_geometry(&ir, &[native]));
+    let point = section(
+        SectionGeometry::point(cadmpeg_ir::math::Point2::new(1.0, 2.0)).expect("section point"),
+    );
+    assert!(has_transferred_geometry(&ir, &[point]));
 
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:entity#point".to_string()).expect("identity grammar"),
@@ -1444,7 +1456,7 @@ fn transferred_geometry_is_derived_from_ir_arenas() {
             .expect("a finite position is a point"),
         None,
     ));
-    assert!(has_transferred_geometry(&ir));
+    assert!(has_transferred_geometry(&ir, &[]));
 }
 
 #[test]

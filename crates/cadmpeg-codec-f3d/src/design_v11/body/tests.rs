@@ -299,6 +299,7 @@ impl Document {
             value: Some(value),
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: NativeOptions::new(),
             source_settings: BTreeMap::from([(
@@ -349,6 +350,7 @@ impl Document {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: Some(self.records.design_parameter_scopes[0].id.clone()),
         }];
         let mut losses = Vec::new();

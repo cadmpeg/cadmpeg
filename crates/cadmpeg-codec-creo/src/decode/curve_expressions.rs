@@ -16,7 +16,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 use crate::decode::feature_record::{ArenaCopy, FeatureRecord};
-use crate::decode::operation::{Helix, HelixAxis, Operation};
+use crate::decode::operation::{CoordinateFrame, Helix, HelixAxis, Operation};
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 
 use super::coverage::source_section;
@@ -42,10 +42,11 @@ struct CurveExpressionParameterOrder {
     cyclic_edges: HashSet<(usize, usize)>,
 }
 
-fn curve_expression_helix_definition(
+/// The frame a curve relation's coordinates are in: its x axis, y axis, z axis
+/// and origin.
+fn curve_expression_frame(
     record: &crate::curve::CurveExpressionRecord,
-    helix: &crate::curve::CurveExpressionHelix,
-) -> Option<ProceduralCurveDefinition> {
+) -> Option<([Vector3; 3], Point3)> {
     let slots = record.local_system.as_ref()?.explicit_slots?.get();
     let u = Vector3::new(slots[0], slots[1], slots[2]);
     let v = Vector3::new(slots[6], slots[7], slots[8]);
@@ -71,7 +72,13 @@ fn curve_expression_helix_definition(
         u.z * v.x - u.x * v.z,
         u.x * v.y - u.y * v.x,
     );
-    let origin = Point3::new(slots[9], slots[10], slots[11]);
+    Some(([u, v, axis], Point3::new(slots[9], slots[10], slots[11])))
+}
+
+fn curve_expression_helix_definition(
+    ([u, v, axis], origin): ([Vector3; 3], Point3),
+    helix: &crate::curve::CurveExpressionHelix,
+) -> Option<ProceduralCurveDefinition> {
     let (sin, cos) = helix.start_angle.get().sin_cos();
     let major_direction = Vector3::new(
         u.x * cos + v.x * sin,
@@ -126,6 +133,7 @@ fn curve_expression_helix_definition(
 }
 
 fn curve_expression_helix_operation(
+    reference: Vector3,
     helix: &crate::curve::CurveExpressionHelix,
     procedural: &ProceduralCurveDefinition,
 ) -> Option<Operation> {
@@ -140,6 +148,7 @@ fn curve_expression_helix_operation(
         axis: HelixAxis::Placed {
             origin: *helix_payload.center(),
             direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(axis.get())?,
+            reference: cadmpeg_ir::features::geometry::FeatureDirection3::new(reference)?,
             radius: helix.radius,
             pitch: cadmpeg_ir::scalar::NonZeroLength::new(axial_pitch)?,
         },
@@ -586,13 +595,18 @@ pub(super) fn transfer_curve_expression_features(
             ));
         }
         let helix = crate::curve::expression_helix(ctx, record)?;
+        let frame = curve_expression_frame(record);
         let placed_helix = helix
             .as_ref()
-            .and_then(|helix| curve_expression_helix_definition(record, helix));
+            .zip(frame)
+            .and_then(|(helix, frame)| curve_expression_helix_definition(frame, helix));
         let neutral_helix = helix
             .as_ref()
+            .zip(frame)
             .zip(placed_helix.as_ref())
-            .and_then(|(helix, procedural)| curve_expression_helix_operation(helix, procedural));
+            .and_then(|((helix, ([reference, ..], _)), procedural)| {
+                curve_expression_helix_operation(reference, helix, procedural)
+            });
         if let Some(procedural_definition) = placed_helix {
             let curve_id = crate::identity::compose_checked::<CurveId>(
                 &crate::identity::DEPDB_CURVE_EXPRESSION_CURVE,
@@ -627,7 +641,6 @@ pub(super) fn transfer_curve_expression_features(
                     id: crate::identity::copy_checked_id(curve_id.as_str())?,
                     geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                     source_object: None,
-                    native_ref: None,
                 },
             )?;
             source_carriers.admit_procedural_curve(
@@ -657,6 +670,9 @@ pub(super) fn transfer_curve_expression_features(
             None
         };
         let operation = axis_operation.unwrap_or(Operation::CurveEquation {
+            frame: frame.and_then(|([x_axis, y_axis, z_axis], origin)| {
+                CoordinateFrame::new(origin, x_axis, y_axis, z_axis)
+            }),
             entity_id: record.entity_id,
             assignments: record.assignments.len(),
         });

@@ -20,6 +20,7 @@ fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
     scope.swept_selection = Some(DesignSweptSelection {
         profile: None,
         axis: Some(axis()),
+        inferred: false,
     });
     scope
 }
@@ -187,4 +188,15 @@ fn two_targets_are_unread_limits() {
         revolve(&stated).span,
         Some(between(Limit::Unread, Limit::Unread))
     );
+}
+
+/// The side of the profile directs the axis of a revolution that does not make
+/// a full turn.
+#[test]
+fn the_direction_of_the_axis_is_derived_where_the_side_gives_it() {
+    let direction = json::to_value(axis().direction).unwrap();
+    assert_eq!(stated(&turn()).inexact(), [(direction, Exactness::Derived)]);
+    let mut full = turn();
+    full["angle"] = PositiveAngle::FULL_TURN.get().into();
+    assert!(stated(&full).marks.is_empty());
 }

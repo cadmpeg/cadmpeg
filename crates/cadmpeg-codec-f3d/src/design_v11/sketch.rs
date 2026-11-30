@@ -121,6 +121,7 @@ pub(super) fn outside(
                 definition: definition(operation),
                 placement: None,
                 component: None,
+                driven_by: None,
                 native_ref: None,
             },
         };
@@ -160,6 +161,7 @@ fn owner(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
         definition: definition(operation),
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: Some(stored.scope.id.clone()),
     }
 }

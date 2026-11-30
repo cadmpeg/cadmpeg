@@ -86,9 +86,6 @@
               "y": 2.0,
               "z": 3.0
             },
-            "cache": {
-              "kind": "legacy"
-            },
             "directrix": "rhino:object:curve#record-000000-offset-177.directrix",
             "kind": "revolution",
             "parameter_interval": [

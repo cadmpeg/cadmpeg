@@ -22,6 +22,7 @@ use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use super::records::Records;
@@ -541,7 +542,7 @@ pub(super) fn edge_flange(
     let resolved = matches!(stored.frame,
         Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
     if resolved && matches!(radius, Some(Dimension::Literal(_))) {
-        source.derived("value.kind.value.bend.radius");
+        source.mark("value.kind.value.bend.radius", Exactness::Derived);
     }
     sheet_metal(
         SheetMetalKind::Flange(Flange {
@@ -620,7 +621,7 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
         },
     };
     if matches!(form, HemForm::Flat { .. } | HemForm::Open { .. }) {
-        source.derived("value.kind.value.form");
+        source.mark("value.kind.value.form", Exactness::Derived);
     }
     if let Some(radius) = positive(stored.bend_radius.get()) {
         native_options.insert(

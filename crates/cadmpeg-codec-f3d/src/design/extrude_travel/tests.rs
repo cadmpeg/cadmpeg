@@ -173,3 +173,18 @@ fn an_extrusion_with_no_target_has_no_end_group() {
     assert_eq!(ends(DesignExtrudeExtent::OneSidedToFace), [&bodies]);
     assert!(ends(DesignExtrudeExtent::OneSidedThroughAll).is_empty());
 }
+
+/// A group of bodies beside the face group of an extent that ends at a face is
+/// no second end.
+#[test]
+fn an_extrusion_through_all_to_a_face_ends_at_its_face_group() {
+    let bodies = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
+    let faces = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::Faces,
+        usage: DesignExtrudeFaceRole::Termination,
+    };
+    let groups = [group(7, 90, &[91], faces), group(7, 95, &[96], bodies)];
+    let extent = to(DesignExtrudeExtent::TwoSidedThroughAllToFace);
+    let read = LimitGroups::read(extent, groups.iter());
+    assert_eq!(read.end(), Some(&groups[0]));
+}

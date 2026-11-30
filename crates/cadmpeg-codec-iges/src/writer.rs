@@ -5992,13 +5992,7 @@ fn surface_entities_for_ir(
                     .find(|row| row.id == *id)
             });
             let ranges = construction.and_then(|row| match row.definition() {
-                ProceduralSurfaceDefinition::Exact(payload) => match payload.spline() {
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges,
-                        ..
-                    } => Some(*ranges),
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision { .. } => None,
-                },
+                ProceduralSurfaceDefinition::Exact(payload) => payload.parameter_ranges(),
                 _ => None,
             });
             return Ok(vec![encode_nurbs_surface(ctx, nurbs, ranges)?]);

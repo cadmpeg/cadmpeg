@@ -464,9 +464,6 @@
               null,
               null
             ],
-            "cache": {
-              "kind": "legacy"
-            },
             "distance": -2.5,
             "shift": 0.75,
             "scale": 1.25

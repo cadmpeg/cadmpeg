@@ -224,6 +224,7 @@ fn bound_fixture_with_losses(
         )
     })
     .unwrap();
+    assert_eq!(extrusion.inferred, work.assumptions() != 0);
     (extrusion.profile, work.losses())
 }
 

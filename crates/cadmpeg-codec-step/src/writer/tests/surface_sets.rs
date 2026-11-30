@@ -21,7 +21,6 @@ fn whole_patch_sheet() -> CadIr {
         id: SurfaceId::mint(id("surface")).unwrap(),
         geometry: SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: FaceId::mint(id("face")).unwrap(),
@@ -32,7 +31,6 @@ fn whole_patch_sheet() -> CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.shells.push(Shell::new(
         ShellId::mint(id("shell")).unwrap(),
@@ -50,7 +48,6 @@ fn whole_patch_sheet() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.finalize();
@@ -323,6 +320,7 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
         GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiValue,
     };
     PmiAnnotation {
+        unstated: None,
         id: PmiId::mint("test:surface-set:pmi#profile").unwrap(),
         name: Some("profile".into()),
         visible: None,
@@ -337,6 +335,7 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
             modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,
@@ -546,7 +545,6 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
             .unwrap(),
         },
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     let [coedge] = with_pcurve.geometry.coedges.as_mut_slice() else {
         panic!("one coedge: {:#?}", with_pcurve.geometry.coedges);
@@ -609,7 +607,6 @@ fn disc_split_into_two_edges() -> CadIr {
         id: middle.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     let half = std::f64::consts::PI;
     geometry.edges[edge_index].carrier =
@@ -839,7 +836,6 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
             self_intersect: None,
         }),
         source_object: None,
-        native_ref: None,
     });
     for coedge in &mut ir.geometry.coedges {
         coedge.pcurves.clear();

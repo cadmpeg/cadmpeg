@@ -306,7 +306,9 @@ pub enum ContextEffect {
     /// the assembly definition at each participant's path.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Instances,
-    /// The participants' definitions.
+    /// The participants' definitions: each changed definition's scope holds a
+    /// resulting feature with `driven_by` naming the feature whose definition
+    /// states the context.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Definitions,
     /// An effect whose meaning is not established.

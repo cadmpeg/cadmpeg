@@ -377,7 +377,6 @@ fn an_invalid_projection_keeps_the_document_and_names_each_finding() {
         id: VertexId::mint("iges:model:vertex#invalid").expect("identity grammar"),
         point: PointId::mint("iges:model:point#missing").expect("identity grammar"),
         tolerance: None,
-        native_ref: None,
     });
 
     let losses = crate::test_support::with_service_context(&[], |ctx| {

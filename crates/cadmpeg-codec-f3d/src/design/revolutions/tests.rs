@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::sketches::{
     SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition, SketchId,
     SketchPlacement,
@@ -12,6 +13,7 @@ use cadmpeg_ir::sketches::{
 
 use super::*;
 use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::path_features::DesignRevolveTravel;
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::extrusion::{group, profile_group};

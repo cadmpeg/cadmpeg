@@ -91,6 +91,7 @@ fn parameter(
         value: value.map(|value| ParameterValue::Number(crate::test_support::real(value))),
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -116,6 +117,7 @@ fn feature(id: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -619,9 +621,9 @@ fn a_fit_is_written_as_no_tolerance() {
     ir.design.parameters.extend([DesignParameter {
         tolerance: Some(Tolerance::Fit {
             fit: LimitsAndFits {
-                form_variance: "H".into(),
+                form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
                 zone: FitZone::Hole,
-                grade: "7".into(),
+                grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
                 source: None,
             },
             mate: None,

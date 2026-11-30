@@ -913,13 +913,13 @@ fn designation(class: &str, zone: FitZone) -> Option<LimitsAndFits> {
             .chars()
             .all(|character| character.is_ascii_lowercase()),
     };
-    (!letters.is_empty()
-        && valid_letters
-        && grade.chars().all(|character| character.is_ascii_digit()))
-    .then(|| LimitsAndFits {
-        form_variance: letters.to_ascii_uppercase(),
+    if !valid_letters || !grade.chars().all(|character| character.is_ascii_digit()) {
+        return None;
+    }
+    Some(LimitsAndFits {
+        form_variance: cadmpeg_core::text::NonBlankString::new(letters.to_ascii_uppercase())?,
         zone,
-        grade: grade.to_owned(),
+        grade: cadmpeg_core::text::NonBlankString::new(grade)?,
         source: None,
     })
 }
@@ -933,9 +933,8 @@ fn datums(
     outcome: &mut Outcome,
 ) -> Result<(Vec<PmiAnnotation>, HashMap<u32, PmiId>), CodecError> {
     let segment = scope.segment;
-    let mut annotations = Vec::new();
+    let mut annotations: Vec<PmiAnnotation> = Vec::new();
     let mut ids = HashMap::new();
-    let mut unlabelled = Vec::new();
     let mut features: Vec<_> = segment
         .records
         .iter()
@@ -967,33 +966,40 @@ fn datums(
             );
             continue;
         };
-        if label.is_empty() {
-            unlabelled.push((feature, id));
+        let targets = owner_targets(scope, owner, intent.as_slice(), outcome);
+        let identification = cadmpeg_core::text::NonBlankString::new(label);
+        if let Some(existing) = annotations.iter_mut().find(|item| item.id == id) {
+            if let PmiDefinition::Datum {
+                identification: current,
+            } = &mut existing.definition
+            {
+                if current.is_none() {
+                    *current = identification;
+                } else if identification.is_some() && *current != identification {
+                    outcome.refuse(
+                        segment,
+                        feature,
+                        "datum features state different labels for one owner",
+                        None,
+                    );
+                    continue;
+                }
+            }
+            ids.insert(feature, id);
             continue;
         }
-        let targets = owner_targets(scope, owner, intent.as_slice(), outcome);
         ids.insert(feature, id.clone());
         annotations.push(PmiAnnotation {
+            unstated: None,
             id,
             name: labels.get(&owner).cloned().flatten(),
             visible: None,
             targets: targets.into_iter().map(Into::into).collect(),
-            definition: PmiDefinition::Datum {
-                identification: label,
-            },
+            definition: PmiDefinition::Datum { identification },
             native_ref: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         });
-    }
-    for (feature, id) in unlabelled {
-        let kept = annotations.iter().any(|annotation| annotation.id == id);
-        outcome.refuse(
-            segment,
-            feature,
-            "datum feature has an empty label",
-            (!kept).then_some(id),
-        );
     }
     Ok((annotations, ids))
 }
@@ -1124,6 +1130,7 @@ fn frame(
                     CodecError::malformed(format_args!("Inventor datum system: {error}"))
                 })?;
                 annotations.push(PmiAnnotation {
+                    unstated: None,
                     id: id.clone(),
                     name: None,
                     visible: None,
@@ -1138,6 +1145,7 @@ fn frame(
         }
     };
     annotations.push(PmiAnnotation {
+        unstated: None,
         id: annotation_id(segment, owner_ordinal)?,
         name: name.map(str::to_owned),
         visible: None,
@@ -1155,6 +1163,7 @@ fn frame(
             modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,

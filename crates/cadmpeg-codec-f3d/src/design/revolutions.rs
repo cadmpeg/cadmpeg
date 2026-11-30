@@ -5,14 +5,13 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::sketches::{Sketch, SketchEntity};
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::feature_project::revolve::{face_axis, record_axis, runs_against, AxisSources};
 use crate::ids::native_stream;
-use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
+use crate::records::feature::path_features::DesignRevolveConstruction;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -25,6 +24,8 @@ pub(crate) struct Revolution<'a> {
     /// The group that selects the profile.
     pub(crate) group: String,
     pub(crate) profile: Option<PlanarProfileRef>,
+    /// Whether a resolver filled the profile under an assumption.
+    pub(crate) inferred: bool,
     pub(crate) axis: Option<AxisValue>,
 }
 
@@ -59,6 +60,7 @@ pub(crate) fn read<'a>(
             stored,
             group: sole(DesignOperandRole::PROFILE)?.id.clone(),
             profile: None,
+            inferred: false,
             axis: sole(DesignOperandRole::ROLE_0X21).and_then(|group| axis(scope, group, sources)),
         })
     };
@@ -97,10 +99,7 @@ pub(crate) fn orient(
 ) {
     for revolution in revolutions {
         let stored = revolution.stored;
-        if stored.second_side.is_none()
-            && matches!(stored.travel, DesignRevolveTravel::Angle(angle)
-                if angle == PositiveAngle::FULL_TURN)
-        {
+        if stored.turns_full() {
             continue;
         }
         let Some(axis) = revolution.axis.take() else {

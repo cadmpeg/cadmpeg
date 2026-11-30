@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::names::{NameEntry, NameKind, NameTable, TopoName};
 use crate::design::refs::{EntityRef, Member, Position};
@@ -9,9 +10,12 @@ use crate::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use crate::document::CadIr;
+use crate::features::geometry::FinitePoint3;
+use crate::math::Point3;
 use crate::process::groups::ProcessOwner;
 use crate::process::operation::{GeometryRole, GeometrySource, ProcessGeometry};
 use crate::process::setup::Step;
+use crate::process::ProcessConstruction;
 use crate::report::Severity;
 use crate::validate::design::fixture as design;
 use crate::validate::process::fixture::{
@@ -47,6 +51,47 @@ fn workpiece_indices_index_their_setups_workpieces() {
         &ir,
         "workpiece 3 at /geometry/0/source/value/0 indexes none",
     );
+}
+
+#[test]
+fn a_list_holds_one_selection_of_unplaced_entities() {
+    let mut ir = document();
+    let geometry = &mut ir.process.operations[2].geometry;
+    geometry[0].source = GeometrySource::Selection(vec![workpiece_selection(None)]);
+    geometry.push(ProcessGeometry {
+        role: GeometryRole::Exclude,
+        source: GeometrySource::Selection(vec![workpiece_selection(None)]),
+        slot: None,
+        combine: None,
+    });
+    assert_no_process_finding(&ir);
+
+    ir.process.operations[2].geometry[0].source =
+        GeometrySource::Selection(vec![workpiece_selection(None), workpiece_selection(None)]);
+    assert_error(&ir, "holds at most one whose `workpiece` is absent");
+}
+
+#[test]
+fn an_operation_holds_several_fixed_points() {
+    let point = |x| ProcessConstruction {
+        workpiece: None,
+        construction: Construction::<kinds::Point> {
+            inputs: Vec::new(),
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: FinitePoint3::new(Point3::new(x, 0.0, 0.0)),
+            resolved_in: BTreeMap::new(),
+        },
+    };
+    let mut ir = document();
+    ir.process.operations[2].geometry.push(ProcessGeometry {
+        role: GeometryRole::Machine,
+        source: GeometrySource::Points(vec![point(1.0), point(2.0)]),
+        slot: None,
+        combine: None,
+    });
+    assert_no_process_finding(&ir);
 }
 
 #[test]

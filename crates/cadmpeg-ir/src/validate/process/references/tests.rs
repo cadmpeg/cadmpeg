@@ -17,8 +17,12 @@ fn tooling_and_machines_resolve() {
     assert_error(&ir, "which is no preset");
 
     let mut ir = document();
-    ir.process.presets[0].tool = id("tool", "missing");
+    ir.process.presets[0].tool = Some(id("tool", "missing"));
     assert_error(&ir, "preset's tool test:process:tool#missing is no tool");
+
+    let mut ir = document();
+    ir.process.presets[0].tool = None;
+    assert_no_process_finding(&ir);
 
     let mut ir = document();
     ir.process.setups[0].machine = Some(id("machine", "missing"));
