@@ -56,13 +56,15 @@
 
 **Need.** A part with two construction bodies of which one is hidden, a part with a design body hidden and shown, and a part with a design sheet body or a design wire body.
 
-### DR-1021. Topology proxy selections
+### DR-1021. Thin wall faces after the first
 
-**Question.** What do the `f64` values after the axis of a circular-edge proxy store, which face of a two-setback chamfer is its reference face, and where does a thin wall with several open faces store the faces after the first?
+**Question.** Where does a thin wall with several open faces store the faces after the first?
 
-**Known.** The geometry records of straight-edge, planar-face and vertex proxies are in §7.5. A circular-edge proxy holds the center and the axis of the circle and then five `f64` values, the first of which is the radius in one read document. A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
 
-**Need.** A round on a circular edge of a second radius, a two-setback chamfer and its copy with the setbacks swapped, and a thin wall whose volume shows two open faces.
+**Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
+
+**Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
 
 ### DR-1022. Tapped hole thread data
 
