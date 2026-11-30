@@ -15,7 +15,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::history::write::brep_agreement::ShapingEdit;
+use super::patch::ShapingEdit;
 
 /// The states of one write that take the stale mark.
 #[derive(Default)]
