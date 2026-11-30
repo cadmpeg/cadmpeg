@@ -197,7 +197,7 @@ pub(super) fn read(
             taper: taper_angle(ctx, properties, "TaperAngle")?,
             reverse: taper_angle(ctx, properties, "TaperAngleRev")?,
         },
-        starts_body: links.starts_body,
+        starts_body: links.starts(),
     };
     if kind == "Part::Extrusion" {
         return part_extrusion(ctx, properties, carried);

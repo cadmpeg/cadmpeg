@@ -48,13 +48,12 @@ pub(crate) struct ReadHelicalSweep {
     pub(super) tolerance: PositiveReal,
     pub(super) allow_multi: bool,
     pub(super) boolean: ReadBoolean,
-    travel: HelicalSweepTravel,
 }
 
 impl ReadHelicalSweep {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        FeatureOperation::HelicalSweep {
+    /// The feature-arena copy. `None` where the arena refuses the travel.
+    pub(super) fn arena(&self) -> Option<FeatureOperation> {
+        Some(FeatureOperation::HelicalSweep {
             construction: HelicalSweepConstruction {
                 profile: self.profile.planar(),
                 axis_origin: self.axis_origin,
@@ -66,7 +65,7 @@ impl ReadHelicalSweep {
                     ReadHelixMode::HeightTurnsGrowth => HelicalSweepLaw::HeightTurnsGrowth,
                 },
                 pitch: self.pitch,
-                travel: self.travel,
+                travel: HelicalSweepTravel::new(self.height, self.growth)?,
                 turns: self.turns,
                 cone_angle: self.angle,
                 left_handed: self.left_handed,
@@ -75,7 +74,7 @@ impl ReadHelicalSweep {
                 allow_multi_profile_faces: Some(self.allow_multi),
             },
             op: self.boolean.arena(),
-        }
+        })
     }
 }
 
@@ -123,7 +122,6 @@ pub(super) fn read(
     )));
     let height = Length::from_assigned_real(required!(scalar("Height")?));
     let growth = Length::from_assigned_real(required!(scalar("Growth")?));
-    let travel = required!(HelicalSweepTravel::new(height, growth));
     let turns = required!(PositiveReal::from_finite(required!(scalar("Turns")?)));
     let angle = required!(Angle::new(required!(scalar("Angle")?).get().to_radians()));
     let left_handed = required!(flag("LeftHanded")?);
@@ -141,7 +139,7 @@ pub(super) fn read(
     let boolean = if kind.ends_with("SubtractiveHelix") && required!(flag("Outside")?) {
         ReadBoolean::Intersect
     } else {
-        ReadBoolean::of(kind, links.starts_body)
+        ReadBoolean::of(kind, links.starts())
     };
     let reference = super::property(properties, "ReferenceAxis")
         .filter(|property| {
@@ -167,6 +165,5 @@ pub(super) fn read(
         tolerance,
         allow_multi,
         boolean,
-        travel,
     }))
 }

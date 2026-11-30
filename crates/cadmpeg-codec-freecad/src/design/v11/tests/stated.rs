@@ -340,3 +340,561 @@ fn a_hole_of_a_cut_no_wider_than_its_bore_stays_native() {
     assert_eq!(hole(9.0), json!("hole"));
     assert_eq!(hole(6.0), json!("native"));
 }
+
+fn linked_list(name: &str, objects: &[&str]) -> String {
+    let links = objects
+        .iter()
+        .map(|object| format!("<Link value=\"{object}\"/>"))
+        .collect::<Vec<_>>()
+        .concat();
+    property(
+        name,
+        "LinkList",
+        &format!("<LinkList count=\"{}\">{links}</LinkList>", objects.len()),
+    )
+}
+
+fn placed(name: &str, [x, y, z]: [f64; 3]) -> String {
+    property(
+        name,
+        "Placement",
+        &format!(
+            "<PropertyPlacement Px=\"{x}\" Py=\"{y}\" Pz=\"{z}\" Q0=\"0\" Q1=\"0\" Q2=\"0\" Q3=\"1\"/>"
+        ),
+    )
+}
+
+/// An object placed by the attachment mode `mode` on `support`.
+fn attached(mode: i64, support: &str, offset: [f64; 3], place: [f64; 3]) -> String {
+    [
+        integer("MapMode", "Enumeration", mode),
+        property(
+            "Support",
+            "LinkSubList",
+            &format!("<LinkSubList count=\"1\"><Link obj=\"{support}\" sub=\"\"/></LinkSubList>"),
+        ),
+        placed("AttachmentOffset", offset),
+        placed("Placement", place),
+    ]
+    .concat()
+}
+
+/// The one object of class `kind` beside a box it may link, as a feature.
+fn alone(kind: &str, properties: &str) -> Value {
+    let ir = document(&[
+        ("Box", "Part::Box", &box_sizes()),
+        ("Object", kind, properties),
+    ]);
+    operation(&ir, "Object")
+}
+
+fn box_sizes() -> String {
+    ["Length", "Width", "Height"]
+        .map(|name| float(name, "Length", 10.0))
+        .concat()
+}
+
+const FLAT_FACE: i64 = 5;
+const TRANSLATE: i64 = 1;
+
+#[test]
+fn a_datum_plane_is_offset_from_the_plane_it_lies_on() {
+    let ir = document(&[
+        (
+            "Below",
+            "PartDesign::Plane",
+            &placed("Placement", [0.0, 0.0, 1.0]),
+        ),
+        (
+            "Above",
+            "PartDesign::Plane",
+            &attached(FLAT_FACE, "Below", [0.0, 0.0, 3.0], [0.0, 0.0, 4.0]),
+        ),
+        (
+            "Moved",
+            "PartDesign::Plane",
+            &attached(FLAT_FACE, "Below", [2.0, 0.0, 3.0], [2.0, 0.0, 4.0]),
+        ),
+    ]);
+    let plane = |name: &str| operation(&ir, name)["value"]["element"]["value"].clone();
+    assert_eq!(
+        operation(&ir, "Above")["value"]["element"]["kind"],
+        json!("plane")
+    );
+    let above = plane("Above");
+    let input = &above["inputs"][0];
+    assert_eq!(input["role"]["relation"]["kind"], json!("offset"));
+    assert_eq!(input["value"]["value"]["value"], json!(3.0));
+    assert_eq!(
+        input["reference"]["value"]["picks"]["value"][0]["target"]["kind"],
+        json!("datum")
+    );
+    assert_eq!(above["after"], json!([]));
+    assert_eq!(
+        above["resolved"]["origin"],
+        json!({"x": 0.0, "y": 0.0, "z": 4.0})
+    );
+    let moved = plane("Moved");
+    assert_eq!(
+        moved["inputs"][0]["role"]["relation"]["kind"],
+        json!("coincident")
+    );
+    assert_eq!(moved["after"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_datum_line_and_point_take_no_role_from_their_attachment() {
+    for (kind, element) in [
+        ("PartDesign::Line", "axis"),
+        ("PartDesign::Point", "points"),
+    ] {
+        let ir = document(&[
+            ("Below", "PartDesign::Plane", &placed("Placement", [0.0; 3])),
+            (
+                "Datum",
+                kind,
+                &attached(FLAT_FACE, "Below", [0.0; 3], [1.0, 2.0, 0.0]),
+            ),
+        ]);
+        let datum = operation(&ir, "Datum")["value"]["element"].clone();
+        assert_eq!(datum["kind"], json!(element));
+        let built = datum["value"].get(0).unwrap_or(&datum["value"]).clone();
+        assert_eq!(built["inputs"][0].get("role"), None);
+        assert_eq!(built["mode"]["method"]["value"], json!("FlatFace"));
+    }
+}
+
+#[test]
+fn an_attached_primitive_states_what_places_it() {
+    let sizes = box_sizes();
+    let ir = document(&[
+        ("Datum", "PartDesign::Plane", &placed("Placement", [0.0; 3])),
+        (
+            "Attached",
+            "Part::Box",
+            &[
+                sizes.clone(),
+                attached(TRANSLATE, "Datum", [0.0; 3], [5.0, 0.0, 0.0]),
+            ]
+            .concat(),
+        ),
+        (
+            "Free",
+            "Part::Box",
+            &[sizes, attached(0, "Datum", [0.0; 3], [5.0, 0.0, 0.0])].concat(),
+        ),
+    ]);
+    let placement = |name: &str| operation(&ir, name)["value"]["placement"].clone();
+    let attached = placement("Attached");
+    assert_eq!(attached["mode"]["method"]["value"], json!("Translate"));
+    assert_eq!(
+        attached["inputs"][0]["reference"]["value"]["picks"]["value"][0]["target"]["kind"],
+        json!("datum")
+    );
+    assert_eq!(attached["resolved"]["origin"]["x"], json!(5.0));
+    let free = placement("Free");
+    assert_eq!(free["inputs"], json!([]));
+    assert_eq!(free.get("mode"), None);
+}
+
+#[test]
+fn a_part_line_joins_its_two_stored_points() {
+    let stored = [
+        placed("Placement", [0.0, 0.0, 10.0]),
+        ["X1", "Y1", "Z1", "X2", "Y2", "Z2"]
+            .iter()
+            .zip([0.0, 0.0, 0.0, 3.0, 4.0, 0.0])
+            .map(|(name, value)| float(name, "Distance", value))
+            .collect(),
+    ]
+    .concat();
+    let line = alone("Part::Line", &stored);
+    let built = &line["value"]["definition"]["value"];
+    assert_eq!(line["value"]["definition"]["kind"], json!("constructed"));
+    assert_eq!(built["inputs"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        built["inputs"][1]["role"]["relation"]["kind"],
+        json!("limit")
+    );
+    assert_eq!(
+        built["resolved"]["end"],
+        json!({"x": 3.0, "y": 4.0, "z": 10.0})
+    );
+}
+
+#[test]
+fn a_part_circle_is_an_arc_between_its_stored_angles() {
+    let circle = |end: f64| {
+        let stored = [
+            float("Radius", "Length", 2.0),
+            float("Angle1", "Angle", 0.0),
+            float("Angle2", "Angle", end),
+        ]
+        .concat();
+        alone("Part::Circle", &stored)["value"]["definition"]["value"].clone()
+    };
+    let whole = circle(360.0);
+    assert_eq!(whole["resolved"]["kind"], json!("circle"));
+    let limits = |built: &Value| {
+        built["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|input| input["role"]["relation"]["kind"] == json!("limit"))
+            .map(|input| input["value"]["value"]["value"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        limits(&whole),
+        [json!(0.0), json!("fcstd:design:parameter#Object:Angle2")]
+    );
+    let arc = circle(90.0);
+    assert_eq!(arc["resolved"]["kind"], json!("arc"));
+    assert_eq!(
+        arc["resolved"]["start"],
+        json!({"x": 2.0, "y": 0.0, "z": 0.0})
+    );
+}
+
+#[test]
+fn a_part_vertex_and_a_regular_polygon_state_their_values() {
+    let vertex = [("X", 1.0), ("Y", 2.0), ("Z", 3.0)]
+        .map(|(name, value)| float(name, "Distance", value))
+        .concat();
+    let point = alone("Part::Vertex", &vertex)["value"]["definition"].clone();
+    assert_eq!(point["kind"], json!("point"));
+    assert_eq!(
+        point["value"]["resolved"],
+        json!({"x": 1.0, "y": 2.0, "z": 3.0})
+    );
+    let stored = [
+        integer("Polygon", "IntegerConstraint", 6),
+        float("Circumradius", "Length", 4.0),
+    ]
+    .concat();
+    let polygon = alone("Part::RegularPolygon", &stored)["value"]["definition"]["value"].clone();
+    assert_eq!(polygon["sides"]["value"], json!(6));
+    assert_eq!(polygon["circumradius"]["value"], json!(4.0));
+}
+
+#[test]
+fn an_ellipse_has_no_typed_curve() {
+    let stored = [
+        float("MajorRadius", "Length", 4.0),
+        float("MinorRadius", "Length", 2.0),
+        float("Angle1", "Angle", 0.0),
+        float("Angle2", "Angle", 360.0),
+    ]
+    .concat();
+    let ellipse = alone("Part::Ellipse", &stored);
+    assert_eq!(ellipse["kind"], json!("unresolved"));
+    assert_eq!(ellipse["value"]["family"], json!("curve"));
+}
+
+#[test]
+fn a_part_helix_states_its_hand_and_its_cone() {
+    let stored = [
+        float("Radius", "Length", 5.0),
+        float("Pitch", "Length", 2.0),
+        float("Height", "Length", 8.0),
+        float("Angle", "Angle", 10.0),
+        integer("LocalCoord", "Enumeration", 1),
+    ]
+    .concat();
+    let helix = alone("Part::Helix", &stored)["value"]["definition"]["value"].clone();
+    assert_eq!(helix["hand"]["value"], json!("left"));
+    assert_eq!(helix["shape"]["value"]["taper"]["kind"], json!("angle"));
+    assert_eq!(
+        helix["shape"]["value"]["law"]["value"]["pitch"]["value"],
+        json!(2.0)
+    );
+}
+
+#[test]
+fn a_spiral_of_no_growth_leaves_its_pitch_unstated() {
+    let spiral = |growth| {
+        let ir = document(&[(
+            "Spiral",
+            "Part::Spiral",
+            &[
+                float("Radius", "Length", 5.0),
+                float("Growth", "Length", growth),
+                float("Rotations", "QuantityConstraint", 2.0),
+            ]
+            .concat(),
+        )]);
+        assert_eq!(operation(&ir, "Spiral")["kind"], json!("curve"));
+        feature(&ir, "Spiral").unstated.is_some()
+    };
+    assert!(!spiral(1.0));
+    assert!(spiral(0.0));
+}
+
+#[test]
+fn a_scale_states_its_factors_and_a_reflection_has_none() {
+    let scale = |factors: &str| {
+        alone(
+            "Part::Scale",
+            &[link("Base", "Box"), factors.to_owned()].concat(),
+        )
+    };
+    let uniform = scale(&float("UniformScale", "Float", 2.0));
+    let step = &uniform["value"]["transformation"]["steps"][0];
+    assert_eq!(uniform["kind"], json!("transform_bodies"));
+    assert_eq!(step["value"]["factors"]["kind"], json!("uniform"));
+    let axes = |x: f64| {
+        [
+            boolean("Uniform", false),
+            float("XScale", "Float", x),
+            float("YScale", "Float", 1.0),
+            float("ZScale", "Float", 1.0),
+        ]
+        .concat()
+    };
+    assert_eq!(scale(&axes(2.0))["kind"], json!("transform_bodies"));
+    assert_eq!(scale(&axes(-1.0))["kind"], json!("unresolved"));
+}
+
+#[test]
+fn a_mirroring_repeats_its_source_across_its_plane() {
+    let stored = [
+        link("Source", "Box"),
+        vector("Base", [0.0, 0.0, 5.0]),
+        vector("Normal", [0.0, 0.0, 2.0]),
+    ]
+    .concat();
+    let mirror = alone("Part::Mirroring", &stored);
+    assert_eq!(mirror["value"]["seeds"]["kind"], json!("bodies"));
+    let plane = &mirror["value"]["layout"]["value"]["plane"]["resolved"];
+    assert_eq!(plane["origin"], json!({"x": 0.0, "y": 0.0, "z": 5.0}));
+    assert_eq!(plane["normal"], json!({"x": 0.0, "y": 0.0, "z": 1.0}));
+}
+
+#[test]
+fn an_offset_copies_faces_and_a_planar_one_has_no_typed_offset() {
+    let stored = [
+        link("Source", "Box"),
+        float("Value", "Float", -2.0),
+        integer("Mode", "Enumeration", 0),
+        integer("Join", "Enumeration", 0),
+        boolean("Fill", true),
+    ]
+    .concat();
+    let offset = alone("Part::Offset", &stored);
+    assert_eq!(offset["kind"], json!("offset"));
+    assert_eq!(
+        offset["value"]["sets"][0]["distance"]["value"],
+        json!("fcstd:design:parameter#Object:Value")
+    );
+    assert_eq!(
+        offset["value"]["native_options"]["fcstd:Fill"]["value"]["value"],
+        json!(true)
+    );
+    assert_eq!(
+        alone("Part::Offset2D", &stored)["kind"],
+        json!("unresolved")
+    );
+}
+
+#[test]
+fn a_ruled_surface_flips_its_second_curve_where_it_is_stored() {
+    let flip = |orientation| {
+        let stored = [
+            faces("Curve1", "Box", &["Edge1"]),
+            faces("Curve2", "Box", &["Edge3"]),
+            integer("Orientation", "Enumeration", orientation),
+        ]
+        .concat();
+        let ruled = alone("Part::RuledSurface", &stored);
+        assert_eq!(ruled["kind"], json!("loft"));
+        ruled["value"]["sections"][1].get("flip").cloned()
+    };
+    assert_eq!(flip(0), None);
+    assert_eq!(flip(1).unwrap()["value"], json!(false));
+    assert_eq!(flip(2).unwrap()["value"], json!(true));
+}
+
+#[test]
+fn a_section_and_a_face_state_the_shapes_they_read() {
+    let section = alone(
+        "Part::Section",
+        &[link("Base", "Box"), link("Tool", "Box")].concat(),
+    );
+    let definition = &section["value"]["definition"];
+    assert_eq!(definition["kind"], json!("intersection"));
+    for side in ["first", "second"] {
+        assert_eq!(
+            definition["value"][side]["picks"]["value"][0]["target"]["kind"],
+            json!("feature_result")
+        );
+    }
+    let face = alone(
+        "Part::Face",
+        &[
+            linked_list("Sources", &["Box"]),
+            property(
+                "FaceMakerClass",
+                "String",
+                "<String value=\"Part::FaceMakerBullseye\"/>",
+            ),
+        ]
+        .concat(),
+    );
+    assert_eq!(face["kind"], json!("patch"));
+    assert_eq!(face["value"]["bounds"]["kind"], json!("profile"));
+    assert!(face["value"]["bounds"].to_string().contains("named"));
+}
+
+#[test]
+fn a_projection_states_its_direction() {
+    let stored = [
+        property(
+            "Projection",
+            "LinkSubList",
+            "<LinkSubList count=\"1\"><Link obj=\"Box\" sub=\"Edge1\"/></LinkSubList>",
+        ),
+        faces("SupportFace", "Box", &["Face1"]),
+        vector("Direction", [0.0, 0.0, 3.0]),
+    ]
+    .concat();
+    let projection = alone("Part::ProjectOnSurface", &stored);
+    let definition = &projection["value"]["definition"];
+    assert_eq!(definition["kind"], json!("projection"));
+    assert_eq!(
+        definition["value"]["direction"]["value"]["resolved"],
+        json!({"x": 0.0, "y": 0.0, "z": 1.0})
+    );
+}
+
+#[test]
+fn a_part_plane_is_a_rectangle_at_its_placement() {
+    let stored = [
+        float("Length", "Length", 4.0),
+        float("Width", "Length", 3.0),
+        placed("Placement", [0.0, 0.0, 2.0]),
+    ]
+    .concat();
+    let plane = alone("Part::Plane", &stored);
+    assert_eq!(plane["kind"], json!("primitive"));
+    assert_eq!(plane["value"]["shape"]["kind"], json!("plane"));
+    assert_eq!(plane["value"]["output"]["body"]["kind"], json!("sheet"));
+}
+
+#[test]
+fn a_boolean_marks_the_link_it_does_not_state() {
+    let boolean = |shapes: &str| {
+        let ir = document(&[
+            ("First", "Part::Box", &box_sizes()),
+            ("Second", "Part::Box", &box_sizes()),
+            (
+                "Fused",
+                "Part::MultiFuse",
+                &property("Shapes", "LinkList", shapes),
+            ),
+        ]);
+        let named = operation(&ir, "Fused")["value"]["tools"]["picks"]["value"].clone();
+        (
+            named.as_array().map_or(0, Vec::len),
+            feature(&ir, "Fused").unstated.is_some(),
+        )
+    };
+    assert_eq!(
+        boolean("<LinkList count=\"2\"><Link value=\"First\"/><Link value=\"Second\"/></LinkList>"),
+        (2, false)
+    );
+    assert_eq!(
+        boolean("<LinkList count=\"2\"><Link value=\"First\"/><Link value=\"\"/></LinkList>"),
+        (1, true)
+    );
+}
+
+fn pattern(kind: &str, properties: &str) -> Value {
+    let sizes = box_sizes();
+    let ir = document(&[
+        (
+            "Body",
+            "PartDesign::Body",
+            &linked_list("Group", &["Seed", "Pattern"]),
+        ),
+        ("Seed", "PartDesign::AdditiveBox", &sizes),
+        (
+            "Pattern",
+            kind,
+            &[linked_list("Originals", &["Seed"]), properties.to_owned()].concat(),
+        ),
+    ]);
+    operation(&ir, "Pattern")
+}
+
+#[test]
+fn a_linear_pattern_states_the_spacing_its_mode_stores() {
+    let linear = |mode| {
+        let pattern = pattern(
+            "PartDesign::LinearPattern",
+            &[
+                vector("Direction", [2.0, 0.0, 0.0]),
+                integer("Mode", "Enumeration", mode),
+                float("Length", "Length", 30.0),
+                float("Offset", "Length", 10.0),
+                integer("Occurrences", "IntegerConstraint", 4),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            pattern["value"]["seeds"]["features"]["at"],
+            json!({"kind": "input"})
+        );
+        pattern["value"]["layout"]["value"]["first"].clone()
+    };
+    let span = linear(0);
+    assert_eq!(
+        span["direction"]["resolved"],
+        json!({"x": 1.0, "y": 0.0, "z": 0.0})
+    );
+    assert_eq!(span["run"]["spacing"]["kind"], json!("span"));
+    let pitch = linear(1);
+    assert_eq!(pitch["run"]["spacing"]["kind"], json!("pitch"));
+}
+
+#[test]
+fn a_mirrored_pattern_of_a_vertical_plane_states_its_layout() {
+    let mirrored = pattern(
+        "PartDesign::Mirrored",
+        &faces("MirrorPlane", "Seed", &["Face1"]),
+    );
+    assert_eq!(mirrored["value"]["layout"]["kind"], json!("mirror"));
+    assert_eq!(
+        mirrored["value"]["layout"]["value"]["plane"]["inputs"][0]["reference"]["value"]["picks"]
+            ["kind"],
+        json!("unread")
+    );
+}
+
+#[test]
+fn a_multi_transform_of_one_stage_states_that_stage() {
+    let sizes = box_sizes();
+    let stage = [
+        integer("Occurrences", "Integer", 3),
+        float("Factor", "Float", 2.0),
+    ]
+    .concat();
+    let layout = |stages: &[&str]| {
+        let ir = document(&[
+            ("Seed", "PartDesign::AdditiveBox", &sizes),
+            ("First", "PartDesign::Scaled", &stage),
+            ("Second", "PartDesign::Scaled", &stage),
+            (
+                "Multi",
+                "PartDesign::MultiTransform",
+                &[
+                    linked_list("Originals", &["Seed"]),
+                    linked_list("Transformations", stages),
+                ]
+                .concat(),
+            ),
+        ]);
+        operation(&ir, "Multi")["value"]["layout"]["kind"].clone()
+    };
+    assert_eq!(layout(&["First"]), json!("scale"));
+    assert_eq!(layout(&["First", "Second"]), json!("composite"));
+}

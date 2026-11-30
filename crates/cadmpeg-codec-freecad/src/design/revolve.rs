@@ -281,7 +281,7 @@ pub(super) fn read(
     } else {
         None
     };
-    let boolean = ReadBoolean::of(kind, links.starts_body);
+    let boolean = ReadBoolean::of(kind, links.starts());
     Ok(Some(ReadRevolve {
         profile,
         origin,

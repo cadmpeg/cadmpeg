@@ -13,28 +13,28 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::binders::{
-    BinderConstruction, BinderCopyOnChange, BinderLifecycle, BinderOffsetJoin, BinderPlacement,
-    BinderSource, BinderTarget,
-};
-use cadmpeg_ir::features::operation_settings::GeometryImportFormat;
-use cadmpeg_ir::features::parameters::DesignParameter as LegacyParameter;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureId, FeatureOperation as LegacyOperation,
-};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::{sketches, Source};
+use crate::design::binder::{
+    ReadBindMode, ReadBinderForm, ReadBinderSource, ReadBinderTarget, ReadCopyOnChange,
+};
+use crate::design::body::ReadImportFormat;
+use crate::design::dressup::ReadOffsetJoin;
+use crate::design::feature::ReadFeature;
+use crate::design::operand::ReadTarget;
+use crate::design::operation::ReadOperation;
+use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
 pub(super) fn project(
     features: &mut [Feature],
-    legacy: &BTreeMap<&FeatureId, &LegacyFeature>,
+    read: &BTreeMap<&FeatureId, &ReadFeature>,
     targets: &sketches::Targets,
     parameters: &[DesignParameter],
-    model_parameters: &[LegacyParameter],
+    stored_parameters: &[StoredParameter],
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
 ) {
@@ -42,15 +42,6 @@ pub(super) fn project(
         .iter()
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
-    let mut by_native = BTreeMap::new();
-    for feature in legacy.values() {
-        if let Some(native) = feature.native_ref.as_deref() {
-            by_native
-                .entry(native)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(&feature.id));
-        }
-    }
     let mut by_owner = BTreeMap::<(&FeatureId, &str), Option<&DesignParameter>>::new();
     for parameter in parameters {
         let (Some(ParameterOwner::Feature(owner)), Some(name)) =
@@ -63,12 +54,12 @@ pub(super) fn project(
             .and_modify(|entry| *entry = None)
             .or_insert(Some(parameter));
     }
-    let legacy_parameters = model_parameters
+    let stored_parameters = stored_parameters
         .iter()
         .filter_map(|parameter| Some((parameter.owner.as_ref()?, parameter.name.as_str())))
         .collect::<BTreeSet<_>>();
     for feature in features {
-        let Some(source_feature) = legacy.get(&feature.id).copied() else {
+        let Some(source_feature) = read.get(&feature.id).copied() else {
             continue;
         };
         let refine = feature.definition.refine;
@@ -86,13 +77,13 @@ pub(super) fn project(
                     if *id == &feature.id {
                         return None;
                     }
-                    Some((legacy.get(*id)?.native_ref.clone()?, Vec::new()))
+                    Some((read.get(*id)?.object.clone(), Vec::new()))
                 })
                 .collect::<Option<Vec<_>>>()?;
             sketches::anchor(targets, &feature.id, &links)
         };
-        let operation = source_feature.evaluation.definition().operation();
-        if let LegacyOperation::Native { parameters, .. } = operation {
+        let operation = &source_feature.operation;
+        if let ReadOperation::Native(parameters) = operation {
             for (name, value) in parameters {
                 if (name.as_str() == "Refine" && refine.is_some())
                     || (name.as_str() == "FuzzyTolerance" && fuzzy_stated)
@@ -100,10 +91,7 @@ pub(super) fn project(
                 {
                     continue;
                 }
-                let property = source_feature
-                    .native_ref
-                    .as_deref()
-                    .and_then(|object| source.property(object, name.as_str()));
+                let property = source.property(&source_feature.object, name.as_str());
                 let literal = property.and_then(|property| scalar(&property.type_name, value));
                 if !insert(
                     native_options,
@@ -111,18 +99,16 @@ pub(super) fn project(
                     name.as_str(),
                     literal,
                     &by_owner,
-                    &legacy_parameters,
+                    &stored_parameters,
                 ) {
                     omitted.push(name.as_str().to_owned());
                 }
             }
         } else {
             match operation {
-                LegacyOperation::Binder {
-                    sources,
-                    construction,
-                } => {
-                    let (values, context) = binder(construction, refine.is_some());
+                ReadOperation::Binder(binder) => {
+                    let sources = &binder.sources;
+                    let (values, context) = binder_values(&binder.form, refine.is_some());
                     for (name, value) in values {
                         if !insert(
                             native_options,
@@ -130,7 +116,7 @@ pub(super) fn project(
                             name,
                             Some(value),
                             &by_owner,
-                            &legacy_parameters,
+                            &stored_parameters,
                         ) {
                             omitted.push(name.to_owned());
                         }
@@ -139,14 +125,14 @@ pub(super) fn project(
                         let ids = sources
                             .iter()
                             .filter_map(|source| match &source.target {
-                                BinderTarget::Feature { feature } if stated.contains(feature) => {
+                                ReadBinderTarget::Feature(feature) if stated.contains(feature) => {
                                     Some(feature)
                                 }
                                 _ => None,
                             })
                             .collect::<Vec<_>>();
                         let (selection, missing) = match anchor(&ids) {
-                            Some(at) => binder_sources(sources, &stated, legacy, at),
+                            Some(at) => binder_sources(sources, &stated, read, at),
                             None => (None, true),
                         };
                         if let Some(selection) = selection {
@@ -159,7 +145,7 @@ pub(super) fn project(
                     }
                     if let Some(context) = context {
                         let at = match context {
-                            BinderTarget::Feature { feature } => anchor(&[feature]),
+                            ReadBinderTarget::Feature(feature) => anchor(&[feature]),
                             _ => None,
                         };
                         if let Some(selection) =
@@ -172,14 +158,14 @@ pub(super) fn project(
                         }
                     }
                 }
-                LegacyOperation::ImportedGeometry { path, format } => {
-                    let format = match format {
-                        GeometryImportFormat::Step => "step",
-                        GeometryImportFormat::Iges => "iges",
-                        GeometryImportFormat::Brep => "brep",
+                ReadOperation::Import(import) => {
+                    let format = match import.format {
+                        ReadImportFormat::Step => "step",
+                        ReadImportFormat::Iges => "iges",
+                        ReadImportFormat::Brep => "brep",
                     };
                     for (name, value) in [
-                        ("FileName", text(path.to_string())),
+                        ("FileName", text(import.path.clone())),
                         ("format", text(format.to_owned())),
                     ] {
                         if !insert(
@@ -188,13 +174,13 @@ pub(super) fn project(
                             name,
                             value,
                             &by_owner,
-                            &legacy_parameters,
+                            &stored_parameters,
                         ) {
                             omitted.push(name.to_owned());
                         }
                     }
                 }
-                LegacyOperation::DerivedGeometry { source } => {
+                ReadOperation::FeatureBase(source) => {
                     if let Some(selection) =
                         anchor(&[source]).and_then(|at| feature_selection(source, &stated, at))
                     {
@@ -204,24 +190,13 @@ pub(super) fn project(
                         omitted.push("BaseFeature".to_owned());
                     }
                 }
-                LegacyOperation::RefineShape { source: selection }
-                | LegacyOperation::ReverseShape { source: selection } => {
-                    let target = match selection {
-                        BodySelection::Native(id) => source_feature
-                            .native_ref
-                            .as_deref()
-                            .and_then(|object| source.property(object, "Source"))
-                            .filter(|property| &property.id == id)
-                            .and_then(|property| match property.links() {
-                                [Some(link)]
-                                    if link.document().is_none()
-                                        && link.subelements().is_empty() =>
-                                {
-                                    link.object()
-                                }
-                                _ => None,
-                            })
-                            .and_then(|object| by_native.get(object).copied().flatten()),
+                ReadOperation::Refine(selection) | ReadOperation::Reverse(selection) => {
+                    let target = match selection.links.as_slice() {
+                        [Some(link)] if link.subelements.is_empty() => link
+                            .target
+                            .as_ref()
+                            .map(ReadTarget::feature)
+                            .filter(|target| read.contains_key(*target)),
                         _ => None,
                     };
                     if let Some(selection) = target.and_then(|target| {
@@ -232,11 +207,11 @@ pub(super) fn project(
                         omitted.push("Source".to_owned());
                     }
                 }
-                LegacyOperation::TreeNode { .. } | LegacyOperation::StoredGeometry { .. } => {}
+                ReadOperation::Spreadsheet | ReadOperation::Body(_) | ReadOperation::Stored => {}
                 _ => omitted.push("operation operands".to_owned()),
             }
         }
-        for (name, value) in &source_feature.source_properties {
+        for (name, value) in &source_feature.state {
             if name.as_str() == "Suppressed" && suppressed.is_some() {
                 continue;
             }
@@ -247,10 +222,7 @@ pub(super) fn project(
             if native_options.contains_key(&key) {
                 continue;
             }
-            let property = source_feature
-                .native_ref
-                .as_deref()
-                .and_then(|object| source.property(object, name.as_str()));
+            let property = source.property(&source_feature.object, name.as_str());
             let literal = property.and_then(|property| scalar(&property.type_name, value));
             if !insert(
                 native_options,
@@ -258,7 +230,7 @@ pub(super) fn project(
                 name.as_str(),
                 literal,
                 &by_owner,
-                &legacy_parameters,
+                &stored_parameters,
             ) {
                 omitted.push(name.as_str().to_owned());
             }
@@ -353,55 +325,44 @@ fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
     })
 }
 
-fn binder(
-    construction: &BinderConstruction,
+fn binder_values(
+    form: &ReadBinderForm,
     refine_stated: bool,
-) -> (Vec<(&'static str, NativeOption)>, Option<&BinderTarget>) {
+) -> (Vec<(&'static str, NativeOption)>, Option<&ReadBinderTarget>) {
     let flag = |value| NativeOption::Bool(Dimension::Literal(value));
     let integer = |value| NativeOption::Integer(Dimension::Literal(value));
-    match construction {
-        BinderConstruction::Shape { trace_support } => {
+    match form {
+        ReadBinderForm::Shape { trace_support } => {
             (vec![("TraceSupport", flag(*trace_support))], None)
         }
-        BinderConstruction::SubShape {
-            lifecycle,
-            placement,
-            copy_on_change,
-            claim_children,
-            fuse,
-            make_face,
-            partial_load,
-            refine,
-            offset,
-            context,
-        } => {
+        ReadBinderForm::SubShape(read) => {
             let mut values = vec![
                 (
                     "BindMode",
-                    integer(match lifecycle {
-                        BinderLifecycle::Synchronized => 0,
-                        BinderLifecycle::Frozen => 1,
-                        BinderLifecycle::Detached => 2,
+                    integer(match read.mode {
+                        ReadBindMode::Synchronized => 0,
+                        ReadBindMode::Frozen => 1,
+                        ReadBindMode::Detached => 2,
                     }),
                 ),
-                ("Relative", flag(*placement == BinderPlacement::Relative)),
+                ("Relative", flag(read.relative)),
                 (
                     "BindCopyOnChange",
-                    integer(match copy_on_change {
-                        BinderCopyOnChange::Disabled => 0,
-                        BinderCopyOnChange::Enabled => 1,
-                        BinderCopyOnChange::Mutated => 2,
+                    integer(match read.copy_on_change {
+                        ReadCopyOnChange::Disabled => 0,
+                        ReadCopyOnChange::Enabled => 1,
+                        ReadCopyOnChange::Mutated => 2,
                     }),
                 ),
-                ("ClaimChildren", flag(*claim_children)),
-                ("Fuse", flag(*fuse)),
-                ("MakeFace", flag(*make_face)),
-                ("PartialLoad", flag(*partial_load)),
+                ("ClaimChildren", flag(read.claim_children)),
+                ("Fuse", flag(read.result.fuse)),
+                ("MakeFace", flag(read.result.make_face)),
+                ("PartialLoad", flag(read.partial_load)),
             ];
             if !refine_stated {
-                values.push(("Refine", flag(*refine)));
+                values.push(("Refine", flag(read.result.refine)));
             }
-            if let Some(offset) = offset {
+            if let Some(offset) = &read.offset {
                 values.push((
                     "Offset",
                     NativeOption::Length(Dimension::Literal(offset.distance.into())),
@@ -409,41 +370,41 @@ fn binder(
                 values.push((
                     "OffsetJoinType",
                     integer(match offset.join {
-                        BinderOffsetJoin::Arcs => 0,
-                        BinderOffsetJoin::Tangent => 1,
-                        BinderOffsetJoin::Intersection => 2,
+                        ReadOffsetJoin::Arc => 0,
+                        ReadOffsetJoin::Tangent => 1,
+                        ReadOffsetJoin::Intersection => 2,
                     }),
                 ));
                 values.push(("OffsetFill", flag(offset.fill)));
                 values.push(("OffsetOpenResult", flag(offset.open_result)));
                 values.push(("OffsetIntersection", flag(offset.intersection)));
             }
-            (values, context.as_ref())
+            (values, read.context.as_ref())
         }
     }
 }
 
 fn binder_sources(
-    sources: &[BinderSource],
+    sources: &[ReadBinderSource],
     stated: &BTreeSet<FeatureId>,
-    legacy: &BTreeMap<&FeatureId, &LegacyFeature>,
+    read: &BTreeMap<&FeatureId, &ReadFeature>,
     at: Anchor,
 ) -> (Option<NativeOption>, bool) {
     let mut picks = Vec::new();
     let mut missing = false;
     for source in sources {
         let feature = match &source.target {
-            BinderTarget::Feature { feature } if stated.contains(feature) => Some(feature),
+            ReadBinderTarget::Feature(feature) if stated.contains(feature) => Some(feature),
             _ => None,
         };
         let Some(feature) = feature else {
             missing = true;
             let name = match &source.target {
-                BinderTarget::Feature { feature } => {
-                    legacy.get(feature).and_then(|item| item.native_ref.clone())
+                ReadBinderTarget::Feature(feature) => {
+                    read.get(feature).map(|item| item.object.clone())
                 }
-                BinderTarget::External { object, .. } => Some(object.to_string()),
-                BinderTarget::Native { reference } => Some(reference.to_string()),
+                ReadBinderTarget::External { object, .. } => Some(object.to_string()),
+                ReadBinderTarget::Native(reference) => Some(reference.to_string()),
             };
             let Some(name) = name else {
                 return (None, true);
@@ -504,11 +465,11 @@ fn binder_sources(
 }
 
 fn binder_context(
-    context: &BinderTarget,
+    context: &ReadBinderTarget,
     stated: &BTreeSet<FeatureId>,
     at: Anchor,
 ) -> Option<NativeOption> {
-    let BinderTarget::Feature { feature } = context else {
+    let ReadBinderTarget::Feature(feature) = context else {
         return None;
     };
     if !stated.contains(feature) {

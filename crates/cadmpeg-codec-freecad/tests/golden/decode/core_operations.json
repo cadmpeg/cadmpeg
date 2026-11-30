@@ -7447,11 +7447,45 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum",
+                "element": {
+                  "kind": "axis",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 2.0,
+                        "y": 3.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
                 "native_options": {},
-                "source_settings": {}
+                "source_settings": {
+                  "fcstd:Length": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#DatumAxis:Length"
+                    }
+                  },
+                  "fcstd:ResizeMode": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0
+                    }
+                  }
+                }
               }
             }
           },
@@ -7462,9 +7496,38 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum",
+                "element": {
+                  "kind": "frame",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "origin": {
+                        "x": 7.0,
+                        "y": 8.0,
+                        "z": 9.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "y_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "z_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
                 "native_options": {},
                 "source_settings": {}
               }
@@ -7477,11 +7540,57 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum",
+                "element": {
+                  "kind": "plane",
+                  "value": {
+                    "after": [],
+                    "inputs": [],
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 4.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                },
                 "native_options": {},
-                "source_settings": {}
+                "source_settings": {
+                  "fcstd:Length": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "parameter",
+                      "value": "fcstd:design:parameter#DatumPlane:Length"
+                    }
+                  },
+                  "fcstd:ResizeMode": {
+                    "kind": "integer",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0
+                    }
+                  },
+                  "fcstd:Width": {
+                    "kind": "length",
+                    "value": {
+                      "kind": "literal",
+                      "value": 20.0
+                    }
+                  }
+                }
               }
             }
           },
@@ -7492,9 +7601,23 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "datum",
               "value": {
-                "family": "datum",
+                "element": {
+                  "kind": "points",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "x": 4.0,
+                        "y": 5.0,
+                        "z": 6.0
+                      },
+                      "resolved_in": {}
+                    }
+                  ]
+                },
                 "native_options": {},
                 "source_settings": {}
               }
@@ -8073,10 +8196,63 @@
         {
           "definition": {
             "operation": {
-              "kind": "unresolved",
+              "kind": "pattern",
               "value": {
-                "family": "pattern",
+                "instances": {
+                  "kind": "implicit",
+                  "value": []
+                },
+                "layout": {
+                  "kind": "mirror",
+                  "value": {
+                    "plane": {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "normal": {
+                          "x": 1.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "origin": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 0.0
+                        },
+                        "x_axis": {
+                          "x": 0.0,
+                          "y": 0.0,
+                          "z": 1.0
+                        }
+                      },
+                      "resolved_in": {}
+                    }
+                  }
+                },
                 "native_options": {},
+                "seeds": {
+                  "bodies": {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "native": [
+                      "fcstd:native:property#Mirror:Source"
+                    ],
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "feature_result",
+                            "value": "fcstd:design:feature#MirrorBase"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "join": false,
+                  "kind": "bodies"
+                },
                 "source_settings": {}
               }
             }

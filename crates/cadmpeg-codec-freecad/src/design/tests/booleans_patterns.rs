@@ -41,10 +41,10 @@ fn uniform_pattern_intervals_yield_one_location_per_occurrence() {
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).expect("context");
     let admitted =
-        crate::design::pattern_locations(&ctx, &properties, "", 4, 0, ("Length", "Offset"), &[])
+        crate::design::pattern::read_locations(&ctx, &properties, "", 4, 0, "Length", &[])
             .expect("compute the pattern locations")
             .expect("uniform locations");
-    assert_eq!(admitted.len(), 4);
+    assert_eq!(admitted.values.len(), 4);
 }
 
 #[test]
@@ -1339,14 +1339,16 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
 #[test]
 fn audit_regression_distinct_tiny_pattern_steps_stay_explicit() {
     let finite = |value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap();
-    assert_eq!(
-        crate::design::uniform_step(&[finite(0.), finite(1e-16), finite(3e-16)]),
-        None
-    );
-    assert_eq!(
-        crate::design::uniform_step(&[finite(0.), finite(1e-16), finite(2e-16)]),
-        Some(finite(1e-16))
-    );
+    let step = |values: [f64; 3]| {
+        crate::design::pattern::ReadLocations {
+            values: values.map(finite).to_vec(),
+            by_offset: false,
+            varied: false,
+        }
+        .step()
+    };
+    assert_eq!(step([0., 1e-16, 3e-16]), None);
+    assert_eq!(step([0., 1e-16, 2e-16]), Some(finite(1e-16)));
 }
 
 const EPS_ORIGIN_AXIS: f64 = 1.0e-12;

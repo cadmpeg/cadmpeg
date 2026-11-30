@@ -12,29 +12,12 @@ use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet as DesignSpreadsheet;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::binders::{
-    BinderConstruction, BinderCopyOnChange, BinderLifecycle, BinderOffset, BinderOffsetJoin,
-    BinderPlacement, BinderSource, BinderTarget,
-};
-use cadmpeg_ir::features::direct_edit::{ScaleCenter, ScaleFactors};
-use cadmpeg_ir::features::operation_settings::{
-    BooleanOp, FuzzyTolerance, GeometryImportFormat, RuledCurveOrientation, ShellJoin, ShellMode,
-};
 use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::patterns::{
-    PatternKind, PatternScaleCenter, PatternSeed, PatternStage, PatternTransform,
-};
-use cadmpeg_ir::features::primitives::{PrimitiveSolid, PrimitiveSolidKind};
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
-use cadmpeg_ir::features::surface_inputs::SurfaceProjectionMode;
-use cadmpeg_ir::features::sweeps::{FaceMaker, HelixConstructionStyle};
-use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
-};
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::sketches::{
     Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId,
@@ -47,14 +30,15 @@ use cadmpeg_ir::spreadsheets::{
 };
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
-use sketch_curve::{codec_kind, ReadEntity, ReadGeometry, SketchCurve};
+use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
+use feature::ReadFeature;
 use operand::Links;
 use operation::ReadOperation;
 
 use self::v11::sketches::{
-    OperandTarget, StoredAlignment, StoredConstraint, StoredEntity, StoredExternal, StoredOperand,
-    StoredSketch, StoredSketches,
+    OperandTarget, StoredAlignment, StoredConstraint, StoredExternal, StoredOperand, StoredSketch,
+    StoredSketches,
 };
 use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
@@ -68,9 +52,15 @@ macro_rules! required {
     };
 }
 
+mod binder;
+mod body;
 mod cell_content;
+mod combine;
+mod curve;
+mod datum;
 mod dressup;
 mod extrude;
+mod feature;
 mod first_feature;
 mod helical_sweep;
 mod hole;
@@ -78,13 +68,17 @@ mod loft;
 mod offset_parameters;
 mod operand;
 mod operation;
+mod pattern;
 mod pipe;
+mod primitive;
 pub(crate) mod primitive_placement;
 pub(crate) mod resolve;
 mod revolve;
+mod shape_copy;
 mod sketch_cache;
 mod sketch_curve;
 mod stored;
+mod surface;
 pub(crate) mod v11;
 
 pub(crate) use stored::FileParameters;
@@ -107,7 +101,6 @@ const EXTERNAL_GEOMETRY_FROZEN_FLAG: u64 = 1 << 1;
 /// `ExternalGeometryExtension` flag: the source of the external geometry is
 /// missing.
 const EXTERNAL_GEOMETRY_MISSING_FLAG: u64 = 1 << 3;
-const DEFAULT_PART_SPIRAL_SEGMENT_TURNS: f64 = 1.0;
 const U64_UPPER_EXCLUSIVE: f64 = 18_446_744_073_709_551_616.0;
 
 #[derive(Clone, Copy)]
@@ -166,12 +159,13 @@ fn admit_parameter(
 /// What [`transfer`] read: the arena side effects are on `ir`.
 pub(crate) struct Transfer {
     pub(crate) cycle_affected: BTreeSet<String>,
-    pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) losses: Vec<LossNote>,
     pub(crate) sketches: StoredSketches,
     pub(crate) parameters: FileParameters,
-    pub(crate) operations: BTreeMap<FeatureId, ReadOperation>,
-    /// Native-feature losses, in feature order, spliced ahead of the sketch losses.
-    pub(crate) native_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) features: Vec<ReadFeature>,
+    /// The losses of the features, the sketch elements, and the sketch
+    /// constraints that are kept native, in that order.
+    pub(crate) native_losses: Vec<LossNote>,
 }
 
 pub(crate) fn transfer(
@@ -295,7 +289,20 @@ pub(crate) fn transfer(
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
         .collect::<HashMap<_, _>>();
-    let mut operations = BTreeMap::new();
+    let sources = OperationSources {
+        references: reference_graph,
+        pattern: pattern::Sources {
+            features: &feature_ids,
+            objects,
+            properties_by_owner: &properties_by_owner,
+            entries,
+        },
+        parent_map: &parent_map,
+        entries,
+        program_version,
+    };
+    let mut features = Vec::new();
+    let mut sketch_losses = SketchLosses::default();
 
     for object in objects {
         if !is_design_object(&object.type_name) {
@@ -312,13 +319,9 @@ pub(crate) fn transfer(
             feature_ids: &feature_ids,
             kinds: &kinds,
             dependencies: &profile_dependencies,
-            starts_body: starts_body
-                .get(object.id().as_str())
-                .copied()
-                .unwrap_or(false),
+            starts_body: starts_body.get(object.id().as_str()).copied(),
         };
-        let mut read = None;
-        let mut definition = if is_spreadsheet(&object.type_name) {
+        let read = if is_spreadsheet(&object.type_name) {
             ir.model.spreadsheets.push(append_spreadsheet(
                 ctx,
                 &mut ir.model.parameters,
@@ -327,19 +330,17 @@ pub(crate) fn transfer(
                 object,
                 &owned,
             )?);
-            FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::Equations,
-                children: TreeChildren::default(),
-            })
-        } else if is_body(&object.type_name) {
-            body_definition(object.id(), &owned, &feature_ids, &parent_map)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if is_datum(&object.type_name) {
-            datum_definition(&object.type_name, &owned)
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
+            Some(ReadOperation::Spreadsheet)
         } else if is_sketch(&object.type_name) {
             let profile_work = WorkBudget::new(MAX_PROFILE_ENDPOINT_CANDIDATES);
-            let decoded = parse_sketch(ctx, object, &owned, &profile_work, &mut losses)?;
+            let decoded = parse_sketch(
+                ctx,
+                object,
+                &owned,
+                &profile_work,
+                &mut losses,
+                &mut sketch_losses,
+            )?;
             let sketch = decoded.sketch;
             let sketch_id = sketch.id.clone();
             sketch_ids.insert(object.id().as_str(), sketch_id.clone());
@@ -352,243 +353,24 @@ pub(crate) fn transfer(
             }
             stored_sketches.sketches.push(decoded.stored);
             stored_sketches.externals.extend(decoded.externals);
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
-            })
-        } else if is_stored_geometry_feature(&object.type_name) {
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
-        } else if object.type_name == "PartDesign::FeatureBase" {
-            feature_base_definition(&owned, &feature_ids)
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if is_imported_geometry(&object.type_name) {
-            imported_geometry_definition(ctx, &object.type_name, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if is_part_construction_geometry(&object.type_name) {
-            part_construction_geometry_definition(ctx, &object.type_name, &owned, entries)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if is_primitive(&object.type_name) {
-            match primitive_definition(ctx, &object.type_name, &owned)? {
-                Some(mut definition) => {
-                    match primitive_placement::resolve(object, &parent_map, &properties_by_owner)? {
-                        Some(frame) => {
-                            if let FeatureDefinition::Operation(FeatureOperation::Primitive {
-                                placement,
-                                ..
-                            }) = &mut definition
-                            {
-                                *placement = Some(frame);
-                            }
-                            definition
-                        }
-                        None => {
-                            losses.push(
-                                crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
-                                    .note(format!(
-                                        "{} has no resolved primitive frame",
-                                        object.id()
-                                    )),
-                            );
-                            if primitive_placement::carries_frame(&owned) {
-                                native_definition(ctx, &object.type_name, &owned)?
-                            } else {
-                                definition
-                            }
-                        }
-                    }
-                }
-                None => native_definition(ctx, &object.type_name, &owned)?,
-            }
-        } else if is_boolean(&object.type_name) {
-            boolean_definition(ctx, &object.type_name, &owned)?
-                .or_else(|| {
-                    (object.type_name != "PartDesign::Boolean")
-                        .then(|| cached_shape_definition(&owned))
-                        .flatten()
-                })
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if is_loft(&object.type_name) {
-            read = loft::read(ctx, &object.type_name, object.id(), &owned, &links)?
-                .map(ReadOperation::Loft);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => cached_shape_definition(&owned)
-                    .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?,
-            }
-        } else if is_sweep(&object.type_name) {
-            read = pipe::read(ctx, &object.type_name, object.id(), &owned, &links)?
-                .map(ReadOperation::Pipe);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => native_definition(ctx, &object.type_name, &owned)?,
-            }
-        } else if is_helical_sweep(&object.type_name) {
-            read = helical_sweep::read(
-                ctx,
-                &object.type_name,
-                object.id(),
-                &owned,
-                &links,
-                reference_graph,
-            )?
-            .map(ReadOperation::HelicalSweep);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => native_definition(ctx, &object.type_name, &owned)?,
-            }
-        } else if matches!(object.type_name.as_str(), "Part::Helix" | "Part::Spiral") {
-            parametric_helix_definition(ctx, &object.type_name, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if is_binder(&object.type_name) {
-            binder_definition(ctx, &object.type_name, &owned, &feature_ids)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if is_pattern(&object.type_name) {
-            pattern_definition(
-                ctx,
-                &object.type_name,
-                object.id(),
-                &owned,
-                &feature_ids,
-                PatternSources {
-                    objects,
-                    properties_by_owner: &properties_by_owner,
-                    entries,
-                },
-            )?
-            .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if object.type_name == "Part::Scale" {
-            scale_definition(ctx, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if is_hole(&object.type_name) {
-            read = hole::read(
-                ctx,
-                object.id(),
-                &owned,
-                &links,
-                reference_graph,
-                program_version,
-            )?
-            .map(ReadOperation::Hole);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => native_definition(ctx, &object.type_name, &owned)?,
-            }
-        } else if is_extrusion(&object.type_name) {
-            let profile_normal = profile_target(&owned)
-                .and_then(|(_, target)| {
-                    objects.iter().find(|object| object.id().as_str() == target)
-                })
-                .and_then(|profile_object| {
-                    let profile_properties = properties_by_owner
-                        .get(profile_object.id().as_str())
-                        .map(Vec::as_slice)
-                        .unwrap_or_default();
-                    sketch_frame(profile_properties).map(|frame| frame.normal)
-                });
-            read = extrude::read(
-                ctx,
-                &object.type_name,
-                object.id(),
-                &owned,
-                &links,
-                profile_normal,
-            )?
-            .map(ReadOperation::Extrude);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => native_definition(ctx, &object.type_name, &owned)?,
-            }
-        } else if is_revolution(&object.type_name) {
-            read = revolve::read(ctx, &object.type_name, object.id(), &owned, &links)?
-                .map(ReadOperation::Revolve);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => native_definition(ctx, &object.type_name, &owned)?,
-            }
-        } else if matches!(
-            object.type_name.as_str(),
-            "PartDesign::Thickness" | "Part::Thickness"
-        ) {
-            read = dressup::read_thickness(ctx, &object.type_name, &owned, &links)?
-                .map(ReadOperation::Thickness);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => native_definition(ctx, &object.type_name, &owned)?,
-            }
-        } else if matches!(object.type_name.as_str(), "Part::Offset" | "Part::Offset2D") {
-            offset_shape_definition(ctx, &object.type_name, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if matches!(
-            object.type_name.as_str(),
-            "Part::Compound" | "Part::Compound2" | "Part::Refine" | "Part::Reverse"
-        ) {
-            derived_shape_definition(&object.type_name, &owned)
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if object.type_name == "Part::RuledSurface" {
-            ruled_surface_definition(ctx, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if object.type_name == "Part::Section" {
-            section_shape_definition(ctx, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if object.type_name == "Part::Mirroring" {
-            mirror_shape_definition(ctx, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if object.type_name == "Part::ProjectOnSurface" {
-            project_on_surface_definition(ctx, &owned)?
-                .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?
-        } else if object.type_name == "PartDesign::Draft" {
-            read = dressup::read_draft(ctx, &owned, &links, reference_graph)?
-                .map(ReadOperation::Draft);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => native_definition(ctx, &object.type_name, &owned)?,
-            }
-        } else if is_fillet(&object.type_name) {
-            read = dressup::read_fillet(ctx, &object.type_name, &owned, entries, &links)?
-                .map(ReadOperation::Fillet);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => cached_shape_definition(&owned)
-                    .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?,
-            }
-        } else if is_chamfer(&object.type_name) {
-            read = dressup::read_chamfer(
-                ctx,
-                &object.type_name,
-                &owned,
-                entries,
-                program_version,
-                &links,
-            )?
-            .map(ReadOperation::Chamfer);
-            match read.as_ref().and_then(ReadOperation::arena) {
-                Some(operation) => FeatureDefinition::Operation(operation),
-                None => cached_shape_definition(&owned)
-                    .map_or_else(|| native_definition(ctx, &object.type_name, &owned), Ok)?,
-            }
+            Some(ReadOperation::Sketch(sketch_id))
         } else {
-            native_definition(ctx, &object.type_name, &owned)?
+            read_operation(ctx, object, &owned, &links, &sources, &mut losses)?
         };
-        if cycle_affected.contains(object.id().as_str()) {
-            definition = native_definition(ctx, &object.type_name, &owned)?;
-            read = None;
-        }
-        let mut semantic_dependencies = Vec::new();
-        if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = &definition {
-            for seed in seeds {
-                if let PatternSeed::Feature(feature) = seed {
-                    semantic_dependencies.push(feature.clone());
-                }
+        let cyclic = cycle_affected.contains(object.id().as_str());
+        let cleanup = feature::read_cleanup(ctx, &owned)?;
+        // A control with no value, and an operation the arena refuses, keep
+        // the object native.
+        let operation = match read
+            .filter(|read| !cyclic && cleanup.is_some() && read.arena(&object.type_name).is_some())
+        {
+            Some(read) => read,
+            None if !cyclic && cleanup.is_some() && keeps_stored_shape(object, &owned) => {
+                ReadOperation::Stored
             }
-        }
-        let definition = post_processed_definition(ctx, definition, &object.type_name, &owned)?;
-        // A malformed refine replaces the operation, and the design then
-        // states the native one.
-        if matches!(definition.operation(), FeatureOperation::Native { .. }) {
-            read = None;
-        }
-        if let Some(read) = read {
-            operations.insert(id.clone(), read);
-        }
+            None => ReadOperation::Native(native_parameters(ctx, &owned)?),
+        };
+        let cleanup = cleanup.unwrap_or_default();
         append_operation_parameters(ctx, &mut ir.model.parameters, &mut reads, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
@@ -611,8 +393,7 @@ pub(crate) fn transfer(
             matched.sort_unstable();
             outputs.extend(matched.into_iter().map(|index| body_ids[index].clone()));
         }
-        let cycle_affected = cycle_affected.contains(object.id().as_str());
-        let dependencies = if cycle_affected {
+        let dependencies = if cyclic {
             // The native object and property arenas retain the exact cycle.
             // A neutral edge would require a decoder-owned cycle break and
             // would change when persisted declaration order changes.
@@ -644,39 +425,46 @@ pub(crate) fn transfer(
                     }
                 }
             }
-            for dependency in semantic_dependencies {
-                if !dependencies.contains(&dependency)
+            let seeds = match &operation {
+                ReadOperation::Pattern(read) => read.seeds.as_slice(),
+                _ => &[],
+            };
+            for dependency in seeds {
+                if !dependencies.contains(dependency)
                     && ordinal_by_feature
-                        .get(&dependency)
+                        .get(dependency)
                         .is_some_and(|ordinal| *ordinal < feature_ordinals[object.id().as_str()])
                 {
-                    dependencies.push(dependency);
+                    dependencies.push(dependency.clone());
                 }
             }
             dependencies
         };
-        let mut dependency_members = DistinctMembers::default();
-        dependency_members.extend(dependencies);
-        ir.model.features.push(Feature {
-            product_definition: None,
+        features.push(ReadFeature {
             id,
+            object: object.id().to_owned(),
+            kind: object.type_name.clone(),
+            name: object.name().to_owned(),
             ordinal: feature_ordinals[object.id().as_str()],
-            name: Some(object.name().to_owned()),
             suppressed: bool_property(ctx, &owned, "Suppressed")?,
-            dependencies: dependency_members,
-            source_properties: feature_state(ctx, object.id(), &owned)?,
-            source_tag: Some(object.type_name.clone()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::new(
-                definition,
-                cadmpeg_ir::features::selections::DistinctMembers::try_from(outputs)
-                    .map_err(cadmpeg_core::CodecError::from)?,
-            ),
-            native_ref: Some(object.id().to_owned()),
+            refine: cleanup.refine,
+            fuzzy: cleanup.fuzzy,
+            operation,
+            state: feature_state(ctx, object.id(), &owned)?,
+            outputs,
+            dependencies,
         });
     }
-    first_feature::bind_first_features(ir, objects, &properties_by_owner, &operations, &mut losses);
+    for feature in &features {
+        if feature.operation.removes() && starts_body.get(feature.object.as_str()) == Some(&true) {
+            losses.push(
+                crate::loss::FreecadLossCode::FeatureRemovalWithoutBase.note(format!(
+                    "{} starts a removal from an empty body",
+                    feature.object
+                )),
+            );
+        }
+    }
     let mut initial_cycle_affected_features = BTreeSet::new();
     for object in objects
         .iter()
@@ -711,85 +499,204 @@ pub(crate) fn transfer(
             continue;
         }
         cycle_affected.insert(object.id().to_owned());
-        operations.remove(&feature_id(object)?);
-        if let Some(feature) = ir
-            .model
-            .features
+        if let Some(feature) = features
             .iter_mut()
-            .find(|feature| feature.native_ref.as_deref() == Some(object.id().as_str()))
+            .find(|feature| feature.object == *object.id())
         {
-            feature.evaluation.set_definition(native_definition(
+            feature.operation = ReadOperation::Native(native_parameters(
                 ctx,
-                &object.type_name,
                 properties_by_owner
                     .get(object.id().as_str())
                     .map(Vec::as_slice)
                     .unwrap_or_default(),
             )?);
+            feature.refine = None;
+            feature.fuzzy = None;
             feature.dependencies.clear();
         }
     }
-    let native_losses = feature_native_losses(ir, &cycle_affected);
+    let mut native_losses = features
+        .iter()
+        .filter_map(|feature| feature.native_loss(cycle_affected.contains(&feature.object)))
+        .collect::<Vec<_>>();
+    native_losses.extend(sketch_losses.entities);
+    native_losses.extend(sketch_losses.constraints);
+    for feature in &features {
+        ir.model.features.push(feature.arena()?);
+    }
     Ok(Transfer {
         cycle_affected,
         losses,
         sketches: stored_sketches,
         parameters: read,
-        operations,
+        features,
         native_losses,
     })
 }
 
-/// Losses for model features the read kept native, in feature order.
-fn feature_native_losses(
-    ir: &CadIr,
-    cycle_affected: &BTreeSet<String>,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut losses = Vec::new();
-    for feature in &ir.model.features {
-        let definition = match feature.evaluation.definition() {
-            FeatureDefinition::PostProcess { operation, .. }
-            | FeatureDefinition::Operation(operation) => operation,
-        };
-        let FeatureOperation::Native { kind, .. } = definition else {
-            continue;
-        };
-        let cycle = feature
-            .native_ref
-            .as_ref()
-            .is_some_and(|id| cycle_affected.contains(id));
-        let (code, suffix) = if cycle {
-            (
-                crate::loss::FreecadLossCode::FeatureCyclicHistory,
-                " is retained natively because neutral dependency ordering is cycle-affected",
-            )
-        } else if matches!(
-            kind.as_str(),
-            "PartDesign::Revolution" | "PartDesign::Groove" | "Part::Revolution"
-        ) {
-            (
-                crate::loss::FreecadLossCode::FeatureRevolutionNotTransferred,
-                " has an unsupported revolution type, axis, selection, flag, or angular extent and remains native",
-            )
-        } else {
-            (
-                crate::loss::FreecadLossCode::FeatureNativeKindRetained,
-                " is retained natively but has no neutral semantics",
-            )
-        };
-        let message = ["FCStd design operation ", kind.as_str(), suffix].concat();
-        losses.push(
-            code.note(message).with_provenance(
-                cadmpeg_ir::SourceProvenance::in_stream(
-                    "fcstd",
-                    cadmpeg_ir::stream_name!("Document.xml"),
-                    0,
-                )
-                .with_optional_tag(feature.native_ref.clone()),
-            ),
-        );
-    }
-    losses
+/// The losses of the sketch records kept native.
+#[derive(Default)]
+struct SketchLosses {
+    entities: Vec<LossNote>,
+    constraints: Vec<LossNote>,
+}
+
+/// A loss on the object or property `tag` of the document entry.
+fn document_loss(
+    code: crate::loss::FreecadLossCode,
+    message: String,
+    tag: Option<&str>,
+) -> LossNote {
+    code.note(message).with_provenance(
+        cadmpeg_ir::SourceProvenance::in_stream(
+            "fcstd",
+            cadmpeg_ir::stream_name!("Document.xml"),
+            0,
+        )
+        .with_optional_tag(tag.map(ToOwned::to_owned)),
+    )
+}
+
+/// Whether `object` is of a class whose shape stands for an operation that is
+/// not read, and stores a shape.
+fn keeps_stored_shape(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    let kind = object.type_name.as_str();
+    (is_loft(kind) || is_fillet(kind) || is_chamfer(kind) || is_boolean(kind))
+        && kind != "PartDesign::Boolean"
+        && property(properties, "Shape").is_some_and(|shape| !shape.side_entries().is_empty())
+}
+
+/// What the read of an operation takes from the document beside its
+/// properties.
+struct OperationSources<'a, 'b> {
+    references: DesignReferenceGraph<'a>,
+    pattern: pattern::Sources<'a, 'b>,
+    parent_map: &'a crate::product::ParentMap<'a>,
+    entries: &'a [EntryRecord],
+    program_version: Option<&'a str>,
+}
+
+/// The operation of `object`, which is no sketch and no spreadsheet. `None`
+/// where a property holds no value the operation can use.
+fn read_operation(
+    ctx: &DecodeContext<'_>,
+    object: &ObjectRecord,
+    owned: &[&PropertyRecord],
+    links: &Links<'_>,
+    sources: &OperationSources<'_, '_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<ReadOperation>, CodecError> {
+    use ReadOperation as Read;
+    let OperationSources {
+        references,
+        pattern,
+        parent_map,
+        entries,
+        program_version,
+    } = *sources;
+    let (id, kind) = (object.id().as_str(), object.type_name.as_str());
+    Ok(match kind {
+        kind if is_body(kind) => {
+            body::read(id, owned, links.feature_ids, parent_map).map(Read::Body)
+        }
+        kind if is_datum(kind) => datum::read(ctx, kind, owned)?.map(Read::Datum),
+        kind if is_stored_geometry_feature(kind) => Some(Read::Stored),
+        "PartDesign::FeatureBase" => {
+            body::read_base(owned, links.feature_ids).map(Read::FeatureBase)
+        }
+        kind if is_imported_geometry(kind) => {
+            body::read_import(ctx, kind, owned)?.map(Read::Import)
+        }
+        "Part::Face" => surface::read_face(ctx, owned, links)?.map(Read::Face),
+        "Part::Plane" => primitive::read_plane(ctx, owned)?.map(Read::Plane),
+        kind if is_part_construction_geometry(kind) => {
+            curve::read(ctx, kind, owned, entries)?.map(Read::Curve)
+        }
+        kind if is_parametric_helix(kind) => curve::read_helix(ctx, kind, owned)?.map(Read::Helix),
+        kind if is_primitive(kind) => {
+            let Some(mut read) = primitive::read(ctx, kind, owned, links)? else {
+                return Ok(None);
+            };
+            read.frame =
+                primitive_placement::resolve(object, parent_map, references.properties_by_owner)?;
+            if read.frame.is_none() {
+                losses.push(
+                    crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
+                        .note(format!("{id} has no resolved primitive frame")),
+                );
+                if primitive_placement::carries_frame(owned) {
+                    return Ok(None);
+                }
+            }
+            Some(Read::Primitive(read))
+        }
+        kind if is_boolean(kind) => combine::read(ctx, kind, owned, links)?.map(Read::Combine),
+        kind if is_loft(kind) => loft::read(ctx, kind, id, owned, links)?.map(Read::Loft),
+        kind if is_sweep(kind) => pipe::read(ctx, kind, id, owned, links)?.map(Read::Pipe),
+        kind if is_helical_sweep(kind) => {
+            helical_sweep::read(ctx, kind, id, owned, links, references)?.map(Read::HelicalSweep)
+        }
+        kind if is_binder(kind) => binder::read(ctx, kind, owned, links)?.map(Read::Binder),
+        kind if is_pattern(kind) => {
+            pattern::read(ctx, kind, id, owned, pattern)?.map(Read::Pattern)
+        }
+        kind if is_hole(kind) => {
+            hole::read(ctx, id, owned, links, references, program_version)?.map(Read::Hole)
+        }
+        kind if is_extrusion(kind) => {
+            let normal = profile_target(owned)
+                .filter(|(_, target)| {
+                    references
+                        .objects
+                        .iter()
+                        .any(|object| object.id().as_str() == *target)
+                })
+                .and_then(|(_, target)| {
+                    // An object with no property has no entry in the map.
+                    sketch_frame(
+                        references
+                            .properties_by_owner
+                            .get(target)
+                            .map_or(&[][..], Vec::as_slice),
+                    )
+                })
+                .map(|frame| frame.normal);
+            extrude::read(ctx, kind, id, owned, links, normal)?.map(Read::Extrude)
+        }
+        kind if is_revolution(kind) => {
+            revolve::read(ctx, kind, id, owned, links)?.map(Read::Revolve)
+        }
+        "PartDesign::Thickness" | "Part::Thickness" => {
+            dressup::read_thickness(ctx, kind, owned, links)?.map(Read::Thickness)
+        }
+        "PartDesign::Draft" => dressup::read_draft(ctx, owned, links, references)?.map(Read::Draft),
+        kind if is_fillet(kind) => {
+            dressup::read_fillet(ctx, kind, owned, entries, links)?.map(Read::Fillet)
+        }
+        kind if is_chamfer(kind) => {
+            dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)?
+                .map(Read::Chamfer)
+        }
+        "Part::Scale" => shape_copy::read_scale(ctx, owned, links)?.map(Read::Scale),
+        "Part::Offset" | "Part::Offset2D" => {
+            shape_copy::read_offset(ctx, kind, owned, links)?.map(Read::Offset)
+        }
+        "Part::Mirroring" => shape_copy::read_mirror(ctx, owned, links)?.map(Read::Mirror),
+        "Part::Compound" | "Part::Compound2" if property(owned, "Links").is_none() => {
+            property(owned, "Shape").map(|_| Read::Stored)
+        }
+        "Part::Compound" | "Part::Compound2" => {
+            combine::read_compound(owned, links).map(Read::Compound)
+        }
+        "Part::Refine" => combine::read_source(owned, links).map(Read::Refine),
+        "Part::Reverse" => combine::read_source(owned, links).map(Read::Reverse),
+        "Part::RuledSurface" => surface::read_ruled(ctx, owned, links)?.map(Read::Ruled),
+        "Part::Section" => curve::read_section(ctx, owned, links)?.map(Read::Section),
+        "Part::ProjectOnSurface" => {
+            curve::read_projection(ctx, owned, links)?.map(Read::Projection)
+        }
+        _ => None,
+    })
 }
 
 pub(crate) fn body_membership_property<'a>(
@@ -809,82 +716,6 @@ fn body_membership_carrier_is_valid(properties: &[&PropertyRecord]) -> bool {
         (Some(group), None) | (None, Some(group)) => group.type_name == "App::PropertyLinkList",
         (Some(_), Some(_)) => false,
     }
-}
-
-/// The tree node of Body `body`: the features it holds, of those its
-/// membership list names, and its `Tip` where the Body holds it.
-fn body_definition(
-    body: &str,
-    properties: &[&PropertyRecord],
-    feature_ids: &HashMap<&str, FeatureId>,
-    parent_map: &crate::product::ParentMap<'_>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    if !body_membership_carrier_is_valid(properties) {
-        return Ok(None);
-    }
-    let mut children = Vec::new();
-    if let Some(property) = body_membership_property(properties) {
-        for target in property
-            .links()
-            .iter()
-            .filter_map(|link| link.as_ref()?.object())
-            .filter(|target| parent_map.coordinate(target) == Some(body))
-        {
-            if let Some(feature) = feature_ids.get(target) {
-                children.push(feature.clone());
-            }
-        }
-    }
-    let active_child = match body_tip(properties, feature_ids)? {
-        BodyTipResolution::Valid(active_child) => {
-            active_child.filter(|child| children.contains(child))
-        }
-        BodyTipResolution::Invalid => return Ok(None),
-    };
-    Ok(
-        cadmpeg_ir::features::tree::TreeChildren::new(children, active_child)
-            .ok()
-            .map(|children| {
-                FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                    role: FeatureTreeNodeRole::SolidBodies,
-                    children,
-                })
-            }),
-    )
-}
-
-enum BodyTipResolution {
-    Valid(Option<FeatureId>),
-    Invalid,
-}
-
-fn body_tip(
-    properties: &[&PropertyRecord],
-    feature_ids: &HashMap<&str, FeatureId>,
-) -> Result<BodyTipResolution, CodecError> {
-    let Some(property) = property(properties, "Tip") else {
-        return Ok(BodyTipResolution::Valid(None));
-    };
-    if property.type_name != "App::PropertyLink" {
-        return Ok(BodyTipResolution::Invalid);
-    }
-    Ok(match property.links() {
-        [] | [None] => BodyTipResolution::Valid(None),
-        [Some(link)]
-            if link.subelements().is_empty()
-                && link.document().is_none()
-                && link.document_attribute().is_none() =>
-        {
-            let Some(target) = link.object() else {
-                return Ok(BodyTipResolution::Valid(None));
-            };
-            match feature_ids.get(target) {
-                Some(feature) => BodyTipResolution::Valid(Some(feature.clone())),
-                None => BodyTipResolution::Invalid,
-            }
-        }
-        _ => BodyTipResolution::Invalid,
-    })
 }
 
 fn feature_ordinals<'a>(
@@ -1171,69 +1002,6 @@ fn dependency_link(
                 | "App::PropertyLinkSubListHidden"
                 | "App::PropertyXLinkSubHidden"
         )
-}
-
-/// Apply an operation's shape-refinement and boolean-tolerance controls.
-fn post_processed_definition(
-    ctx: &DecodeContext<'_>,
-    definition: FeatureDefinition,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<FeatureDefinition, CodecError> {
-    Ok(match post_process_controls(ctx, properties)? {
-        PostProcessControlState::Absent => definition,
-        PostProcessControlState::Valid {
-            refine,
-            fuzzy_tolerance,
-        } => match definition {
-            FeatureDefinition::Operation(operation) => FeatureDefinition::PostProcess {
-                operation,
-                refine,
-                fuzzy_tolerance,
-            },
-            FeatureDefinition::PostProcess { .. } => native_definition(ctx, kind, properties)?,
-        },
-        PostProcessControlState::Malformed => native_definition(ctx, kind, properties)?,
-    })
-}
-
-enum PostProcessControlState {
-    Absent,
-    Valid {
-        refine: bool,
-        fuzzy_tolerance: FuzzyTolerance,
-    },
-    Malformed,
-}
-
-/// Resolve the exact persisted controls an operation carries.
-fn post_process_controls(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<PostProcessControlState, CodecError> {
-    let refine = match unique_named_property(properties, "Refine") {
-        NamedProperty::Present(property) => match direct_bool_value(ctx, property)? {
-            Some(value) => Some(value),
-            None => return Ok(PostProcessControlState::Malformed),
-        },
-        NamedProperty::Absent => None,
-        NamedProperty::Duplicate => return Ok(PostProcessControlState::Malformed),
-    };
-    let fuzzy_tolerance = match unique_named_property(properties, "FuzzyTolerance") {
-        NamedProperty::Present(property) => match direct_fuzzy_tolerance(ctx, property)? {
-            Some(value) => Some(value),
-            None => return Ok(PostProcessControlState::Malformed),
-        },
-        NamedProperty::Absent => None,
-        NamedProperty::Duplicate => return Ok(PostProcessControlState::Malformed),
-    };
-    if refine.is_none() && fuzzy_tolerance.is_none() {
-        return Ok(PostProcessControlState::Absent);
-    }
-    Ok(PostProcessControlState::Valid {
-        refine: refine.unwrap_or(false),
-        fuzzy_tolerance: fuzzy_tolerance.unwrap_or(FuzzyTolerance::KernelDefault),
-    })
 }
 
 enum NamedProperty<'a> {
@@ -2194,7 +1962,8 @@ fn parse_sketch(
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
     profile_work: &WorkBudget,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    losses: &mut Vec<LossNote>,
+    native: &mut SketchLosses,
 ) -> Result<SketchTransfer, CodecError> {
     let id = SketchId::mint(design_identity_text("sketch", object, format_args!("")))
         .map_err(CodecError::malformed)?;
@@ -2347,6 +2116,7 @@ fn parse_sketch(
                     native_ref: Some(references.id.clone()),
                     geometry_ref: Some(references.id.clone()),
                     endpoint_refs: reference.subelements().to_vec(),
+                    planar: None,
                 },
             )?;
         }
@@ -2431,6 +2201,7 @@ fn parse_sketch(
         Vec::new()
     });
     let frame = sketch_frame(properties);
+    note_native_records(&read_entities, &constraints, native);
     let placement = match frame {
         Some(frame) => SketchPlacement::try_resolved(frame.origin, frame.normal, frame.u_axis)
             .map_err(cadmpeg_core::CodecError::malformed)?,
@@ -2442,7 +2213,7 @@ fn parse_sketch(
         name: object.name().to_owned(),
         native_ref: Some(object.id().to_owned()),
         frame: frame.as_ref().and_then(stated_frame),
-        entities: read_entities.iter().map(stated_entity).collect(),
+        entities: read_entities,
         constraints: stored_constraints,
     };
     Ok(SketchTransfer {
@@ -2462,6 +2233,45 @@ fn parse_sketch(
         stored,
         externals,
     })
+}
+
+/// Notes the elements and the constraints of one sketch that are kept native.
+fn note_native_records(
+    entities: &[ReadEntity],
+    constraints: &[SketchConstraint],
+    losses: &mut SketchLosses,
+) {
+    use crate::loss::FreecadLossCode;
+    for entity in entities {
+        let ReadGeometry::Curve(SketchCurve::Native { native_kind }) = &entity.geometry else {
+            continue;
+        };
+        let code = match native_kind.as_str() {
+            "Part::GeomBSplineCurve" | "BSplineCurve" => FreecadLossCode::SketchNurbsNative,
+            _ => FreecadLossCode::SketchNativeGeometry,
+        };
+        losses.entities.push(document_loss(
+            code,
+            format!(
+                "FCStd sketch geometry {native_kind} is retained natively but is not neutralized"
+            ),
+            entity.native_ref.as_deref(),
+        ));
+    }
+    for constraint in constraints {
+        let SketchConstraintDefinitionInput::Native { native_kind, .. } =
+            constraint.definition.kind()
+        else {
+            continue;
+        };
+        losses.constraints.push(document_loss(
+            FreecadLossCode::SketchNativeConstraint,
+            format!(
+                "FCStd sketch constraint {native_kind} is retained natively but is not neutralized"
+            ),
+            constraint.native_ref.as_deref(),
+        ));
+    }
 }
 
 /// The placement's origin and axes, as the property stores them.
@@ -2487,21 +2297,6 @@ fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
         y_axis,
         z_axis,
     })
-}
-
-/// The stored entity of one read geometry element.
-fn stated_entity(entity: &ReadEntity) -> StoredEntity {
-    let (curve, native_kind) = match &entity.geometry {
-        ReadGeometry::Curve(curve) => (curve.planar(), sketch_curve::stated_kind(curve)),
-        ReadGeometry::External { .. } => (None, codec_kind("external_reference")),
-    };
-    StoredEntity {
-        id: entity.id.clone(),
-        curve,
-        native_kind,
-        construction: entity.construction,
-        native_ref: entity.native_ref.clone(),
-    }
 }
 
 /// The alignment a type-15 constraint stores, read from
@@ -3008,31 +2803,6 @@ fn direct_bool_value(
     )?))
 }
 
-fn direct_fuzzy_tolerance(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<Option<FuzzyTolerance>, CodecError> {
-    if property.type_name != "App::PropertyFloatConstraint" {
-        return Ok(None);
-    }
-    let value = required!(required!(direct_root_value(
-        ctx,
-        property,
-        "Float",
-        "value",
-        str::parse::<f64>
-    )?)
-    .ok()
-    .and_then(FiniteReal::new));
-    Ok(Some(
-        match cadmpeg_ir::scalar::PositiveLength::from_assigned_real(value) {
-            Some(explicit) => FuzzyTolerance::Explicit(explicit),
-            None if value.get() < 0.0 => FuzzyTolerance::Automatic,
-            None => FuzzyTolerance::KernelDefault,
-        },
-    ))
-}
-
 struct ParsedConstraints {
     constraints: Vec<SketchConstraint>,
     stored: Vec<StoredConstraint>,
@@ -3045,7 +2815,7 @@ fn parse_constraints(
     properties: &[&PropertyRecord],
     sketch: &SketchId,
     entities: &[ReadEntity],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<ParsedConstraints, CodecError> {
     let Some(property) = property(properties, "Constraints") else {
         return Ok(ParsedConstraints {
@@ -5232,564 +5002,6 @@ fn vector_list_property(
     .unwrap_or(Ok(None))
 }
 
-fn part_construction_geometry_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    entries: &[EntryRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let polygon_points = if kind == "Part::Polygon" {
-        vector_list_property(ctx, properties, "Nodes", entries)?
-    } else {
-        None
-    };
-    let face_maker_class = if kind == "Part::Face" {
-        match property(properties, "FaceMakerClass") {
-            Some(property) => string_property_value(ctx, property)?,
-            None => None,
-        }
-    } else {
-        None
-    };
-    if kind == "Part::Face" {
-        let Some(sources) = property(properties, "Sources") else {
-            return Ok(None);
-        };
-        if sources.links().is_empty() {
-            return Ok(None);
-        }
-        let Some(face_maker_class) = face_maker_class else {
-            return Ok(None);
-        };
-        let Some(face_maker) = FaceMaker::new(face_maker_class) else {
-            return Ok(None);
-        };
-        return Ok(Some(FeatureDefinition::Operation(
-            FeatureOperation::FaceFromShapes {
-                sources: BodySelection::Native(sources.id.clone()),
-                face_maker,
-            },
-        )));
-    }
-    let point = |x: &str, y: &str, z: &str| -> Result<_, CodecError> {
-        Ok(Some(
-            cadmpeg_ir::features::geometry::FinitePoint3::from_coordinates(
-                required!(scalar_named(ctx, properties, x)?),
-                required!(scalar_named(ctx, properties, y)?),
-                required!(scalar_named(ctx, properties, z)?),
-            ),
-        ))
-    };
-    let angle = |name: &str| -> Result<_, CodecError> {
-        Ok(scalar_named(ctx, properties, name)?
-            .and_then(|value| cadmpeg_ir::scalar::Angle::new(value.get().to_radians())))
-    };
-    Ok(match kind {
-        "Part::Vertex" => Some(FeatureDefinition::Operation(
-            FeatureOperation::PointGeometry {
-                position: required!(point("X", "Y", "Z")?),
-            },
-        )),
-        "Part::Line" => Some(FeatureDefinition::Operation(
-            FeatureOperation::LineSegment {
-                segment: required!(
-                    cadmpeg_ir::features::geometry::FeatureLineSegment::from_parts(
-                        required!(point("X1", "Y1", "Z1")?),
-                        required!(point("X2", "Y2", "Z2")?),
-                    )
-                ),
-            },
-        )),
-        "Part::Circle" => {
-            let legacy_angles = property(properties, "Angle0").is_some();
-            Some(FeatureDefinition::Operation(
-                FeatureOperation::CircularArc {
-                    arc: cadmpeg_ir::features::geometry::FeatureCircularArc::from_parts(
-                        cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
-                        cadmpeg_ir::features::geometry::FeatureDirection3::Z_AXIS,
-                        required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-                            required!(scalar_named(ctx, properties, "Radius",)?)
-                        )),
-                        required!(
-                            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::from_angle_endpoints([
-                                required!(angle(if legacy_angles { "Angle0" } else { "Angle1" })?),
-                                required!(angle(if legacy_angles { "Angle1" } else { "Angle2" })?),
-                            ])
-                            .ok()
-                        ),
-                    ),
-                },
-            ))
-        }
-        "Part::Ellipse" => Some(FeatureDefinition::Operation(
-            FeatureOperation::EllipticArc {
-                arc: required!(cadmpeg_ir::features::geometry::FeatureEllipticArc::new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    [
-                        required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-                            required!(scalar_named(ctx, properties, "MajorRadius")?),
-                        )),
-                        required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-                            required!(scalar_named(ctx, properties, "MinorRadius")?),
-                        )),
-                    ],
-                    required!(
-                        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::from_angle_endpoints([
-                            required!(angle("Angle1")?),
-                            required!(angle("Angle2")?),
-                        ])
-                        .ok()
-                    ),
-                )),
-            },
-        )),
-        "Part::Polygon" => {
-            let points = required!(polygon_points);
-            let closed = bool_property(ctx, properties, "Close")?.unwrap_or(false);
-            Some(FeatureDefinition::Operation(FeatureOperation::Polyline {
-                chain: required!(cadmpeg_ir::features::geometry::FeaturePolyline::from_parts(
-                    points, closed
-                )),
-            }))
-        }
-        "Part::RegularPolygon" => Some(FeatureDefinition::Operation(
-            FeatureOperation::RegularPolygonCurve {
-                sides: required!(cadmpeg_ir::features::parameters::PolygonSideCount::new(
-                    required!(u32::try_from(required!(integer_property(
-                        ctx, properties, "Polygon"
-                    )?))
-                    .ok()),
-                )),
-                circumradius: required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-                    required!(scalar_named(ctx, properties, "Circumradius")?),
-                )),
-            },
-        )),
-        "Part::Plane" => Some(FeatureDefinition::Operation(
-            FeatureOperation::PlanarPatch {
-                length: required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-                    required!(scalar_named(ctx, properties, "Length",)?)
-                )),
-                width: required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-                    required!(scalar_named(ctx, properties, "Width",)?)
-                )),
-            },
-        )),
-        _ => None,
-    })
-}
-
-fn parametric_helix_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let radius = required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-        required!(scalar_named(ctx, properties, "Radius",)?)
-    ));
-    let segment_default = if kind == "Part::Spiral" {
-        DEFAULT_PART_SPIRAL_SEGMENT_TURNS
-    } else {
-        0.0
-    };
-    let segment_value = required!(finite_float_selector(
-        ctx,
-        properties,
-        "SegmentLength",
-        "App::PropertyQuantityConstraint",
-        required!(FiniteReal::new(segment_default)),
-    )?);
-    if segment_value.get() < 0.0 {
-        return Ok(None);
-    }
-    let segment_turns = required!((segment_value.get() > 0.0)
-        .then(|| cadmpeg_ir::scalar::PositiveReal::try_from(segment_value))
-        .transpose()
-        .ok());
-    let (shape, revolutions, clockwise, construction_style) = if kind == "Part::Helix" {
-        let pitch = required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-            required!(scalar_named(ctx, properties, "Pitch",)?)
-        ));
-        let height = required!(cadmpeg_ir::scalar::PositiveLength::from_assigned_real(
-            required!(scalar_named(ctx, properties, "Height",)?)
-        ));
-        let angle = scalar_named(ctx, properties, "Angle")?.map_or(0.0, FiniteReal::get);
-        if angle.abs() >= 90.0 {
-            return Ok(None);
-        }
-        let clockwise = match required!(enumeration_selector(ctx, properties, "LocalCoord", 0)?) {
-            0 => false,
-            1 => true,
-            _ => return Ok(None),
-        };
-        let construction_style = match required!(enumeration_selector(ctx, properties, "Style", 0)?)
-        {
-            0 => Some(HelixConstructionStyle::Legacy),
-            1 => Some(HelixConstructionStyle::Corrected),
-            _ => return Ok(None),
-        };
-        let shape = if angle == 0.0 {
-            cadmpeg_ir::features::sweeps::HelixShape::Cylindrical {
-                pitch: pitch.into(),
-            }
-        } else {
-            cadmpeg_ir::features::sweeps::HelixShape::Conical {
-                pitch: pitch.into(),
-                cone_angle: required!(cadmpeg_ir::scalar::SlopeAngle::new(angle.to_radians())),
-            }
-        };
-        (
-            shape,
-            required!(cadmpeg_ir::scalar::PositiveReal::new(
-                height.get() / pitch.get()
-            )),
-            clockwise,
-            construction_style,
-        )
-    } else {
-        let growth = required!(
-            cadmpeg_ir::scalar::NonNegativeLength::from_finite_assigned_real(required!(
-                scalar_named(ctx, properties, "Growth")?
-            ),)
-        );
-        let revolutions = required!(cadmpeg_ir::scalar::PositiveReal::from_finite(required!(
-            scalar_named(ctx, properties, "Rotations")?
-        )));
-        (
-            cadmpeg_ir::features::sweeps::HelixShape::Spiral {
-                radial_growth: growth.into(),
-            },
-            revolutions,
-            false,
-            None,
-        )
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Helix {
-            axis_origin: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
-            axis_direction: cadmpeg_ir::features::geometry::FeatureDirection3::Z_AXIS,
-            radius,
-            shape,
-            revolutions,
-            start_angle: cadmpeg_ir::scalar::Angle::ZERO,
-            clockwise,
-            segment_turns,
-            construction_style,
-        },
-    )))
-}
-
-fn scale_definition(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(base) = singular_operand(properties, "Base") else {
-        return Ok(None);
-    };
-    let factor = |name| -> Result<_, CodecError> {
-        Ok(scalar_named(ctx, properties, name)?
-            .and_then(cadmpeg_ir::scalar::NonZeroReal::from_finite))
-    };
-    let Some(uniform) = bool_selector(ctx, properties, "Uniform", true)? else {
-        return Ok(None);
-    };
-    let factors = if uniform {
-        let Some(factor) = factor("UniformScale")? else {
-            return Ok(None);
-        };
-        ScaleFactors::Uniform { factor }
-    } else {
-        let Some(x) = factor("XScale")? else {
-            return Ok(None);
-        };
-        let Some(y) = factor("YScale")? else {
-            return Ok(None);
-        };
-        let Some(z) = factor("ZScale")? else {
-            return Ok(None);
-        };
-        ScaleFactors::PerAxis { factors: [x, y, z] }
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Scale {
-            bodies: BodySelection::Native(base.id.clone()),
-            center: Some(ScaleCenter::ModelOrigin),
-            factors,
-        },
-    )))
-}
-
-fn shell_mode(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ShellMode>, CodecError> {
-    let absent_default = u64::from(kind == "Part::Offset2D");
-    Ok(
-        match required!(enumeration_selector(
-            ctx,
-            properties,
-            "Mode",
-            absent_default
-        )?) {
-            0 => Some(ShellMode::Skin),
-            1 => Some(ShellMode::Pipe),
-            2 if kind != "Part::Offset2D" => Some(ShellMode::BothSides),
-            _ => None,
-        },
-    )
-}
-
-fn shell_join(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ShellJoin>, CodecError> {
-    Ok(
-        match required!(enumeration_selector(ctx, properties, "Join", 0)?) {
-            0 => Some(ShellJoin::Arc),
-            1 if kind == "PartDesign::Thickness" => Some(ShellJoin::Intersection),
-            1 => Some(ShellJoin::Tangent),
-            2 => Some(ShellJoin::Intersection),
-            _ => None,
-        },
-    )
-}
-
-fn offset_shape_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(source) = singular_operand(properties, "Source") else {
-        return Ok(None);
-    };
-    let Some(distance) = scalar_named(ctx, properties, "Value")?
-        .and_then(cadmpeg_ir::scalar::NonZeroLength::from_assigned_real)
-    else {
-        return Ok(None);
-    };
-    let Some(mode) = shell_mode(ctx, kind, properties)? else {
-        return Ok(None);
-    };
-    if kind == "Part::Offset2D" && mode == ShellMode::BothSides {
-        return Ok(None);
-    }
-    let Some(join) = shell_join(ctx, kind, properties)? else {
-        return Ok(None);
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::OffsetShape {
-            source: BodySelection::Native(source.id.clone()),
-            distance,
-            mode,
-            join,
-            resolve_intersections: bool_property(ctx, properties, "Intersection")?.unwrap_or(false),
-            allow_self_intersections: bool_property(ctx, properties, "SelfIntersection")?
-                .unwrap_or(false),
-            fill: bool_property(ctx, properties, "Fill")?.unwrap_or(false),
-            planar: kind == "Part::Offset2D",
-        },
-    )))
-}
-
-fn derived_shape_definition(
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Option<FeatureDefinition> {
-    match kind {
-        "Part::Compound" | "Part::Compound2" => {
-            let Some(links) = property(properties, "Links") else {
-                return property(properties, "Shape")
-                    .map(|_| FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}));
-            };
-            if links.links().is_empty() {
-                return None;
-            }
-            Some(FeatureDefinition::Operation(FeatureOperation::Compound {
-                members: BodySelection::Native(links.id.clone()),
-            }))
-        }
-        "Part::Refine" | "Part::Reverse" => {
-            let source = property(properties, "Source")?;
-            if source.links().len() != 1 {
-                return None;
-            }
-            let source = BodySelection::Native(source.id.clone());
-            Some(if kind == "Part::Refine" {
-                FeatureDefinition::Operation(FeatureOperation::RefineShape { source })
-            } else {
-                FeatureDefinition::Operation(FeatureOperation::ReverseShape { source })
-            })
-        }
-        _ => None,
-    }
-}
-
-fn cached_shape_definition(properties: &[&PropertyRecord]) -> Option<FeatureDefinition> {
-    property(properties, "Shape")
-        .filter(|shape| !shape.side_entries().is_empty())
-        .map(|_| FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}))
-}
-
-fn ruled_surface_definition(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(first) = property(properties, "Curve1").filter(|property| property.links().len() == 1)
-    else {
-        return Ok(None);
-    };
-    let Some(second) =
-        property(properties, "Curve2").filter(|property| property.links().len() == 1)
-    else {
-        return Ok(None);
-    };
-    let orientation = match integer_property(ctx, properties, "Orientation")?.unwrap_or(0) {
-        0 => RuledCurveOrientation::Automatic,
-        1 => RuledCurveOrientation::Forward,
-        2 => RuledCurveOrientation::Reversed,
-        _ => return Ok(None),
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::RuledBetweenCurves {
-            first: PathRef::Native(first.id.clone()),
-            second: PathRef::Native(second.id.clone()),
-            orientation,
-        },
-    )))
-}
-
-fn section_shape_definition(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(base) = property(properties, "Base").filter(|property| property.links().len() == 1)
-    else {
-        return Ok(None);
-    };
-    let Some(tool) = property(properties, "Tool").filter(|property| property.links().len() == 1)
-    else {
-        return Ok(None);
-    };
-    let base = BodySelection::Native(base.id.clone());
-    let tool = BodySelection::Native(tool.id.clone());
-    cadmpeg_ir::features::SectionOperands::new(base, tool)
-        .ok()
-        .map(|operands| -> Result<_, CodecError> {
-            Ok(FeatureDefinition::Operation(
-                FeatureOperation::SectionShape {
-                    operands,
-                    approximate: Some(
-                        bool_property(ctx, properties, "Approximation")?.unwrap_or(false),
-                    ),
-                },
-            ))
-        })
-        .transpose()
-}
-
-fn mirror_shape_definition(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(source) = property(properties, "Source") else {
-        return Ok(None);
-    };
-    if source.links().len() != 1 {
-        return Ok(None);
-    }
-    let Some(origin) = vector_property(ctx, properties, "Base")? else {
-        return Ok(None);
-    };
-    let plane_reference = property(properties, "MirrorPlane").filter(|property| {
-        property
-            .links()
-            .iter()
-            .any(|link| nonempty_link(link.as_ref()))
-    });
-    let Some(plane_normal) = vector_property(ctx, properties, "Normal")?
-        .and_then(|normal| cadmpeg_ir::units::UnitVector3::normalized(normal.get()))
-    else {
-        return Ok(None);
-    };
-    let plane_reference = plane_reference.map(|property| {
-        cadmpeg_ir::features::selections::FaceSelection::Native(property.id.clone())
-    });
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::MirrorShape {
-            source: BodySelection::Native(source.id.clone()),
-            plane_origin: origin.as_point(),
-            plane_normal,
-            plane_reference,
-        },
-    )))
-}
-
-fn project_on_surface_definition(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(sources) = property(properties, "Projection") else {
-        return Ok(None);
-    };
-    if sources.links().is_empty() {
-        return Ok(None);
-    }
-    let Some(support) = property(properties, "SupportFace") else {
-        return Ok(None);
-    };
-    if support.links().len() != 1 {
-        return Ok(None);
-    }
-    let Some(mode_selector) = enumeration_selector(ctx, properties, "Mode", 0)? else {
-        return Ok(None);
-    };
-    let mode = match mode_selector {
-        0 => SurfaceProjectionMode::All,
-        1 => SurfaceProjectionMode::Faces,
-        2 => SurfaceProjectionMode::Edges,
-        _ => return Ok(None),
-    };
-    let height = if property(properties, "Height").is_some() {
-        let Some(value) = scalar_named(ctx, properties, "Height")?
-            .and_then(cadmpeg_ir::scalar::NonNegativeLength::from_finite_assigned_real)
-        else {
-            return Ok(None);
-        };
-        value
-    } else {
-        cadmpeg_ir::scalar::NonNegativeLength::ZERO
-    };
-    let offset = if property(properties, "Offset").is_some() {
-        let Some(value) = scalar_named(ctx, properties, "Offset")? else {
-            return Ok(None);
-        };
-        Length::from_assigned_real(value)
-    } else {
-        Length::ZERO
-    };
-    let Some(direction) = vector_property(ctx, properties, "Direction")?
-        .and_then(|value| cadmpeg_ir::units::UnitVector3::normalized(value.get()))
-    else {
-        return Ok(None);
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::ProjectOnSurface {
-            sources: PathRef::Native(sources.id.clone()),
-            support_face: cadmpeg_ir::features::selections::FaceSelection::Native(
-                support.id.clone(),
-            ),
-            direction,
-            mode,
-            height,
-            offset,
-        },
-    )))
-}
-
 fn property<'a>(properties: &'a [&PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
     properties
         .iter()
@@ -6001,443 +5213,6 @@ fn native_parameters(
     Ok(parameters)
 }
 
-fn native_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<FeatureDefinition, CodecError> {
-    Ok(FeatureDefinition::Operation(FeatureOperation::Native {
-        kind: kind.to_owned().into(),
-        parameters: native_parameters(ctx, properties)?,
-    }))
-}
-
-fn primitive_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let length = |name: &str| -> Result<_, CodecError> {
-        Ok(property(properties, name)
-            .map(|property| scalar_value(ctx, property))
-            .transpose()?
-            .flatten()
-            .map(Length::from_assigned_real))
-    };
-    let angle = |name: &str| -> Result<_, CodecError> {
-        Ok(property(properties, name)
-            .map(|property| scalar_value(ctx, property))
-            .transpose()?
-            .flatten()
-            .and_then(|value| cadmpeg_ir::scalar::Angle::new(value.get().to_radians())))
-    };
-    let solid = if kind.ends_with("Box") {
-        PrimitiveSolidKind::Box {
-            length: required!(length("Length")?),
-            width: required!(length("Width")?),
-            height: required!(length("Height")?),
-        }
-    } else if kind.ends_with("Cylinder") {
-        PrimitiveSolidKind::Cylinder {
-            radius: required!(length("Radius")?),
-            height: required!(length("Height")?),
-            angle: required!(angle("Angle")?),
-        }
-    } else if kind.ends_with("Cone") {
-        let radius1 = required!(length("Radius1")?);
-        let radius2 = required!(length("Radius2")?);
-        PrimitiveSolidKind::Cone {
-            radius1,
-            radius2,
-            height: required!(length("Height")?),
-            angle: required!(angle("Angle")?),
-        }
-    } else if kind.ends_with("Sphere") {
-        PrimitiveSolidKind::Sphere {
-            radius: required!(length("Radius")?),
-            latitude1: required!(angle("Angle1")?),
-            latitude2: required!(angle("Angle2")?),
-            longitude: required!(angle("Angle3")?),
-        }
-    } else if kind.ends_with("Ellipsoid") {
-        let x_radius = required!(length("Radius2")?);
-        let y_radius = required!(length("Radius3")?);
-        PrimitiveSolidKind::Ellipsoid {
-            x_radius,
-            y_radius: if y_radius.get() == 0.0 {
-                x_radius
-            } else {
-                y_radius
-            },
-            z_radius: required!(length("Radius1")?),
-            latitude1: required!(angle("Angle1")?),
-            latitude2: required!(angle("Angle2")?),
-            longitude: required!(angle("Angle3")?),
-        }
-    } else if kind.ends_with("Torus") {
-        PrimitiveSolidKind::Torus {
-            major_radius: required!(length("Radius1")?),
-            minor_radius: required!(length("Radius2")?),
-            latitude1: required!(angle("Angle1")?),
-            latitude2: required!(angle("Angle2")?),
-            longitude: required!(angle("Angle3")?),
-        }
-    } else if kind.ends_with("Prism") {
-        PrimitiveSolidKind::Prism {
-            sides: required!(u32::try_from(required!(integer_property(
-                ctx, properties, "Polygon"
-            )?))
-            .ok()),
-            circumradius: required!(length("Circumradius")?),
-            height: required!(length("Height")?),
-        }
-    } else if kind.ends_with("Wedge") {
-        PrimitiveSolidKind::Wedge {
-            xmin: required!(length("Xmin")?),
-            ymin: required!(length("Ymin")?),
-            zmin: required!(length("Zmin")?),
-            x2min: required!(length("X2min")?),
-            z2min: required!(length("Z2min")?),
-            xmax: required!(length("Xmax")?),
-            ymax: required!(length("Ymax")?),
-            zmax: required!(length("Zmax")?),
-            x2max: required!(length("X2max")?),
-            z2max: required!(length("Z2max")?),
-        }
-    } else {
-        return Ok(None);
-    };
-    let op = if kind.contains("Subtractive") {
-        BooleanOp::Cut
-    } else if kind.contains("Additive") {
-        BooleanOp::Join
-    } else {
-        BooleanOp::NewBody
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Primitive {
-            solid: required!(PrimitiveSolid::new(solid).ok()),
-            placement: None,
-            op,
-        },
-    )))
-}
-
-fn datum_definition(kind: &str, properties: &[&PropertyRecord]) -> Option<FeatureDefinition> {
-    let (origin, z_axis, x_axis, y_axis) = placement_frame(properties)?;
-    Some(match kind {
-        "PartDesign::Plane" => FeatureDefinition::Operation(FeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(
-                origin, z_axis, x_axis,
-            )?,
-        }),
-        "PartDesign::Line" => FeatureDefinition::Operation(FeatureOperation::datum_axis(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
-            cadmpeg_ir::features::geometry::FeatureDirection3::new(z_axis)?,
-        )),
-        "PartDesign::Point" => FeatureDefinition::Operation(FeatureOperation::DatumPoint {
-            position: cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
-            construction: None,
-        }),
-        "PartDesign::CoordinateSystem" => {
-            FeatureDefinition::Operation(FeatureOperation::DatumCoordinateSystem {
-                frame: cadmpeg_ir::features::geometry::FeatureCoordinateFrame::new(
-                    origin, x_axis, y_axis, z_axis,
-                )?,
-            })
-        }
-        _ => return None,
-    })
-}
-
-fn boolean_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let op = if kind == "PartDesign::Boolean" {
-        let Some(selector) = enumeration_selector(ctx, properties, "Type", 0)? else {
-            return Ok(None);
-        };
-        match selector {
-            0 => cadmpeg_ir::features::operation_settings::BooleanKind::Join,
-            1 => cadmpeg_ir::features::operation_settings::BooleanKind::Cut,
-            2 => cadmpeg_ir::features::operation_settings::BooleanKind::Intersect,
-            _ => return Ok(None),
-        }
-    } else if kind.ends_with("Cut") {
-        cadmpeg_ir::features::operation_settings::BooleanKind::Cut
-    } else if kind.ends_with("Common") || kind.ends_with("MultiCommon") {
-        cadmpeg_ir::features::operation_settings::BooleanKind::Intersect
-    } else if kind.ends_with("Fuse") || kind.ends_with("MultiFuse") {
-        cadmpeg_ir::features::operation_settings::BooleanKind::Join
-    } else {
-        return Ok(None);
-    };
-    let (target, tools) = if kind == "PartDesign::Boolean" {
-        let Some(group) = property(properties, "Group") else {
-            return Ok(None);
-        };
-        if group.links().is_empty() {
-            return Ok(None);
-        }
-        if property(properties, "BaseFeature").is_some_and(|property| {
-            property
-                .links()
-                .iter()
-                .any(|link| nonempty_link(link.as_ref()))
-        }) {
-            let Some(base) = singular_operand(properties, "BaseFeature") else {
-                return Ok(None);
-            };
-            (
-                BodySelection::Native(base.id.clone()),
-                BodySelection::Native(group.id.clone()),
-            )
-        } else {
-            let last = group.links().len() - 1;
-            (
-                BodySelection::Native(format!("{}:link:{last}", group.id)),
-                BodySelection::Native(format!("{}:links:0..{last}", group.id)),
-            )
-        }
-    } else if property(properties, "Base").is_some() || property(properties, "Tool").is_some() {
-        let Some(base) = singular_operand(properties, "Base") else {
-            return Ok(None);
-        };
-        let Some(tool) = singular_operand(properties, "Tool") else {
-            return Ok(None);
-        };
-        (
-            BodySelection::Native(base.id.clone()),
-            BodySelection::Native(tool.id.clone()),
-        )
-    } else {
-        let Some(shapes) = property(properties, "Shapes") else {
-            return Ok(None);
-        };
-        if shapes.links().len() < 2 {
-            return Ok(None);
-        }
-        (
-            BodySelection::Native(format!("{}:link:0", shapes.id)),
-            BodySelection::Native(format!("{}:links:1..{}", shapes.id, shapes.links().len())),
-        )
-    };
-    let Some(operands) = cadmpeg_ir::features::CombineOperands::new(target, tools).ok() else {
-        return Ok(None);
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Combine {
-            operands,
-            op,
-            keep_tools: false,
-
-            destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(),
-        },
-    )))
-}
-
-fn binder_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    features: &HashMap<&str, FeatureId>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let Some(support) = property(properties, "Support") else {
-        return Ok(None);
-    };
-    let source_links = || {
-        support
-            .links()
-            .iter()
-            .flatten()
-            .filter(|link| link.object().is_some())
-    };
-    let mut sources = Vec::new();
-    for link in source_links() {
-        let Some(target) = binder_target(link, features)? else {
-            return Ok(None);
-        };
-        let mut subelements = Vec::new();
-        for selector in link_selectors(link) {
-            let Some(selector) = cadmpeg_core::text::NonBlankString::new(selector.to_owned())
-            else {
-                return Ok(None);
-            };
-            subelements.push(selector);
-        }
-        sources.push(BinderSource {
-            target,
-            subelements,
-        });
-    }
-    let construction = if kind == "PartDesign::ShapeBinder" {
-        let Some(trace_support) = bool_selector(ctx, properties, "TraceSupport", false)? else {
-            return Ok(None);
-        };
-        BinderConstruction::Shape { trace_support }
-    } else {
-        let Some(distance) = finite_float_selector(
-            ctx,
-            properties,
-            "Offset",
-            "App::PropertyFloat",
-            FiniteReal::ZERO,
-        )?
-        else {
-            return Ok(None);
-        };
-        let Some(offset_join) = enumeration_selector(ctx, properties, "OffsetJoinType", 0)? else {
-            return Ok(None);
-        };
-        let Some(offset_fill) = bool_selector(ctx, properties, "OffsetFill", false)? else {
-            return Ok(None);
-        };
-        let Some(offset_open_result) = bool_selector(ctx, properties, "OffsetOpenResult", false)?
-        else {
-            return Ok(None);
-        };
-        let Some(offset_intersection) =
-            bool_selector(ctx, properties, "OffsetIntersection", false)?
-        else {
-            return Ok(None);
-        };
-        let offset = if distance.get() == 0.0 {
-            None
-        } else {
-            let Some(distance) = cadmpeg_ir::scalar::NonZeroLength::from_assigned_real(distance)
-            else {
-                return Ok(None);
-            };
-            Some(BinderOffset {
-                distance,
-                join: match offset_join {
-                    0 => BinderOffsetJoin::Arcs,
-                    1 => BinderOffsetJoin::Tangent,
-                    2 => BinderOffsetJoin::Intersection,
-                    _ => return Ok(None),
-                },
-                fill: offset_fill,
-                open_result: offset_open_result,
-                intersection: offset_intersection,
-            })
-        };
-        let mut context_properties = properties
-            .iter()
-            .filter(|property| property.name == "Context");
-        let context = if let Some(property) = context_properties.next() {
-            if context_properties.next().is_some()
-                || property.type_name != "App::PropertyXLink"
-                || property.links().len() != 1
-                || !property.links()[0]
-                    .as_ref()
-                    .is_none_or(|link| link.subelements().is_empty())
-            {
-                return Ok(None);
-            }
-            match property
-                .links()
-                .first()
-                .and_then(Option::as_ref)
-                .filter(|link| link.object().is_some_and(|object| !object.is_empty()))
-            {
-                Some(link) => binder_target(link, features)?,
-                None => None,
-            }
-        } else {
-            None
-        };
-        let Some(lifecycle) = enumeration_selector(ctx, properties, "BindMode", 0)? else {
-            return Ok(None);
-        };
-        let Some(relative) = bool_selector(ctx, properties, "Relative", true)? else {
-            return Ok(None);
-        };
-        let Some(copy_on_change) = enumeration_selector(ctx, properties, "BindCopyOnChange", 0)?
-        else {
-            return Ok(None);
-        };
-        let Some(claim_children) = bool_selector(ctx, properties, "ClaimChildren", false)? else {
-            return Ok(None);
-        };
-        let Some(fuse) = bool_selector(ctx, properties, "Fuse", false)? else {
-            return Ok(None);
-        };
-        let Some(make_face) = bool_selector(ctx, properties, "MakeFace", true)? else {
-            return Ok(None);
-        };
-        let Some(partial_load) = bool_selector(ctx, properties, "PartialLoad", false)? else {
-            return Ok(None);
-        };
-        let Some(refine) = bool_selector(ctx, properties, "Refine", true)? else {
-            return Ok(None);
-        };
-        BinderConstruction::SubShape {
-            lifecycle: match lifecycle {
-                0 => BinderLifecycle::Synchronized,
-                1 => BinderLifecycle::Frozen,
-                2 => BinderLifecycle::Detached,
-                _ => return Ok(None),
-            },
-            placement: if relative {
-                BinderPlacement::Relative
-            } else {
-                BinderPlacement::Global
-            },
-            copy_on_change: match copy_on_change {
-                0 => BinderCopyOnChange::Disabled,
-                1 => BinderCopyOnChange::Enabled,
-                2 => BinderCopyOnChange::Mutated,
-                _ => return Ok(None),
-            },
-            claim_children,
-            fuse,
-            make_face,
-            partial_load,
-            refine,
-            offset,
-            context,
-        }
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Binder {
-            sources,
-            construction,
-        },
-    )))
-}
-
-fn binder_target(
-    link: &crate::native::LinkTarget,
-    features: &HashMap<&str, FeatureId>,
-) -> Result<Option<BinderTarget>, CodecError> {
-    let Some(object) = link.object() else {
-        return Ok(None);
-    };
-    if let Some(document) = link.document() {
-        let Some(document) = cadmpeg_core::text::NonBlankString::new(document.as_str().to_owned())
-        else {
-            return Ok(None);
-        };
-        let Some(object) = cadmpeg_core::text::NonBlankString::new(object.to_owned()) else {
-            return Ok(None);
-        };
-        return Ok(Some(BinderTarget::External { document, object }));
-    }
-    Ok(Some(match features.get(object) {
-        Some(feature) => BinderTarget::Feature {
-            feature: feature.clone(),
-        },
-        None => BinderTarget::Native {
-            reference: match cadmpeg_core::text::NonBlankString::new(object.to_owned()) {
-                Some(reference) => reference,
-                None => return Ok(None),
-            },
-        },
-    }))
-}
-
 fn enumeration_label(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -6514,566 +5289,6 @@ fn enumeration_label(
         return Ok(None);
     }
     Ok(selected.map(ToOwned::to_owned))
-}
-
-#[derive(Clone, Copy)]
-struct PatternSources<'a, 'b> {
-    objects: &'a [ObjectRecord],
-    properties_by_owner: &'a HashMap<&'b str, Vec<&'b PropertyRecord>>,
-    entries: &'a [EntryRecord],
-}
-
-fn pattern_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    owner: &str,
-    properties: &[&PropertyRecord],
-    features: &HashMap<&str, FeatureId>,
-    sources: PatternSources<'_, '_>,
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let PatternSources {
-        objects,
-        properties_by_owner,
-        ..
-    } = sources;
-    let originals = property(properties, "Originals")
-        .filter(|property| !property.links().is_empty())
-        .or_else(|| {
-            property(properties, "BaseFeature").filter(|property| {
-                property
-                    .links()
-                    .iter()
-                    .flatten()
-                    .any(|link| link.object().is_some_and(|object| !object.is_empty()))
-            })
-        });
-    let seeds = if let Some(originals) = originals {
-        let linked_objects = || {
-            originals
-                .links()
-                .iter()
-                .filter_map(|link| link.as_ref()?.object())
-        };
-        let mut count = 0usize;
-        for target in linked_objects() {
-            if features.contains_key(target) {
-                count += 1;
-            } else if !objects.iter().any(|object| {
-                object.id().as_str() == target
-                    && matches!(
-                        object.type_name.as_str(),
-                        "App::Line" | "App::Plane" | "App::Point" | "App::CoordinateSystem"
-                    )
-            }) {
-                return Ok(None);
-            }
-        }
-        if count == 0 {
-            return Ok(None);
-        }
-        let mut seeds = Vec::new();
-        for target in linked_objects() {
-            if let Some(feature) = features.get(target) {
-                seeds.push(feature.clone());
-            }
-        }
-        seeds
-    } else if let Some(seeds) =
-        multi_transform_stage_seeds(owner, features, objects, properties_by_owner)
-    {
-        seeds
-    } else {
-        let Some(feature) =
-            implicit_body_predecessor(owner, features, objects, properties_by_owner)
-        else {
-            return Ok(None);
-        };
-        vec![feature.clone()]
-    };
-
-    let pattern =
-        if kind.ends_with("MultiTransform") {
-            let Some(transformations) = property(properties, "Transformations") else {
-                return Ok(None);
-            };
-            if transformations.links().is_empty() {
-                return Ok(None);
-            }
-
-            let mut stages = Vec::new();
-            for link in transformations.links() {
-                let Some((object, owned)) = (|| {
-                    let target = link.as_ref()?.object()?;
-                    let object = objects
-                        .iter()
-                        .find(|object| object.id().as_str() == target)?;
-                    let owned = properties_by_owner.get(target).map(Vec::as_slice)?;
-                    Some((object, owned))
-                })() else {
-                    return Ok(None);
-                };
-                let Some(pattern) = pattern_kind::<
-                    cadmpeg_ir::features::patterns::NoNestedComposite,
-                >(ctx, &object.type_name, owned, sources)?
-                else {
-                    return Ok(None);
-                };
-                stages.push(PatternStage {
-                    pattern: Box::new(pattern),
-                });
-            }
-            let Some(pattern) = cadmpeg_ir::features::patterns::CompositePattern::new(stages).ok()
-            else {
-                return Ok(None);
-            };
-            let Some(pattern) =
-                PatternKind::new(PatternTransform::Composite { stages: pattern }).ok()
-            else {
-                return Ok(None);
-            };
-            pattern
-        } else {
-            let Some(pattern) = pattern_kind(ctx, kind, properties, sources)? else {
-                return Ok(None);
-            };
-            pattern
-        };
-    let mut pattern_seeds = Vec::new();
-    pattern_seeds.extend(seeds.into_iter().map(PatternSeed::Feature));
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::Pattern {
-            seeds: pattern_seeds,
-            pattern,
-        },
-    )))
-}
-
-fn multi_transform_stage_seeds(
-    stage: &str,
-    features: &HashMap<&str, FeatureId>,
-    objects: &[ObjectRecord],
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Option<Vec<FeatureId>> {
-    for consumer in objects {
-        let Some(owned) = properties_by_owner.get(consumer.id().as_str()) else {
-            continue;
-        };
-        let Some(transformations) = property(owned, "Transformations") else {
-            continue;
-        };
-        if !transformations
-            .links()
-            .iter()
-            .any(|link| link.as_ref().and_then(crate::native::LinkTarget::object) == Some(stage))
-        {
-            continue;
-        }
-        let Some(originals) = property(owned, "Originals")
-            .filter(|property| !property.links().is_empty())
-            .or_else(|| property(owned, "BaseFeature"))
-        else {
-            continue;
-        };
-        let linked_objects = || {
-            originals
-                .links()
-                .iter()
-                .filter_map(|link| link.as_ref()?.object())
-        };
-        if linked_objects().any(|object| !features.contains_key(object)) {
-            continue;
-        }
-        let count = linked_objects().count();
-        if count == 0 {
-            continue;
-        }
-        let mut seeds = Vec::new();
-        for object in linked_objects() {
-            let Some(feature) = features.get(object) else {
-                continue;
-            };
-            seeds.push(feature.clone());
-        }
-        return Some(seeds);
-    }
-    None
-}
-
-fn implicit_body_predecessor<'a>(
-    owner: &str,
-    features: &'a HashMap<&str, FeatureId>,
-    objects: &[ObjectRecord],
-    properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Option<&'a FeatureId> {
-    objects.iter().find_map(|object| {
-        let owned = properties_by_owner.get(object.id().as_str())?;
-        let members = body_membership_property(owned)?;
-        let position = members.links().iter().position(|link| {
-            link.as_ref().and_then(crate::native::LinkTarget::object) == Some(owner)
-        })?;
-        members.links()[..position]
-            .iter()
-            .rev()
-            .filter_map(|link| link.as_ref()?.object())
-            .find_map(|member| features.get(member))
-    })
-}
-
-fn pattern_kind<C: cadmpeg_ir::features::patterns::CompositeStages>(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-    sources: PatternSources<'_, '_>,
-) -> Result<Option<PatternKind<C>>, CodecError> {
-    let PatternSources {
-        objects,
-        properties_by_owner,
-        entries,
-    } = sources;
-    if kind.ends_with("Mirrored") {
-        if let Some((plane_origin, plane_normal)) =
-            plane_reference(properties, "MirrorPlane", objects, properties_by_owner)
-        {
-            let Some(plane_origin) =
-                cadmpeg_ir::features::geometry::FinitePoint3::new(plane_origin)
-            else {
-                return Ok(None);
-            };
-            return Ok(PatternKind::new(PatternTransform::Mirror {
-                plane_origin,
-                plane_normal: cadmpeg_ir::features::geometry::FeatureDirection3::from(plane_normal),
-            })
-            .ok());
-        }
-        let Some(plane) = property(properties, "MirrorPlane") else {
-            return Ok(None);
-        };
-        return Ok(PatternKind::new(PatternTransform::MirrorReference {
-            plane: cadmpeg_ir::features::selections::FaceSelection::Native(plane.id.clone()),
-        })
-        .ok());
-    }
-
-    let Some(count) = (if kind.ends_with("Scaled") {
-        integer_selector(ctx, properties, "Occurrences", 2)?
-    } else {
-        let absent_default = if kind.ends_with("PolarPattern") { 3 } else { 2 };
-        integer_constraint_selector(ctx, properties, "Occurrences", absent_default, true)?
-    }) else {
-        return Ok(None);
-    };
-    if count == 0 || count > cadmpeg_core::decode::u64_from_index(MAX_SKETCH_RECORDS) {
-        return Ok(None);
-    }
-    let count = u32::try_from(count)
-        .map_err(|_| CodecError::Malformed("pattern count exceeds u32".into()))?;
-    let Some(mode) = enumeration_selector(ctx, properties, "Mode", 0)? else {
-        return Ok(None);
-    };
-
-    if kind.ends_with("Scaled") {
-        let final_factor = required!(cadmpeg_ir::scalar::PositiveReal::from_finite(required!(
-            scalar_named(ctx, properties, "Factor")?
-        )));
-        return Ok(
-            (count >= 2).then_some(required!(PatternKind::new(PatternTransform::Scale {
-                center: PatternScaleCenter::FirstSeedCentroid,
-                final_factor,
-                count,
-            })
-            .ok())),
-        );
-    }
-
-    let pattern = if kind.ends_with("LinearPattern") {
-        let Some(first) = linear_pattern_axis(ctx, properties, "", count, mode, sources)? else {
-            return Ok(None);
-        };
-        let Some(count2) = integer_constraint_selector(ctx, properties, "Occurrences2", 1, false)?
-        else {
-            return Ok(None);
-        };
-        if count2 == 0 || count2 > cadmpeg_core::decode::u64_from_index(MAX_SKETCH_RECORDS) {
-            return Ok(None);
-        }
-        if count2 > 1 {
-            let Some(mode2) = enumeration_selector(ctx, properties, "Mode2", 0)? else {
-                return Ok(None);
-            };
-            let Some(second) = linear_pattern_axis(
-                ctx,
-                properties,
-                "2",
-                u32::try_from(count2)
-                    .map_err(|_| CodecError::Malformed("pattern count exceeds u32".into()))?,
-                mode2,
-                sources,
-            )?
-            else {
-                return Ok(None);
-            };
-            let Some(pattern) = (|| {
-                PatternKind::new(PatternTransform::Composite {
-                    stages: C::rebuild(vec![
-                        PatternStage {
-                            pattern: Box::new(first),
-                        },
-                        PatternStage {
-                            pattern: Box::new(second),
-                        },
-                    ])
-                    .ok()?,
-                })
-                .ok()
-            })() else {
-                return Ok(None);
-            };
-            pattern
-        } else {
-            first.widen()
-        }
-    } else if kind.ends_with("PolarPattern") {
-        let Some((axis_origin, mut axis_dir)) =
-            axis_reference(ctx, properties, "Axis", objects, properties_by_owner)?
-        else {
-            return Ok(None);
-        };
-        let Some(reversed) = bool_selector(ctx, properties, "Reversed", false)? else {
-            return Ok(None);
-        };
-        if reversed {
-            axis_dir = axis_dir.reversed();
-        }
-        let Some(axis_origin) = cadmpeg_ir::features::geometry::FinitePoint3::new(axis_origin)
-        else {
-            return Ok(None);
-        };
-        let Some(angles) = pattern_locations(
-            ctx,
-            properties,
-            "",
-            count,
-            mode,
-            ("Angle", "Offset"),
-            entries,
-        )?
-        else {
-            return Ok(None);
-        };
-        if let Some(step) = uniform_step(&angles) {
-            let Some(angle) = cadmpeg_ir::scalar::PositiveAngle::new(
-                (step.get() * f64::from(count - 1)).to_radians(),
-            ) else {
-                return Ok(None);
-            };
-            let Some(pattern) = PatternKind::new(PatternTransform::Circular {
-                axis_origin,
-                axis_dir: cadmpeg_ir::features::geometry::FeatureDirection3::from(axis_dir),
-                angle,
-                count,
-            })
-            .ok() else {
-                return Ok(None);
-            };
-            pattern
-        } else {
-            let mut converted = Vec::new();
-            for angle in angles {
-                let Some(angle) = cadmpeg_ir::scalar::Angle::new(angle.get().to_radians()) else {
-                    return Ok(None);
-                };
-                converted.push(angle);
-            }
-            let Some(pattern) = PatternKind::new(PatternTransform::CircularAngles {
-                axis_origin,
-                axis_dir,
-                angles: converted,
-            })
-            .ok() else {
-                return Ok(None);
-            };
-            pattern
-        }
-    } else {
-        return Ok(None);
-    };
-    Ok(Some(pattern))
-}
-
-fn linear_pattern_axis(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    suffix: &str,
-    count: u32,
-    mode: u64,
-    sources: PatternSources<'_, '_>,
-) -> Result<Option<cadmpeg_ir::features::patterns::StagePatternKind>, CodecError> {
-    let PatternSources {
-        objects,
-        properties_by_owner,
-        entries,
-    } = sources;
-    let name = |base: &str| format!("{base}{suffix}");
-    let mut direction = axis_reference(
-        ctx,
-        properties,
-        &name("Direction"),
-        objects,
-        properties_by_owner,
-    )?
-    .map(|(_, direction)| direction);
-    let Some(reversed) = bool_selector(ctx, properties, &name("Reversed"), false)? else {
-        return Ok(None);
-    };
-    if reversed {
-        direction = direction.map(cadmpeg_ir::units::UnitVector3::reversed);
-    }
-    let direction = direction.map(cadmpeg_ir::features::geometry::FeatureDirection3::from);
-    let Some(offsets) = pattern_locations(
-        ctx,
-        properties,
-        suffix,
-        count,
-        mode,
-        ("Length", "Offset"),
-        entries,
-    )?
-    else {
-        return Ok(None);
-    };
-    if let Some(spacing) = uniform_step(&offsets) {
-        let Some(spacing) = cadmpeg_ir::scalar::PositiveLength::from_assigned_real(spacing) else {
-            return Ok(None);
-        };
-        Ok(PatternKind::new(PatternTransform::Linear {
-            direction,
-            spacing,
-            count,
-            second: None,
-            omitted_instances: Vec::new(),
-            symmetric: false,
-        })
-        .ok())
-    } else {
-        let mut converted = Vec::new();
-        converted.extend(offsets.into_iter().map(Length::from_assigned_real));
-        Ok(PatternKind::new(PatternTransform::LinearOffsets {
-            direction,
-            offsets: converted,
-        })
-        .ok())
-    }
-}
-
-fn pattern_locations(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    suffix: &str,
-    count: u32,
-    mode: u64,
-    value_fields: (&str, &str),
-    entries: &[EntryRecord],
-) -> Result<Option<Vec<FiniteReal>>, CodecError> {
-    let (extent_base, offset_base) = value_fields;
-    if count == 0 {
-        return Ok(None);
-    }
-    if count == 1 {
-        return Ok(Some(ctx.alloc_filled(
-            1,
-            FiniteReal::ZERO,
-            "freecad pattern locations",
-        )?));
-    }
-    let name = |base: &str| format!("{base}{suffix}");
-    let intervals = match mode {
-        0 => {
-            let Some(extent) = scalar_named(ctx, properties, &name(extent_base))? else {
-                return Ok(None);
-            };
-            let Some(interval) = FiniteReal::new(extent.get() / f64::from(count - 1)) else {
-                return Ok(None);
-            };
-            ctx.alloc_filled(
-                usize::try_from(count).map_err(|_| {
-                    CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize"))
-                })? - 1,
-                interval,
-                "freecad pattern intervals",
-            )?
-        }
-        1 => {
-            let Some(fallback) = scalar_named(ctx, properties, &name(offset_base))? else {
-                return Ok(None);
-            };
-            let spacings = match property(properties, &name("Spacings")) {
-                Some(property) => numeric_list(ctx, property, entries)?,
-                None => Some(Vec::new()),
-            };
-            let Some(spacings) = spacings else {
-                return Ok(None);
-            };
-            let pattern = match property(properties, &name("SpacingPattern")) {
-                Some(property) => numeric_list(ctx, property, entries)?,
-                None => Some(Vec::new()),
-            };
-            let Some(pattern) = pattern else {
-                return Ok(None);
-            };
-            if !spacings.is_empty()
-                && spacings.len()
-                    != usize::try_from(count).map_err(|_| {
-                        CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize"))
-                    })? - 1
-            {
-                return Ok(None);
-            }
-            let mut intervals = Vec::new();
-            for index in 0..usize::try_from(count).map_err(|_| {
-                CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize"))
-            })? - 1
-            {
-                let explicit = spacings
-                    .get(index)
-                    .copied()
-                    .filter(|value| value.get() != -1.0);
-                intervals.push(if let Some(explicit) = explicit {
-                    explicit
-                } else if pattern.len() > 1 {
-                    pattern[index % pattern.len()]
-                } else {
-                    fallback
-                });
-            }
-            intervals
-        }
-        _ => return Ok(None),
-    };
-
-    let mut locations = Vec::new();
-    locations.push(FiniteReal::ZERO);
-    let mut location = FiniteReal::ZERO;
-    for interval in intervals {
-        let Some(interval) = cadmpeg_ir::scalar::PositiveReal::from_finite(interval) else {
-            return Ok(None);
-        };
-        let Some(next) = FiniteReal::new(location.get() + interval.get()) else {
-            return Ok(None);
-        };
-        location = next;
-        locations.push(location);
-    }
-    Ok(Some(locations))
-}
-
-fn uniform_step(locations: &[FiniteReal]) -> Option<FiniteReal> {
-    let step = *locations.get(1)?;
-    locations
-        .windows(2)
-        .all(|pair| {
-            (pair[1].get() - pair[0].get() - step.get()).abs() <= f64::EPSILON * step.get().abs()
-        })
-        .then_some(step)
 }
 
 fn axis_reference(
@@ -7377,59 +5592,6 @@ fn design_identity_text(
         "fcstd:design:{kind}#{}{tail}",
         crate::native::id_key(object.id())
     )
-}
-
-fn feature_base_definition(
-    properties: &[&PropertyRecord],
-    feature_ids: &HashMap<&str, FeatureId>,
-) -> Option<FeatureDefinition> {
-    let mut base_properties = properties
-        .iter()
-        .filter(|property| property.name == "BaseFeature")
-        .copied();
-    let property = base_properties.next()?;
-    if base_properties.next().is_some() {
-        return None;
-    }
-    if property.type_name != "App::PropertyLink" || property.links().len() != 1 {
-        return None;
-    }
-    let source = property.links()[0]
-        .as_ref()
-        .and_then(crate::native::LinkTarget::object)?;
-    let feature = feature_ids.get(source)?;
-    Some(FeatureDefinition::Operation(
-        FeatureOperation::DerivedGeometry {
-            source: feature.clone(),
-        },
-    ))
-}
-
-fn imported_geometry_definition(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<FeatureDefinition>, CodecError> {
-    let path = match property(properties, "FileName") {
-        Some(property) => string_property_value(ctx, property)?,
-        None => None,
-    };
-    let Some(path) = path else { return Ok(None) };
-    if path.is_empty() {
-        return Ok(None);
-    }
-    let format = match kind {
-        "Part::ImportStep" => GeometryImportFormat::Step,
-        "Part::ImportIges" => GeometryImportFormat::Iges,
-        "Part::ImportBrep" | "Part::CurveNet" => GeometryImportFormat::Brep,
-        _ => return Ok(None),
-    };
-    let Some(path) = path.try_into().ok() else {
-        return Ok(None);
-    };
-    Ok(Some(FeatureDefinition::Operation(
-        FeatureOperation::ImportedGeometry { path, format },
-    )))
 }
 
 fn is_sketch(kind: &str) -> bool {

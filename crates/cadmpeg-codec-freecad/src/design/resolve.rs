@@ -5,56 +5,45 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
-use cadmpeg_ir::ids::{EdgeId, FaceId};
+use cadmpeg_ir::features::FeatureDefinition;
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
 
+use super::feature::ReadFeature;
 use super::operand::{ReadEdges, Resolvable};
-use super::operation::ReadOperation;
 use super::PropertyRecord;
 use crate::topology_transfer::TopologyOccurrence;
 
-/// Resolves the face, edge, and path selections of `operations` into the
+/// Resolves the face, edge, and path selections of `read` into the
 /// current model, and states each changed operation in the feature arena. A
 /// selection resolves only into the current model: the records of an
 /// intermediate payload belong to a state of its Body or to the object's
 /// native record, not to the geometry (§5.4, §5.5).
 pub(crate) fn resolve_operation_selections(
     ir: &mut CadIr,
-    operations: &mut BTreeMap<FeatureId, ReadOperation>,
+    read: &mut [ReadFeature],
     properties: &[PropertyRecord],
     occurrences: &[TopologyOccurrence],
     cycle_affected: &BTreeSet<String>,
     intermediate: &HashSet<&str>,
 ) {
-    let selects = operations
-        .values_mut()
-        .any(|operation| !operation.selections().is_empty());
-    let mirrors = ir.model.features.iter().any(|feature| {
-        matches!(
-            feature.evaluation.definition().operation(),
-            FeatureOperation::MirrorShape { .. }
-        )
-    });
-    if !selects && !mirrors {
+    if read
+        .iter_mut()
+        .all(|feature| feature.operation.selections().is_empty())
+    {
         return;
     }
-    let features_by_native = ir
-        .model
-        .features
+    let features_by_native = read
         .iter()
-        .filter_map(|feature| {
-            feature.native_ref.as_deref().map(|native| {
+        .map(|feature| {
+            (
+                feature.object.clone(),
                 (
-                    native.to_owned(),
-                    (
-                        feature.id.clone(),
-                        feature.ordinal,
-                        feature.evaluation.outputs().clone(),
-                        feature.dependencies.iter().cloned().collect::<Vec<_>>(),
-                    ),
-                )
-            })
+                    feature.id.clone(),
+                    feature.ordinal,
+                    feature.outputs.clone(),
+                    feature.dependencies.clone(),
+                ),
+            )
         })
         .collect::<HashMap<_, _>>();
     let precedes = |owner: &str, target: &str| {
@@ -91,23 +80,6 @@ pub(crate) fn resolve_operation_selections(
         .filter(|id| current(id.as_str()))
         .map(|id| (id.as_str(), id))
         .collect::<HashMap<_, _>>();
-    let resolver = Resolver {
-        properties,
-        occurrences: index_occurrences(occurrences),
-        precedes: &precedes,
-        faces,
-        edges,
-    };
-    let mut changed = BTreeMap::new();
-    for (id, operation) in operations {
-        let mut resolved = false;
-        for selection in operation.selections() {
-            resolved |= resolver.resolve(selection);
-        }
-        if resolved {
-            changed.insert(id, operation.arena());
-        }
-    }
     let body_ids = ir
         .geometry
         .bodies
@@ -115,62 +87,40 @@ pub(crate) fn resolve_operation_selections(
         .map(|body| body.id.as_str())
         .filter(|id| current(id))
         .collect::<HashSet<_>>();
-    let bodies = |selection: &mut BodySelection, owner: &str| {
-        let BodySelection::Native(native) = selection else {
-            return;
-        };
-        let Some(property) = properties
+    let outputs = |object: &str| {
+        let (_, _, outputs, _) = features_by_native.get(object)?;
+        outputs
             .iter()
-            .find(|property| property.id == *native && property.owner.as_str() == owner)
-        else {
-            return;
-        };
-        let mut resolved = Vec::new();
-        for link in property.links() {
-            let Some(link) = link.as_ref() else {
-                return;
-            };
-            let Some(target) = link.object() else {
-                return;
-            };
-            if link.document().is_some()
-                || !link.subelements().is_empty()
-                || !precedes(owner, target)
-            {
-                return;
-            }
-            let Some((_, _, outputs, _)) = features_by_native.get(target) else {
-                return;
-            };
-            if outputs.is_empty() || outputs.iter().any(|body| !body_ids.contains(body.as_str())) {
-                return;
-            }
-            resolved.extend(outputs.iter().cloned());
-        }
-        let Ok(bodies) = DistinctMembers::try_from(resolved) else {
-            return;
-        };
-        *selection = BodySelection::Resolved {
-            bodies,
-            native: native.clone(),
-        };
+            .all(|body| body_ids.contains(body.as_str()))
+            .then(|| outputs.clone())
     };
+    let resolver = Resolver {
+        properties,
+        occurrences: index_occurrences(occurrences),
+        precedes: &precedes,
+        faces,
+        edges,
+        outputs: &outputs,
+    };
+    let mut changed = BTreeMap::new();
+    for feature in read {
+        let mut resolved = false;
+        for selection in feature.operation.selections() {
+            resolved |= resolver.resolve(selection);
+        }
+        if resolved {
+            changed.insert(&feature.id, feature.operation.arena(&feature.kind));
+        }
+    }
     for feature in &mut ir.model.features {
-        let owner = feature.native_ref.clone();
-        let mut replacement = changed.remove(&feature.id).flatten();
+        let Some(resolved) = changed.remove(&feature.id).flatten() else {
+            continue;
+        };
         feature.evaluation.edit(|definition, _| {
-            let operation = match definition {
+            *match definition {
                 FeatureDefinition::PostProcess { operation, .. }
                 | FeatureDefinition::Operation(operation) => operation,
-            };
-            if let Some(resolved) = replacement.take() {
-                *operation = resolved;
-            }
-            if let (FeatureOperation::MirrorShape { source, .. }, Some(owner)) =
-                (operation, owner.as_deref())
-            {
-                bodies(source, owner);
-            }
+            } = resolved;
         });
     }
 }
@@ -183,6 +133,8 @@ struct Resolver<'a> {
     precedes: &'a dyn Fn(&str, &str) -> bool,
     faces: HashMap<&'a str, &'a FaceId>,
     edges: HashMap<&'a str, &'a EdgeId>,
+    /// The bodies of an object's shape, where each is in the current model.
+    outputs: &'a dyn Fn(&str) -> Option<Vec<BodyId>>,
 }
 
 impl Resolver<'_> {
@@ -216,8 +168,41 @@ impl Resolver<'_> {
                 };
                 *resolved = edges;
             }
+            Resolvable::Mirror(read) => {
+                let Some(bodies) = self.bodies(&read.source.property) else {
+                    return false;
+                };
+                read.resolved = bodies;
+            }
         }
         true
+    }
+
+    /// The bodies of the objects selection property `property` links, where
+    /// they are distinct.
+    fn bodies(&self, property: &str) -> Option<Vec<BodyId>> {
+        let selection = self
+            .properties
+            .iter()
+            .find(|candidate| candidate.id == property)?;
+        let mut bodies = Vec::new();
+        for link in selection.links() {
+            let link = link.as_ref()?;
+            let object = link.object()?;
+            if link.document().is_some()
+                || !link.subelements().is_empty()
+                || !(self.precedes)(selection.owner.as_str(), object)
+            {
+                return None;
+            }
+            let outputs = (self.outputs)(object)?;
+            if outputs.is_empty() {
+                return None;
+            }
+            bodies.extend(outputs);
+        }
+        let distinct = bodies.iter().collect::<HashSet<_>>().len() == bodies.len();
+        (distinct && !bodies.is_empty()).then_some(bodies)
     }
 
     /// The entities the sub-elements of selection property `property` name,

@@ -11,6 +11,7 @@ use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::sketches::SketchId;
 
+use super::shape_copy::ReadMirror;
 use super::PropertyRecord;
 
 /// The profile link, resolved to the sketch or feature it names.
@@ -222,19 +223,25 @@ pub(super) enum Resolvable<'a> {
     Faces(&'a mut ReadFaces),
     Path(&'a mut ReadPath),
     Edges(&'a mut ReadEdges),
+    Mirror(&'a mut ReadMirror),
 }
 
-/// Sketch ids, feature ids and dependencies, and whether this object starts
-/// its body.
+/// Sketch ids, feature ids and dependencies, and, for a solid member of a
+/// body, whether it starts the body.
 pub(super) struct Links<'a> {
     pub(super) sketch_ids: &'a HashMap<&'a str, SketchId>,
     pub(super) feature_ids: &'a HashMap<&'a str, FeatureId>,
     pub(super) kinds: &'a HashMap<&'a str, &'a str>,
     pub(super) dependencies: &'a HashMap<(&'a str, &'a str), FeatureId>,
-    pub(super) starts_body: bool,
+    pub(super) starts_body: Option<bool>,
 }
 
 impl Links<'_> {
+    /// Whether the object is the first solid of its body.
+    pub(super) fn starts(&self) -> bool {
+        self.starts_body == Some(true)
+    }
+
     /// The profile link, read from the property. A link that names nothing is
     /// `Unresolved`: the property is present, and its target is not.
     pub(super) fn profile(&self, owner: &str, properties: &[&PropertyRecord]) -> ReadProfile {

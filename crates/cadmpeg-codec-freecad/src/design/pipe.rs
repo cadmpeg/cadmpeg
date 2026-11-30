@@ -303,7 +303,7 @@ pub(super) fn read(
     } else {
         None
     };
-    let boolean = solid.then(|| ReadBoolean::of(kind, links.starts_body));
+    let boolean = solid.then(|| ReadBoolean::of(kind, links.starts()));
     let unused_sections =
         (part_design && transformation != ReadTransformation::MultiSection && sections.len() > 1)
             .then(|| super::property(properties, "Sections"))

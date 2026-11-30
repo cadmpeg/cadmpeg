@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{FeatureOperation, FuzzyTolerance, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ops::assembly::{Place, PlacementBase};
 use cadmpeg_ir::design::ops::body::ScaleFactors;
 use cadmpeg_ir::design::parameter::ParameterOwner;
@@ -506,10 +506,7 @@ fn a_part_section_states_its_placement() {
         .unwrap_or_else(|| panic!("{:?}", ir.design.features));
     assert!(matches!(
         section.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Curve,
-            ..
-        }
+        FeatureOperation::Curve(_)
     ));
     // A section applies its `Placement` to its result (§5.10).
     let origin = section

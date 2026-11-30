@@ -22,7 +22,7 @@ fn sections(
         feature_ids: &HashMap::new(),
         kinds: &HashMap::new(),
         dependencies,
-        starts_body: false,
+        starts_body: None,
     }
     .sections(owner, properties)
 }
@@ -37,7 +37,7 @@ fn read_profile(
         feature_ids: &HashMap::new(),
         kinds: &HashMap::new(),
         dependencies,
-        starts_body: false,
+        starts_body: None,
     }
     .profile(owner, &[property])
 }

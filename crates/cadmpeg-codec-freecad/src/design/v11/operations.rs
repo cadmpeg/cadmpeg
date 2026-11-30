@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed design operations projected from decoded `FreeCAD` features.
 
+mod combine;
+mod curve;
+mod datum;
 mod dressup;
 mod extrude;
 mod helical_sweep;
@@ -8,7 +11,10 @@ mod hole;
 mod loft;
 mod pattern;
 mod pipe;
+mod primitive;
 mod revolve;
+mod shape_copy;
+mod surface;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,16 +25,14 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::body::Combine;
-use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft, Revolve,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, SolidOutput,
-    SymmetricMeasure, Targets,
+    BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, NativeOptions,
+    SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
@@ -36,14 +40,16 @@ use cadmpeg_ir::design::selection::{
     RuleTerm, Selection, SelectionRule,
 };
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition, FeatureId, FeatureOperation as OldOperation,
-};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::sketches::{attachment, is_attached, leading_offset, Attached};
+use crate::design::datum::ReadElement;
+use crate::design::feature::ReadFeature;
 use crate::design::operand::{ReadBoolean, ReadLink, ReadProfile, ReadSelection, ReadTarget};
 use crate::design::operation::ReadOperation;
 use crate::loss::FreecadLossCode;
@@ -64,25 +70,6 @@ fn face_maker_loops(class: &str) -> Option<LoopNesting> {
 /// and unread outside a Body.
 fn targets(anchor: &Anchor) -> Option<Targets> {
     (*anchor != Anchor::Input).then(|| Targets::unread(anchor.clone()))
-}
-
-fn boolean(
-    op: cadmpeg_ir::features::operation_settings::BooleanOp,
-    anchor: &Anchor,
-) -> Option<Boolean> {
-    let apply = |op| Boolean::Apply {
-        op,
-        targets: targets(anchor),
-    };
-    match op {
-        cadmpeg_ir::features::operation_settings::BooleanOp::NewBody => Some(Boolean::NewBody),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Join => Some(apply(BooleanOp::Join)),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Cut => Some(apply(BooleanOp::Cut)),
-        cadmpeg_ir::features::operation_settings::BooleanOp::Intersect => {
-            Some(apply(BooleanOp::Intersect))
-        }
-        cadmpeg_ir::features::operation_settings::BooleanOp::Unresolved => None,
-    }
 }
 
 fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
@@ -195,82 +182,87 @@ pub(super) struct Context<'a> {
     pub(super) parameters: &'a [DesignParameter],
     pub(super) sketches: &'a [Sketch],
     pub(super) source: &'a super::Source<'a>,
-    pub(super) model_features: &'a [Feature],
-    pub(super) stated_features: &'a BTreeSet<cadmpeg_ir::features::FeatureId>,
-    pub(super) operations: &'a BTreeMap<FeatureId, ReadOperation>,
+    /// The objects of the design features, by feature.
+    pub(super) features: &'a BTreeMap<&'a FeatureId, &'a ReadFeature>,
+    pub(super) stated_features: &'a BTreeSet<FeatureId>,
+    pub(super) scope: &'a super::sketches::Scope<'a>,
+    pub(super) targets: &'a super::sketches::Targets,
 }
 
+impl Context<'_> {
+    /// Whether `feature` is a datum that is a frame.
+    fn is_frame(&self, feature: &FeatureId) -> bool {
+        self.features.get(feature).is_some_and(|read| {
+            matches!(
+                &read.operation,
+                ReadOperation::Datum(datum) if datum.element == ReadElement::Frame
+            )
+        })
+    }
+}
+
+/// The design operation of `feature`, and whether a stored operand is not in
+/// it. `None` for an operation with no typed statement.
 pub(super) fn project(
-    feature: &Feature,
+    feature: &ReadFeature,
     ordered: bool,
     context: &Context<'_>,
     losses: &mut Vec<LossNote>,
-    unstated: &mut bool,
-) -> Option<FeatureOperation> {
-    if let Some(read) = context.operations.get(&feature.id) {
-        let stating = Stating {
-            feature: &feature.id,
-            anchor: if ordered {
-                Anchor::Input
-            } else {
-                Anchor::Current
-            },
-            context,
-        };
-        let (operation, mark) = match read {
-            ReadOperation::Extrude(read) => extrude::state(read, &stating, losses),
-            ReadOperation::Revolve(read) => revolve::state(read, &stating, losses),
-            ReadOperation::Loft(read) => loft::state(read, &stating, losses),
-            ReadOperation::Pipe(read) => pipe::state(read, &stating, losses),
-            ReadOperation::HelicalSweep(read) => helical_sweep::state(read, &stating, losses),
-            ReadOperation::Hole(read) => hole::state(read, &stating, losses),
-            ReadOperation::Fillet(read) => dressup::fillet(read, &stating, losses),
-            ReadOperation::Chamfer(read) => dressup::chamfer(read, &stating, losses),
-            ReadOperation::Thickness(read) => dressup::thickness(read, &stating, losses),
-            ReadOperation::Draft(read) => dressup::draft(read, &stating, losses),
-        };
-        *unstated = mark;
-        return Some(operation);
-    }
-    let Context {
-        parameters,
-        source,
-        model_features,
-        stated_features,
-        ..
-    } = context;
-    let value = match feature.evaluation.definition() {
-        FeatureDefinition::Operation(value)
-        | FeatureDefinition::PostProcess {
-            operation: value, ..
-        } => value,
+) -> Option<(FeatureOperation, bool)> {
+    let stating = &Stating {
+        feature: &feature.id,
+        object: &feature.object,
+        anchor: if ordered {
+            Anchor::Input
+        } else {
+            Anchor::Current
+        },
+        context,
     };
-    if let OldOperation::Primitive { solid, op, .. } = value {
-        return primitive(feature, solid, *op, parameters, source, ordered);
-    }
-    if let OldOperation::Compound { members } = value {
-        return Some(compound(
-            feature,
-            members,
-            source,
-            model_features,
-            stated_features,
-            losses,
-        ));
-    }
-    if matches!(value, OldOperation::Combine { .. }) {
-        return combine(feature, value, ordered, context, losses);
-    }
-    if matches!(value, OldOperation::Pattern { .. }) {
-        return pattern::project(feature, value, context, ordered, losses);
-    }
-    None
+    Some(match &feature.operation {
+        ReadOperation::Native(_)
+        | ReadOperation::Sketch(_)
+        | ReadOperation::Spreadsheet
+        | ReadOperation::Body(_)
+        | ReadOperation::Stored
+        | ReadOperation::FeatureBase(_)
+        | ReadOperation::Import(_)
+        | ReadOperation::Refine(_)
+        | ReadOperation::Reverse(_)
+        | ReadOperation::Binder(_) => return None,
+        ReadOperation::Datum(read) => datum::state(read, stating, losses),
+        ReadOperation::Extrude(read) => extrude::state(read, stating, losses),
+        ReadOperation::Revolve(read) => revolve::state(read, stating, losses),
+        ReadOperation::Loft(read) => loft::state(read, stating, losses),
+        ReadOperation::Pipe(read) => pipe::state(read, stating, losses),
+        ReadOperation::HelicalSweep(read) => helical_sweep::state(read, stating, losses),
+        ReadOperation::Primitive(read) => primitive::solid(read, stating, losses),
+        ReadOperation::Plane(read) => primitive::plane(read, stating, losses),
+        ReadOperation::Hole(read) => hole::state(read, stating, losses),
+        ReadOperation::Fillet(read) => dressup::fillet(read, stating, losses),
+        ReadOperation::Chamfer(read) => dressup::chamfer(read, stating, losses),
+        ReadOperation::Thickness(read) => dressup::thickness(read, stating, losses),
+        ReadOperation::Draft(read) => dressup::draft(read, stating, losses),
+        ReadOperation::Combine(read) => combine::combine(read, stating, losses),
+        ReadOperation::Compound(read) => combine::compound(read, stating, losses),
+        ReadOperation::Pattern(read) => pattern::state(read, stating, losses)?,
+        ReadOperation::Mirror(read) => shape_copy::mirror(read, stating, losses),
+        ReadOperation::Scale(read) => shape_copy::scale(read, stating, losses)?,
+        ReadOperation::Offset(read) => shape_copy::offset(read, stating, losses)?,
+        ReadOperation::Face(read) => surface::face(read, stating, losses),
+        ReadOperation::Ruled(read) => surface::ruled(read, stating, losses),
+        ReadOperation::Curve(read) => curve::state(read, stating, losses)?,
+        ReadOperation::Helix(read) => curve::helix(read, stating, losses),
+        ReadOperation::Section(read) => curve::section(read, stating, losses),
+        ReadOperation::Projection(read) => curve::projection(read, stating, losses),
+    })
 }
 
 /// The feature a statement is for: what its dimensions bind to, and the
 /// state its picks are anchored in.
 struct Stating<'a> {
     feature: &'a FeatureId,
+    object: &'a str,
     anchor: Anchor,
     context: &'a Context<'a>,
 }
@@ -278,6 +270,57 @@ struct Stating<'a> {
 impl Stating<'_> {
     fn dimension<T>(&self, name: &str, value: T, number: f64) -> Dimension<T> {
         dimension(self.feature, self.context.parameters, name, value, number)
+    }
+
+    /// The parameter that the feature owns under `name`.
+    fn parameter(&self, name: &str) -> Option<&DesignParameter> {
+        self.context.parameters.iter().find(|parameter| {
+            matches!(&parameter.owner, Some(ParameterOwner::Feature(owner)) if owner == self.feature)
+                && parameter.name.as_ref().is_some_and(|held| held.as_str() == name)
+        })
+    }
+
+    /// The placement that the object stores. The identity where it stores
+    /// none, and `None` where it stores one with no rigid frame.
+    fn placement(&self) -> Option<Transform> {
+        match self.context.source.property(self.object, "Placement") {
+            Some(property) => crate::placement::placement_matrix_unreported(property)
+                .map(crate::native::frame::FiniteFrame::transform),
+            None => Some(Transform::identity()),
+        }
+    }
+
+    /// The frame that the object's attachment builds, else that its placement
+    /// stores. `None` at the identity (§2.4).
+    fn frame(&self, losses: &mut Vec<LossNote>) -> Option<Construction<kinds::Frame>> {
+        let Context {
+            source,
+            scope,
+            targets,
+            ..
+        } = self.context;
+        if !is_attached(scope, self.object) {
+            return source.placement(self.object).map(|frame| *frame);
+        }
+        let frame = source
+            .property(self.object, "Placement")
+            .and_then(crate::placement::placement_matrix_unreported)
+            .and_then(super::frame_value);
+        let mut frame = attachment(
+            scope,
+            targets,
+            &Attached {
+                feature: self.feature,
+                object: Some(self.object),
+                label: format!("feature {}", self.feature),
+                sketch: false,
+                frame,
+            },
+            &mut NativeOptions::new(),
+            losses,
+        );
+        leading_offset(&mut frame, targets);
+        Some(frame)
     }
 
     fn flag(&self, name: &str, value: bool) -> Dimension<bool> {
@@ -393,466 +436,4 @@ fn axis_frame(origin: FinitePoint3, axis: UnitVector3) -> Option<FrameValue> {
         y_axis: UnitVector3::normalized(axis.as_raw().cross(*x_axis.as_raw()))?,
         z_axis: axis,
     })
-}
-
-fn compound(
-    feature: &Feature,
-    members: &cadmpeg_ir::features::selections::BodySelection,
-    source: &super::Source<'_>,
-    model_features: &[Feature],
-    stated_features: &BTreeSet<cadmpeg_ir::features::FeatureId>,
-    losses: &mut Vec<LossNote>,
-) -> FeatureOperation {
-    let native = match members {
-        cadmpeg_ir::features::selections::BodySelection::Native(name) => Some(name.as_str()),
-        cadmpeg_ir::features::selections::BodySelection::Resolved { native, .. } => {
-            Some(native.as_str())
-        }
-        _ => None,
-    };
-    let mut incomplete = false;
-    let selection = feature
-        .native_ref
-        .as_deref()
-        .and_then(|owner| source.property(owner, "Links"))
-        .and_then(|property| {
-            let mut picks = Vec::new();
-            let mut seen = std::collections::BTreeSet::new();
-            for link in property.links() {
-                let Some(link) = link.as_ref() else {
-                    incomplete = true;
-                    continue;
-                };
-                if link.document().is_some() || !link.subelements().is_empty() {
-                    incomplete = true;
-                    continue;
-                }
-                let Some(object) = link.object() else {
-                    incomplete = true;
-                    continue;
-                };
-                if !seen.insert(object.to_owned()) {
-                    continue;
-                }
-                let target = model_features.iter().find(|target| {
-                    target.native_ref.as_deref() == Some(object)
-                        && stated_features.contains(&target.id)
-                });
-                if let Some(target) = target {
-                    picks.push(Picked {
-                        target: PickTarget::FeatureResult(target.id.clone()),
-                        context: None,
-                        native: None,
-                        domain: None,
-                        witness: None,
-                        resolved: None,
-                    });
-                } else if let Some(name) = NonBlankString::new(object.to_owned()) {
-                    incomplete = true;
-                    picks.push(Picked {
-                        target: PickTarget::Native { within: None },
-                        context: None,
-                        native: Some(NativeName {
-                            codec: cadmpeg_ir::codec_id!("fcstd"),
-                            value: NativeNameValue::Text(name),
-                        }),
-                        domain: None,
-                        witness: None,
-                        resolved: None,
-                    });
-                } else {
-                    incomplete = true;
-                }
-            }
-            if picks.is_empty() {
-                return None;
-            }
-            Some(Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(Members::new(picks).ok()?),
-                native: native.and_then(|name| vec![name.to_owned()].try_into().ok()),
-            })
-        });
-    if incomplete || selection.is_none() {
-        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-            "{}: compound members have no complete design projection",
-            feature.id
-        )));
-    }
-    let tools = selection.unwrap_or_else(|| unread(native, &Anchor::Current));
-    FeatureOperation::Combine(Box::new(Combine {
-        target: None,
-        tools,
-        op: Some(BooleanOp::Compound),
-        tools_after: Some(ToolDisposition::Kept),
-        new_component: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
-}
-fn primitive(
-    feature: &Feature,
-    solid: &cadmpeg_ir::features::primitives::PrimitiveSolid,
-    op: cadmpeg_ir::features::operation_settings::BooleanOp,
-    parameters: &[DesignParameter],
-    source: &super::Source<'_>,
-    ordered: bool,
-) -> Option<FeatureOperation> {
-    use cadmpeg_ir::design::ops::shared::RadialDimension;
-    use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
-    use cadmpeg_ir::features::primitives::PrimitiveSolidKind as Shape;
-    use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
-
-    let positive = |name: &str, value: &Length| {
-        let number = PositiveLength::try_from(*value).ok()?;
-        Some(dimension(
-            &feature.id,
-            parameters,
-            name,
-            number,
-            value.get(),
-        ))
-    };
-    let nonnegative = |name: &str, value: &Length| {
-        let number = NonNegativeLength::try_from(*value).ok()?;
-        Some(dimension(
-            &feature.id,
-            parameters,
-            name,
-            number,
-            value.get(),
-        ))
-    };
-    let length =
-        |name: &str, value: &Length| dimension(&feature.id, parameters, name, *value, value.get());
-    let angle =
-        |name: &str, value: &Angle| dimension(&feature.id, parameters, name, *value, value.get());
-    let shape = match solid.kind() {
-        Shape::Box {
-            length,
-            width,
-            height,
-        } => PrimitiveShape::Box {
-            size: [
-                Some(positive("Length", length)?),
-                Some(positive("Width", width)?),
-                Some(positive("Height", height)?),
-            ],
-        },
-        Shape::Cylinder {
-            radius,
-            height,
-            angle: a,
-        } => PrimitiveShape::Cylinder {
-            radius: Some(RadialDimension::Radius(positive("Radius", radius)?)),
-            height: Some(positive("Height", height)?),
-            angle: Some(angle("Angle", a)),
-        },
-        Shape::Cone {
-            radius1,
-            radius2,
-            height,
-            angle: a,
-        } => PrimitiveShape::Cone {
-            radii: [
-                Some(RadialDimension::Radius(nonnegative("Radius1", radius1)?)),
-                Some(RadialDimension::Radius(nonnegative("Radius2", radius2)?)),
-            ],
-            height: Some(positive("Height", height)?),
-            angle: Some(angle("Angle", a)),
-        },
-        Shape::Sphere {
-            radius,
-            latitude1,
-            latitude2,
-            longitude,
-        } => PrimitiveShape::Sphere {
-            radius: Some(RadialDimension::Radius(positive("Radius", radius)?)),
-            latitudes: Some([Some(angle("Angle1", latitude1)), Some(angle("Angle2", latitude2))]),
-            longitude: Some(angle("Angle3", longitude)),
-        },
-        Shape::Ellipsoid {
-            x_radius,
-            y_radius,
-            z_radius,
-            latitude1,
-            latitude2,
-            longitude,
-        } => PrimitiveShape::Ellipsoid {
-            radii: [
-                Some(positive("Radius2", x_radius)?),
-                Some(if parameters.iter().any(|p| {
-                    matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == &feature.id)
-                        && p.name.as_ref().is_some_and(|name| name.as_str() == "Radius3")
-                        && matches!(p.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
-                }) {
-                    positive("Radius2", y_radius)?
-                } else {
-                    positive("Radius3", y_radius)?
-                }),
-                Some(positive("Radius1", z_radius)?),
-            ],
-            latitudes: Some([Some(angle("Angle1", latitude1)), Some(angle("Angle2", latitude2))]),
-            longitude: Some(angle("Angle3", longitude)),
-        },
-        Shape::Torus {
-            major_radius,
-            minor_radius,
-            latitude1,
-            latitude2,
-            longitude,
-        } => PrimitiveShape::Torus {
-            radii: [
-                Some(RadialDimension::Radius(positive("Radius1", major_radius)?)),
-                Some(RadialDimension::Radius(positive("Radius2", minor_radius)?)),
-            ],
-            latitudes: Some([
-                Some(angle("Angle2", &latitude2.negated())),
-                Some(angle("Angle1", &latitude1.negated())),
-            ]),
-            longitude: Some(angle("Angle3", longitude)),
-        },
-        Shape::Prism {
-            sides,
-            circumradius,
-            height,
-        } => PrimitiveShape::Prism {
-            sides: Some(dimension(&feature.id, parameters, "Polygon", *sides, f64::from(*sides))),
-            circumradius: Some(positive("Circumradius", circumradius)?),
-            height: Some(positive("Height", height)?),
-        },
-        Shape::Wedge {
-            xmin,
-            ymin,
-            zmin,
-            x2min,
-            z2min,
-            xmax,
-            ymax,
-            zmax,
-            x2max,
-            z2max,
-        } => PrimitiveShape::Wedge {
-            y: [Some(length("Ymin", ymin)), Some(length("Ymax", ymax))],
-            base: [
-                Some(length("Xmin", xmin)),
-                Some(length("Xmax", xmax)),
-                Some(length("Zmin", zmin)),
-                Some(length("Zmax", zmax)),
-            ],
-            top: [
-                Some(length("X2min", x2min)),
-                Some(length("X2max", x2max)),
-                Some(length("Z2min", z2min)),
-                Some(length("Z2max", z2max)),
-            ],
-        },
-    };
-    let boolean = boolean(
-        op,
-        &if ordered {
-            Anchor::Input
-        } else {
-            Anchor::Current
-        },
-    );
-    let placement = feature
-        .native_ref
-        .as_deref()
-        .and_then(|owner| source.placement(owner))
-        .map(|frame| *frame);
-    Some(FeatureOperation::Primitive(Box::new(Primitive {
-        shape,
-        placement,
-        output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
-}
-fn combine_selection<O: MemberOrder>(
-    selection: &cadmpeg_ir::features::selections::BodySelection,
-    anchor: Anchor,
-    context: &Context<'_>,
-    dropped: &mut bool,
-) -> Selection<O> {
-    use cadmpeg_ir::features::selections::BodySelection;
-    let native = match selection {
-        BodySelection::Native(value) | BodySelection::Resolved { native: value, .. } => {
-            Some(value.as_str())
-        }
-        BodySelection::Historical { native, .. } | BodySelection::Generated { native, .. } => {
-            Some(native.as_str())
-        }
-        _ => None,
-    };
-    if !matches!(selection, BodySelection::Native(_)) {
-        *dropped = true;
-    }
-    let Some(native) = native else {
-        *dropped = true;
-        return unread(None, &anchor);
-    };
-    let Some(links) = context.source.properties.values().find_map(|property| {
-        let rest = native.strip_prefix(property.id.as_str())?;
-        let links = if rest.is_empty() {
-            property.links()
-        } else if let Some(index) = rest.strip_prefix(":link:") {
-            let index = index.parse::<usize>().ok()?;
-            property.links().get(index..index.checked_add(1)?)?
-        } else {
-            let range = rest.strip_prefix(":links:")?;
-            let (start, end) = range.split_once("..")?;
-            property
-                .links()
-                .get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)?
-        };
-        Some(links)
-    }) else {
-        *dropped = true;
-        return unread(Some(native), &anchor);
-    };
-    let mut picks = Vec::new();
-    let mut seen = BTreeSet::new();
-    for link in links {
-        let Some(link) = link.as_ref() else {
-            *dropped = true;
-            continue;
-        };
-        if link.document().is_some() || !link.subelements().is_empty() {
-            *dropped = true;
-            continue;
-        }
-        let Some(object) = link.object() else {
-            *dropped = true;
-            continue;
-        };
-        if !seen.insert(object.to_owned()) {
-            *dropped = true;
-            continue;
-        }
-        let target = context.model_features.iter().find(|target| {
-            target.native_ref.as_deref() == Some(object)
-                && context.stated_features.contains(&target.id)
-        });
-        let (target, name) = if let Some(target) = target {
-            (PickTarget::FeatureResult(target.id.clone()), None)
-        } else if let Some(name) = NonBlankString::new(object.to_owned()) {
-            *dropped = true;
-            (
-                PickTarget::Native { within: None },
-                Some(NativeName {
-                    codec: cadmpeg_ir::codec_id!("fcstd"),
-                    value: NativeNameValue::Text(name),
-                }),
-            )
-        } else {
-            *dropped = true;
-            continue;
-        };
-        picks.push(Picked {
-            target,
-            context: None,
-            native: name,
-            domain: None,
-            witness: None,
-            resolved: None,
-        });
-    }
-    if picks.is_empty() {
-        *dropped = true;
-        return unread(Some(native), &anchor);
-    }
-    let Ok(picks) = Members::new(picks) else {
-        *dropped = true;
-        return unread(Some(native), &anchor);
-    };
-    Selection {
-        at: anchor,
-        picks: Picks::Named(picks),
-        native: vec![native.to_owned()].try_into().ok(),
-    }
-}
-
-fn combine(
-    feature: &Feature,
-    value: &OldOperation,
-    ordered: bool,
-    context: &Context<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Option<FeatureOperation> {
-    use cadmpeg_ir::features::operation_settings::{BooleanKind, CombineDestination};
-    let OldOperation::Combine {
-        operands,
-        op,
-        keep_tools,
-        destination,
-    } = value
-    else {
-        return None;
-    };
-    if *destination != CombineDestination::TargetComponent {
-        return None;
-    }
-    let mut dropped = false;
-    let anchor = if ordered {
-        Anchor::Input
-    } else {
-        Anchor::Current
-    };
-    let peers = matches!(
-        feature.source_tag.as_deref(),
-        Some("Part::MultiFuse" | "Part::MultiCommon")
-    );
-    let target = (!peers)
-        .then(|| combine_selection(operands.target(), anchor.clone(), context, &mut dropped));
-    let tools = if peers {
-        let selection = feature
-            .native_ref
-            .as_deref()
-            .and_then(|owner| context.source.property(owner, "Shapes"))
-            .map(|property| {
-                cadmpeg_ir::features::selections::BodySelection::Native(property.id.clone())
-            });
-        combine_selection(
-            selection.as_ref().unwrap_or(operands.tools()),
-            anchor,
-            context,
-            &mut dropped,
-        )
-    } else {
-        combine_selection(operands.tools(), Anchor::Current, context, &mut dropped)
-    };
-    if dropped {
-        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-            "{}: boolean operands have no complete design projection",
-            feature.id
-        )));
-    }
-    Some(FeatureOperation::Combine(Box::new(Combine {
-        target,
-        tools,
-        op: Some(match op {
-            BooleanKind::Join => BooleanOp::Join,
-            BooleanKind::Cut => BooleanOp::Cut,
-            BooleanKind::Intersect => BooleanOp::Intersect,
-        }),
-        tools_after: Some(
-            if feature
-                .source_tag
-                .as_deref()
-                .is_some_and(|tag| tag.starts_with("Part::"))
-                || *keep_tools
-            {
-                ToolDisposition::Kept
-            } else {
-                ToolDisposition::Consumed
-            },
-        ),
-        new_component: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
 }

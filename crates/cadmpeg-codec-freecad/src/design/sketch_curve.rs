@@ -277,14 +277,17 @@ pub(super) fn codec_kind(name: &str) -> NonBlankString {
     }
 }
 
-/// One geometry element as read, before its arena copy.
-pub(super) struct ReadEntity {
+/// One geometry element as read.
+#[derive(Debug)]
+pub(crate) struct ReadEntity {
     pub(super) id: SketchEntityId,
     pub(super) geometry: ReadGeometry,
     pub(super) construction: bool,
     pub(super) native_ref: Option<String>,
     pub(super) geometry_ref: Option<String>,
     pub(super) endpoint_refs: Vec<String>,
+    /// The planar curve, where the stored numbers admit one.
+    pub(super) planar: Option<PlanarCurve>,
 }
 
 impl ReadEntity {
@@ -296,11 +299,20 @@ impl ReadEntity {
     ) -> Self {
         Self {
             id,
+            planar: curve.planar(),
             geometry: ReadGeometry::Curve(curve),
             construction,
             native_ref,
             geometry_ref: None,
             endpoint_refs: Vec::new(),
+        }
+    }
+
+    /// The element's class, named `fcstd:<class>`.
+    pub(super) fn kind(&self) -> NonBlankString {
+        match &self.geometry {
+            ReadGeometry::Curve(curve) => stated_kind(curve),
+            ReadGeometry::External { .. } => codec_kind("external_reference"),
         }
     }
 
@@ -316,7 +328,8 @@ impl ReadEntity {
 }
 
 /// A parsed curve, or an external reference the geometry list does not store.
-pub(super) enum ReadGeometry {
+#[derive(Debug)]
+pub(crate) enum ReadGeometry {
     Curve(SketchCurve),
     External {
         document: Option<String>,

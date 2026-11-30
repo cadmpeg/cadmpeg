@@ -435,6 +435,7 @@ fn sketch_keeps_no_profiles_when_endpoint_matching_spends_the_work_limit() {
             &owned,
             &cadmpeg_core::decode::WorkBudget::new(limit),
             &mut losses,
+            &mut super::super::SketchLosses::default(),
         )
         .expect("sketch");
         (decoded, losses)
