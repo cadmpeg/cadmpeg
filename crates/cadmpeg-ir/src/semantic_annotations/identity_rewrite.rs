@@ -3,7 +3,7 @@
 
 use super::{SemanticAnnotation, SemanticAnnotationKind};
 
-rewrite_record!(SemanticAnnotation, []; {id, object, kind, runtime_type, order, text, references, value, reference_anchors, text_style, format, number_format, position, dimension_kind, text_override, upper_tolerance, lower_tolerance, measured_on, basic, reflex, negated, line_directions, parameters, assets, native_ref});
+rewrite_record!(SemanticAnnotation, []; {id, object, kind, runtime_type, text, references, value, reference_anchors, text_style, format, number_format, position, dimension_kind, text_override, upper_tolerance, lower_tolerance, measured_on, basic, reflex, negated, line_directions, parameters, assets, native_ref});
 rewrite_enum!(SemanticAnnotationKind, []; {
     Dimension,
     Text,

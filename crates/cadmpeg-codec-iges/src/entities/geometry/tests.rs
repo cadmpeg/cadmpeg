@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::directory::UseFlag;
 use std::collections::BTreeSet;
@@ -57,7 +56,6 @@ fn composite_coplanarity_refuses_recursion_depth() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let segments = CompositeCurveSegments::try_from(vec![CompositeCurveSegment {
         curve: child_id,

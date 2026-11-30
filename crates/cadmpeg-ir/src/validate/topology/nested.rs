@@ -98,7 +98,6 @@ mod tests {
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
             }],
             ..crate::document::Topology::default()
         };

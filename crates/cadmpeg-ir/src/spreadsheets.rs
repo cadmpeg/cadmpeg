@@ -316,6 +316,7 @@ pub struct SpreadsheetDimension {
 /// letters, and the size.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "SpreadsheetDimension"))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SpreadsheetDimensionWire {
     name: String,

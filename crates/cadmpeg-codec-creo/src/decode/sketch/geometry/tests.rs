@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{saved_section_arc, saved_section_arc_carrier, section_arc_geometry, BTreeMap};
+use crate::decode::section::SectionGeometry;
 use crate::feature::definitions::{FeatureSegment, FeatureSegmentKind};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 
 mod missing_line;
 
-fn saved_profile_fixture() -> (SketchId, Vec<(u32, SketchGeometry)>) {
+fn saved_profile_fixture() -> (SketchId, Vec<(u32, SectionGeometry)>) {
     let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch identity");
     let mut geometries = Vec::new();
     geometries.push((
         30,
-        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-            center: Point2::new(8.0, 8.0),
-            radius: Length::new(2.0).expect("radius"),
-            start_angle: Angle::new(0.0).expect("start angle"),
-            end_angle: Angle::new(std::f64::consts::TAU).expect("end angle"),
-        })
+        SectionGeometry::arc(
+            Point2::new(8.0, 8.0),
+            Length::new(2.0).expect("radius"),
+            Angle::new(0.0).expect("start angle"),
+            Angle::new(std::f64::consts::TAU).expect("end angle"),
+        )
         .expect("circle"),
     ));
     for (index, (start, end)) in [
@@ -32,11 +33,8 @@ fn saved_profile_fixture() -> (SketchId, Vec<(u32, SketchGeometry)>) {
     {
         geometries.push((
             10 + u32::try_from(index).expect("fixture value fits u32"),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
-            })
-            .expect("line"),
+            SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                .expect("line"),
         ));
     }
     (sketch, geometries)

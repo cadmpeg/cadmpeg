@@ -1,37 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::native::attach::feature_projection::body_writing_unresolved_feature_definition;
+use super::body_written;
+use crate::native::attach::feature_projection::body_writing_definition;
+use crate::native::operation::Definition;
 use std::collections::BTreeMap;
-
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, UnresolvedFamily};
 
 #[test]
 fn nx_body_writing_delete_face_retains_unresolved_family() {
-    let mut source_properties = BTreeMap::new();
-    source_properties.insert("body_write.0".to_string(), "witness".to_string());
-
-    let definition = body_writing_unresolved_feature_definition("DELETE FACE", &source_properties)
-        .expect("body-writing projection admission");
-
     assert_eq!(
-        definition,
-        Some(FeatureDefinition::Operation(FeatureOperation::Unresolved {
-            family: UnresolvedFamily::DeleteFace
-        }))
-    );
-    assert_eq!(
-        definition.unwrap().body_output_family(),
-        Some("delete face")
+        body_writing_definition("DELETE FACE", &body_written(), None),
+        Some(Definition::DeleteFace)
     );
 }
 
 #[test]
 fn nx_non_body_writing_delete_face_remains_native_for_semantic_review() {
-    let source_properties = BTreeMap::new();
-
     assert_eq!(
-        body_writing_unresolved_feature_definition("DELETE FACE", &source_properties)
-            .expect("body-writing projection admission"),
+        body_writing_definition("DELETE FACE", &BTreeMap::new(), None),
         None
     );
 }

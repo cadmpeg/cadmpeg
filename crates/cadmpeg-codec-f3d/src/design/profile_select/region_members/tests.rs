@@ -64,6 +64,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
             geometry: None,
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         })
         .collect::<Vec<_>>();
     let members = (1..=4).map(|primary| cadmpeg_core::json!({"kind_offset":0,"curve_primary_id":primary,"curve_primary_id_offset":0,"incidence_words_offset":0,"incidence_words":[0,0,0,0,1,1,0,0],"kind":3})).collect::<Vec<_>>();
@@ -178,6 +179,7 @@ fn curve_identity(primary: u32, tail_marker: Option<u8>) -> SketchCurveIdentity 
         geometry: None,
         planar_z_noise: None,
         tail_marker,
+        construction: None,
     }
 }
 

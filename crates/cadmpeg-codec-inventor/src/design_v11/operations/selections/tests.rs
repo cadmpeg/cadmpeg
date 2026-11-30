@@ -1,132 +1,107 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-use cadmpeg_ir::features::selections::DistinctMembers;
+use crate::feature::operation::operands::{GeneratedEdge, InputEdge, InputFace};
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{BodyId, FeatureInputTopologyId, HistoricalEdgeId};
+use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalFaceId};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
+const GROUP: &str = "inventor:pmdc:selection#synthetic";
+
+fn state() -> FeatureInputTopologyId {
+    FeatureInputTopologyId::mint("inventor:design:feature-input#synthetic").expect("id")
+}
+
+fn point(x: f64) -> FinitePoint3 {
+    FinitePoint3::new(Point3::new(x, 2.0, 3.0)).expect("point")
+}
+
+fn names<O: MemberOrder>(value: Selection<O>) -> Vec<NativeNameValue> {
+    assert_eq!(value.at, Anchor::Input);
+    assert_eq!(value.native.expect("group")[0], GROUP);
+    let Picks::Named(picks) = value.picks else {
+        panic!("named picks")
+    };
+    picks
+        .into_vec()
+        .into_iter()
+        .map(|pick| pick.native.expect("name").value)
+        .collect()
+}
+
+fn text(value: &str) -> NativeNameValue {
+    NativeNameValue::Text(NonBlankString::new(value).expect("name"))
+}
+
 #[test]
-fn resolved_bodies_keep_only_the_source_name() {
-    let id = BodyId::mint("inventor:brep:body#synthetic").expect("id");
-    let value = bodies(&BodySelection::Resolved {
-        bodies: vec![id].try_into().expect("bodies"),
-        native: "inventor:pmdc:selection#synthetic".into(),
+fn input_edges_keep_their_selector_and_sample() {
+    let sample = EdgeGeometry {
+        start: point(0.0),
+        end: point(2.0),
+        interior: point(1.0),
+        tangent: UnitVector3::X_AXIS,
+    };
+    let value = edges(&EdgeRead::Historical {
+        state: state(),
+        edges: vec![InputEdge {
+            id: HistoricalEdgeId::mint("inventor:input-edge#synthetic-7").expect("id"),
+            selector: 7,
+            sample,
+        }],
+        native: GROUP.to_owned(),
     })
     .expect("selection");
-    let Picks::Named(picks) = value.picks else {
+    let Picks::Named(picks) = &value.picks else {
         panic!("named picks")
     };
-    let pick = &picks.as_slice()[0];
-    assert_eq!(pick.resolved, None);
-    assert_eq!(
-        pick.native.as_ref().expect("name").value,
-        NativeNameValue::Text(cadmpeg_core::nonblank_literal!(
-            "inventor:pmdc:selection#synthetic"
-        ))
-    );
+    let witness = picks.as_slice()[0].witness.clone().expect("witness");
+    assert_eq!(witness.point, Some(point(1.0)));
+    assert_eq!(witness.direction, Some(UnitVector3::X_AXIS));
+    assert_eq!(witness.endpoints, Some([point(0.0), point(2.0)]));
+    assert_eq!(names(value), [NativeNameValue::Integers(vec![7])]);
 }
 
 #[test]
-fn historical_edges_keep_samples_and_require_one_input_state() {
-    let state =
-        FeatureInputTopologyId::mint("inventor:design:feature-input#synthetic").expect("id");
-    let id = HistoricalEdgeId::mint("inventor:input-edge#synthetic-7").expect("id");
-    let point = |values| json::from_value(cadmpeg_core::json!(values)).expect("point");
-    let sample = HistoricalEdgeGeometry {
-        edge: id.clone(),
-        interior: point([1., 2., 3.]),
-        tangent: Some(UnitVector3::X_AXIS),
-        start: Some(point([0., 2., 3.])),
-        end: Some(point([2., 2., 3.])),
-        faces: DistinctMembers::default(),
-        carrier: None,
-        supports: Vec::new(),
-    };
-    let input = FeatureInputTopology {
-        id: state.clone(),
-        input_of: FeatureId::mint("inventor:design:feature#fillet").expect("id"),
-        bodies: DistinctMembers::default(),
-        faces: DistinctMembers::default(),
-        edges: std::iter::once(id.clone()).collect(),
-        vertices: DistinctMembers::default(),
-        face_owners: Vec::new(),
-        face_geometry: Vec::new(),
-        body_writers: Vec::new(),
-        edge_geometry: vec![sample.clone()],
-        native_ref: None,
-    };
-    let source = EdgeSelection::historical(
-        state,
-        vec![id.clone()],
-        "inventor:pmdc:selection#synthetic".into(),
-    )
-    .expect("source selection");
-    let value = edge(&source, std::slice::from_ref(&input)).expect("selection");
-    let Picks::Named(picks) = value.picks else {
+fn generated_edges_keep_their_feature_and_local_name() {
+    let feature = FeatureId::mint("inventor:design:feature#producer").expect("id");
+    let value = edges(&EdgeRead::Generated {
+        edges: vec![GeneratedEdge {
+            feature: feature.clone(),
+            local_id: cadmpeg_core::nonblank_literal!("named-edge"),
+        }],
+        native: GROUP.to_owned(),
+    })
+    .expect("selection");
+    let Picks::Named(picks) = &value.picks else {
         panic!("named picks")
     };
-    let pick = &picks.as_slice()[0];
     assert_eq!(
-        pick.native.as_ref().expect("name").value,
-        NativeNameValue::Integers(vec![7])
+        picks.as_slice()[0].target,
+        PickTarget::Native {
+            within: Some(NativeOwner::Feature(feature))
+        }
     );
-    let witness = pick.witness.as_ref().expect("witness");
-    assert_eq!(witness.point, Some(sample.interior));
-    assert_eq!(witness.direction, sample.tangent);
-    assert_eq!(
-        witness.endpoints,
-        Some([sample.start.expect("start"), sample.end.expect("end")])
-    );
-    assert!(edge(&source, &[]).is_err());
-    assert!(edge(&source, &[input.clone(), input]).is_err());
+    assert_eq!(names(value), [text("named-edge")]);
 }
 
 #[test]
-fn oriented_chamfer_support_is_the_one_face_of_its_input_state() {
-    use cadmpeg_ir::ids::HistoricalFaceId;
-    let state =
-        FeatureInputTopologyId::mint("inventor:design:feature-input#synthetic").expect("id");
-    let edge_id = HistoricalEdgeId::mint("inventor:input-edge#synthetic-7").expect("id");
-    let face_id = HistoricalFaceId::mint("inventor:input-face#synthetic-9").expect("id");
-    let input = FeatureInputTopology {
-        id: state.clone(),
-        input_of: FeatureId::mint("inventor:design:feature#chamfer").expect("id"),
-        bodies: DistinctMembers::default(),
-        faces: std::iter::once(face_id).collect(),
-        edges: std::iter::once(edge_id.clone()).collect(),
-        vertices: DistinctMembers::default(),
-        face_owners: Vec::new(),
-        face_geometry: Vec::new(),
-        body_writers: Vec::new(),
-        edge_geometry: Vec::new(),
-        native_ref: None,
-    };
-    let source = EdgeSelection::historical(
-        state,
-        vec![edge_id],
-        "inventor:pmdc:selection#synthetic".into(),
-    )
-    .expect("source selection");
-    let value = support_face(&source, std::slice::from_ref(&input)).expect("support");
-    let Picks::Named(picks) = value.picks else {
-        panic!("named picks")
-    };
+fn input_faces_keep_their_selectors_and_the_items_that_did_not_join() {
+    let value = faces(&FaceRead::Historical {
+        state: state(),
+        faces: vec![InputFace {
+            id: HistoricalFaceId::mint("inventor:input-face#synthetic-9").expect("id"),
+            selector: 9,
+        }],
+        unresolved: vec!["inventor:pmdc:item#other".to_owned()],
+        native: GROUP.to_owned(),
+    })
+    .expect("selection");
     assert_eq!(
-        picks.as_slice()[0].native.as_ref().expect("name").value,
-        NativeNameValue::Integers(vec![9])
+        names(value),
+        [
+            text("inventor:pmdc:item#other"),
+            NativeNameValue::Integers(vec![9]),
+        ]
     );
-    assert!(support_face(&source, &[]).is_err());
-    let mut two = input.clone();
-    two.faces = [
-        "inventor:input-face#synthetic-9",
-        "inventor:input-face#synthetic-10",
-    ]
-    .into_iter()
-    .map(|id| HistoricalFaceId::mint(id).expect("id"))
-    .collect();
-    assert!(support_face(&source, &[two]).is_err());
-    let native = EdgeSelection::Native("inventor:pmdc:selection#synthetic".into());
-    assert!(support_face(&native, &[input]).is_err());
 }

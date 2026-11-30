@@ -40,6 +40,8 @@ pub(crate) enum FreecadLossCode {
     DrawingStyleNotTransferred,
     /// Caption text has no normalized page position.
     CaptionNotTransferred,
+    /// A stored drawing fact has no member of the drawing record.
+    DrawingFactUnstated,
     /// Persisted drawing content remains native.
     DrawingSheetNotTransferred,
     /// Persisted drawing content remains native.
@@ -75,6 +77,10 @@ pub(crate) enum FreecadLossCode {
     FeatureCyclicHistory,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// A decoded operation operand cannot be stated in the design layer.
+    FeatureOperandNotTransferred,
+    /// A native operation value cannot be stated in the design layer.
+    FeatureNativeValueOmitted,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
     /// A removal feature starts from an empty body.
@@ -147,10 +153,6 @@ pub(crate) enum FreecadLossCode {
     SourceDialectUnverified,
     /// The GUI document used schema-1 vocabulary under another declaration.
     SourceGuiSchemaUnverified,
-    /// A GUI property states a blank key, so its value has no name to carry.
-    SourceGuiPropertyKeyBlank,
-    /// Optional GUI records could not be interpreted; exact XML remains retained.
-    SourceGuiMetadataUnresolved,
     /// Optional persistent naming metadata could not be interpreted.
     ElementMapMetadataUnresolved,
     /// A shape's string-table index or a mapped name's string id names no
@@ -197,6 +199,8 @@ pub(crate) enum FreecadLossCode {
     /// A sketch relation states a curve for a point whose position the curve
     /// does not store.
     DesignSketchLocusUnplaced,
+    /// A manufacturing operand is stored and no process field states it.
+    ProcessOperandNotTransferred,
 }
 }
 
@@ -212,6 +216,7 @@ impl FreecadLossCode {
             Self::DimensionAnchorsNotTransferred => "annotation.dimension-anchors-not-transferred",
             Self::DrawingStyleNotTransferred => "drawing.style-not-transferred",
             Self::CaptionNotTransferred => "drawing.caption-not-transferred",
+            Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::DrawingSheetNotTransferred => "drawing.sheet-not-transferred",
             Self::DrawingTitleBlockNotTransferred => "drawing.title-block-not-transferred",
             Self::DrawingCosmeticEdgeNotTransferred => "drawing.cosmetic-edge-not-transferred",
@@ -240,6 +245,8 @@ impl FreecadLossCode {
             Self::FeatureJointValueUnbound => "feature.joint-value-unbound",
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
+            Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
@@ -264,8 +271,6 @@ impl FreecadLossCode {
             }
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceGuiSchemaUnverified => "source.gui-schema-unverified",
-            Self::SourceGuiPropertyKeyBlank => "source.gui-property-key-blank",
-            Self::SourceGuiMetadataUnresolved => "source.gui-metadata-unresolved",
             Self::ElementMapMetadataUnresolved => "element-map.metadata-unresolved",
             Self::ElementMapStringReferenceDangling => "element-map.string-reference-dangling",
             Self::PcurveNotTransferred => "pcurve.not-transferred",
@@ -287,6 +292,7 @@ impl FreecadLossCode {
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
+            Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
 
@@ -314,6 +320,7 @@ impl FreecadLossCode {
             | Self::DimensionAnchorsNotTransferred
             | Self::DrawingStyleNotTransferred
             | Self::CaptionNotTransferred
+            | Self::DrawingFactUnstated
             | Self::DrawingSheetNotTransferred
             | Self::DrawingTitleBlockNotTransferred
             | Self::DrawingCosmeticEdgeNotTransferred
@@ -337,6 +344,8 @@ impl FreecadLossCode {
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
+            | Self::FeatureOperandNotTransferred
+            | Self::FeatureNativeValueOmitted
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -347,8 +356,6 @@ impl FreecadLossCode {
             | Self::AppearanceStateNotTransferred
             | Self::SourceDialectUnverified
             | Self::SourceGuiSchemaUnverified
-            | Self::SourceGuiPropertyKeyBlank
-            | Self::SourceGuiMetadataUnresolved
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -365,7 +372,8 @@ impl FreecadLossCode {
             | Self::DesignSketchOffsetUnbound
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
-            | Self::DesignSketchLocusUnplaced => Severity::Warning,
+            | Self::DesignSketchLocusUnplaced
+            | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
 
@@ -381,6 +389,7 @@ impl FreecadLossCode {
             | Self::DimensionAnchorsNotTransferred
             | Self::DrawingStyleNotTransferred
             | Self::CaptionNotTransferred
+            | Self::DrawingFactUnstated
             | Self::DrawingSheetNotTransferred
             | Self::DrawingTitleBlockNotTransferred
             | Self::DrawingCosmeticEdgeNotTransferred
@@ -402,7 +411,9 @@ impl FreecadLossCode {
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
-            | Self::FeatureJointFlagUnread => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureJointFlagUnread
+            | Self::FeatureOperandNotTransferred
+            | Self::FeatureNativeValueOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
@@ -415,8 +426,6 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
-            | Self::SourceGuiPropertyKeyBlank
-            | Self::SourceGuiMetadataUnresolved
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -441,6 +450,7 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced => LossTaxonomy::FeatureHistoryRetained,
+            Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::SourceGuiSchemaUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -500,6 +510,7 @@ mod tests {
                 "annotation.dimension-anchors-not-transferred",
                 "drawing.style-not-transferred",
                 "drawing.caption-not-transferred",
+                "drawing.fact-unstated",
                 "drawing.sheet-not-transferred",
                 "drawing.title-block-not-transferred",
                 "drawing.cosmetic-edge-not-transferred",
@@ -517,6 +528,8 @@ mod tests {
                 "metadata.persistence-property-repeated",
                 "feature.cyclic-history",
                 "feature.native-kind-retained",
+                "feature.operand-not-transferred",
+                "feature.native-value-omitted",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
@@ -544,8 +557,6 @@ mod tests {
                 "appearance.state-not-transferred",
                 "source.dialect-unverified",
                 "source.gui-schema-unverified",
-                "source.gui-property-key-blank",
-                "source.gui-metadata-unresolved",
                 "element-map.metadata-unresolved",
                 "element-map.string-reference-dangling",
                 "pcurve.not-transferred",
@@ -565,6 +576,7 @@ mod tests {
                 "design.sketch-entity-native",
                 "design.sketch-relation-native",
                 "design.sketch-locus-unplaced",
+                "process.operand-not-transferred",
             ]
         );
     }

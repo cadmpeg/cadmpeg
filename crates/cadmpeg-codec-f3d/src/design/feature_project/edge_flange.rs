@@ -1,5 +1,5 @@
 use super::{merge_edge_selections, native_stream, unique_feature_match, ProjectInputs};
-use crate::design::edge_resolve::resolved_edge_flange_group;
+use crate::design::edge_resolve::arena::resolved_edge_flange_group;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::sheet_metal::{DesignBendPosition, DesignSheetMetalHeightDatum};

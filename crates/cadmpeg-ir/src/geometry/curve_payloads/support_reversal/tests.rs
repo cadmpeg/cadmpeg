@@ -102,7 +102,7 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
                     [0.0, 3.0],
                     [Some(0.25), Some(2.75)],
                 ),
-                CacheContract::Revision { form },
+                Some(CacheContract::Revision { form }),
                 0.25,
                 [0.5, 2.0],
             )
@@ -119,7 +119,7 @@ fn context_families_reverse_about_zero_and_back() {
     let assert_context = |context: &IntcurveSupportContext| {
         assert_eq!(context.parameter_range().endpoints(), [-4.0, -1.0]);
         assert_eq!(
-            FiniteReal::raw_lanes(context.discontinuities()),
+            FiniteReal::raw_lanes(context.discontinuities().expect("stated discontinuities")),
             [vec![-2.0], vec![], vec![]]
         );
         assert_eq!(line_direction(&context.sides()[0]), Point2::new(-1.0, 0.5));
@@ -208,7 +208,7 @@ fn spring_reversal_failure_preserves_both_contexts_and_the_form() {
     *own = IntcurveSupportContext::try_new(
         sides,
         own.parameter_range().endpoints(),
-        FiniteReal::raw_lanes(own.discontinuities()),
+        FiniteReal::raw_lanes(own.discontinuities().expect("stated discontinuities")),
     )
     .expect("context with an offset pcurve");
     let mut definition = ProceduralCurveDefinition::Spring(

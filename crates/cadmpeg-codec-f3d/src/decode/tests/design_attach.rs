@@ -72,7 +72,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let native = crate::native::F3dNative {
+    let mut native = crate::native::F3dNative {
         design_component_naming_spaces: vec![
             space(10, "11111111-1111-1111-1111-111111111111"),
             space(30, "22222222-2222-2222-2222-222222222222"),
@@ -87,7 +87,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
             json_wire::from_value(json!({
                 "id": crate::ids::neutral_component_id(&space.context_uuid), "kind": "part",
                 "bom_properties": {}, "storage": {"kind": "embedded"}, "occurrences": [],
-                "instance_bodies": [], "representations": [], "bodies": []
+                "instance_bodies": [], "bodies": []
             }))
             .unwrap(),
         );
@@ -106,7 +106,7 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
     );
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::test_support::with_decode_context(|ctx| {
-            crate::decode::attach_design(ctx, scan, &native, &mut ir, &mut losses)
+            crate::decode::attach_design(ctx, scan, &mut native, &mut ir, &mut losses)
         })
     })
     .unwrap();

@@ -273,7 +273,6 @@ fn a_pcurve_no_coedge_uses_is_named_as_not_written() {
                 .unwrap(),
             ),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, None),
-            native_ref: None,
         });
 
     let (decoded, losses) = written(&ir);
@@ -302,7 +301,6 @@ fn a_free_bounded_line_round_trips() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
 
     let (decoded, losses) = written(&ir);
@@ -350,7 +348,6 @@ fn a_free_polyline_is_written_as_a_degree_one_nurbs_and_its_deflection_named() {
             .expect("valid polyline"),
         )),
         source_object: None,
-        native_ref: None,
     });
 
     let (decoded, losses) = written(&ir);
@@ -397,7 +394,6 @@ fn free_nurbs_with_unclamped_knots_is_written_with_its_interior_knots() {
             .expect("valid unclamped curve"),
         )),
         source_object: None,
-        native_ref: None,
     });
 
     let (decoded, losses) = written(&ir);
@@ -430,7 +426,6 @@ fn a_free_vertex_with_a_tolerance_is_written_as_a_point_and_named() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry
@@ -445,7 +440,6 @@ fn a_free_vertex_with_a_tolerance_is_written_as_a_point_and_named() {
         tolerance: Some(
             cadmpeg_ir::scalar::PositiveLength::new(0.125).expect("positive finite tolerance"),
         ),
-        native_ref: None,
     });
 
     let (decoded, losses) = written(&ir);

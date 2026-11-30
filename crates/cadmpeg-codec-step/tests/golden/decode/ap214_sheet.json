@@ -350,7 +350,6 @@
           "appearance": "step:presentation:appearance#40",
           "channels": {},
           "id": "step:presentation:binding#47:0-0",
-          "source_entity_id": "#29",
           "target": {
             "entity": {
               "kind": "face",
@@ -362,7 +361,6 @@
           "appearance": "step:presentation:appearance#60",
           "channels": {},
           "id": "step:presentation:binding#68:0-0",
-          "source_entity_id": "#19",
           "target": {
             "entity": {
               "kind": "edge",
@@ -411,7 +409,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [
         {
           "description": "primary face",
@@ -436,7 +433,6 @@
           "id": "step:product:product#document",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -446,8 +442,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -466,7 +461,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -564,7 +559,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

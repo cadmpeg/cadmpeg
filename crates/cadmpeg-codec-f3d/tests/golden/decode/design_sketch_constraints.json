@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -266,15 +266,12 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
       "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [
         {
@@ -310,7 +307,6 @@
           },
           "appearance": "f3d:design:appearance#11111111-2222-3333-4444-555555555555",
           "source_entity_id": "0_985",
-          "object_type": "Body",
           "channels": {
             "Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
             "PhysicalMaterial": "cccccccc-1111-2222-3333-dddddddddddd"
@@ -381,7 +377,6 @@
         {
           "id": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
           "owner": "f3d:model:feature#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat6:Sketch1:1100",
-          "name": "Sketch1",
           "plane": {
             "kind": "placed",
             "inputs": [
@@ -1041,6 +1036,12 @@
               "time": 0
             }
           },
+          "unit": [
+            {
+              "symbol": "mm",
+              "power": 1
+            }
+          ],
           "definition": {
             "kind": "expression",
             "value": {
@@ -1086,6 +1087,12 @@
               "time": 0
             }
           },
+          "unit": [
+            {
+              "symbol": "mm",
+              "power": 1
+            }
+          ],
           "definition": {
             "kind": "expression",
             "value": {
@@ -2647,7 +2654,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},

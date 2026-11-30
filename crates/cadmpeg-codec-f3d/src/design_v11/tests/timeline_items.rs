@@ -2,23 +2,84 @@
 use super::*;
 
 #[test]
+fn native_options_bind_parameters_and_charge_unstated_properties() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::features::parameters::ParameterValue;
+    use cadmpeg_ir::scalar::Length;
+
+    let mut source = legacy(
+        "native:10",
+        0,
+        None,
+        LegacyOperation::Native {
+            kind: "Test".into(),
+            parameters: BTreeMap::from([
+                (cadmpeg_core::nonblank_literal!("depth"), "10 mm".to_owned()),
+                (
+                    cadmpeg_core::nonblank_literal!("missing"),
+                    "2 mm".to_owned(),
+                ),
+            ]),
+        },
+    );
+    source.source_properties.insert(
+        cadmpeg_core::nonblank_literal!("opaque"),
+        "source".to_owned(),
+    );
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.model.parameters.push(parameter(
+        "depth",
+        Some(source.id.as_str()),
+        "10 mm",
+        Some(ParameterValue::Length(Length::new(10.0).unwrap())),
+        &[],
+        &[],
+    ));
+    ir.model.features.push(source);
+    let mut losses = Vec::new();
+    let documents = crate::test_support::with_decode_context(|ctx| {
+        crate::design_v11::timeline::project(
+            ctx,
+            &ir.model.features,
+            &[timeline(STREAM, 0, &[10])],
+            &[],
+            &crate::design_v11::timeline::ScopeInputs {
+                records: &[],
+                tail_flags: &crate::design_v11::timeline::TailFlags::new(),
+            },
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let mut features = documents.into_values().next().unwrap().features;
+    let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+    let feature_ids = features.iter().map(|feature| feature.id.as_str()).collect();
+    let projected = super::super::parameters::project(
+        &ir.model.parameters,
+        &HashMap::new(),
+        &definitions,
+        &BTreeSet::new(),
+        &feature_ids,
+        &mut losses,
+    );
+    losses.clear();
+    super::super::native_values::project(&mut features, &projected, &ir.model, &mut losses);
+    let FeatureOperation::Native { native_options, .. } = &features[0].definition.operation else {
+        panic!("native")
+    };
+    assert_eq!(
+        native_options["f3d:depth"],
+        NativeOption::Length(Dimension::Parameter(projected[0].id.clone()))
+    );
+    assert_eq!(native_options.len(), 1);
+    assert_eq!(losses.len(), 2);
+    assert!(losses.iter().all(|loss| loss.code
+        == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
+        && loss.message.contains(features[0].id.as_str())));
+}
+
+#[test]
 fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#200"),
-        crate::records::feature::scope::DesignFeatureKind::JointOrigin,
-        20,
-    );
-    scope.with_joint_origin_transform(
-        [
-            [0.0, -1.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0, -2.0],
-            [0.0, 0.0, 1.0, 3.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-        .try_into()
-        .unwrap(),
-    );
-    let frame = crate::design::feature_project::joint_origin_frame(&scope).unwrap();
     let features = [
         legacy(
             "joint-origin:10",
@@ -33,7 +94,9 @@ fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
             "joint-origin:20",
             1,
             Some(false),
-            LegacyOperation::DatumCoordinateSystem { frame },
+            LegacyOperation::Unresolved {
+                family: UnresolvedFamily::DatumCoordinateSystem,
+            },
         ),
     ];
     let mut losses = Vec::new();
@@ -47,7 +110,6 @@ fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
                 records: &[],
                 tail_flags: &crate::design_v11::timeline::TailFlags::new(),
             },
-            &BTreeSet::new(),
             &mut losses,
         )
     })
@@ -58,28 +120,9 @@ fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
         projected.features[0].definition.operation,
         FeatureOperation::Native { .. }
     ));
-    let FeatureOperation::Datum(datum) = &projected.features[1].definition.operation else {
-        panic!("datum frame")
-    };
-    let cadmpeg_ir::design::ops::datum::DatumElement::Frame(construction) = &datum.element else {
-        panic!("coordinate frame")
-    };
-    let resolved = construction.resolved.as_ref().unwrap();
     assert_eq!(
-        resolved.origin.get(),
-        cadmpeg_ir::math::Point3::new(10.0, -20.0, 30.0)
-    );
-    assert_eq!(
-        *resolved.x_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-    );
-    assert_eq!(
-        *resolved.y_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)
-    );
-    assert_eq!(
-        *resolved.z_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+        projected.features[1].definition.operation,
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     assert_eq!(projected.features[1].native_ref, features[1].native_ref);
     assert_eq!(
@@ -91,11 +134,7 @@ fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
             .iter()
             .map(|loss| loss.code.local_code())
             .collect::<Vec<_>>(),
-        [
-            "feature.coordinate-system-frame-unresolved",
-            "feature.coordinate-system-construction-dropped",
-            "history.rollback-unread",
-        ]
+        ["history.rollback-unread"]
     );
 }
 
@@ -133,7 +172,6 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
                 records: &[],
                 tail_flags: &crate::design_v11::timeline::TailFlags::new(),
             },
-            &BTreeSet::new(),
             &mut losses,
         )
     })
@@ -185,9 +223,7 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
     assert_eq!(extrude.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(
         extrude.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude
-        }
+        FeatureOperation::unresolved(OperationFamily::Extrude)
     );
     assert_eq!(extrude.native_ref, features[0].native_ref);
     assert!(matches!(
@@ -214,7 +250,6 @@ fn a_stream_whose_timelines_list_no_item_states_no_container() {
                 records: &[],
                 tail_flags: &crate::design_v11::timeline::TailFlags::new(),
             },
-            &BTreeSet::new(),
             &mut losses,
         )
     })
@@ -235,7 +270,6 @@ fn an_item_of_an_unregistered_type_is_a_native_timeline_item() {
                 records: &[],
                 tail_flags: &crate::design_v11::timeline::TailFlags::new(),
             },
-            &BTreeSet::new(),
             &mut Vec::new(),
         )
     })
@@ -355,7 +389,6 @@ fn an_unprojected_item_takes_its_suppression_from_its_scope_tail_state_bytes() {
                     records: &[],
                     tail_flags: &flags,
                 },
-                &BTreeSet::new(),
                 &mut losses,
             )
         })
@@ -401,7 +434,6 @@ fn a_rolled_back_item_with_either_no_result_flag_is_active_without_a_loss() {
                     records: &[],
                     tail_flags: &flags,
                 },
-                &BTreeSet::new(),
                 &mut losses,
             )
         })
@@ -448,7 +480,6 @@ fn an_unprojected_item_takes_its_suppression_from_its_thread_companion_flag() {
                     records: std::slice::from_ref(&scope),
                     tail_flags: &crate::design_v11::timeline::TailFlags::new(),
                 },
-                &BTreeSet::new(),
                 &mut losses,
             )
         })

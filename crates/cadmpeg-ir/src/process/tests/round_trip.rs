@@ -385,22 +385,22 @@ fn machining_features_and_technology_round_trip() {
     report.check(
         "MachiningFeatureClass",
         vec![
-            MachiningFeatureClass::PlanarFace {},
-            MachiningFeatureClass::ClosedPocket {},
-            MachiningFeatureClass::OpenPocket {},
-            MachiningFeatureClass::Slot {},
-            MachiningFeatureClass::Step {},
-            MachiningFeatureClass::RoundHole {},
-            MachiningFeatureClass::Boss {},
-            MachiningFeatureClass::OutsideProfile {},
-            MachiningFeatureClass::Region {},
+            MachiningFeatureClass::PlanarFace,
+            MachiningFeatureClass::ClosedPocket,
+            MachiningFeatureClass::OpenPocket,
+            MachiningFeatureClass::Slot,
+            MachiningFeatureClass::Step,
+            MachiningFeatureClass::RoundHole,
+            MachiningFeatureClass::Boss,
+            MachiningFeatureClass::OutsideProfile,
+            MachiningFeatureClass::Region,
             MachiningFeatureClass::Replicate {
                 base: feature_id(1),
             },
             MachiningFeatureClass::Compound {
                 members: vec![feature_id(1), feature_id(2)],
             },
-            MachiningFeatureClass::Unclassified {},
+            MachiningFeatureClass::Unclassified,
         ],
     );
     report.check("Technology", fixtures::technologies());
@@ -577,7 +577,7 @@ fn tools_presets_and_machines_round_trip() {
     report.check(
         "RotaryAxes",
         vec![
-            RotaryAxes::Absent {},
+            RotaryAxes::Absent,
             RotaryAxes::Present {
                 count: Some(fixtures::count(1)),
             },
@@ -640,13 +640,13 @@ fn toolpaths_and_states_round_trip() {
                 frame: Transform::identity(),
                 motions: fixtures::motions(),
             },
-            ToolpathContent::Native("toolpath-1".to_owned()),
+            ToolpathContent::Native(text("toolpath-1")),
         ],
     );
     report.check("Motion", fixtures::motions());
     report.check(
         "Heater",
-        vec![Heater::Extruder { index: None }, Heater::Bed {}],
+        vec![Heater::Extruder { index: None }, Heater::Bed],
     );
     report.check(
         "MotionClass",

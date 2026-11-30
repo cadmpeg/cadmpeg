@@ -264,50 +264,9 @@ pub(crate) fn validate_native(
             )
         });
     }
-    findings.extend(design_v11_findings(ctx, ir, data)?);
-    Ok(findings)
-}
-
-/// The v11 history of a part at design depth against the history its native
-/// records project, and its states through the IR's state resolver.
-fn design_v11_findings(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    data: NativeData,
-) -> Result<Vec<Finding>, CodecError> {
-    if document_kind(ir) != Some("part") || !ir.scope().design {
-        return Ok(Vec::new());
+    if document_kind(ir) == Some("part") && ir.scope().design {
+        findings.extend(crate::design_v11::validate_states(ir, &ctx.policy().limits));
     }
-    let mut features = crate::feature::FeatureInventory::default();
-    features.features = data.pm_dc_features;
-    features.pattern_features = data.pm_dc_pattern_features;
-    features.work_planes = data.pm_dc_work_planes;
-    features.properties = data.pm_dc_feature_properties;
-    features.sheet_metal_styles = data.pm_dc_sheet_metal_styles;
-    features.sheet_metal_flanges = data.pm_dc_sheet_metal_flanges;
-    features.sheet_metal_unfold_rules = data.pm_app_sheet_metal_unfold_rules;
-    features.sheet_metal_unfold_selections = data.pm_app_sheet_metal_unfold_selections;
-    let sketches = crate::sketch::SketchInventory {
-        sketches: data.pm_dc_sketches,
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
-    let mut findings = crate::design_v11::validate_operations(
-        ctx,
-        ir,
-        &features,
-        &sketches,
-        crate::design_v11::ParameterRecords {
-            parameters: &data.pm_dc_parameters,
-            units: &data.pm_dc_units,
-            tables: &data.pm_dc_parameter_tables,
-        },
-    )?;
-    findings.extend(crate::design_v11::validate_states(ir, &ctx.policy().limits));
     Ok(findings)
 }
 
@@ -1017,16 +976,30 @@ fn validate_sketches_with_raw(
             ));
         }
     }
-    let midpoint_geometry = if ir.model.sketch_constraints.iter().any(|constraint| {
+    let midpoint_curves = if ir.model.sketch_constraints.iter().any(|constraint| {
         matches!(
             constraint.definition.kind(),
             cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint { .. }
         )
     }) {
+        let sources =
+            cadmpeg_core::decode::unique_index(data.pm_dc_sketch_entities.iter().map(|source| {
+                (
+                    (
+                        source.identity.segment_token.as_str(),
+                        source.identity.record_ordinal,
+                    ),
+                    source,
+                )
+            }));
         ir.model
             .sketch_entities
             .iter()
-            .map(|entity| (entity.id().as_str(), &entity.geometry))
+            .filter_map(|entity| {
+                let source = native_entities.get(entity.native_ref.as_deref()?)?;
+                let curve = crate::sketch::read_geometry(source, &sources)?;
+                Some((entity.id().as_str(), curve.planar))
+            })
             .collect::<HashMap<_, _>>()
     } else {
         HashMap::new()
@@ -1074,18 +1047,15 @@ fn validate_sketches_with_raw(
         if let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Midpoint { entity, .. } =
             constraint.definition.kind()
         {
-            if !midpoint_geometry
-                .get(entity.as_str())
-                .is_some_and(|geometry| {
-                    constraint
-                        .native_ref
-                        .as_deref()
-                        .and_then(|native| native_constraints.get(native))
-                        .is_some_and(|source| {
-                            crate::sketch::curve::midpoint_supported(source, geometry)
-                        })
-                })
-            {
+            if !midpoint_curves.get(entity.as_str()).is_some_and(|planar| {
+                constraint
+                    .native_ref
+                    .as_deref()
+                    .and_then(|native| native_constraints.get(native))
+                    .is_some_and(|source| {
+                        crate::sketch::curve::midpoint_supported(source, planar.as_ref())
+                    })
+            }) {
                 findings.push(finding(
                     Check::NativeLinks,
                     "Inventor neutral midpoint requires a resolved line or circular arc".into(),
@@ -2293,29 +2263,32 @@ fn validate_features_with_raw(
             // A historical face selection names its native selection list; the
             // face join is checked by `face_selection::valid`. A Thicken in the
             // face-offset form is a Move Face operation.
-            let expected = expected.ok().map(|mut expected| {
-                use cadmpeg_ir::features::selections::FaceSelection;
-                use cadmpeg_ir::features::FeatureOperation;
-                let faces_of = |operation: &FeatureOperation| match operation {
-                    FeatureOperation::Thicken { faces, .. }
-                    | FeatureOperation::MoveFace { faces, .. } => Some(faces.clone()),
-                    _ => None,
-                };
-                if let (Some(FaceSelection::Native(native)), Some(joined)) =
-                    (faces_of(&expected), faces_of(actual))
-                {
-                    if matches!(&joined, FaceSelection::Historical { native: stored, .. }
-                        if native.as_str() == stored.as_str())
+            let expected = expected
+                .ok()
+                .and_then(|read| read.arena())
+                .map(|mut expected| {
+                    use cadmpeg_ir::features::selections::FaceSelection;
+                    use cadmpeg_ir::features::FeatureOperation;
+                    let faces_of = |operation: &FeatureOperation| match operation {
+                        FeatureOperation::Thicken { faces, .. }
+                        | FeatureOperation::MoveFace { faces, .. } => Some(faces.clone()),
+                        _ => None,
+                    };
+                    if let (Some(FaceSelection::Native(native)), Some(joined)) =
+                        (faces_of(&expected), faces_of(actual))
                     {
-                        if let FeatureOperation::Thicken { faces, .. }
-                        | FeatureOperation::MoveFace { faces, .. } = &mut expected
+                        if matches!(&joined, FaceSelection::Historical { native: stored, .. }
+                        if native.as_str() == stored.as_str())
                         {
-                            *faces = joined;
+                            if let FeatureOperation::Thicken { faces, .. }
+                            | FeatureOperation::MoveFace { faces, .. } = &mut expected
+                            {
+                                *faces = joined;
+                            }
                         }
                     }
-                }
-                expected
-            });
+                    expected
+                });
             if expected.as_ref() != Some(actual) {
                 findings.push(finding(
                     Check::NativeLinks,
@@ -2804,7 +2777,7 @@ fn validate_features_with_raw(
                     crate::feature::stitch::millimetres(raw)
                 },
             );
-            if expected.is_none_or(|(expected, _)| {
+            if expected.is_none_or(|(expected, _, _)| {
                 cadmpeg_ir::features::FeatureDefinition::Operation(expected) != *definition
             }) {
                 findings.push(finding(
@@ -4094,27 +4067,10 @@ fn validate_assembly(
             None,
         ));
     }
-    if !ir.scope().design {
-        if !ir.model.assembly_joints.is_empty() {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor grounding is outside the document's design scope".into(),
-                None,
-            ));
-        }
+    if !ir.scope().design || !is_assembly_document(ir) {
         return Ok(());
     }
-    if !ir.model.assembly_joints.is_empty() {
-        findings.push(finding(
-            Check::NativeLinks,
-            "Inventor grounding joints remain at design depth".into(),
-            None,
-        ));
-    }
-    if !is_assembly_document(ir) {
-        return Ok(());
-    }
-    findings.extend(assembly_scope_findings(ir, &projected.joints));
+    findings.extend(assembly_scope_findings(ir, &projected.grounded));
     Ok(())
 }
 
@@ -4122,9 +4078,9 @@ fn validate_assembly(
 /// project: the same occurrences, grounding, and unproduced bodies.
 pub(crate) fn assembly_scope_findings(
     ir: &CadIr,
-    joints: &[cadmpeg_ir::products::AssemblyJoint],
+    grounded: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 ) -> Vec<Finding> {
-    let expected = crate::design_v11::assembly::scope(ir, joints);
+    let expected = crate::design_v11::assembly::scope(ir, grounded);
     if expected
         .as_ref()
         .is_ok_and(|expected| ir.design.scopes.as_slice() == expected.as_slice())
@@ -4434,38 +4390,6 @@ impl NativeData {
             unknowns: Vec::new(),
         }
     }
-}
-
-/// [`design_v11_findings`] over the arenas a test document holds: each
-/// absent arena reads as empty.
-#[cfg(test)]
-pub(crate) fn design_v11_findings_from_arenas(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<Vec<Finding>, CodecError> {
-    let mut data = NativeData::empty();
-    if let Some(namespace) = ir.native.namespace("inventor") {
-        let read = |name: &str| namespace.arenas().contains_key(name);
-        macro_rules! fill {
-            ($field:ident) => {
-                if read(stringify!($field)) {
-                    data.$field = namespace.arena_as_for_decode(ctx, stringify!($field))?;
-                }
-            };
-        }
-        fill!(pm_dc_features);
-        fill!(pm_dc_pattern_features);
-        fill!(pm_dc_work_planes);
-        fill!(pm_dc_feature_properties);
-        fill!(pm_dc_sheet_metal_styles);
-        fill!(pm_dc_sheet_metal_flanges);
-        fill!(pm_app_sheet_metal_unfold_rules);
-        fill!(pm_app_sheet_metal_unfold_selections);
-        fill!(pm_dc_sketches);
-        fill!(pm_dc_parameters);
-        fill!(pm_dc_units);
-    }
-    design_v11_findings(ctx, ir, data)
 }
 
 #[cfg(test)]

@@ -2653,7 +2653,7 @@ mod tests {
         let file = large_regular_fixture();
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
-        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let mut source = std::io::Cursor::new(&file);
         let prefix = read_detection_prefix(&ctx, &mut source, 128 * 1024)
             .expect("one acquisition pass reaches the distant directory");
@@ -2676,7 +2676,7 @@ mod tests {
         for prefix_len in [8, 16, 31, 32] {
             let arena = DecodeArena::new();
             let policy = DecodePolicy::service();
-            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
             let mut source = std::io::Cursor::new(&file);
             let prefix = read_detection_prefix(&ctx, &mut source, prefix_len)
                 .expect("a short compound header is acquired through EOF");
@@ -2774,7 +2774,7 @@ mod tests {
             let arena = DecodeArena::new();
             let mut policy = DecodePolicy::service();
             policy.limits.max_input_bytes = 128 * 1024;
-            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
             let source_bytes = if exact_eof {
                 &file[..128 * 1024]
             } else {
@@ -2807,7 +2807,7 @@ mod tests {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::default();
         policy.limits.max_input_bytes = 16;
-        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let prefix = read_detection_prefix(&ctx, &mut source, 128 * 1024)
             .expect("a capped non-CFB prefix is not a size refusal");
 

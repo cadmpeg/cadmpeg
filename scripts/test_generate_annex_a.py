@@ -107,38 +107,38 @@ class GenerateAnnexA(unittest.TestCase):
         with self.assertRaisesRegex(annex.ShapeError, "define `FinitePoint3` differently"):
             annex.sidecar_types(PLAIN, annex_a, SCHEMA["$defs"], sidecar)
 
-    def test_generation_replaces_everything_after_each_opening_paragraph(self):
-        generated = annex.generate(PLAIN, SCHEMA, SIDECAR)
-        head = PLAIN[: PLAIN.index("### `Stale`")]
-        self.assertTrue(generated.startswith(head))
-        self.assertNotIn("Stale", generated)
-        self.assertNotIn("Old", generated)
-        self.assertIn('### `PolygonalSurface`\n\n```json\n{\n  "type": "object"', generated)
-        sidecar = generated[generated.index("## Annex B."):]
-        self.assertIn("The sidecar paragraph, which the generator keeps.\n\n### `Digest`", sidecar)
-        self.assertNotIn("Report", sidecar)
-        self.assertEqual(annex.generate(generated, SCHEMA, SIDECAR), generated)
+    def test_generation_puts_schema_types_in_separate_annexes(self):
+        a, b = annex.generate(PLAIN, SCHEMA, SIDECAR)
+        self.assertIn('### `PolygonalSurface`\n\n```json\n{\n  "type": "object"', a)
+        self.assertNotIn('### `Digest`', a)
+        self.assertIn('### `Digest`', b)
+        self.assertNotIn('### `Report`', b)
+        self.assertEqual(annex.generate(PLAIN, SCHEMA, SIDECAR), (a, b))
 
     def test_check_and_write(self):
-        document = PLAIN
         with tempfile.TemporaryDirectory() as directory:
             spec, schema = Path(directory, "cadir-v11.md"), Path(directory, "schema.json")
             sidecar = Path(directory, "sidecar.json")
-            spec.write_text(document, encoding="utf-8")
+            a, b = Path(directory, "a.md"), Path(directory, "b.md")
+            spec.write_text(PLAIN, encoding="utf-8")
             schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
             sidecar.write_text(json.dumps(SIDECAR), encoding="utf-8")
-            (original, original_sidecar), annex.SPEC, annex.SIDECAR_SCHEMA = (annex.SPEC, annex.SIDECAR_SCHEMA), spec, sidecar
+            originals = annex.SPEC, annex.SIDECAR_SCHEMA, annex.ANNEX_A, annex.ANNEX_B
+            annex.SPEC, annex.SIDECAR_SCHEMA, annex.ANNEX_A, annex.ANNEX_B = spec, sidecar, a, b
             try:
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(annex.main(["--schema", str(schema)]), 1)
+                    self.assertFalse(a.exists())
                     self.assertEqual(annex.main(["--schema", str(schema), "--write"]), 0)
                     self.assertEqual(annex.main(["--schema", str(schema), "--check"]), 0)
-                    spec.write_text(document.replace("## Annex A.", "## Annex B."), encoding="utf-8")
-                    self.assertEqual(annex.main(["--schema", str(schema)]), 2)
-                    spec.write_text(document.replace("## Annex B.", "## Annex C."), encoding="utf-8")
+                    b.write_text("stale", encoding="utf-8")
+                    self.assertEqual(annex.main(["--schema", str(schema), "--check"]), 1)
+                    self.assertEqual(b.read_text(encoding="utf-8"), "stale")
+                    self.assertEqual(annex.main(["--schema", str(schema), "--write"]), 0)
+                    schema.write_text("{}", encoding="utf-8")
                     self.assertEqual(annex.main(["--schema", str(schema)]), 2)
             finally:
-                annex.SPEC, annex.SIDECAR_SCHEMA = original, original_sidecar
+                annex.SPEC, annex.SIDECAR_SCHEMA, annex.ANNEX_A, annex.ANNEX_B = originals
 
 
 if __name__ == "__main__":

@@ -978,8 +978,21 @@ fn side_tag(values: &[i64]) -> Option<SideTag> {
 fn unconstrained_loft(
     payload: &cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload,
 ) -> bool {
-    if payload.closures() != &[0, 0] || *payload.mode() != 0 || !payload.bridge().is_empty() {
-        return false;
+    use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
+
+    // The section members state the constraints of both layouts. Only the
+    // legacy record also holds a mode and a bridge. The closure of a revision
+    // record is that of its sections, so it constrains nothing.
+    if let LoftLayout::Legacy {
+        closures,
+        mode,
+        bridge,
+        ..
+    } = payload.layout()
+    {
+        if closures != &[LoftClosure::Open {}; 2] || *mode != 0 || !bridge.is_empty() {
+            return false;
+        }
     }
     let [primary, secondary] = payload.sections();
     if primary.entries.len() != 2 || !secondary.entries.is_empty() {

@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The stored records that carry an edited parameter or feature.
+
+use std::collections::HashMap;
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
+use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::features::parameters::ParameterValue as HistoryValue;
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+
+use super::text::{stored_scale, Text};
+use super::{Patcher, Unwritable};
+use crate::history::literals::format_parameter_value;
+use crate::history::parameters::eval::exact_integer_f64;
+use crate::history::parameters::{
+    evaluate_parameters, expression_identifier_tokens, rewrite_parameter_expression,
+};
+use crate::native::SldprtNative;
+use crate::records::FeatureInputScalarRole;
+
+/// A request to rewrite one serialized object name.
+///
+/// A stored `FeatureInputName::value` states the payload bytes at that
+/// record's offset and is never edited. A feature rename is this distinct
+/// input, which the writer splices into the payload it emits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FeatureInputRename {
+    /// Identifier of the lane that owns the renamed object name.
+    pub(crate) lane: String,
+    /// Position of the renamed record in that lane's `names` arena.
+    pub(crate) name_index: usize,
+    /// The object name to write.
+    pub(crate) value: NonBlankString,
+}
+
+/// The relative difference up to which a scalar holds a parameter's value.
+const SAME_VALUE: f64 = 1.0e-9;
+
+/// The place of a record in the native histories.
+type RecordPlace = (usize, usize);
+
+impl Patcher<'_> {
+    /// The place of the history record `id`.
+    fn record(&self, id: &str) -> Option<RecordPlace> {
+        self.native
+            .feature_histories
+            .iter()
+            .enumerate()
+            .find_map(|(history, records)| {
+                let at = records.features.iter().position(|record| record.id == id)?;
+                Some((history, at))
+            })
+    }
+
+    /// The place of the history record of `feature`, which states no other.
+    pub(super) fn feature_record(&self, feature: &Feature) -> Result<RecordPlace, Unwritable> {
+        let place = feature
+            .native_ref
+            .as_deref()
+            .and_then(|id| self.record(id))
+            .ok_or("no stored history record states the feature")?;
+        let features = &self.stored.design.features;
+        let stated = features
+            .iter()
+            .filter(|stated| stated.native_ref == feature.native_ref)
+            .count();
+        match stated {
+            1 => Ok(place),
+            _ => Err("the stored history record states more than one feature".into()),
+        }
+    }
+
+    /// The record that holds `parameter` and the name it holds it under.
+    fn parameter_record(&self, parameter: &DesignParameter) -> Option<(RecordPlace, String)> {
+        let name = parameter.name.as_ref()?.as_str();
+        // The design states no owner of a global variable, whose record is
+        // that of the part's equations.
+        let model = &self.stored.model;
+        let stated = model
+            .parameters
+            .iter()
+            .find(|stated| stated.id == parameter.id)?;
+        let owner = model
+            .features
+            .iter()
+            .find(|feature| Some(&feature.id) == stated.owner.as_ref())?;
+        let place = self.record(owner.native_ref.as_deref()?)?;
+        let record = &self.native.feature_histories[place.0].features[place.1];
+        record
+            .parameters
+            .contains_key(name)
+            .then(|| (place, name.to_owned()))
+    }
+
+    /// The text the stored record of `parameter` holds.
+    pub(super) fn stored_text(&self, parameter: &DesignParameter) -> Option<&str> {
+        let (place, name) = self.parameter_record(parameter)?;
+        self.native.feature_histories[place.0].features[place.1]
+            .parameters
+            .get(name.as_str())
+            .map(String::as_str)
+    }
+
+    /// The place of the lane scalar that holds `parameter`'s value: the one
+    /// the decode binds, else the one of its name and value in its feature.
+    fn scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
+        let Some(id) = parameter.native_ref.as_deref() else {
+            return self.unbound_scalar(parameter);
+        };
+        self.native
+            .feature_input_lanes
+            .iter()
+            .enumerate()
+            .find_map(|(lane, records)| {
+                let at = records.scalars.iter().position(|scalar| {
+                    scalar.id == id && scalar.role != FeatureInputScalarRole::Display
+                })?;
+                Some((lane, at))
+            })
+    }
+
+    fn unbound_scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
+        let ((history, at), name) = self.parameter_record(parameter)?;
+        let record = &self.native.feature_histories[history].features[at].id;
+        let value = history_value(&parameter.kind, parameter.value.as_ref()?)?;
+        let number = scalar_number(&value)?;
+        let mut candidates = Vec::new();
+        for (lane, records) in self.native.feature_input_lanes.iter().enumerate() {
+            for (at, scalar) in records.scalars.iter().enumerate() {
+                let named = records
+                    .names
+                    .iter()
+                    .any(|stated| stated.id == scalar.name && stated.value == name);
+                let same = (scalar.value.get() - number).abs() <= SAME_VALUE * number.abs();
+                if scalar.feature_ref.as_deref() == Some(record.as_str()) && named && same {
+                    candidates.push((scalar.role, (lane, at)));
+                }
+            }
+        }
+        let role = [
+            FeatureInputScalarRole::Driving,
+            FeatureInputScalarRole::Native,
+        ]
+        .into_iter()
+        .find(|role| candidates.iter().any(|(stated, _)| stated == role))?;
+        candidates.retain(|(stated, _)| *stated == role);
+        match candidates.as_slice() {
+            [(_, place)] => Some(*place),
+            _ => None,
+        }
+    }
+
+    /// Whether a PMI record holds `parameter`'s value.
+    fn pmi_record(&self, parameter: &DesignParameter) -> bool {
+        self.stored
+            .model
+            .parameters
+            .iter()
+            .any(|stated| stated.id == parameter.id && stated.pmi.is_some())
+    }
+
+    /// The text that states `expression` in the record of `parameter`, or
+    /// `None` where only a scalar or a PMI record states the parameter, which
+    /// holds a literal's value.
+    pub(super) fn parameter_text(
+        &self,
+        parameter: &DesignParameter,
+        expression: &Expression,
+    ) -> Result<Option<Text>, Unwritable> {
+        if let Some(stored) = self.stored_text(parameter) {
+            let text = self.expression_text(parameter, expression, stored)?;
+            return Ok(Some(text));
+        }
+        if self.scalar(parameter).is_none() && !self.pmi_record(parameter) {
+            return Err("no stored record states the parameter".into());
+        }
+        match self.expression_text(parameter, expression, "")? {
+            Text::Literal(_) => Ok(None),
+            Text::Source(_) => Err("only a stored value states the parameter, and no text".into()),
+        }
+    }
+
+    /// Writes the value of `parameter`, and the text of its edited
+    /// definition, to the records that state them.
+    pub(super) fn write_parameter(
+        &mut self,
+        before: &DesignParameter,
+        parameter: &DesignParameter,
+        text: Option<Text>,
+    ) -> Result<(), CodecError> {
+        if let (Some(text), Some(((history, at), name))) = (&text, self.parameter_record(before)) {
+            let record = &mut self.native.feature_histories[history].features[at];
+            if let Some(stored) = record.parameters.get_mut(name.as_str()) {
+                *stored = match text {
+                    Text::Literal(text) => {
+                        stored_scale(stored, before.value.as_ref(), parameter.value.as_ref())
+                            .unwrap_or_else(|| text.clone())
+                    }
+                    Text::Source(text) => text.clone(),
+                };
+            }
+        }
+        let value = parameter
+            .value
+            .as_ref()
+            .and_then(|value| history_value(&parameter.kind, value));
+        if let Some(value) = value.as_ref().filter(|_| before.value != parameter.value) {
+            self.write_value(before, value)?;
+        }
+        self.values.insert(parameter.id.clone());
+        if let Some(stated) = self
+            .written
+            .model
+            .parameters
+            .iter_mut()
+            .find(|stated| stated.id == parameter.id)
+        {
+            if let Some(Text::Literal(text) | Text::Source(text)) = text {
+                stated.expression = text;
+            }
+            stated.value = value;
+        }
+        Ok(())
+    }
+
+    /// Writes `value` to the value attribute and the scalar that state
+    /// `parameter`.
+    fn write_value(
+        &mut self,
+        parameter: &DesignParameter,
+        value: &HistoryValue,
+    ) -> Result<(), CodecError> {
+        if let Some(((history, at), name)) = self.parameter_record(parameter) {
+            let stated = self.native.feature_histories[history].features[at]
+                .dimension_properties
+                .get_mut(name.as_str())
+                .and_then(|properties| properties.get_mut("Value"));
+            if let Some(stated) = stated {
+                *stated = format_parameter_value(value);
+            }
+        }
+        if let (Some((lane, at)), Some(number)) = (self.scalar(parameter), scalar_number(value)) {
+            write_scalar(&mut self.native, lane, at, number)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the value of each of `driven`, whose text the decoder's
+    /// evaluation reads and the design's does not.
+    pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
+        let model = &mut self.written.model;
+        evaluate_parameters(self.ctx, &model.features, &mut model.parameters)?;
+        for parameter in driven {
+            let value = self
+                .written
+                .model
+                .parameters
+                .iter()
+                .find(|stated| stated.id == parameter.id)
+                .and_then(|stated| stated.value.clone());
+            if let Some(value) = value {
+                self.write_value(parameter, &value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes `name` to the record of `feature`, to the serialized object of
+    /// the record, and to the texts that name the feature's parameters.
+    pub(super) fn write_feature_name(
+        &mut self,
+        feature: &Feature,
+        name: Option<&str>,
+    ) -> Result<(), Unwritable> {
+        let (history, at) = self.feature_record(feature)?;
+        let name = name
+            .and_then(|name| NonBlankString::new(name.to_owned()))
+            .ok_or("a stored history record has a name")?;
+        let record = &self.native.feature_histories[history].features[at];
+        let old = record.name.clone();
+        if let Some(rename) = feature_input_rename(&self.native, record, &name)? {
+            self.renames.push(rename);
+        }
+        name.as_str()
+            .clone_into(&mut self.native.feature_histories[history].features[at].name);
+        self.rename_references(&feature.id, &old, name.as_str());
+        if let Some(stated) = self
+            .written
+            .model
+            .features
+            .iter_mut()
+            .find(|stated| stated.id == feature.id)
+        {
+            stated.name = Some(name.as_str().to_owned());
+        }
+        Ok(())
+    }
+
+    /// Writes the name `new` in place of `old` where a text names a parameter
+    /// of `feature` with its owner's name.
+    fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
+        let stored = self.stored;
+        let owner = ParameterOwner::Feature(feature.clone());
+        let owned =
+            |id: &cadmpeg_ir::features::ParameterId| {
+                stored.design.parameters.iter().any(|parameter| {
+                    parameter.id == *id && parameter.owner.as_ref() == Some(&owner)
+                })
+            };
+        for parameter in &stored.design.parameters {
+            let Some(((history, at), name)) = self.parameter_record(parameter) else {
+                continue;
+            };
+            let record = &mut self.native.feature_histories[history].features[at];
+            if parameter.owner.as_ref() == Some(&owner) {
+                let stated = record
+                    .dimension_properties
+                    .get_mut(name.as_str())
+                    .and_then(|properties| properties.get_mut("EquationId"));
+                if let Some(equation) = stated {
+                    if let Some(base) = equation.strip_suffix(&format!("@{old}")) {
+                        *equation = format!("{base}@{new}");
+                    }
+                }
+            }
+            let Some(text) = record.parameters.get_mut(name.as_str()) else {
+                continue;
+            };
+            let refers = stored
+                .model
+                .parameters
+                .iter()
+                .find(|stated| stated.id == parameter.id)
+                .is_some_and(|stated| stated.dependencies.iter().any(owned));
+            if !refers {
+                continue;
+            }
+            let aliases = expression_identifier_tokens(text)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|token| {
+                    let base = token.value().strip_suffix(&format!("@{old}"))?;
+                    Some((token.value().to_owned(), format!("{base}@{new}")))
+                })
+                .collect::<HashMap<_, _>>();
+            if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
+                *text = rewritten;
+            }
+            // The design spells a reference that the decode does not bind.
+            let replayed = self
+                .replayed
+                .design
+                .parameters
+                .iter_mut()
+                .find(|candidate| candidate.id == parameter.id);
+            if let Some(ParameterDefinition::Expression(Expression::Source { tokens, .. })) =
+                replayed.map(|parameter| &mut parameter.definition)
+            {
+                for token in tokens {
+                    if let ExpressionToken::Text(text) = token {
+                        if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
+                            *text = rewritten;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Writes the suppression `flag` to the record of `feature`.
+    pub(super) fn write_suppressed(
+        &mut self,
+        feature: &Feature,
+        flag: bool,
+    ) -> Result<(), Unwritable> {
+        let (history, at) = self.feature_record(feature)?;
+        self.native.feature_histories[history].features[at].suppressed = flag;
+        if let Some(stated) = self
+            .written
+            .model
+            .features
+            .iter_mut()
+            .find(|stated| stated.id == feature.id)
+        {
+            stated.suppressed = Some(flag);
+        }
+        Ok(())
+    }
+}
+
+/// Writes `number` to the scalar at `at` in the lane at `lane`.
+pub(super) fn write_scalar(
+    native: &mut SldprtNative,
+    lane: usize,
+    at: usize,
+    number: f64,
+) -> Result<(), CodecError> {
+    let lane = &mut native.feature_input_lanes[lane];
+    let scalar = &mut lane.scalars[at];
+    let value = FiniteReal::new(number)
+        .ok_or_else(|| CodecError::malformed("SLDPRT scalar update is non-finite"))?;
+    let offset = usize::try_from(scalar.offset)
+        .map_err(|_| CodecError::Malformed("SLDPRT scalar offset exceeds address space".into()))?;
+    lane.native_payload
+        .get_mut(offset..offset + 8)
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "SLDPRT scalar {} lies outside its payload",
+                scalar.id
+            ))
+        })?
+        .copy_from_slice(&number.to_le_bytes());
+    scalar.value = value;
+    Ok(())
+}
+
+/// The number a lane scalar stores for `value`: metres, radians, or the
+/// plain number.
+pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
+    match value {
+        HistoryValue::Length(length) => Some(length.get() / 1000.0),
+        HistoryValue::Angle(angle) => Some(angle.get()),
+        HistoryValue::Real(number) => Some(number.get()),
+        HistoryValue::Integer(integer) => exact_integer_f64(*integer),
+        HistoryValue::Boolean(flag) => Some(f64::from(*flag)),
+        HistoryValue::String(_) => None,
+    }
+}
+
+/// The decoder's form of `value`, of the kind `kind`.
+pub(super) fn history_value(kind: &ValueKind, value: &ParameterValue) -> Option<HistoryValue> {
+    Some(match value {
+        ParameterValue::Number(number) => match kind {
+            ValueKind::Quantity(Quantity::LENGTH) => {
+                HistoryValue::Length(Length::new(number.get())?)
+            }
+            ValueKind::Quantity(Quantity::ANGLE) => HistoryValue::Angle(Angle::new(number.get())?),
+            _ => HistoryValue::Real(*number),
+        },
+        ParameterValue::Integer(integer) => HistoryValue::Integer(*integer),
+        ParameterValue::Boolean(flag) => HistoryValue::Boolean(*flag),
+        ParameterValue::Text(text) => HistoryValue::String(text.clone()),
+    })
+}
+
+/// The serialized object name to rewrite for the rename of `record` to
+/// `name`; `None` where the record states no serialized object.
+fn feature_input_rename(
+    native: &SldprtNative,
+    record: &crate::records::Feature,
+    name: &NonBlankString,
+) -> Result<Option<FeatureInputRename>, Unwritable> {
+    let Some(input_class) = &record.input_class else {
+        return Ok(None);
+    };
+    let mut matches = Vec::<(usize, usize)>::new();
+    for (lane_index, lane) in native.feature_input_lanes.iter().enumerate() {
+        for class in lane
+            .classes
+            .iter()
+            .filter(|class| class.name == *input_class)
+        {
+            let name_offset =
+                class.offset + 6 + cadmpeg_core::decode::u64_from_index(class.name.len());
+            if let Some((name_index, _)) = lane
+                .names
+                .iter()
+                .enumerate()
+                .find(|(_, name)| name.offset == name_offset && name.value == record.name)
+            {
+                matches.push((lane_index, name_index));
+            }
+        }
+    }
+    // A later object of the class is a repeated-class record away from
+    // the declaration; it is linked when one lane name carries the name.
+    if matches.is_empty() {
+        matches = native
+            .feature_input_lanes
+            .iter()
+            .enumerate()
+            .flat_map(|(lane_index, lane)| {
+                lane.names
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, name)| name.value == record.name)
+                    .map(move |(name_index, _)| (lane_index, name_index))
+            })
+            .collect();
+    }
+    let [(lane, name_index)] = matches.as_slice() else {
+        return Err(format!(
+            "the serialized object name {:?} is not uniquely linked",
+            record.name
+        )
+        .into());
+    };
+    Ok(Some(FeatureInputRename {
+        lane: native.feature_input_lanes[*lane].id.clone(),
+        name_index: *name_index,
+        value: name.clone(),
+    }))
+}

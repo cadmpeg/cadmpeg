@@ -72,7 +72,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                 .expect("cylinder frame"),
             )),
             source_object: None,
-            native_ref: None,
         }],
         ..Default::default()
     };
@@ -90,7 +89,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
             id: vertex_id.clone(),
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
         vertex_id
     };
@@ -114,7 +112,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                 .expect("circle frame"),
             )),
             source_object: None,
-            native_ref: None,
         });
         brep.edges.push(Edge {
             id: edge_id.clone(),
@@ -124,7 +121,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                 vertex_id.clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         brep.coedges.push(Coedge {
             id: coedge_id.clone(),
@@ -134,7 +130,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         brep.loops.push(Loop {
             id: loop_id.clone(),
@@ -143,7 +138,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                 cadmpeg_ir::topology::LoopRing::new(vec![coedge_id], Vec::new())
                     .expect("valid loop ring"),
             ),
-            native_ref: None,
         });
         loops.push(loop_id);
         if shared {
@@ -161,14 +155,12 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                         .expect("line direction"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             brep.edges.push(Edge {
                 id: EdgeId::mint(id("line-edge", index)).expect("identity grammar"),
                 carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(line_id)),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex_id, far)),
                 tolerance: None,
-                native_ref: None,
             });
         }
     }
@@ -181,7 +173,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     brep
 }

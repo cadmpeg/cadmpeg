@@ -1702,7 +1702,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                 SubdEdgeTag::Smooth
             },
             Some(edge_knot_intervals_ir[index]),
-            [0.0, 0.0],
+            None,
         )
         .map_err(|error| malformed(name, error))?;
         edge.user_knot = user_knots[index];
@@ -1726,7 +1726,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             }),
             cage: cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
                 .map_err(|error| malformed(name, error))?,
-            native_ref: None,
         },
         unknown_record_kinds,
         unresolved_radial_pairs,

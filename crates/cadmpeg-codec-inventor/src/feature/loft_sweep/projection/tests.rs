@@ -137,7 +137,7 @@ mod surface {
     use crate::loss::InventorLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef};
+    use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
     use cadmpeg_ir::features::LoftGuidance;
 
     fn operation() -> FeatureOperation {

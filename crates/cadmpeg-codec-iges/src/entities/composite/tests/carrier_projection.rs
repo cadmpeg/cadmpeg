@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::Codec;
@@ -418,7 +416,6 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                     None,
                 ))),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -430,7 +427,6 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                     None,
                 ))),
                 source_object: None,
-                native_ref: None,
             },
             Curve {
                 parameter_range: None,
@@ -452,7 +448,6 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                     self_intersect: None,
                 }),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         for (index, curve) in [first_id, second_id].into_iter().enumerate() {
@@ -468,7 +463,6 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                         .expect("identity grammar"),
                 )),
                 tolerance: None,
-                native_ref: None,
             });
         }
         assert!(

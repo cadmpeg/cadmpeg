@@ -3,7 +3,6 @@
 //!
 //! Helpers hand-build `.prt` byte images and embedded-stream payloads. They
 //! construct raw bytes only; no native record type crosses in here.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Write;
 
@@ -51,7 +50,6 @@ pub(crate) fn attach_test_body_surface(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         ir.geometry.regions.push(Region::new(
@@ -76,7 +74,6 @@ pub(crate) fn attach_test_body_surface(
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
 }
 

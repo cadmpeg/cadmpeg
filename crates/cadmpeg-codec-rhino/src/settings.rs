@@ -158,6 +158,21 @@ pub(crate) struct BoundingBox {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Xform(pub(crate) FiniteVector<16>);
 
+impl Xform {
+    /// The transform of positions in millimetres that this transform of
+    /// positions in file units is. `None` where an entry overflows.
+    pub(crate) fn to_millimetres(self, scale: MillimeterScale) -> Option<Self> {
+        let mut entries = self.0.get();
+        for index in [3, 7, 11] {
+            entries[index] *= scale.value();
+        }
+        for index in [12, 13, 14] {
+            entries[index] /= scale.value();
+        }
+        FiniteVector::new(entries).map(Self)
+    }
+}
+
 /// A UTF-16 UTC time tuple as written by Rhino.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UtcTime {
@@ -443,6 +458,32 @@ impl UnitSystem {
             millimeters_per_unit,
             name,
         }))
+    }
+
+    pub(crate) fn cadir_units(&self) -> Option<cadmpeg_ir::design::units::UnitSystem> {
+        use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem as CadUnitSystem};
+        let length = match self {
+            Self::Standard(unit) => match unit {
+                StandardUnit::Nanometers => UnitSymbol::Nm,
+                StandardUnit::Microns => UnitSymbol::Um,
+                StandardUnit::Millimeters => UnitSymbol::Mm,
+                StandardUnit::Centimeters => UnitSymbol::Cm,
+                StandardUnit::Meters => UnitSymbol::M,
+                StandardUnit::Kilometers => UnitSymbol::Km,
+                StandardUnit::Inches => UnitSymbol::In,
+                StandardUnit::Feet => UnitSymbol::Ft,
+                StandardUnit::Yards => UnitSymbol::Yd,
+                StandardUnit::Miles => UnitSymbol::Mi,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(CadUnitSystem {
+            length,
+            angle: None,
+            mass: None,
+            time: None,
+        })
     }
 
     pub(crate) fn value(&self) -> i32 {

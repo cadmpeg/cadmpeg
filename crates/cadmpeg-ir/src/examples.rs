@@ -239,7 +239,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
             id: cube_id!(VertexId, "vertex", i),
             point: cube_id!(PointId, "point", i),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -258,7 +257,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                     .map_err(ExampleError::Geometry)?,
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: cube_id!(EdgeId, "edge", i),
@@ -272,7 +270,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 cube_id!(VertexId, "vertex", *b),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -291,7 +288,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 .map_err(ExampleError::Geometry)?,
             )),
             source_object: None,
-            native_ref: None,
         });
 
         let loop_id = cube_id!(LoopId, "loop", name.clone());
@@ -312,7 +308,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 },
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             });
             edge_to_coedges
                 .entry(*edge_index)
@@ -327,7 +322,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 coedge_ids.clone(),
                 Vec::new(),
             )?),
-            native_ref: None,
         });
         ir.geometry.faces.push(Face {
             id: cube_id!(FaceId, "face", name.clone()),
@@ -338,7 +332,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
             name: Some(format!("{name} face")),
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -377,7 +370,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         name: Some("unit cube".into()),
         color: None,
         visible: None,
-        native_ref: None,
     });
     add_document_root(&mut ir);
 
@@ -443,7 +435,6 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
                 crate::geometry::analytic::LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS),
             )),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
@@ -452,7 +443,6 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
                 crate::geometry::analytic::LineCurve::new(FinitePoint3::ZERO, UnitVector3::Y_AXIS),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     let construction = v2_id!(
@@ -472,14 +462,13 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
             )),
         },
         source_object: None,
-        native_ref: None,
     });
     let mut sum_definition = ProceduralSurfaceDefinition::Sum(
         crate::geometry::surface_payloads::SumSurfaceConstruction::try_new(
             v2_id!(CurveId, "curve", crate::identity_key!("u")),
             v2_id!(CurveId, "curve", crate::identity_key!("v")),
             Vector3::new(0.0, 0.0, 0.0),
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
         )?,
     );
     sum_definition.set_legacy_cache(Some(crate::geometry::legacy_cache::LegacyCache::try_new(
@@ -568,7 +557,6 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
                     "invalid directed SubD example cage",
                 )
             })?,
-            native_ref: None,
         };
     ir.geometry.push_cage_object(
         cage,
