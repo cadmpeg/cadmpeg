@@ -932,6 +932,7 @@ fn imported_definition_bodies_keep_their_definition_frame() {
             label: None,
             description: None,
             part_number: None,
+            title: None,
             bom_properties: std::collections::BTreeMap::new(),
             sketches: Vec::new(),
             native_ref: None,

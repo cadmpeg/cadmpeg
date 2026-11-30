@@ -4530,7 +4530,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#PadSketch",
-          "name": "PadSketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#PadSketch",
           "owner": "fcstd:design:feature#PadSketch",
@@ -4572,7 +4571,6 @@
         },
         {
           "id": "fcstd:design:sketch#PocketSketch",
-          "name": "PocketSketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#PocketSketch",
           "owner": "fcstd:design:feature#PocketSketch",

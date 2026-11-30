@@ -1501,6 +1501,25 @@ fn given_up_record(message: &str) -> (String, std::collections::BTreeSet<String>
     (record, dropped)
 }
 
+/// The curve `id` of `result`.
+fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
+    result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == id)
+        .expect("the curve keeps its id")
+}
+
+/// The carrier of the construction `id` whose solved curve is not stated.
+fn unknown_on(id: &str) -> crate::geometry::CurveGeometry {
+    crate::geometry::CurveGeometry::Procedural {
+        construction: crate::ids::ProceduralCurveId::mint(id.to_owned()).unwrap(),
+        cache: Some(crate::geometry::SolvedCurveGeometry::Unknown { record: None }),
+    }
+}
+
 /// The ids of the curves of `result`.
 fn curve_ids(result: &DecodeResult) -> Vec<&str> {
     result
@@ -1512,9 +1531,10 @@ fn curve_ids(result: &DecodeResult) -> Vec<&str> {
         .collect()
 }
 
-/// A carrier past the bound is given up with the construction it owns.
+/// A carrier past the bound is stated in its stand-in, which keeps the
+/// construction it owns.
 #[test]
-fn a_carrier_past_the_document_bound_is_given_up_with_its_construction() {
+fn a_carrier_past_the_document_bound_keeps_its_construction() {
     let mut ir = unit_cube().unwrap();
     add_procedural_curve(&mut ir, "deep", None, Some(deep_line()));
     add_procedural_curve(&mut ir, "kept", None, None);
@@ -1531,12 +1551,13 @@ fn a_carrier_past_the_document_bound_is_given_up_with_its_construction() {
         given_up_record(&loss.message),
         (
             "test:model:curve#deep".to_owned(),
-            ["test:model:construction#deep", "test:model:curve#deep"]
-                .map(str::to_owned)
-                .into()
+            std::collections::BTreeSet::new()
         )
     );
-    assert!(!curve_ids(&result).contains(&"test:model:curve#deep"));
+    assert_eq!(
+        curve(&result, "test:model:curve#deep").geometry,
+        unknown_on("test:model:construction#deep")
+    );
     assert!(curve_ids(&result).contains(&"test:model:curve#kept"));
     assert_resolves(&result);
 }
@@ -1609,29 +1630,31 @@ fn a_surface_construction_past_the_document_bound_is_given_up_with_its_surface()
     assert_resolves(&result);
 }
 
-/// An edge whose carrier is given up names it no longer: the give-up names
-/// the edge among the records it drops and marks, and every reference of the
-/// document resolves.
+/// A carrier past the bound is stated in its stand-in, so the edge on it
+/// stays as stated.
 #[test]
-fn an_edge_on_a_carrier_past_the_document_bound_names_no_given_up_curve() {
+fn an_edge_on_a_carrier_past_the_document_bound_keeps_it_as_unknown() {
     let mut ir = unit_cube().unwrap();
     add_procedural_curve(&mut ir, "deep", None, Some(deep_line()));
     let deep = crate::ids::CurveId::mint("test:model:curve#deep").unwrap();
     ir.geometry.edges[0].carrier =
         crate::topology::EdgeCarrier::new(Some(deep.clone()), None).unwrap();
-    let edge = ir.geometry.edges[0].id.clone();
+    let edges = ir.geometry.edges.clone();
     let (result, unreadable) = given_up(ir);
     let [loss] = unreadable.as_slice() else {
         panic!("one loss for the one record: {unreadable:?}");
     };
-    assert!(loss.message.contains(edge.as_str()), "{}", loss.message);
-    assert!(!curve_ids(&result).contains(&deep.as_str()));
-    assert!(result
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .all(|edge| edge.carrier.curve() != Some(&deep)));
+    assert!(
+        loss.message
+            .ends_with("dropped=[]; marked=[test:model:curve#deep]"),
+        "{}",
+        loss.message
+    );
+    assert_eq!(
+        curve(&result, deep.as_str()).geometry,
+        unknown_on("test:model:construction#deep")
+    );
+    assert_eq!(result.ir().geometry.edges, edges);
     assert_resolves(&result);
 }
 
@@ -1651,17 +1674,18 @@ fn records_past_the_bound_in_one_walk_are_each_given_up_at_their_place() {
         .map(|loss| given_up_record(&loss.message))
         .collect::<Vec<_>>();
     named.sort();
-    let ids = |ids: [&str; 2]| ids.map(str::to_owned).into();
     assert_eq!(
         named,
         [
             (
                 "test:model:construction#a".to_owned(),
-                ids(["test:model:construction#a", "test:model:curve#a"])
+                ["test:model:construction#a", "test:model:curve#a"]
+                    .map(str::to_owned)
+                    .into()
             ),
             (
                 "test:model:curve#b".to_owned(),
-                ids(["test:model:construction#b", "test:model:curve#b"])
+                std::collections::BTreeSet::new()
             ),
         ]
     );

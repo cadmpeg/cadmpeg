@@ -238,8 +238,9 @@ pub struct Overrides {
     pub definitions: BTreeMap<ProductDefinitionId, DefinitionOverride>,
 }
 
-/// A configuration's own values of a definition's identity fields; `None`
-/// leaves the resolved value.
+/// A configuration's own values of a definition's identity fields. A `None`
+/// field leaves the resolved value, and an absent `bom_properties` key leaves
+/// that property's resolved value.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -273,6 +274,13 @@ pub struct DefinitionOverride {
         deserialize_with = "deserialize_part_number"
     )]
     pub part_number: Option<PartNumber>,
+    /// The definition's summary title, where this configuration states one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_title"
+    )]
+    pub title: Option<String>,
     /// The definition's source-defined bill-of-materials fields; an absent key
     /// leaves the resolved value.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
@@ -638,6 +646,7 @@ cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_parent<T>, T, "parent");
 cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_part_number<T>, T, "part_number");
+cadmpeg_core::named_optional_field!(deserialize_title<T>, T, "title");
 cadmpeg_core::named_optional_field!(deserialize_prototype<T>, T, "prototype");
 cadmpeg_core::named_optional_field!(deserialize_source_name<T>, T, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");

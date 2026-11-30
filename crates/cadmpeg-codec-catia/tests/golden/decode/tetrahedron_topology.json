@@ -724,7 +724,6 @@
           "appearance": "catia:appearance:rgba#d2d2d2d2",
           "channels": {},
           "id": "catia:appearance:binding#0:d2d2d2d2",
-          "object_type": "CATIA V5 display property",
           "target": {
             "entity": {
               "kind": "face",
@@ -736,7 +735,6 @@
           "appearance": "catia:appearance:rgba#d2d2d2d2",
           "channels": {},
           "id": "catia:appearance:binding#1:d2d2d2d2",
-          "object_type": "CATIA V5 display property",
           "target": {
             "entity": {
               "kind": "face",
@@ -748,7 +746,6 @@
           "appearance": "catia:appearance:rgba#d2d2d2d2",
           "channels": {},
           "id": "catia:appearance:binding#2:d2d2d2d2",
-          "object_type": "CATIA V5 display property",
           "target": {
             "entity": {
               "kind": "face",
@@ -760,7 +757,6 @@
           "appearance": "catia:appearance:rgba#d2d2d2d2",
           "channels": {},
           "id": "catia:appearance:binding#3:d2d2d2d2",
-          "object_type": "CATIA V5 display property",
           "target": {
             "entity": {
               "kind": "face",

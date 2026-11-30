@@ -464,7 +464,6 @@
       "sketches": [
         {
           "id": "sldprt:model:sketch#348:0:0",
-          "name": "feature input spline sketch",
           "native_options": {},
           "native_ref": "sldprt:feature-input:resolved-features#348",
           "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A0%3A0",
@@ -517,7 +516,6 @@
         },
         {
           "id": "sldprt:model:sketch#348:1:0",
-          "name": "feature input rational spline sketch",
           "native_options": {},
           "native_ref": "sldprt:feature-input:resolved-features#348",
           "owner": "sldprt:design:sketch-owner#27:sldprt%3Amodel%3Asketch%23348%3A1%3A0",

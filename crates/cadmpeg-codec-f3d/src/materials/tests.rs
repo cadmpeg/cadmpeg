@@ -485,7 +485,6 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         &[appearance],
         &[assignment],
         &std::collections::HashMap::new(),
-        &std::collections::HashMap::new(),
         &[first, second],
     )
     .expect("blob-qualified material binding");

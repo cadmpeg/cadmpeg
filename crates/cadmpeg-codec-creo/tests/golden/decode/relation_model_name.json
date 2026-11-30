@@ -227,10 +227,7 @@
       "attributes": {
         "common_name": "widget.prt ",
         "model_name": "widget.prt ",
-        "section.0.name": "DEPDB_DATA",
         "section.0.raw_name": "DEPDB_DATA",
-        "section.0.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {

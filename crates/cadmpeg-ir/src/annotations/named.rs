@@ -99,6 +99,9 @@ impl<'ir> Named<'ir> {
 pub(crate) struct Removed {
     entities: BTreeSet<String>,
     deltas: BTreeSet<(String, String)>,
+    /// The records the removal stated in their stand-ins, which the document
+    /// names and whose annotations it does not.
+    stood_in: BTreeSet<String>,
 }
 
 impl Removed {
@@ -140,7 +143,15 @@ impl Removed {
         Self {
             entities: entities.into_iter().collect(),
             deltas: deltas.into_iter().collect(),
+            stood_in: BTreeSet::new(),
         }
+    }
+
+    /// `self` with the records `stood_in`, which the removal stated in their
+    /// stand-ins.
+    pub(crate) fn and_stood_in(mut self, stood_in: BTreeSet<String>) -> Self {
+        self.stood_in.extend(stood_in);
+        self
     }
 
     /// What of `self` `ir`, the document after the removal, does not name.
@@ -172,14 +183,16 @@ impl Removed {
     }
 
     fn is_empty(&self) -> bool {
-        self.entities.is_empty() && self.deltas.is_empty()
+        self.entities.is_empty() && self.deltas.is_empty() && self.stood_in.is_empty()
     }
 
     /// Whether `key` names a removed record, a record of the delta of a
     /// removed evaluation or process state, or a removed record of a delta.
     pub(crate) fn names(&self, key: &AnnotationKey) -> bool {
         match key.target() {
-            AnnotationTarget::Entity(id) => self.entities.contains(id),
+            AnnotationTarget::Entity(id) => {
+                self.entities.contains(id) || self.stood_in.contains(id)
+            }
             AnnotationTarget::Delta { qualifier, record } => {
                 self.entities.contains(qualifier)
                     || self

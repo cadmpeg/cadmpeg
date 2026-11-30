@@ -98,6 +98,7 @@ pub(in crate::design_v11) fn project_from(
         &mut losses,
     )
     .unwrap();
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
     losses
 }
 

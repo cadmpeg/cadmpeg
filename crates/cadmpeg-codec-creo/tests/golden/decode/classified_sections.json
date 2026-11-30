@@ -108,16 +108,9 @@
     },
     "source": {
       "attributes": {
-        "section.0.name": "VisibGeom",
         "section.0.raw_name": "VisibGeom",
-        "section.0.role": "psb-geometry",
-        "section.1.name": "AllFeatur",
         "section.1.raw_name": "AllFeatur",
-        "section.1.role": "model-data",
-        "section.2.name": "THMB_IMG_MAIN",
         "section.2.raw_name": "THMB_IMG_MAIN",
-        "section.2.role": "thumbnail",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P test"
       },
       "identity": {

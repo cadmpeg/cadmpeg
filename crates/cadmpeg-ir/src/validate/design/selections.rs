@@ -208,6 +208,10 @@ fn position_resolves(index: &DesignIndex<'_>, position: &Position) -> bool {
         ),
         Position::After(Member::Feature(feature)) => {
             index.place(MemberKey::Feature(feature.as_str())).is_some()
+                || (index
+                    .records
+                    .member_exists(MemberKey::Feature(feature.as_str()))
+                    && index.records.members_unstated())
         }
         Position::After(Member::Container(container)) => matches!(
             index.records.containers.get(container.as_str()),

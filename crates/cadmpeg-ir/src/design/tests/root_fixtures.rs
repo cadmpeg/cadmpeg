@@ -515,7 +515,8 @@ pub(super) fn definition_overrides() -> Vec<DefinitionOverride> {
             label: Some("Bracket".to_owned()),
             description: Some("Large bracket".to_owned()),
             part_number: Some(PartNumber::ConfigurationName),
-            bom_properties: BTreeMap::from([(text("Title"), "Bracket".to_owned())]),
+            title: Some("Bracket".to_owned()),
+            bom_properties: BTreeMap::from([(text("Category"), "Part".to_owned())]),
         },
         DefinitionOverride::default(),
     ]

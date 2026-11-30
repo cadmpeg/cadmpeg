@@ -24,6 +24,7 @@ use crate::decode::holes::drilled::{
 
 use crate::decode::surfaces::cylinders::rowless_round_table_candidates;
 
+use crate::decode::section::SectionGeometry;
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::extents::LinearTermination;
@@ -33,7 +34,6 @@ use cadmpeg_ir::features::FeatureOperation as IrFeatureOperation;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_GENERATED_CYLINDER_RADIUS: f64 = 1.0e-12;
@@ -229,10 +229,10 @@ fn generated_source_ids_bind_carriers_independently_of_table_position() {
     );
     assert_eq!(
         section_generated_profile_surface_kinds(
-            &SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(1.0, 2.0),
-                radius: Length::new(3.0).expect("finite length fixture"),
-            })
+            &SectionGeometry::circle(
+                Point2::new(1.0, 2.0),
+                Length::new(3.0).expect("finite length fixture")
+            )
             .expect("valid test fixture")
         ),
         Some(&[crate::surface::SurfaceKind::Cylinder][..])
