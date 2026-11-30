@@ -3,8 +3,8 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, Nu
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, LegacyExtensionFlags, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Point3;
@@ -41,14 +41,9 @@ fn make_offset(ir: &mut CadIr, surface: &SurfaceId, distance: f64) {
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
-        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::legacy(
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
             support,
             FiniteReal::new(distance).unwrap(),
-            None,
-            None,
-            false,
-            LegacyExtensionFlags::Absent {},
-            None,
         )),
         None,
     ));

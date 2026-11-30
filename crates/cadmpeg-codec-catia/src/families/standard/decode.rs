@@ -727,16 +727,15 @@ mod consolidated_revolution_binding_tests {
                     )
                     .expect("identity grammar"),
                     ProceduralCurveDefinition::Intersection {
-                        context: IntcurveSupportContext::try_new(
+                        context: IntcurveSupportContext::without_discontinuities(
                             std::array::from_fn(|side| IntcurveSupportSide {
                                 surface: Some(surface_ids[side].clone()),
                                 pcurve: None,
                             }),
                             [0.0, 1.0],
-                            std::array::from_fn(|_| Vec::new()),
                         )
                         .expect("valid IntcurveSupportContext fixture"),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),
@@ -2524,14 +2523,9 @@ fn try_decode_standard_population(
                     "object_stream_b5_03_30",
                     carrier_object_id,
                     ProceduralSurfaceDefinition::Offset(
-                        cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                        cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                             support_id,
                             distance,
-                            None,
-                            None,
-                            false,
-                            cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            None,
                         ),
                     ),
                     Exactness::Derived,
@@ -2568,7 +2562,7 @@ fn try_decode_standard_population(
                 (
                     "object_stream_b5_03_2d",
                     tag,
-                    ProceduralSurfaceDefinition::Revolution(cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (revolution.axis_origin, revolution.axis_direction), revolution.angular_interval, Some(revolution.angular_parameter_interval), Some(revolution.parameter_interval), false, cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None)).ok()?),
+                    ProceduralSurfaceDefinition::Revolution(cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (revolution.axis_origin, revolution.axis_direction), revolution.angular_interval, Some(revolution.angular_parameter_interval), Some(revolution.parameter_interval), false, None).ok()?),
                     Exactness::Derived,
                 )
             }

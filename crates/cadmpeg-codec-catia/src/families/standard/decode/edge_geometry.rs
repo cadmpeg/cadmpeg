@@ -1625,10 +1625,9 @@ pub(super) fn build_standard_edge_curve(
                     Exactness::Derived,
                 )?;
                 annotations.derived(&procedural_id, "definition")?;
-                let Ok(context) = IntcurveSupportContext::try_new(
+                let Ok(context) = IntcurveSupportContext::without_discontinuities(
                     sides,
                     ordered_range(curve_parameter_range),
-                    std::array::from_fn(|_| Vec::new()),
                 ) else {
                     return Ok((None, None));
                 };
@@ -1637,7 +1636,7 @@ pub(super) fn build_standard_edge_curve(
                     procedural_id,
                     ProceduralCurveDefinition::Intersection {
                         context,
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 );

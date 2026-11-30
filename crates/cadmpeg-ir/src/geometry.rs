@@ -117,9 +117,13 @@ pub enum LegacyExtensionFlags {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-pub enum OffsetExtension<R = f64> {
-    /// Pre-revision conditional flag sequence.
+pub enum OffsetAsm<R = f64> {
+    /// Pre-revision record.
     Legacy {
+        /// ASM code of the U sense slot.
+        u_sense: i64,
+        /// ASM code of the V sense slot.
+        v_sense: i64,
         /// Conditional flag sequence in its positional wire form.
         flags: LegacyExtensionFlags,
         /// Solved-cache fit contract this layout states itself.
@@ -130,7 +134,8 @@ pub enum OffsetExtension<R = f64> {
         )]
         cache: Option<LegacyCache>,
     },
-    /// Revision-gated fields with the required four-boolean carrier run.
+    /// Revision-gated record with the required four-boolean carrier run, whose
+    /// first two booleans take the place of the sense codes.
     Revision {
         /// Revision-gated form whose carrier run is exactly four booleans.
         form: Box<RevisionSurfaceForm<[bool; 4], R>>,

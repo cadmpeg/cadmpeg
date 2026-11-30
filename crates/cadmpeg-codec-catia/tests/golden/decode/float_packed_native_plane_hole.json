@@ -791,11 +791,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -844,11 +839,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -897,11 +887,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -950,11 +935,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -1003,11 +983,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -1056,11 +1031,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0

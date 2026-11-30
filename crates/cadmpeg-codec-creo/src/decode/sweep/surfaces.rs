@@ -885,7 +885,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                     Some([lower_knot, upper_knot]),
                     Vector3::from(sweep),
                     None,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .map(|admitted_payload| {
                     ProceduralSurface::new(

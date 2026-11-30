@@ -468,6 +468,7 @@ impl Brep {
             procedural.edit_definition(|definition| {
                 if let ProceduralCurveDefinition::SurfaceCurve {
                     family: SurfaceCurveFamily::Parametric { context, .. },
+                    ..
                 } = definition
                 {
                     for side in 0..context.sides().len() {
@@ -1073,14 +1074,9 @@ fn emit_offset_surface(
         u64_from_index(offset.offset),
         Some("00_3c"),
     );
-    let payload = cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+    let payload = cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
         support,
         offset.distance,
-        None,
-        None,
-        false,
-        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-        None,
     );
     let procedural = ProceduralSurface::new(
         construction.clone(),
@@ -2152,7 +2148,7 @@ fn attach_surface_curve(
         return Ok(());
     }
     let context = surface.and_then(|surface| {
-        IntcurveSupportContext::try_new(
+        IntcurveSupportContext::without_discontinuities(
             [
                 IntcurveSupportSide {
                     surface: Some(surface),
@@ -2164,7 +2160,6 @@ fn attach_surface_curve(
                 },
             ],
             parameter_range,
-            [Vec::new(), Vec::new(), Vec::new()],
         )
         .ok()
     });
@@ -2223,8 +2218,12 @@ fn attach_surface_curve(
     let definition = ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric {
             context,
-            tail: cache.as_ref().and_then(|_| fitted_cache_tail()),
+            tail: None,
         },
+        fit_tolerance: cache.as_ref().and_then(|_| {
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(super::fit::FIT_TOLERANCE_MM)
+                .ok()
+        }),
     };
     admit_brep_entity(ctx)?;
     out.procedural_curves
@@ -2240,35 +2239,6 @@ fn attach_surface_curve(
         },
     });
     Ok(())
-}
-
-/// The solved-cache tail stating [`super::fit::FIT_TOLERANCE_MM`], with
-/// neutral values in its other fields.
-fn fitted_cache_tail() -> Option<
-    cadmpeg_ir::geometry::surface_curves::SurfaceCurveCacheFirst<
-        cadmpeg_ir::geometry::surface_curves::ParametricSurfaceCurveFlags,
-    >,
-> {
-    let fit_tolerance =
-        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(super::fit::FIT_TOLERANCE_MM)
-            .ok()?;
-    let form = cadmpeg_ir::geometry::surface_curves::SurfaceCurveTail::try_new(
-        0,
-        cadmpeg_ir::scalar::PositiveI64::new(1)?,
-        cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache { fit_tolerance },
-        [[None; 4]; 2],
-        [None, None],
-    )
-    .ok()?;
-    Some(
-        cadmpeg_ir::geometry::surface_curves::SurfaceCurveCacheFirst {
-            form,
-            flags: cadmpeg_ir::geometry::surface_curves::ParametricSurfaceCurveFlags {
-                flag: false,
-                second_flag: None,
-            },
-        },
-    )
 }
 
 /// The boundary of a face: its vertices (the ends of its edges), and the
@@ -5168,7 +5138,7 @@ fn decode_graph_inner(
                                 spine,
                                 radius,
                                 BlendCrossSection::Circular,
-                                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                                None,
                             )
                         })
                         .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -11175,7 +11145,7 @@ mod tests {
                         Some(spine.clone()),
                         BlendRadiusLaw::constant(0.5).unwrap(),
                         BlendCrossSection::Circular,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .unwrap(),
                 ),

@@ -3627,7 +3627,7 @@ impl<'a> DecodeContext<'a> {
                             None,
                             extrusion.direction,
                             None,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                         .map_err(|error| CandidateError::Admission(error.to_string())).map(|admitted_payload| ProceduralSurface::new(
                                 procedure_id.clone(),

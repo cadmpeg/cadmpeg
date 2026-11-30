@@ -267,12 +267,16 @@ fn emit_carrier_surface(
                     ),
                 }
             }
-            DecodedProceduralSurfaceDefinition::Exact { spline } => {
-                ProceduralSurfaceDefinition::Exact(
-                    cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(spline)
-                        .map_err(cadmpeg_core::CodecError::malformed)?,
+            DecodedProceduralSurfaceDefinition::Exact {
+                parameter_ranges,
+                asm,
+            } => ProceduralSurfaceDefinition::Exact(
+                cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
+                    parameter_ranges,
+                    Some(asm),
                 )
-            }
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            ),
             DecodedProceduralSurfaceDefinition::Compound { components } => {
                 let component_ids = components
                     .into_iter()
@@ -522,28 +526,24 @@ fn emit_carrier_surface(
                     geometry: support,
                     source_object: None,
                 });
-                let (u_sense, v_sense, extension) = match layout {
+                let asm = match layout {
                     EmbeddedOffsetLayout::Legacy {
                         u_sense,
                         v_sense,
                         extension,
-                    } => (
-                        Some(u_sense),
-                        Some(v_sense),
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: extension,
-                            cache: None,
-                        },
-                    ),
-                    EmbeddedOffsetLayout::Revision(form) => (
-                        None,
-                        None,
-                        cadmpeg_ir::geometry::OffsetExtension::Revision { form },
-                    ),
+                    } => cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense,
+                        v_sense,
+                        flags: extension,
+                        cache: None,
+                    },
+                    EmbeddedOffsetLayout::Revision(form) => {
+                        cadmpeg_ir::geometry::OffsetAsm::Revision { form }
+                    }
                 };
                 ProceduralSurfaceDefinition::Offset(
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                        support_id, distance, u_sense, v_sense, false, extension,
+                        support_id, distance, asm,
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 )
@@ -1061,24 +1061,21 @@ fn emit_loft_surface(
         } => ProceduralSurfaceDefinition::Loft(
             cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload::try_new(
                 sections,
-                cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::OrderedRanges { ranges },
-                closures,
-                singularities,
-                mode,
-                bridge,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                cadmpeg_ir::geometry::surface_payloads::LoftLayout::Legacy {
+                    ranges,
+                    closures,
+                    singularities,
+                    mode,
+                    bridge,
+                    cache: None,
+                },
             )
             .map_err(cadmpeg_core::CodecError::malformed)?,
         ),
-        EmbeddedLoftLayout::Revision(form, intervals) => ProceduralSurfaceDefinition::Loft(
+        EmbeddedLoftLayout::Revision(form, closures) => ProceduralSurfaceDefinition::Loft(
             cadmpeg_ir::geometry::surface_payloads::LoftSurfacePayload::try_new(
                 sections,
-                cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::RevisionRanges { intervals },
-                [0; 2],
-                [0; 2],
-                0,
-                Vec::new(),
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(Some(*form)),
+                cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { closures, form },
             )
             .map_err(cadmpeg_core::CodecError::malformed)?,
         ),
@@ -3482,7 +3479,9 @@ fn emit_carrier_curve(
                                 embedded.parameter_range,
                                 embedded.discontinuities,
                             )?,
-                            discontinuity_flag,
+                            asm: Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
+                                discontinuity_flag,
+                            }),
                             cache: None,
                         }
                     }
@@ -3535,7 +3534,8 @@ fn emit_carrier_curve(
                                 family,
                                 solved_domain,
                             )?,
-                        }
+
+                            fit_tolerance: None,}
                     }
                     ProceduralCurveConstruction::Silhouette(embedded) => {
                         emit_silhouette_curve(out, i, embedded, format)?

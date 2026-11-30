@@ -107,9 +107,6 @@
               "y": 0.0,
               "z": 0.0
             },
-            "cache": {
-              "kind": "legacy"
-            },
             "directrix": "iges:model:curve#D3",
             "kind": "revolution",
             "parameter_interval": [

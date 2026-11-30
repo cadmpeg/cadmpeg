@@ -95,6 +95,7 @@ macro_rules! draft_core_rules {
             crate::rule_name!("geometry_consistency.edge-runs-against-curve-start-vertex"),
             crate::rule_name!("geometry_consistency.pcurve-mapped-through-face-surface-misses"),
             crate::rule_name!("geometry_consistency.procedural-support-side-misses-endpoint-distance"),
+            crate::rule_name!("geometry_consistency.surface-curve-states-fit-tolerance-and-cache-first-tail"),
             crate::rule_name!("geometry_consistency.surface-offset-solved-curve-misses-base"),
             crate::rule_name!("history_bodies.history-body-names-neither-producing-nor"),
             crate::rule_name!("history_bodies.history-body-names-no-feature"),

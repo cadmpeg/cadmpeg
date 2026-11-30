@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::geometry::legacy_cache::CacheContract;
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::ExtrusionSurfaceConstruction;
@@ -67,13 +66,7 @@ fn extrusion_partials_preserve_zero_acceleration_at_large_parameter_scale() {
     let index = crate::index::ModelIndex::build(&ir);
     let direction = Vector3::new(0.0, 0.0, 1.0);
     let extrusion = |direction| {
-        ExtrusionSurfaceConstruction::try_new(
-            id.clone(),
-            Some([0.0, 1e200]),
-            direction,
-            None,
-            CacheContract::from_form(None),
-        )
+        ExtrusionSurfaceConstruction::try_new(id.clone(), Some([0.0, 1e200]), direction, None, None)
     };
     let partials = super::super::model_native_extrusion_jet(
         crate::eval::admission::EvaluationAdmission::Standard,
@@ -135,7 +128,7 @@ fn extrusion_breaks_lie_at_the_directrix_knots_inside_the_domain_past_an_unknown
                 None,
                 Vector3::new(0.0, 0.0, -1.0),
                 None,
-                CacheContract::from_form(None),
+                None,
             )
             .unwrap(),
         ),

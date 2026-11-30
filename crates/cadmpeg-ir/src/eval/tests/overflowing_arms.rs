@@ -740,18 +740,10 @@ fn an_offset_surface_whose_support_point_overflows_reaches_no_coordinate() {
     )));
     let (ir, offset) = procedural_surface_model(support, |support| {
         ProceduralSurfaceDefinition::Offset(
-            crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+            crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                 support,
-                1.0,
-                None,
-                None,
-                false,
-                crate::geometry::OffsetExtension::Legacy {
-                    flags: crate::geometry::LegacyExtensionFlags::Absent {},
-                    cache: None,
-                },
-            )
-            .expect("offset construction fixture"),
+                crate::scalar::FiniteReal::new(1.0).expect("finite distance"),
+            ),
         )
     });
     let index = crate::index::ModelIndex::build(&ir);
@@ -1393,18 +1385,10 @@ fn an_offset_surface_whose_support_partial_overflows_reaches_no_coordinate() {
     )));
     let (ir, offset) = procedural_surface_model(support, |support| {
         ProceduralSurfaceDefinition::Offset(
-            crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+            crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                 support,
-                1.0,
-                None,
-                None,
-                false,
-                crate::geometry::OffsetExtension::Legacy {
-                    flags: crate::geometry::LegacyExtensionFlags::Absent {},
-                    cache: None,
-                },
-            )
-            .expect("offset construction fixture"),
+                crate::scalar::FiniteReal::new(1.0).expect("finite distance"),
+            ),
         )
     });
     let index = crate::index::ModelIndex::build(&ir);
@@ -1456,18 +1440,10 @@ fn offset_surface_uses_normal_of_finite_partials_with_overflowing_cross() {
     ));
     let (ir, offset) = procedural_surface_model(support, |support| {
         ProceduralSurfaceDefinition::Offset(
-            crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+            crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                 support,
-                1.0,
-                None,
-                None,
-                false,
-                crate::geometry::OffsetExtension::Legacy {
-                    flags: crate::geometry::LegacyExtensionFlags::Absent {},
-                    cache: None,
-                },
-            )
-            .expect("offset construction fixture"),
+                crate::scalar::FiniteReal::new(1.0).expect("finite distance"),
+            ),
         )
     });
     let index = crate::index::ModelIndex::build(&ir);

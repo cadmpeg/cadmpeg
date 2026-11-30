@@ -133,7 +133,7 @@ fn blend_grid_samples_a_wide_finite_spine_domain() {
                     Some(spine),
                     BlendRadiusLaw::constant(2.0).expect("positive radius"),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .expect("valid blend"),
             ),
@@ -594,10 +594,9 @@ fn periodic_surface_lookup_rejects_a_cyclic_offset_graph() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surfaces[1 - side].clone(),
                     1.0,
-                    Some(0),
-                    Some(0),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },
@@ -1081,7 +1080,7 @@ fn blend_contact_matches_concentric_blend_carriers() {
                     Some(spine.clone()),
                     BlendRadiusLaw::constant(radius).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),
@@ -1206,10 +1205,9 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         support.clone(),
                         1.0,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 0,
+                            v_sense: 0,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -1236,7 +1234,7 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
                     Some(spine.clone()),
                     BlendRadiusLaw::constant(1.0).unwrap(),
                     BlendCrossSection::Circular,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                    None,
                 )
                 .unwrap(),
             ),
@@ -1280,7 +1278,7 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),

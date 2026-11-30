@@ -1664,12 +1664,9 @@ fn plan_e5_boundary<'a>(
                 DirectedParameterRange::new(side.pcurve_range).ok(),
             )),
         });
-        let Some(context) = IntcurveSupportContext::try_new(
-            sides,
-            left.curve_range,
-            std::array::from_fn(|_| Vec::new()),
-        )
-        .ok() else {
+        let Some(context) =
+            IntcurveSupportContext::without_discontinuities(sides, left.curve_range).ok()
+        else {
             return Ok(None);
         };
         intersections.insert(edge_ref, context);
@@ -1992,7 +1989,7 @@ fn emit_e5_curves_and_edges(
                 id,
                 ProceduralCurveDefinition::Intersection {
                     context: context.clone(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -2024,7 +2021,7 @@ fn emit_e5_curves_and_edges(
                 id,
                 ProceduralCurveDefinition::SurfaceCurve {
                     family: SurfaceCurveFamily::Parametric {
-                        context: IntcurveSupportContext::try_new(
+                        context: IntcurveSupportContext::without_discontinuities(
                             [
                                 IntcurveSupportSide {
                                     surface: Some(surface.clone()),
@@ -2036,11 +2033,12 @@ fn emit_e5_curves_and_edges(
                                 },
                             ],
                             *range,
-                            std::array::from_fn(|_| Vec::new()),
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                         tail: None,
                     },
+
+                    fit_tolerance: None,
                 },
             ),
         );
@@ -2992,13 +2990,12 @@ fn e5_occurrence_intersection_context(
     if (left.2[0] - right.2[0]).abs() > tolerance || (left.2[1] - right.2[1]).abs() > tolerance {
         return None;
     }
-    IntcurveSupportContext::try_new(
+    IntcurveSupportContext::without_discontinuities(
         [left, right].map(|side| IntcurveSupportSide {
             surface: Some(side.0.clone()),
             pcurve: Some(SupportPcurve::new(side.1.clone(), None)),
         }),
         left.2,
-        std::array::from_fn(|_| Vec::new()),
     )
     .ok()
 }

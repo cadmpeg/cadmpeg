@@ -38,11 +38,10 @@ use super::lofts::{
 };
 use super::procedural_curves::{
     CompoundComponent, CompoundCurveConstruction, DeformableCurveData, DeformableCurveSource,
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve, VectorOffsetRoles,
+    DirectedParameterRange, IntersectionAsm, ProceduralCurveDefinition, SupportPcurve,
+    VectorOffsetRoles,
 };
-use super::procedural_surfaces::{
-    ExactSpline, ProceduralSurfaceDefinition, SplineSurfaceParameters, TaperSurfaceKind,
-};
+use super::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition, TaperSurfaceKind};
 use super::revision_forms::{
     RevisionCacheForm, RevisionCompoundLoftConstruction, RevisionCompoundLoftTail,
     RevisionG2BlendConstruction, RevisionSurfaceForm, RevisionSurfaceParameterization,
@@ -69,7 +68,7 @@ use super::variable_blends::{
 };
 use super::{
     CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve, CurveGeometry,
-    InlineCurve, InlineSurface, LegacyExtensionFlags, OffsetExtension, PlacedCurve, PlacedSurface,
+    InlineCurve, InlineSurface, LegacyExtensionFlags, OffsetAsm, PlacedCurve, PlacedSurface,
     ProceduralCurve, ProceduralSurface, RecordBounds, SolvedCurveGeometry, SolvedSurfaceGeometry,
     Surface, SurfaceGeometry,
 };
@@ -146,7 +145,7 @@ rewrite_record!(DeformableVectorFrame<R, V>, [R, V]; {vectors, parameter, flags}
 rewrite_scalar!(DirectedParameterRange);
 rewrite_scalar!(EdgeOffsetDiscriminator);
 rewrite_enum!(ExactSpline<R>, [R]; {
-    Legacy {ranges, extension, cache},
+    Legacy {extension, cache},
     Revision {intervals, extension, form},
 });
 rewrite_record!(FiniteLawFormula, []; (field0));
@@ -185,6 +184,7 @@ rewrite_enum!(InlineSurface, []; {
     Transformed {basis, transform},
 });
 rewrite_record!(InlineTSplineSubtransform, []; {program, separator, values});
+rewrite_record!(IntersectionAsm, []; {discontinuity_flag});
 rewrite_record!(IntcurveSupportContext, []; {sides, parameter_range, discontinuities});
 rewrite_record!(IntcurveSupportSide, []; {surface, pcurve});
 rewrite_record!(LawCurveVersionForm, []; {stamp, post_enum, parameter_range});
@@ -239,8 +239,8 @@ rewrite_enum!(LoftSubdata<R>, [R]; {
 rewrite_record!(LoftSubdataRow<R>, [R]; {parameters, columns, extra});
 rewrite_record!(LoftSubdataTable<R>, [R]; {type_code, rows, row_count, column_count});
 rewrite_record!(NetSurfaceConstruction<R, V, P>, [R, V, P]; {sections, frame_parameters, flag, directions, formulas, discontinuities, discontinuity_flag});
-rewrite_enum!(OffsetExtension<R>, [R]; {
-    Legacy {flags, cache},
+rewrite_enum!(OffsetAsm<R>, [R]; {
+    Legacy {u_sense, v_sense, flags, cache},
     Revision {form},
 });
 rewrite_enum!(OffsetSide<V>, [V]; {
@@ -256,10 +256,10 @@ rewrite_enum!(ProceduralCurveDefinition, []; {
     Law {context, version, extension, primary, additional, cache},
     Compound(field0),
     Helix(field0),
-    Intersection {context, discontinuity_flag, cache},
+    Intersection {context, asm, cache},
     TolerantIntersection {construction, parameterization, cache},
     ThreeSurfaceIntersection(field0),
-    SurfaceCurve {family},
+    SurfaceCurve {family, fit_tolerance},
     Silhouette(field0),
     SurfaceOffset(field0),
     Spring(field0),
@@ -389,10 +389,6 @@ rewrite_enum!(SolvedSurfaceGeometry, []; {
     Polygonal(field0),
     Transformed(field0),
     Unknown {record},
-});
-rewrite_enum!(SplineSurfaceParameters<R>, [R]; {
-    OrderedRanges {ranges},
-    RevisionRanges {intervals},
 });
 rewrite_enum!(SpringLayout<R, I>, [R, I]; {
     ContextFirst {supports, first_pcurve, second_pcurve, parameter_range, discontinuities, discontinuity_flag, cache},

@@ -468,7 +468,7 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
             v2_id!(CurveId, "curve", crate::identity_key!("u")),
             v2_id!(CurveId, "curve", crate::identity_key!("v")),
             Vector3::new(0.0, 0.0, 0.0),
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
         )?,
     );
     sum_definition.set_legacy_cache(Some(crate::geometry::legacy_cache::LegacyCache::try_new(

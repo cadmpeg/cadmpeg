@@ -714,7 +714,7 @@ pub(super) fn emit_surfaces(
                         Some(revolution.angular_parameter_interval),
                         Some(revolution.parameter_interval),
                         false,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        None,
                     )
                     .map(|admitted_payload| {
                         ProceduralSurface::new(
@@ -790,14 +790,9 @@ pub(super) fn emit_surfaces(
             ProceduralSurface::new(
                 procedural_id,
                 ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                         support.clone(),
                         offset.distance,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        None,
                     ),
                 ),
                 Some(record_bounds),

@@ -90,7 +90,7 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
                             [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),

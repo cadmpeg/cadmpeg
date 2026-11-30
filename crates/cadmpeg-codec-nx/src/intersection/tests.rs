@@ -73,7 +73,7 @@ fn intersection_support_completion_requires_one_unique_incident_complement() {
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
                 .unwrap(),
-                discontinuity_flag: false,
+                asm: None,
                 cache: None,
             },
         ),

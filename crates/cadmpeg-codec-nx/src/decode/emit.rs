@@ -699,7 +699,7 @@ pub(super) fn emit_topology(
                         construction,
                         ProceduralCurveDefinition::SurfaceCurve {
                             family: SurfaceCurveFamily::Parametric {
-                                context: IntcurveSupportContext::try_new(
+                                context: IntcurveSupportContext::without_discontinuities(
                                     [
                                         IntcurveSupportSide {
                                             surface: Some(surface),
@@ -711,11 +711,12 @@ pub(super) fn emit_topology(
                                         },
                                     ],
                                     parameter_range,
-                                    [Vec::new(), Vec::new(), Vec::new()],
                                 )
                                 .map_err(CodecError::malformed)?,
                                 tail: None,
                             },
+
+                            fit_tolerance: None,
                         },
                     ),
                 )?;

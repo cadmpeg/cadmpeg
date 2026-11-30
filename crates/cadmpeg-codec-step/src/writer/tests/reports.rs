@@ -1892,7 +1892,7 @@ fn procedural_construction_reduction_is_reported() {
                 std::array::from_fn(|_| Vec::new()),
             )
             .unwrap(),
-            discontinuity_flag: false,
+            asm: None,
             cache: Some(
                 cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.01)
                     .expect("fit tolerance"),

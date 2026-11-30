@@ -207,6 +207,7 @@ fn a_surface_curve_retains_a_known_support_without_a_face() {
     assert_eq!(out.surfaces[0].id, surface);
     let ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = out.procedural_curves[0].definition()
     else {
         panic!("parametric surface curve");
@@ -237,6 +238,7 @@ fn a_bounded_sp_curve_is_emitted_on_its_supports_face_surface() {
     ));
     let ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = out.procedural_curves[0].definition()
     else {
         panic!("{:?}", out.procedural_curves[0].definition());
@@ -269,6 +271,7 @@ fn a_bounded_sp_curve_is_emitted_on_its_supports_face_surface() {
     );
     let ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric { context, .. },
+        ..
     } = construction.definition()
     else {
         panic!("{:?}", construction.definition());

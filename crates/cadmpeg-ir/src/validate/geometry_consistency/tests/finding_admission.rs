@@ -295,8 +295,10 @@ fn cache_support_failures_return_side_indexes_with_the_validator_allowance() {
     ] {
         let ir = super::mapped_surface_curve(mapping);
         let index = crate::index::ModelIndex::new_model_only(&ir);
-        let crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve { family } =
-            ir.geometry.procedural_curves[0].definition()
+        let crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
+            family,
+            ..
+        } = ir.geometry.procedural_curves[0].definition()
         else {
             panic!("surface curve");
         };

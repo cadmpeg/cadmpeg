@@ -7,8 +7,7 @@ use crate::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
 };
 use crate::geometry::{
-    Curve, CurveGeometry, LegacyExtensionFlags, ProceduralSurface, SolvedCurveGeometry, Surface,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
 };
 use crate::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use crate::index::ModelIndex;
@@ -82,14 +81,9 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
         ProceduralSurface::new(construction, definition, None),
         ProceduralSurface::new(
             offset_construction,
-            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::legacy(
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
                 support.clone(),
                 FiniteReal::new(distance).unwrap(),
-                None,
-                None,
-                false,
-                LegacyExtensionFlags::Absent {},
-                None,
             )),
             None,
         ),
