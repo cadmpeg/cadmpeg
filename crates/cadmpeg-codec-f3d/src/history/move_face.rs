@@ -455,6 +455,7 @@ pub(super) fn bind_move_face_selection(
         })
         .collect();
     let recipes = recipe_face_selection(&members, &group_operands, input);
+    let recipes_selected = recipes.is_some();
     let output = history.topology(state);
     let updated = output.and_then(|_| updated_faces(histories, history, state, previous.state_id));
     let direct = output.zip(updated.as_ref()).and_then(|(output, updated)| {
@@ -471,7 +472,7 @@ pub(super) fn bind_move_face_selection(
             output,
             updated.as_ref(),
             input,
-            recipes.is_some(),
+            recipes_selected,
         ));
     };
     let prefix = crate::ids::feature_input_prefix(feature_id, previous.state_id);
