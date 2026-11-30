@@ -1070,8 +1070,25 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
 
     assert_eq!(
         resolved_sketch_profile_regions("stream", &operand, &source, &curves, &sketch_entities),
-        Some(vec![1, 0])
+        Some(vec![
+            SketchProfileRegion::loops(1, vec![]).unwrap(),
+            SketchProfileRegion::loops(0, vec![]).unwrap(),
+        ])
     );
+
+    let with_holes = |holes: [bool; 2]| {
+        let mut operand = operand.clone();
+        let selection = operand.region_selection.as_mut().expect("region selection");
+        for (region, hole) in selection.regions.iter_mut().zip(holes) {
+            region.hole = hole;
+        }
+        resolved_sketch_profile_regions("stream", &operand, &source, &curves, &sketch_entities)
+    };
+    assert_eq!(
+        with_holes([false, true]),
+        Some(vec![SketchProfileRegion::loops(1, vec![0]).unwrap()])
+    );
+    assert_eq!(with_holes([true, false]), None);
 
     let mut mixed_region = operand.clone();
     mixed_region

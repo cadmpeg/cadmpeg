@@ -558,11 +558,21 @@ fn extrude(
             }
             selection
         }
-        None => selections::profile(profile, &model.sketches, &model.sketch_entities)
-            .unwrap_or_else(|_| {
+        None => match profile.planar() {
+            Some(profile) => {
+                match selections::planar(profile, &model.sketches, &model.sketch_entities) {
+                    Ok(selection) => selection,
+                    Err(_) => {
+                        face_losses.push("the regions of the profile selection");
+                        selections::native_profile(profile, scope).ok()?
+                    }
+                }
+            }
+            None => {
                 omitted.push("the profile selection");
                 selections::unread_empty()
-            }),
+            }
+        },
     };
     let direction = match source_direction {
         OldDirection::ProfileNormal {} => Some(ExtrudeDirection::ProfileNormal {

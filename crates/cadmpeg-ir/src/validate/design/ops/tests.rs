@@ -1335,14 +1335,14 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
 }
 
 #[test]
-fn a_profile_region_has_an_outer_boundary_of_curves() {
+fn a_profile_region_has_boundaries_of_curves() {
     let mut ir = sketched();
     let region = crate::design::selection::SketchRegion {
         outer: vec![crate::design::selection::BoundaryUse {
             entity: id("sketch-entity", "start"),
             fragment: None,
         }],
-        holes: Vec::new(),
+        holes: vec![Vec::new()],
     };
     let mut picking = extrude();
     picking.profile = named(vec![pick(PickTarget::SketchRegion {
@@ -1351,6 +1351,7 @@ fn a_profile_region_has_an_outer_boundary_of_curves() {
     })]);
     ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(picking));
     assert_finding(&ir, "which is no non-construction curve of the sketch");
+    assert_finding(&ir, "a SketchRegion's hole boundary is empty");
 }
 
 // ----------------------------------------------------------------- stated content only

@@ -1119,28 +1119,7 @@ fn bind_one_extrude_profile_selection(
                                         let cand_slice = regions.as_slice();
                                         cand_sketch == sketch_id
                                             && cand_slice.len() == exp.len()
-                                            && cand_slice.iter().all(|reg| match reg {
-                                                cadmpeg_ir::features::profiles::SketchProfileRegion::Loops {
-                                                    loops,
-                                                } => {
-                                                    loops.holes().is_empty()
-                                                        && exp.contains(&loops.outer())
-                                                }
-                                                cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed {
-                                                    ..
-                                                } => false,
-                                            })
-                                            && exp.iter().all(|profile_idx| {
-                                                cand_slice.iter().any(|reg| {
-                                                    matches!(
-                                                        reg,
-                                                        cadmpeg_ir::features::profiles::SketchProfileRegion::Loops {
-                                                            loops,
-                                                        } if loops.holes().is_empty()
-                                                            && loops.outer() == *profile_idx
-                                                    )
-                                                })
-                                            })
+                                            && exp.iter().all(|region| cand_slice.contains(region))
                                     }
                                     _ => false,
                                 };
@@ -1164,7 +1143,7 @@ fn bind_one_extrude_profile_selection(
                     if let Some(profiles) = explicit_profiles {
                         let sketch_id = sketch_id.clone();
                         *profile = ProfileRef::Planar(
-                            match PlanarProfileRef::sketch_profiles(sketch_id, profiles) {
+                            match PlanarProfileRef::sketch_regions(sketch_id, profiles) {
                                 Ok(profile) => profile,
                                 Err(_) => PlanarProfileRef::Native(scope.id.clone()),
                             },
@@ -5323,8 +5302,6 @@ fn compact_profile_loop_selection(
     group: &DesignConstructionOperandGroup,
     resolution: &EntitySelectionPathResolution<'_>,
 ) -> Option<cadmpeg_ir::features::profiles::ProfileRef> {
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
-
     let mut selections = resolution
         .profile_curves
         .iter()
@@ -5340,30 +5317,7 @@ fn compact_profile_loop_selection(
     {
         return None;
     }
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) =
-        resolve_profile_curve_regions(group, resolution)?
-    else {
-        return None;
-    };
-    if regions
-        .iter()
-        .any(|region| matches!(region, SketchProfileRegion::Loops { loops } if !loops.holes().is_empty()))
-    {
-        return Some(ProfileRef::Planar(PlanarProfileRef::SketchRegions {
-            sketch,
-            regions,
-        }));
-    }
-    let profiles = regions
-        .iter()
-        .map(|region| match region {
-            SketchProfileRegion::Loops { loops } if loops.holes().is_empty() => Some(loops.outer()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    PlanarProfileRef::sketch_profiles(sketch, profiles)
-        .ok()
-        .map(ProfileRef::Planar)
+    resolve_profile_curve_regions(group, resolution)
 }
 
 fn resolve_profile_curve_arrangement_regions(
@@ -6208,13 +6162,15 @@ fn sketch_profile_member_entity<'a>(
     Some(entity.id())
 }
 
+/// The regions whose loops the counted member rings name. An exterior ring
+/// starts a region and each hole ring belongs to the region before it.
 fn resolved_sketch_profile_regions(
     stream: &str,
     profile: &DesignSketchProfileOperand,
     sketch: &cadmpeg_ir::sketches::Sketch,
     curve_identities: &[SketchCurveIdentity],
     sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
-) -> Option<Vec<u32>> {
+) -> Option<Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>> {
     let selection = profile.planar_region_selection()?;
     if selection.has_extended_incidence() {
         return None;
@@ -6222,7 +6178,7 @@ fn resolved_sketch_profile_regions(
     let Ok(owner_reference) = u32::try_from(profile.entity_id.suffix()) else {
         return None;
     };
-    let mut resolved = Vec::new();
+    let mut resolved: Vec<(u32, Vec<u32>)> = Vec::new();
     for region in selection.resolution_regions()? {
         let first_member = region.members.first()?;
         let first = sketch_profile_member_entity(
@@ -6255,15 +6211,28 @@ fn resolved_sketch_profile_regions(
                 return None;
             }
         }
-        let Ok(profile_index) = u32::try_from(profile_index) else {
-            return None;
-        };
-        if resolved.contains(&profile_index) {
-            return None;
+        let profile_index = u32::try_from(profile_index).ok()?;
+        if region.hole {
+            if resolved
+                .iter()
+                .any(|(_, holes)| holes.contains(&profile_index))
+            {
+                return None;
+            }
+            resolved.last_mut()?.1.push(profile_index);
+        } else {
+            if resolved.iter().any(|(outer, _)| *outer == profile_index) {
+                return None;
+            }
+            resolved.push((profile_index, Vec::new()));
         }
-        resolved.push(profile_index);
     }
-    (!resolved.is_empty()).then_some(resolved)
+    resolved
+        .into_iter()
+        .map(|(outer, holes)| {
+            cadmpeg_ir::features::profiles::SketchProfileRegion::loops(outer, holes).ok()
+        })
+        .collect()
 }
 
 fn explicit_region_matching_loop_index(
@@ -6294,20 +6263,6 @@ fn explicit_region_matching_loop_index(
     u32::try_from(index).ok()
 }
 
-fn explicit_region_agrees_with_candidate_region(
-    exp_members: &[&cadmpeg_ir::sketches::SketchEntityId],
-    cand_region: &cadmpeg_ir::features::profiles::SketchProfileRegion,
-    sketch: &cadmpeg_ir::sketches::Sketch,
-) -> bool {
-    match cand_region {
-        cadmpeg_ir::features::profiles::SketchProfileRegion::Loops { loops } => {
-            loops.holes().is_empty()
-                && explicit_region_matching_loop_index(exp_members, sketch) == Some(loops.outer())
-        }
-        cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed { .. } => false,
-    }
-}
-
 pub(in crate::design) fn planar_selection_agrees_with_region_operand(
     stream: &str,
     operand: &DesignSketchProfileOperand,
@@ -6316,7 +6271,7 @@ pub(in crate::design) fn planar_selection_agrees_with_region_operand(
     sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
     candidate: &cadmpeg_ir::features::profiles::PlanarProfileRef,
 ) -> bool {
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
+    use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 
     let Some(selection) = operand.planar_region_selection() else {
         return false;
@@ -6330,11 +6285,8 @@ pub(in crate::design) fn planar_selection_agrees_with_region_operand(
     let Ok(owner_reference) = u32::try_from(operand.entity_id.suffix()) else {
         return false;
     };
-    let mut explicit_regions = Vec::with_capacity(regions.len());
+    let mut explicit: Vec<(u32, Vec<u32>)> = Vec::new();
     for region in regions {
-        if region.members.is_empty() {
-            return false;
-        }
         let mut members = Vec::with_capacity(region.members.len());
         for member in &region.members {
             let Some(entity) = sketch_profile_member_entity(
@@ -6349,7 +6301,16 @@ pub(in crate::design) fn planar_selection_agrees_with_region_operand(
             };
             members.push(entity);
         }
-        explicit_regions.push(members);
+        let Some(index) = explicit_region_matching_loop_index(&members, sketch) else {
+            return false;
+        };
+        if !region.hole {
+            explicit.push((index, Vec::new()));
+        } else if let Some((_, holes)) = explicit.last_mut() {
+            holes.push(index);
+        } else {
+            return false;
+        }
     }
 
     match candidate {
@@ -6357,52 +6318,30 @@ pub(in crate::design) fn planar_selection_agrees_with_region_operand(
             sketch: cand_sketch,
             profiles,
         } => {
-            if cand_sketch != &sketch.id {
-                return false;
-            }
-            let profile_slice = profiles.as_slice();
-            if profile_slice.len() != explicit_regions.len() {
-                return false;
-            }
-            let mut exp_loops = Vec::with_capacity(explicit_regions.len());
-            for exp_members in &explicit_regions {
-                let Some(loop_idx) = explicit_region_matching_loop_index(exp_members, sketch)
-                else {
-                    return false;
-                };
-                if exp_loops.contains(&loop_idx) {
-                    return false;
-                }
-                exp_loops.push(loop_idx);
-            }
-            profile_slice.iter().all(|p| exp_loops.contains(p))
+            let mut loops = explicit
+                .iter()
+                .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes))
+                .collect::<Vec<_>>();
+            loops.sort_unstable();
+            let mut selected = profiles.iter().collect::<Vec<_>>();
+            selected.sort_unstable();
+            cand_sketch == &sketch.id && loops == selected
         }
         PlanarProfileRef::SketchRegions {
             sketch: cand_sketch,
             regions,
         } => {
-            if cand_sketch != &sketch.id {
+            let Some(explicit) = explicit
+                .into_iter()
+                .map(|(outer, holes)| SketchProfileRegion::loops(outer, holes).ok())
+                .collect::<Option<Vec<_>>>()
+            else {
                 return false;
-            }
-            let cand_slice = regions.as_slice();
-            if cand_slice.len() != explicit_regions.len() {
-                return false;
-            }
-            let mut matched = vec![false; cand_slice.len()];
-            for exp_members in &explicit_regions {
-                let Some(pos) = cand_slice.iter().enumerate().position(|(idx, cand_reg)| {
-                    !matched[idx]
-                        && explicit_region_agrees_with_candidate_region(
-                            exp_members,
-                            cand_reg,
-                            sketch,
-                        )
-                }) else {
-                    return false;
-                };
-                matched[pos] = true;
-            }
-            true
+            };
+            cand_sketch == &sketch.id
+                && explicit.len() == regions.len()
+                && explicit.iter().all(|region| regions.contains(region))
+                && regions.iter().all(|region| explicit.contains(region))
         }
         _ => false,
     }
@@ -6819,7 +6758,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         resolution.curve_identities,
                         resolution.sketch_entities,
                     )
-                    .and_then(|indices| PlanarProfileRef::sketch_profiles(sketch, indices).ok())
+                    .and_then(|regions| PlanarProfileRef::sketch_regions(sketch, regions).ok())
                     {
                         Some(selected) => Some(selected),
                         None => region_members::resolve(
@@ -6989,7 +6928,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     resolution.curve_identities,
                     resolution.sketch_entities,
                 )
-                .and_then(|indices| PlanarProfileRef::sketch_profiles(sketch_id, indices).ok());
+                .and_then(|regions| PlanarProfileRef::sketch_regions(sketch_id, regions).ok());
                 let Some(selected) = selected else {
                     losses.push(native_region_loss());
                     continue;

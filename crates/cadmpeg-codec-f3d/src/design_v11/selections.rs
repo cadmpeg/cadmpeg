@@ -7,9 +7,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Selection, SketchRegion, Witness,
 };
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
+use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) type Projected<T> = Result<T, &'static str>;
@@ -407,17 +407,6 @@ pub(super) fn stated(
     }
 }
 
-pub(super) fn profile(
-    value: &ProfileRef,
-    sketches: &[Sketch],
-    entities: &[SketchEntity],
-) -> Projected<OrderedSelection> {
-    match value {
-        ProfileRef::Planar(value) => planar(value, sketches, entities),
-        _ => Err("the spatial profile has no planar selection"),
-    }
-}
-
 pub(super) fn planar(
     value: &PlanarProfileRef,
     sketches: &[Sketch],
@@ -523,9 +512,49 @@ pub(super) fn planar(
             );
             Ok(result)
         }
-        PlanarProfileRef::SketchProfiles { .. } => Err("selected loops have no region nesting"),
+        PlanarProfileRef::SketchProfiles { sketch, profiles } => {
+            let source = sketches
+                .iter()
+                .find(|item| &item.id == sketch)
+                .ok_or("profile sketch absent")?;
+            let ([ring], [0]) = (source.profiles.as_slice(), profiles.as_slice()) else {
+                return Err("selected loops have no region nesting");
+            };
+            // A further curve can bound a hole of the loop.
+            if entities.iter().any(|entity| {
+                &entity.sketch == sketch
+                    && !entity.construction
+                    && !matches!(
+                        entity.geometry.definition(),
+                        SketchGeometryDefinition::Point { .. }
+                    )
+                    && !ring.iter().any(|usage| &usage.entity == entity.id())
+            }) {
+                return Err("selected loops have no region nesting");
+            }
+            selection(vec![loop_region(sketch, 0, &[])?])
+        }
         PlanarProfileRef::Faces(_) => Err("profile faces have no persistent input-state names"),
     }
+}
+
+/// The profile selection by its source record, within the sketch that holds it.
+pub(super) fn native_profile(
+    value: &PlanarProfileRef,
+    scope: Option<&crate::records::feature::scope::DesignParameterScope>,
+) -> Projected<OrderedSelection> {
+    let (
+        PlanarProfileRef::SketchProfiles { sketch, .. }
+        | PlanarProfileRef::SketchRegions { sketch, .. },
+        Some(scope),
+    ) = (value, scope)
+    else {
+        return unread(None);
+    };
+    selection(vec![named(
+        &scope.id,
+        Some(NativeOwner::Sketch(sketch.clone())),
+    )?])
 }
 
 #[cfg(test)]

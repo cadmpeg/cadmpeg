@@ -1846,7 +1846,16 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
         };
         assert_eq!(
             profile,
-            ProfileRef::Planar(PlanarProfileRef::sketch_profiles(sketch.id, vec![0, 1]).unwrap())
+            ProfileRef::Planar(
+                PlanarProfileRef::sketch_regions(
+                    sketch.id,
+                    vec![
+                        SketchProfileRegion::loops(0, vec![]).unwrap(),
+                        SketchProfileRegion::loops(1, vec![]).unwrap(),
+                    ]
+                )
+                .unwrap()
+            )
         );
     });
 }
