@@ -25,6 +25,8 @@ use crate::objects::parse_userdata;
 use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, Plane, UnitBinding};
 use crate::wire::{flag_i32, scaled_coordinate, uuid};
 
+pub(crate) mod layouts;
+
 const SETTINGS: u32 = 0x1000_0015;
 const NAMED_CPLANES: u32 = 0x2000_8035;
 const NAMED_VIEWS: u32 = 0x2000_8036;
@@ -60,6 +62,7 @@ struct ViewChild {
 enum ViewListKind {
     Named,
     Active,
+    Detail,
 }
 
 #[derive(Clone, Copy)]
@@ -73,6 +76,7 @@ impl ViewListKind {
         match self {
             Self::Named => "named",
             Self::Active => "active",
+            Self::Detail => "detail",
         }
     }
 }
@@ -84,7 +88,7 @@ impl Serialize for ViewListKind {
 }
 
 #[derive(Debug, Serialize)]
-struct ViewRecord {
+pub(crate) struct ViewRecord {
     id: String,
     source_offset: u64,
     list_kind: ViewListKind,
@@ -1172,11 +1176,52 @@ fn parse_view(
     slot: ViewListSlot,
     losses: &mut Vec<LossNote>,
 ) -> Result<ViewRecord, FramingError> {
+    let mut children = Vec::new();
+    let view = parse_view_children(
+        ctx,
+        data,
+        (record.body(), record.header_start),
+        archive,
+        scale,
+        slot,
+        (losses, &mut children),
+    )?;
+    let direct = direct_checksum_ranges(&record.body(), &children)?;
+    let checksum_warning = match verify_checksum_ranges(data, record, &direct)? {
+        ChecksumStatus::Mismatch { expected, actual } => Some(format!(
+            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
+            record.header_start, record.typecode
+        )),
+        _ => None,
+    };
+    if let Some(warning) = checksum_warning {
+        push_view_loss(
+            losses,
+            crate::loss::RhinoLossCode::IntegrityFailure,
+            record.header_start,
+            "VIEW/RECORD",
+            format_args!("{warning}"),
+        );
+    }
+    Ok(view)
+}
+
+/// Parses the children of a view record: those of a view list, or of a
+/// detail object. Adds the range of each child to `checksum_children`.
+fn parse_view_children(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+    (body, source_start): (std::ops::Range<usize>, usize),
+    archive: ArchiveVersion,
+    scale: MillimeterScale,
+    slot: ViewListSlot,
+    (losses, checksum_children): (&mut Vec<LossNote>, &mut Vec<std::ops::Range<usize>>),
+) -> Result<ViewRecord, FramingError> {
     let ViewListSlot {
         kind: list_kind,
         index: list_index,
     } = slot;
-    let mut offset = record.body().start;
+    let mut offset = body.start;
     let mut name = String::new();
     let mut target = None;
     let mut window_position = None;
@@ -1190,11 +1235,10 @@ fn parse_view(
     let mut trace_image = None;
     let mut wallpaper = None;
     let mut children = Vec::new();
-    let mut checksum_children = Vec::new();
     let mut parse_warnings = Vec::new();
     let mut terminated = false;
-    while offset < record.body().end {
-        let child = chunk_at(data, offset, record.body().end, archive, false)?;
+    while offset < body.end {
+        let child = chunk_at(data, offset, body.end, archive, false)?;
 
         checksum_children.push(child.range());
         if matches!(
@@ -1412,30 +1456,13 @@ fn parse_view(
     }
     if !terminated {
         return Err(FramingError::structural(
-            record.body().end,
+            body.end,
             "view is missing its end marker",
         ));
     }
-    let direct = direct_checksum_ranges(&record.body(), &checksum_children)?;
-    let checksum_warning = match verify_checksum_ranges(data, record, &direct)? {
-        ChecksumStatus::Mismatch { expected, actual } => Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            record.header_start, record.typecode
-        )),
-        _ => None,
-    };
-    if let Some(warning) = checksum_warning {
-        push_view_loss(
-            losses,
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            record.header_start,
-            "VIEW/RECORD",
-            format_args!("{warning}"),
-        );
-    }
     Ok(ViewRecord {
         id: view_record_id(list_kind, list_index),
-        source_offset: cadmpeg_core::decode::u64_from_index(record.header_start),
+        source_offset: cadmpeg_core::decode::u64_from_index(source_start),
         list_kind,
         list_index,
         name,
@@ -1681,11 +1708,66 @@ fn give_up_settings_record(
 }
 
 /// Installs saved and active view records with complete child accounting.
-pub(crate) fn install(
+/// The view records of a file, and what reading them cost.
+pub(crate) struct ViewTables {
+    views: Vec<ViewRecord>,
+    cplanes: Vec<NamedConstructionPlane>,
+    pub(crate) installed: NativeInstall,
+}
+
+impl ViewTables {
+    /// Stores the records in their native arenas.
+    pub(crate) fn store(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        ir: &mut CadIr,
+    ) -> Result<(), CodecError> {
+        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+        namespace.set_arena(ctx, "views", &self.views)?;
+        namespace.set_arena(ctx, "construction_planes", &self.cplanes)?;
+        Ok(())
+    }
+
+    pub(crate) fn record(&self, index: usize) -> &ViewRecord {
+        &self.views[index]
+    }
+
+    /// Reads the view state of the detail object at `source_order`, and keeps
+    /// it with the views of the file. Returns the index of its record.
+    pub(crate) fn read_detail(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        data: &[u8],
+        body: std::ops::Range<usize>,
+        archive: ArchiveVersion,
+        scale: MillimeterScale,
+        source_order: usize,
+    ) -> Result<usize, FramingError> {
+        let start = body.start;
+        let mut losses = Vec::new();
+        let view = parse_view_children(
+            ctx,
+            data,
+            (body, start),
+            archive,
+            scale,
+            ViewListSlot {
+                kind: ViewListKind::Detail,
+                index: source_order,
+            },
+            (&mut losses, &mut Vec::new()),
+        )?;
+        self.installed.losses.append(&mut losses);
+        self.views.push(view);
+        Ok(self.views.len() - 1)
+    }
+}
+
+/// Reads the named and active views and the named construction planes.
+pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &Scan<'_>,
-    ir: &mut CadIr,
-) -> Result<NativeInstall, CodecError> {
+) -> Result<ViewTables, CodecError> {
     let binding = UnitBinding::from_units(scan.metadata.settings.units.as_ref());
     let mut views = Vec::new();
     let mut cplanes = Vec::new();
@@ -1774,10 +1856,11 @@ pub(crate) fn install(
             }
         }
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
-    namespace.set_arena(ctx, "views", &views)?;
-    namespace.set_arena(ctx, "construction_planes", &cplanes)?;
-    Ok(installed)
+    Ok(ViewTables {
+        views,
+        cplanes,
+        installed,
+    })
 }
 
 #[cfg(test)]
@@ -1877,12 +1960,12 @@ mod tests {
     }
 
     fn install_views(scan: &crate::container::Scan<'_>) -> crate::container::NativeInstall {
-        super::install(
+        super::read(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
         )
-        .expect("install the views")
+        .expect("read the views")
+        .installed
     }
 
     /// `losses` is empty and `given_up` holds one part of `kind` at `offset`,
@@ -2000,12 +2083,7 @@ mod tests {
     #[test]
     fn malformed_active_view_install_retains_the_list() {
         let scan = view_scan(super::ACTIVE_VIEWS, true);
-        let installed = super::install(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
-        )
-        .expect("install the views");
+        let installed = install_views(&scan);
         assert_eq!(installed.opaque_records.len(), 1);
     }
 
