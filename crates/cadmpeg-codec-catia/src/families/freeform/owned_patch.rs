@@ -613,6 +613,7 @@ pub(super) fn append(
             patches,
             wires,
             body_roots: &sheets.roots,
+            containers: &sheets.containers,
             selected_face_count,
             selected_wire_count,
             unresolved_selected_groups: sheets.unresolved_selected_groups,

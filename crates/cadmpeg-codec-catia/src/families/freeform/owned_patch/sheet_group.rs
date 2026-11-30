@@ -291,6 +291,11 @@ struct Allocations {
     limit: usize,
 }
 
+struct GroupFaces {
+    faces: Vec<(usize, usize, bool)>,
+    containers: BTreeMap<usize, (usize, usize)>,
+}
+
 impl Allocations {
     fn read(bytes: &[u8], start: usize, end: Option<usize>) -> Self {
         let mut starts = Vec::new();
@@ -374,15 +379,17 @@ impl Allocations {
     }
 
     #[cfg(test)]
+    #[cfg(test)]
     fn faces(&self, bytes: &[u8], shells: &[usize]) -> Option<Vec<(usize, usize, bool)>> {
-        self.faces_in_range(bytes, shells, 0, self.limit)
+        self.faces_and_containers_in_range(bytes, shells, 0, self.limit)
+            .map(|group| group.faces)
     }
 
-    fn faces_from_group(
+    fn faces_and_containers_from_group(
         &self,
         bytes: &[u8],
         group: &ConsolidatedRecord,
-    ) -> Option<Vec<(usize, usize, bool)>> {
+    ) -> Option<GroupFaces> {
         let group_index = self
             .records
             .binary_search_by_key(&group.source_range().start, |r| r.source_range().start)
@@ -402,17 +409,18 @@ impl Allocations {
                         && payload(bytes, frame) == Some(&[0x81, 0x03, 0x05, 0x0d]))
             })
             .map_or(self.limit, |(index, _)| self.starts[index]);
-        self.faces_in_range(bytes, &shells, base, group_limit)
+        self.faces_and_containers_in_range(bytes, &shells, base, group_limit)
     }
 
-    fn faces_in_range(
+    fn faces_and_containers_in_range(
         &self,
         bytes: &[u8],
         shells: &[usize],
         base: usize,
         group_limit: usize,
-    ) -> Option<Vec<(usize, usize, bool)>> {
+    ) -> Option<GroupFaces> {
         let mut output = Vec::new();
+        let mut containers = BTreeMap::new();
         for (s, &rel_slot) in shells.iter().enumerate() {
             let slot = base.checked_add(rel_slot)?;
             let shell = self.starts.binary_search(&slot).ok()?;
@@ -427,12 +435,15 @@ impl Allocations {
                         return None;
                     }
                     let shell_refs = shell_container(payload(bytes, cframe)?)?;
-                    for shell_ref in shell_refs {
+                    for (shell_order, shell_ref) in shell_refs.into_iter().enumerate() {
                         let roster_idx = self.resolve(container, shell_ref, false)?;
                         let rframe = &self.records[roster_idx];
                         if rframe.class() != 0x61 || rframe.flag() != Flag::Flag03 {
                             return None;
                         }
+                        containers
+                            .entry(roster_idx)
+                            .or_insert((container, shell_order));
                         let rpayload = payload(bytes, rframe)?;
                         let (references, bits) =
                             sheet_references_with_flags(rpayload, rframe.family(), 1).or_else(
@@ -493,7 +504,10 @@ impl Allocations {
                 output.push((shell, face, bits[bit / 8] & (1 << (bit % 8)) != 0));
             }
         }
-        Some(output)
+        Some(GroupFaces {
+            faces: output,
+            containers,
+        })
     }
 
     fn backward_faces(
@@ -648,6 +662,7 @@ pub(super) struct Sheets {
     pub(super) members: SheetMembers,
     pub(super) selection: Option<SelectedGroups>,
     pub(super) roots: BodyRoots,
+    pub(super) containers: BTreeMap<(usize, usize), (usize, usize)>,
     pub(super) selected_face_count: usize,
     pub(super) unresolved_selected_groups: usize,
     pub(super) selected_wire_count: usize,
@@ -768,6 +783,7 @@ pub(super) fn patches(
         .as_ref()
         .map(|s| s.legacy_roots.clone())
         .unwrap_or_default();
+    let mut containers = BTreeMap::new();
     let mut sheet_members = SheetMembers::new();
     let mut allocation_starts = BTreeMap::new();
     let mut source_bytes = BTreeMap::new();
@@ -876,7 +892,7 @@ pub(super) fn patches(
         }
         let backward = backward_root(group, bytes);
         let mut end_anchored = backward;
-        let (run_key, alloc, members) = if backward {
+        let (run_key, alloc, members, group_containers) = if backward {
             let seed = records
                 .windows(3)
                 .find(|frames| {
@@ -896,7 +912,7 @@ pub(super) fn patches(
                 Some(group.source_range().end),
             ));
             let members = alloc.backward_faces(bytes, group);
-            (None, alloc, members)
+            (None, alloc, members, BTreeMap::new())
         } else {
             let run_start = *allocation_starts
                 .entry((source, group.source_range().start))
@@ -907,12 +923,20 @@ pub(super) fn patches(
             let alloc = Rc::clone(run_allocations.entry((source, run_start)).or_insert_with(
                 || Rc::new(Allocations::read(bytes, run_start, Some(bytes.len()))),
             ));
-            let members = alloc.faces_from_group(bytes, group);
-            if members.is_some() {
+            if let Some(GroupFaces {
+                faces: members,
+                containers: group_containers,
+            }) = alloc.faces_and_containers_from_group(bytes, group)
+            {
                 if payload(bytes, group).is_some_and(is_uncompressed_group) {
                     end_anchored = true;
                 }
-                (Some((source, run_start)), alloc, members)
+                (
+                    Some((source, run_start)),
+                    alloc,
+                    Some(members),
+                    group_containers,
+                )
             } else {
                 let group_index = alloc
                     .records
@@ -940,7 +964,7 @@ pub(super) fn patches(
                 }
                 let members = alloc.mixed_faces(bytes, group);
                 end_anchored = true;
-                (Some((source, run_start)), alloc, members)
+                (Some((source, run_start)), alloc, members, BTreeMap::new())
             }
         };
         let Some(members) = members else {
@@ -1033,6 +1057,13 @@ pub(super) fn patches(
                 forward,
             };
             roots.entry(member.body).or_default().insert(group_position);
+            if let Some(&(container_idx, shell_order)) = group_containers.get(&shell) {
+                if let Some(container_pos) = physical(alloc.records[container_idx].byte_offset()) {
+                    containers
+                        .entry(member.body)
+                        .or_insert((container_pos, shell_order));
+                }
+            }
             let owners = sheet_members
                 .entry((source, alloc.records[face].source_range().start))
                 .or_default();
@@ -1187,6 +1218,7 @@ pub(super) fn patches(
         members: sheet_members,
         selection: selected,
         roots,
+        containers,
         selected_face_count,
         unresolved_selected_groups,
         selected_wire_count,
@@ -1537,5 +1569,93 @@ mod tests {
         let slots = shell_slots(payload(&bytes, &group).expect("payload")).expect("slots");
         let alloc = Allocations::read(&bytes, start, Some(bytes.len()));
         assert_eq!(alloc.faces(&bytes, &slots), Some(vec![(2, 3, true)]));
+    }
+
+    #[test]
+    fn lump_containers_share_region_for_cavity_shells_and_separate_distinct_lumps() {
+        let mut bytes = vec![0xb2, 0x13, 0x5b, 33, 5, 0x81, 0x03];
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.push(1);
+        bytes.extend([0_u8; 24]);
+        bytes.extend([0xff, 0xff]);
+        let group = parse_consolidated_record(&bytes, 0, bytes.len()).expect("group");
+        // 0x65 lump referencing two 0x60 containers:
+        //   container 0 -> roster 0 (outer shell) + roster 1 (cavity shell)
+        //   container 1 -> roster 2 (disjoint lump shell)
+        let mut lump = vec![0xb2, 3, 0x65, 9, 5, 0x82, 0x03, 0x17];
+        lump.extend(2_u32.to_le_bytes());
+        lump.extend([0x03, 0x00]);
+        let mut c0 = vec![0xb2, 3, 0x60, 3, 5, 0x82, 0x03, 0x0b];
+        let mut r0 = vec![0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
+        let f0 = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
+        let mut r1 = vec![0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
+        let f1 = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
+        let mut c1 = vec![0xb2, 3, 0x60, 2, 5, 0x81, 0x03];
+        let mut r2 = vec![0xb2, 3, 0x61, 5, 5, 0x81, 0x03, 0x11, 0xff, 0xff];
+        let f2 = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x07, 0x03, 0x05];
+        // Note: each record has header weight 1, so record indices:
+        // 0: group, 1: lump, 2: c0, 3: r0, 4: f0, 5: r1, 6: f1, 7: c1, 8: r2, 9: f2
+        // lump children: 0 -> c0 (+1 => 0x03), 5 -> c1 (+6 => 0x17)
+        lump[6] = 0x03;
+        lump[7] = 0x17;
+        // c0 children: 0 -> r0 (+1 => 0x03), 2 -> r1 (+3 => 0x0b)
+        c0[6] = 0x03;
+        c0[7] = 0x0b;
+        // c1 child: 0 -> r2 (+1 => 0x03)
+        c1[6] = 0x03;
+        let _ = (&mut r0, &mut r1, &mut r2);
+        for frame in [lump.as_slice(), &c0, &r0, &f0, &r1, &f1, &c1, &r2, &f2] {
+            bytes.extend(frame);
+        }
+        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
+        let GroupFaces { faces, containers } = alloc
+            .faces_and_containers_from_group(&bytes, &group)
+            .expect("lump containers resolve");
+        assert_eq!(faces, vec![(3, 4, true), (5, 6, true), (8, 9, true)]);
+        assert_eq!(containers.get(&3), Some(&(2, 0)));
+        assert_eq!(containers.get(&5), Some(&(2, 1)));
+        assert_eq!(containers.get(&8), Some(&(7, 0)));
+    }
+
+    #[test]
+    fn failed_selected_wire_root_increments_unresolved_selected_groups() {
+        let mut bytes = Vec::new();
+        // Selected non-sheet 0x5b/13 wire root whose payload has no valid wire slots.
+        let wire_start = bytes.len();
+        bytes.extend([0xb2, 0x13, 0x5b, 2, 5, 0x80, 0x00]);
+        let wire_end = bytes.len();
+        let data = bytes.clone();
+        let extents = vec![vec![crate::wire::records::SourceExtent::within(
+            &data,
+            0,
+            data.len(),
+        )
+        .expect("extent")]];
+        let records = crate::wire::records::consolidated_records_in_sources(&data, &extents)
+            .expect("records");
+        let selection = crate::container::body_selection::BodySelection {
+            source: 0,
+            allocation_ends: vec![wire_end],
+        };
+        let mut ir = CadIr::empty();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let sheets = crate::test_support::with_service_context(|ctx| {
+            patches(
+                ctx,
+                &ir,
+                &super::super::Stream {
+                    data: &data,
+                    sources: &extents,
+                    records: &records,
+                    selection: Some(&selection),
+                },
+                &BTreeMap::new(),
+                &mut refusal,
+            )
+        })
+        .expect("sheets scan");
+        let _ = (wire_start, &mut ir);
+        assert_eq!(sheets.selected_wire_count, 0);
+        assert_eq!(sheets.unresolved_selected_groups, 1);
     }
 }

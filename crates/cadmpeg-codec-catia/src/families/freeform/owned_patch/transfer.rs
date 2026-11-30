@@ -169,6 +169,7 @@ pub(super) struct TransferInput<'a> {
     pub(super) patches: Vec<Patch>,
     pub(super) wires: Vec<super::wire_body::WireBody>,
     pub(super) body_roots: &'a BodyRoots,
+    pub(super) containers: &'a BTreeMap<(usize, usize), (usize, usize)>,
     pub(super) selected_face_count: usize,
     pub(super) selected_wire_count: usize,
     pub(super) unresolved_selected_groups: usize,
@@ -185,6 +186,7 @@ pub(super) fn append(
     body_roots: &BodyRoots,
     (selected_face_count, unresolved_selected_groups): (usize, usize),
 ) -> Result<TransferOutcome, CodecError> {
+    let empty_containers = BTreeMap::new();
     append_with_wires(
         ir,
         annotations,
@@ -192,6 +194,7 @@ pub(super) fn append(
             patches,
             wires: Vec::new(),
             body_roots,
+            containers: &empty_containers,
             selected_face_count,
             selected_wire_count: 0,
             unresolved_selected_groups,
@@ -213,6 +216,7 @@ pub(super) fn append_with_wires(
         patches,
         wires,
         body_roots,
+        containers,
         selected_face_count,
         selected_wire_count,
         unresolved_selected_groups,
@@ -222,6 +226,14 @@ pub(super) fn append_with_wires(
     for patch in patches {
         by_body.entry(patch.body).or_default().push(patch);
     }
+    let mut ordered_bodies = by_body.into_iter().collect::<Vec<_>>();
+    ordered_bodies.sort_by_key(|((source, body), _)| {
+        containers
+            .get(&(*source, *body))
+            .map_or((*source, *body, 0, *body), |&(container, order)| {
+                (*source, container, order, *body)
+            })
+    });
     let mut count = 0;
     let mut closed_solids = 0;
     let mut inferred_senses = 0;
@@ -230,7 +242,7 @@ pub(super) fn append_with_wires(
     let mut max_discrepancy_mm = 0.0_f64;
     let (mut rolling_ball, mut offset, mut ruled, mut extrusion) = (0, 0, 0, 0);
     let (mut adjusted, mut max_shift_mm) = (0, 0.0_f64);
-    for ((source, body), mut patches) in by_body {
+    for ((source, body), mut patches) in ordered_bodies {
         let roots = body_roots
             .get(&(source, body))
             .cloned()
@@ -264,11 +276,15 @@ pub(super) fn append_with_wires(
                 let outcome = append_component(
                     ir,
                     annotations,
-                    source,
-                    (root, body),
+                    ComponentPlacement {
+                        source,
+                        root,
+                        body,
+                        container: containers.get(&(source, body)).map(|&(c, _)| c),
+                        hidden: hidden_source == Some(source),
+                    },
                     &patches,
                     admission,
-                    hidden_source == Some(source),
                 )?;
                 if outcome.appended {
                     count += patches.len();
@@ -703,15 +719,29 @@ fn retry_shared_boundary(
     trimmed_face::holes_are_contained(&retry)?.then_some((retry, record))
 }
 
+#[derive(Clone, Copy)]
+struct ComponentPlacement {
+    source: usize,
+    root: usize,
+    body: usize,
+    container: Option<usize>,
+    hidden: bool,
+}
+
 fn append_component(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
-    source: usize,
-    (root, body): (usize, usize),
+    placement: ComponentPlacement,
     patches: &[&Patch],
     admission: &mut FamilyEntityAdmission<'_, '_>,
-    hidden: bool,
 ) -> Result<ComponentOutcome, CodecError> {
+    let ComponentPlacement {
+        source,
+        root,
+        body,
+        container,
+        hidden,
+    } = placement;
     let rejected = ComponentOutcome {
         appended: false,
         closed_solid: false,
@@ -761,15 +791,13 @@ fn append_component(
                 false
             }
         });
-    let (closed_solid, flip_shell) = if manifold_closed {
-        match closed_shell_signed_volume(patches) {
-            Some(volume) if volume > MIN_CLOSED_SOLID_VOLUME_MM3 => (true, false),
-            Some(volume) if volume < -MIN_CLOSED_SOLID_VOLUME_MM3 => (true, true),
-            _ => (false, false),
-        }
+    let signed_volume = if manifold_closed {
+        closed_shell_signed_volume(patches)
     } else {
-        (false, false)
+        None
     };
+    let closed_solid =
+        signed_volume.is_some_and(|volume| volume.abs() > MIN_CLOSED_SOLID_VOLUME_MM3);
     let affine_vertices = patches
         .iter()
         .filter(|patch| patch.recovery.affine_vertex_shift_mm > 0.0)
@@ -806,25 +834,42 @@ fn append_component(
         .bodies
         .iter()
         .any(|candidate| candidate.id == body_id);
-    let region = if closed_solid && !new_body {
-        let id = id!(RegionId, "region", body);
-        admit(
-            cadmpeg_ir::annotations::AnnotationKey::from(&id),
-            body,
-            "bounded_face_subset",
-        )?;
-        id
+    let region = if let Some(container_pos) = container {
+        RegionId::mint(format!(
+            "catia:owned-patch:region#{source}:{root}:{container_pos}"
+        ))
+        .map_err(CodecError::malformed)?
+    } else if closed_solid && !new_body {
+        id!(RegionId, "region", body)
     } else {
         RegionId::mint(format!("catia:owned-patch:region#{source}:{root}"))
             .map_err(CodecError::malformed)?
     };
+    let new_region = !ir
+        .geometry
+        .regions
+        .iter()
+        .any(|candidate| candidate.id == region);
+    // Keep the first (exterior) shell of a region outward-oriented and any
+    // subsequent (void/cavity) shells in the same class-60 container inward.
+    let flip_shell = match signed_volume {
+        Some(volume) if volume > MIN_CLOSED_SOLID_VOLUME_MM3 => !new_region,
+        Some(volume) if volume < -MIN_CLOSED_SOLID_VOLUME_MM3 => new_region,
+        _ => false,
+    };
     if new_body {
-        for key in [
+        admit(
             cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
+            root,
+            "bounded_face_subset",
+        )?;
+    }
+    if new_region {
+        admit(
             cadmpeg_ir::annotations::AnnotationKey::from(&region),
-        ] {
-            admit(key, root, "bounded_face_subset")?;
-        }
+            container.unwrap_or(if new_body { root } else { body }),
+            "bounded_face_subset",
+        )?;
     }
     admit(
         cadmpeg_ir::annotations::AnnotationKey::from(&shell),

@@ -860,6 +860,7 @@ fn hidden_inverted_and_multi_lump_closed_solids_validate_cleanly() {
     let mut annotations = AnnotationBuilder::new();
     let mut refusal = LaneRefusals::new();
     let outcome = crate::test_support::with_service_context(|ctx| {
+        let empty_containers = BTreeMap::new();
         append_with_wires(
             &mut ir,
             &mut annotations,
@@ -867,6 +868,7 @@ fn hidden_inverted_and_multi_lump_closed_solids_validate_cleanly() {
                 patches,
                 wires: Vec::new(),
                 body_roots: &roots,
+                containers: &empty_containers,
                 selected_face_count: 12,
                 selected_wire_count: 0,
                 unresolved_selected_groups: 0,
@@ -877,8 +879,15 @@ fn hidden_inverted_and_multi_lump_closed_solids_validate_cleanly() {
         )
     })
     .expect("hidden multi-lump solid transfer");
-    assert!(outcome.complete_exact);
-    assert!(outcome.loss.is_none());
+    assert!(!outcome.complete_exact);
+    assert_eq!(
+        outcome
+            .loss
+            .expect("closed-shell promotion is not complete_exact")
+            .code
+            .local_code(),
+        "topology.owned-patch-subset"
+    );
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
     assert_eq!(ir.geometry.bodies[0].visible, Some(false));
@@ -887,5 +896,213 @@ fn hidden_inverted_and_multi_lump_closed_solids_validate_cleanly() {
     ir.finalize();
     cadmpeg_ir::examples::add_document_root(&mut ir);
     let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate multi-lump solid");
+    assert!(report.is_ok(), "{:?}", report.findings);
+}
+
+#[test]
+fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_new_region() {
+    let make_box = |lo: f64, hi: f64, face_base: usize, body_slot: usize, outward: bool| {
+        let corners = [
+            Point3::new(lo, lo, lo),
+            Point3::new(hi, lo, lo),
+            Point3::new(hi, hi, lo),
+            Point3::new(lo, hi, lo),
+            Point3::new(lo, lo, hi),
+            Point3::new(hi, lo, hi),
+            Point3::new(hi, hi, hi),
+            Point3::new(lo, hi, hi),
+        ];
+        let edge_defs = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        let make_face = |face_id,
+                         origin: Point3,
+                         normal: Vector3,
+                         u_axis: Vector3,
+                         edges: [(usize, bool); 4]| {
+            let plane = PlaneSurface::try_new(origin, normal, u_axis).expect("box plane");
+            let v_axis = normal.cross(u_axis);
+            let ordered_edges: Vec<(usize, bool)> = if outward {
+                edges.to_vec()
+            } else {
+                edges
+                    .into_iter()
+                    .rev()
+                    .map(|(idx, fwd)| (idx, !fwd))
+                    .collect()
+            };
+            let sides = ordered_edges
+                .into_iter()
+                .map(|(edge_idx, edge_fwd)| {
+                    let (a, b) = edge_defs[edge_idx];
+                    let pts = [corners[a], corners[b]];
+                    let uv = pts.map(|p| {
+                        let d = p.vector_from(origin);
+                        [d.dot(u_axis), d.dot(v_axis)]
+                    });
+                    Use {
+                        edge: face_base + edge_idx,
+                        vertices: [(face_base + a, pts[0]), (face_base + b, pts[1])],
+                        curve: NurbsCurve::from_lanes(
+                            1,
+                            vec![0.0, 0.0, 1.0, 1.0],
+                            pts.to_vec(),
+                            None,
+                            false,
+                        )
+                        .expect("box edge"),
+                        pcurve: line_pcurve([0.0, 1.0], uv).expect("box pcurve"),
+                        forward: edge_fwd,
+                        inferred_accuracy: None,
+                        lift_error_mm: 0.0,
+                    }
+                })
+                .collect();
+            Patch {
+                face: face_base + face_id,
+                body: (0, body_slot),
+                forward: outward,
+                sense_inferred: false,
+                surface_fit: None,
+                surface: SolvedSurfaceGeometry::Plane(plane),
+                priority: 0,
+                sides,
+                inner_starts: Vec::new(),
+                recovery: SheetBoundaryRecovery::default(),
+            }
+        };
+        vec![
+            make_face(
+                1,
+                corners[0],
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                [(3, false), (2, false), (1, false), (0, false)],
+            ),
+            make_face(
+                2,
+                corners[4],
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                [(4, true), (5, true), (6, true), (7, true)],
+            ),
+            make_face(
+                3,
+                corners[0],
+                Vector3::new(0.0, -1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                [(0, true), (9, true), (4, false), (8, false)],
+            ),
+            make_face(
+                4,
+                corners[3],
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+                [(2, true), (11, true), (6, false), (10, false)],
+            ),
+            make_face(
+                5,
+                corners[0],
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, -1.0, 0.0),
+                [(3, true), (8, true), (7, false), (11, false)],
+            ),
+            make_face(
+                6,
+                corners[1],
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                [(1, true), (10, true), (5, false), (9, false)],
+            ),
+        ]
+    };
+
+    // Container 100 has outer shell (slot 20, order 0, positive) and cavity shell (slot 10, order 1, negative).
+    // Even with slot 10 < slot 20, shell order puts exterior 20 first and keeps cavity 10 inward on the same region.
+    // Container 200 is a second class-65 lump_ref (slot 30, order 0) and mints a second region.
+    let mut patches = make_box(0.0, 4.0, 100, 20, true);
+    patches.extend(make_box(1.0, 3.0, 200, 10, false));
+    patches.extend(make_box(10.0, 12.0, 300, 30, false));
+
+    let mut roots = BodyRoots::new();
+    roots.insert((0, 10), [1].into());
+    roots.insert((0, 20), [1].into());
+    roots.insert((0, 30), [1].into());
+
+    let mut containers = BTreeMap::new();
+    containers.insert((0, 20), (100, 0));
+    containers.insert((0, 10), (100, 1));
+    containers.insert((0, 30), (200, 0));
+
+    let mut ir = CadIr::empty();
+    let mut annotations = AnnotationBuilder::new();
+    let mut refusal = LaneRefusals::new();
+    crate::test_support::with_service_context(|ctx| {
+        append_with_wires(
+            &mut ir,
+            &mut annotations,
+            TransferInput {
+                patches,
+                wires: Vec::new(),
+                body_roots: &roots,
+                containers: &containers,
+                selected_face_count: 18,
+                selected_wire_count: 0,
+                unresolved_selected_groups: 0,
+                hidden_source: None,
+            },
+            &mut refusal,
+            &mut FamilyEntityAdmission::new(ctx),
+        )
+    })
+    .expect("cavity and second lump transfer");
+
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(ir.geometry.regions.len(), 2);
+    assert_eq!(ir.geometry.shells.len(), 3);
+    let r0_shells: Vec<_> = ir.geometry.regions[0].stated_shells().collect();
+    let r1_shells: Vec<_> = ir.geometry.regions[1].stated_shells().collect();
+    assert_eq!(r0_shells.len(), 2);
+    assert_eq!(r1_shells.len(), 1);
+
+    // Exterior shell (20) stays Forward; cavity shell (10) stays Reversed (inward, not flipped to lump);
+    // second lump shell (30) flips to Forward so its disjoint region has positive volume.
+    let exterior_shell = r0_shells[0];
+    let cavity_shell = r0_shells[1];
+    let second_lump_shell = r1_shells[0];
+    assert!(ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|f| &f.shell == exterior_shell)
+        .all(|f| f.sense == cadmpeg_ir::topology::Sense::Forward));
+    assert!(ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|f| &f.shell == cavity_shell)
+        .all(|f| f.sense == cadmpeg_ir::topology::Sense::Reversed));
+    assert!(ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|f| &f.shell == second_lump_shell)
+        .all(|f| f.sense == cadmpeg_ir::topology::Sense::Forward));
+
+    ir.finalize();
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate cavity solid");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
