@@ -80,13 +80,13 @@
 
 **Need.** A loft with one guide curve, a loft with a centreline, and a closed loft, each with a copy that moves the curve or changes the option.
 
-### DR-1031. Flat length of a bend by method
+### DR-1031. Flat length of a bend under the bend deduction method
 
-**Question.** How does a bend take its flat length from the neutral factor, the bend deduction or the bend allowance (§10.1)?
+**Question.** How does the flat length `B` of a bend zone under bend method `1` depend on the bend deduction, the bend radius and the material thickness (§10.1)?
 
-**Known.** The bend method selects the variable and a flange can hold its own method and values (§10.3). The method and the three values do not depend on the flange angle.
+**Known.** `B` is the same at flange angles 90 and 45 degrees. At one deduction value, one bend radius `r` and one thickness `t` it equals `2 * (r + t) - deduction`.
 
-**Need.** The flat pattern of the same flanges under each bend method, at two flange angles.
+**Need.** The flat pattern of a flange under method `1` at a second deduction value, and at a second bend radius or material thickness.
 
 ### DR-1055. Bend relief length and shape
 
