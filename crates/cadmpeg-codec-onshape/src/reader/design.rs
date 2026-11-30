@@ -16,14 +16,16 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
-use cadmpeg_ir::features::parameters::DesignParameter as SourceParameter;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
+use super::history::History;
+use super::parameter::{self, Kind, Parameter};
 use super::parameter_usage::ParameterUsage;
+use super::refusal::Reading;
 use super::{expression, features, id, push, topology, RollbackBar};
 use crate::loss::OnshapeLossCode;
 
@@ -43,7 +45,7 @@ pub(super) struct Source<'a> {
     pub(super) thin: Option<Value>,
     quantities: BTreeMap<&'static str, f64>,
     pub(super) legacy_loss: Option<LossNote>,
-    pub(super) parameters: Vec<SourceParameter>,
+    pub(super) parameters: Vec<Parameter>,
 }
 
 impl<'a> Source<'a> {
@@ -52,8 +54,7 @@ impl<'a> Source<'a> {
         ordinal: usize,
         thin: Option<Value>,
         usage: ParameterUsage<'a>,
-        model: &cadmpeg_ir::document::Model,
-        unresolved: &BTreeSet<String>,
+        history: &History,
     ) -> Self {
         let mut source = Self {
             record,
@@ -74,7 +75,7 @@ impl<'a> Source<'a> {
             let value = row
                 .get("expression")
                 .and_then(Value::as_str)
-                .and_then(|text| expression::evaluate(text, dimension, model, unresolved).ok())
+                .and_then(|text| expression::evaluate(text, dimension, history).ok())
                 .map(|evaluated| evaluated.value)
                 .or_else(|| expression::stored(row, dimension));
             if let Some(value) = value {
@@ -152,26 +153,22 @@ impl<'a> Source<'a> {
         Some(value)
     }
 
-    fn symmetric_extrude(&self) -> super::Mapping<bool> {
+    fn symmetric_extrude(&self) -> Reading<bool> {
         Ok(self.peek_flag("symmetric")?
             && matches!(self.peek_tag("endBound"), Some("BLIND" | "THROUGH_ALL")))
     }
 
-    fn peek_flag(&self, key: &str) -> Result<bool, String> {
+    fn peek_flag(&self, key: &str) -> Reading<bool> {
         features::enabled(self.record, key)
     }
 
-    fn flag(&self, key: &'static str) -> Result<bool, String> {
+    fn flag(&self, key: &'static str) -> Reading<bool> {
         let value = self.peek_flag(key)?;
         self.usage.account(&[key]);
         Ok(value)
     }
 
-    fn quantity<Q>(
-        &self,
-        key: &'static str,
-        convert: impl FnOnce(f64) -> Option<Q>,
-    ) -> Result<Q, String> {
+    fn quantity<Q>(&self, key: &'static str, convert: impl FnOnce(f64) -> Option<Q>) -> Reading<Q> {
         let value = self.quantity_value(key, convert)?;
         self.usage.account(&[key]);
         Ok(value)
@@ -181,12 +178,12 @@ impl<'a> Source<'a> {
         &self,
         key: &'static str,
         convert: impl FnOnce(f64) -> Option<Q>,
-    ) -> Result<Q, String> {
+    ) -> Reading<Q> {
         self.quantities
             .get(key)
             .copied()
             .and_then(convert)
-            .ok_or_else(|| format!("{key} has no resolved quantity in range"))
+            .ok_or_else(|| format!("{key} has no resolved quantity in range").into())
     }
 }
 
@@ -321,22 +318,15 @@ impl Source<'_> {
         }
     }
 
-    pub(super) fn prepare_quantities(
-        &mut self,
-        model: &cadmpeg_ir::document::Model,
-        unresolved: &BTreeSet<String>,
-    ) -> super::Mapping<()> {
+    pub(super) fn prepare_quantities(&mut self, history: &History) -> Reading<()> {
         let native = super::text(self.record, "featureId")?;
+        let owner = parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
             if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
                 continue;
             }
-            let parameter_id = id("parameter", &format!("{native}/{key}"));
-            if model
-                .parameters
-                .iter()
-                .any(|parameter| parameter.id.as_str() == parameter_id)
-            {
+            let id = parameter::mint(&format!("{native}/{key}"))?;
+            if history.parameters.iter().any(|known| known.id == id) {
                 continue;
             }
             let role =
@@ -351,8 +341,8 @@ impl Source<'_> {
                 key,
                 role,
                 dimension,
-                model,
-                unresolved,
+                history,
+                history.owned(Some(&owner)),
             )? {
                 self.parameters.push(parameter);
             }
@@ -379,6 +369,7 @@ pub(super) fn project(
     notes: &mut Vec<LossNote>,
     bar: &RollbackBar,
     sources: &Sources<'_>,
+    history: &History,
     inputs: &topology::Inputs<'_>,
 ) -> Result<Vec<(String, String)>, CodecError> {
     let mut thin_refused = Vec::new();
@@ -414,24 +405,18 @@ pub(super) fn project(
         .iter()
         .map(|entity| (entity.id.as_str(), entity.sketch.as_str()))
         .collect();
-    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::features::ParameterId> = ir
-        .model
+    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::features::ParameterId> = history
         .parameters
         .iter()
         .chain(sources.values().flat_map(|source| &source.parameters))
         .filter_map(|parameter| {
-            let role = parameter
-                .properties
-                .iter()
-                .find(|(key, _)| key.as_str() == "source_kind")?
-                .1;
-            Some((
-                (parameter.owner.as_ref()?.as_str(), role.as_str()),
-                &parameter.id,
-            ))
+            let Kind::Quantity(role) = parameter.kind else {
+                return None;
+            };
+            Some(((parameter.owner.as_ref()?.as_str(), role), &parameter.id))
         })
         .collect();
-    let (parameters, texts) = parameters::project(&ir.model.parameters, &definition, sources);
+    let (parameters, texts) = parameters::project(&history.parameters, &definition, sources);
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let mut designed = Vec::with_capacity(ir.model.features.len());
     let mut preceding = BTreeSet::new();
@@ -445,10 +430,9 @@ pub(super) fn project(
             entities: &stated_entities,
             preceding: &preceding,
             owned: &owned,
-            inputs: &ir.model.feature_input_topologies,
+            states: &history.states,
             arrangements: &arrangements,
             topology: inputs,
-            model: &ir.model,
         };
         let thin = source.and_then(|source| Some((source.thin.as_ref()?, source)));
         let typed = match thin {
@@ -509,7 +493,7 @@ pub(super) fn project(
         if let Some(source) = source.filter(|source| !features::is_custom(source.record)) {
             let assignment = source.kind() == Some("assignVariable")
                 && source.record["featureId"].as_str().is_some_and(|native| {
-                    ir.model
+                    history
                         .parameters
                         .iter()
                         .any(|p| p.id.as_str() == id("parameter", native))

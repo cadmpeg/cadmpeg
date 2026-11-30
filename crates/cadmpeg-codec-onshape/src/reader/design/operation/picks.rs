@@ -13,13 +13,16 @@ use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::features::evaluation::FeatureInputTopology;
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, SketchProfileRegion};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::Context;
 use crate::reader::derived::BooleanBody;
 use crate::reader::design::Source;
-use crate::reader::{features, query, rows, Mapping as SourceMapping};
+use crate::reader::refusal::Reading;
+use crate::reader::topology::{EdgeSample, InputState};
+use crate::reader::{features, query, rows};
 
 pub(in crate::reader::design) type Mapping<T> = Result<T, &'static str>;
 
@@ -55,7 +58,7 @@ pub(super) fn native(id: &str, within: Option<NativeOwner>) -> Mapping<Picked> {
 }
 
 /// The explicit ids in the query list, in source order.
-pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> SourceMapping<Vec<&'a str>> {
+pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
     let mut ids = Vec::new();
     let mut partial = false;
     for query in rows(features::parameter(source.record, key)?, "queries")? {
@@ -77,32 +80,28 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> SourceMapping<V
     Ok(ids)
 }
 
-pub(super) fn edge_picks(
-    ids: &[&str],
-    input: Option<&FeatureInputTopology>,
-) -> Mapping<Vec<Picked>> {
+pub(super) fn edge_picks(ids: &[&str], state: Option<&InputState>) -> Mapping<Vec<Picked>> {
     ids.iter()
         .map(|id| {
             let mut picked = native(id, None)?;
-            picked.witness = input
-                .and_then(|input| {
-                    input
-                        .edge_geometry
-                        .iter()
-                        .find(|sample| sample.edge.as_str() == *id)
-                })
-                .map(|sample| Witness {
-                    point: Some(sample.interior),
-                    direction: sample.tangent,
-                    endpoints: sample
-                        .start
-                        .zip(sample.end)
-                        .map(|(start, end)| [start, end]),
-                    ..Witness::default()
-                });
+            picked.witness = state
+                .and_then(|state| state.samples.iter().find(|sample| sample.edge == *id))
+                .map(witness);
             Ok(picked)
         })
         .collect()
+}
+
+fn witness(sample: &EdgeSample) -> Witness {
+    let point = |at: [f64; 3]| FinitePoint3::new(at.into());
+    Witness {
+        point: point(sample.interior),
+        direction: UnitVector3::new(sample.tangent.into()),
+        endpoints: point(sample.start)
+            .zip(point(sample.end))
+            .map(|(start, end)| [start, end]),
+        ..Witness::default()
+    }
 }
 
 pub(super) fn blend<O: MemberOrder>(
@@ -144,10 +143,10 @@ pub(super) fn blend<O: MemberOrder>(
 pub(super) fn selected<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,
-) -> SourceMapping<Selection<O>> {
+) -> Reading<Selection<O>> {
     let ids = ids(source, key)?;
     if ids.is_empty() {
-        return Err(format!("{key} has no selected ids"));
+        return Err(format!("{key} has no selected ids").into());
     }
     Ok(named_ids(ids)?)
 }

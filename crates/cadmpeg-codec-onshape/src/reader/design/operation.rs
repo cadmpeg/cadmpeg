@@ -35,7 +35,9 @@ use serde_json::Value;
 
 use super::Source;
 use crate::loss::OnshapeLossCode;
-use crate::reader::{features, Mapping as SourceMapping};
+use crate::reader::features;
+use crate::reader::refusal::{Cause, Reading, Refusal};
+use crate::reader::topology::InputState;
 
 mod dressup;
 pub(in crate::reader::design) mod picks;
@@ -57,19 +59,17 @@ pub(super) struct Context<'c, 'a> {
     /// input's `FeatureScript` role.
     pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
     /// The stored input states of the features.
-    pub(super) inputs: &'c [cadmpeg_ir::features::evaluation::FeatureInputTopology],
+    pub(super) states: &'c [InputState],
     /// The sketch arrangements built so far.
     pub(super) arrangements: &'c cadmpeg_ir::design::regions::Arrangements,
     pub(super) topology: &'c crate::reader::topology::Inputs<'a>,
-    pub(super) model: &'c cadmpeg_ir::document::Model,
 }
 
 impl Context<'_, '_> {
-    fn input(
-        &self,
-        model: &v10::Feature,
-    ) -> Option<&cadmpeg_ir::features::evaluation::FeatureInputTopology> {
-        self.inputs.iter().find(|input| input.input_of == model.id)
+    fn state(&self, model: &v10::Feature) -> Option<&InputState> {
+        self.states
+            .iter()
+            .find(|state| state.feature == model.id.as_str())
     }
 
     /// The parameter `feature` owns for the first of `roles` it states.
@@ -230,7 +230,7 @@ pub(super) fn project(
             _ => None,
         };
         if let Some(typed) = typed {
-            return typed.map_err(|reason| unresolved(kind, None, &reason));
+            return typed.map_err(|refusal| unresolved(kind, None, &refusal.reason));
         }
     }
     if let Some(result) = sketch_from_record(model, kind, context) {
@@ -320,7 +320,7 @@ fn unresolved(kind: Option<&str>, family: Option<OperationFamily>, reason: &str)
     }
 }
 
-fn boolean(source: &Source<'_>) -> SourceMapping<Boolean> {
+fn boolean(source: &Source<'_>) -> Reading<Boolean> {
     let op = match source.tag("operationType") {
         Some("NEW") => {
             source.usage.account(&["defaultScope", "booleanScope"]);
@@ -337,11 +337,7 @@ fn boolean(source: &Source<'_>) -> SourceMapping<Boolean> {
     })
 }
 
-fn targets(
-    source: &Source<'_>,
-    default: &'static str,
-    key: &'static str,
-) -> SourceMapping<Targets> {
+fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Reading<Targets> {
     if source.flag(default)? || features::parameter(source.record, default).is_err() {
         source.usage.account(&[key]);
         return Ok(Targets::All);
@@ -360,14 +356,10 @@ fn source_profile(
     source: &Source<'_>,
     key: &'static str,
     context: &Context<'_, '_>,
-) -> SourceMapping<cadmpeg_ir::design::selection::OrderedSelection> {
-    let profile: PlanarProfileRef = json::from_value(features::profile(
-        source.record,
-        key,
-        context.model,
-        context.topology,
-    )?)
-    .map_err(|error| format!("{key}: {error}"))?;
+) -> Reading<cadmpeg_ir::design::selection::OrderedSelection> {
+    let profile: PlanarProfileRef =
+        json::from_value(features::profile(source.record, key, context.topology)?)
+            .map_err(|error| format!("{key}: {error}"))?;
     let picks = picks::profile(&profile, context)?;
     source.usage.account(&[key]);
     Ok(picks)
@@ -377,9 +369,9 @@ fn signed<Q>(
     source: &Source<'_>,
     key: &'static str,
     parameter: Option<ParameterId>,
-    literal: impl FnOnce() -> SourceMapping<Q>,
+    literal: impl FnOnce() -> Reading<Q>,
     reverse: bool,
-) -> SourceMapping<Dimension<Q>> {
+) -> Reading<Dimension<Q>> {
     let dimension = match parameter {
         Some(id) if reverse => Dimension::Negated(id),
         Some(id) => Dimension::Parameter(id),
@@ -393,7 +385,7 @@ fn extrude(
     feature: &v10::Feature,
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+) -> Reading<FeatureOperation> {
     let body = match source.tag("bodyType") {
         Some("SOLID") => BodyForm::Solid,
         Some("SURFACE") => BodyForm::Sheet,
@@ -719,7 +711,7 @@ fn revolve(
     feature: &v10::Feature,
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+) -> Reading<FeatureOperation> {
     if source.tag("bodyType") != Some("SOLID") {
         return Err("bodyType is outside the solid revolve form".into());
     }
@@ -744,10 +736,9 @@ fn revolve(
     let axis: RevolutionAxis = json::from_value(if sketch_axis {
         features::sketch_axis(source.record, &context.topology.sketches.borrow())?
     } else {
-        context
-            .topology
-            .load(source.ordinal, source.record)?
-            .axis(source.record, "axis")?
+        features::load(context.topology, source.ordinal, source.record)?
+            .axis(source.record, "axis")
+            .map_err(|reason| Refusal::new(Cause::Axis, reason))?
     })
     .map_err(|error| format!("axis: {error}"))?;
     let axis = axis_construction(&axis)?;
@@ -954,7 +945,7 @@ fn sweep(
     feature: &v10::Feature,
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+) -> Reading<FeatureOperation> {
     crate::reader::sweep::validate_record(source.record)?;
     if source.tag("bodyType") != Some("SOLID") {
         return Err("bodyType is outside the solid sweep form".into());
@@ -974,7 +965,7 @@ fn sweep(
     ]);
     source.usage.ignore_false(&["extendToFullPath"]);
     let (profile, path) =
-        crate::reader::sweep::operands(source.record, "profiles", context.model, context.topology)?;
+        crate::reader::sweep::operands(source.record, "profiles", context.topology)?;
     let profile = json::from_value(profile).map_err(|error| format!("profiles: {error}"))?;
     let mut path: PathRef = json::from_value(path).map_err(|error| format!("path: {error}"))?;
     if let PathRef::SketchCurves { curves, .. } = &mut path {
@@ -1007,9 +998,7 @@ fn sweep(
         )?)),
         Some("LOCK_DIRECTION") => {
             let axis: RevolutionAxis = json::from_value(
-                context
-                    .topology
-                    .load(source.ordinal, source.record)?
+                features::load(context.topology, source.ordinal, source.record)?
                     .axis(source.record, "lockDirectionQuery")?,
             )
             .map_err(|error| format!("lockDirectionQuery: {error}"))?;
@@ -1044,7 +1033,7 @@ fn sweep(
     let scaling = source
         .flag("hasScale")?
         .then(|| {
-            Ok::<_, String>(ScalingLaw::Law(Law::Linear {
+            Ok::<_, Refusal>(ScalingLaw::Law(Law::Linear {
                 start: Some(Dimension::Literal(FiniteReal::ONE)),
                 end: Some(signed(
                     source,
@@ -1093,10 +1082,7 @@ fn sweep(
     })))
 }
 
-fn combine(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> crate::reader::Mapping<FeatureOperation> {
+fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let crate::reader::derived::BooleanInputs {
         operation,
         keep,
@@ -1130,7 +1116,7 @@ fn combine(
     })))
 }
 
-fn linked(source: &Source<'_>) -> crate::reader::Mapping<FeatureOperation> {
+fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
     use cadmpeg_ir::design::feature::{Link, StoredOrigin};
     use cadmpeg_ir::design::selection::DefinitionRef;
 

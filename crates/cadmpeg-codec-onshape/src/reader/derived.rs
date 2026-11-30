@@ -9,6 +9,8 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::history::History;
+use super::refusal::{Cause, Control, Reading, Refusal};
 use super::{definition, features, id, rows, text, topology, Mapping, Report, Session};
 use crate::error::Error;
 
@@ -455,7 +457,18 @@ pub(super) struct BooleanInputs<'a> {
     pub tools: Vec<BooleanBody<'a>>,
 }
 
+/// The operands of the Boolean `feature`.
 pub(super) fn boolean_inputs<'a>(
+    feature: &'a Value,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+    usage: Option<&super::parameter_usage::ParameterUsage<'_>>,
+) -> Reading<BooleanInputs<'a>> {
+    read_boolean(feature, ordinal, inputs, usage)
+        .map_err(|reason| Refusal::new(Cause::BooleanBodies, reason))
+}
+
+fn read_boolean<'a>(
     feature: &'a Value,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
@@ -579,8 +592,8 @@ pub(super) fn boolean(
     feature: &Value,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
-    model: &cadmpeg_ir::document::Model,
-) -> Mapping<Value> {
+    history: &History,
+) -> Reading<Value> {
     let BooleanInputs {
         operation,
         keep,
@@ -588,32 +601,35 @@ pub(super) fn boolean(
         tools,
     } = boolean_inputs(feature, ordinal, inputs, None)?;
     if target.is_empty() {
-        return Err(format!(
-            "a {operation} Boolean combines its {} tool bodies as peers; the combine form names one target body, so the operands cannot be stated",
-            tools.len()
+        return Err(Refusal::control(
+            Control::PeerCombine,
+            format!(
+                "a {operation} Boolean combines its {} tool bodies as peers; the combine form names one target body, so the operands cannot be stated",
+                tools.len()
+            ),
         ));
     }
     let generated = |selected: Vec<BooleanBody<'_>>| -> Mapping<Value> {
         let mut references = Vec::new();
         for body in selected {
             let local = id("body", body.native);
-            let owners: Vec<_> = model
-                .feature_result_topologies
+            let owners: Vec<_> = history
+                .results
                 .iter()
-                .filter(|state| state.bodies().iter().any(|body| body.as_str() == local))
+                .filter(|result| result.bodies.contains(&local))
                 .collect();
             let [owner] = owners.as_slice() else {
                 return Err(
                     "a Boolean body cannot be tied uniquely to an earlier feature result".into(),
                 );
             };
-            if owner.output_of.as_str() != body.producer {
+            if owner.feature != body.producer {
                 return Err(
                     "the Boolean body producer disagrees with its stored rollback transition"
                         .into(),
                 );
             }
-            references.push(json!({"feature":owner.output_of,"local_id":local}));
+            references.push(json!({"feature":owner.feature,"local_id":local}));
         }
         Ok(
             json!({"kind":"generated","value":{"bodies":references,"native":serde_json::to_string(feature).map_err(|e|e.to_string())?}}),

@@ -20,7 +20,8 @@ use cadmpeg_ir::scalar::{InteriorAngle, Length, PositiveLength};
 use super::picks::{self, Mapping};
 use super::{bound, signed, Context};
 use crate::reader::design::Source;
-use crate::reader::{features, Mapping as SourceMapping};
+use crate::reader::features;
+use crate::reader::refusal::{Reading, Refusal};
 use serde_json::Value;
 
 /// The assumption a chamfer with two setbacks states: the first lies on
@@ -46,7 +47,7 @@ pub(super) fn fillet(
     model: &v10::Feature,
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+) -> Reading<FeatureOperation> {
     if source.tag("filletType").is_some_and(|kind| kind != "EDGE")
         || source.tag("crossSection") != Some("CIRCULAR")
     {
@@ -91,7 +92,7 @@ pub(super) fn fillet(
     if source.peek_flag("smoothCorners") == Ok(false) {
         source.usage.account(&["smoothCornerExceptions"]);
     }
-    let input = context.input(model);
+    let input = context.state(model);
     let ids = picks::ids(source, "entities")?;
     let seeds = picks::edge_picks(&ids, input)?;
     if seeds.is_empty() {
@@ -165,7 +166,7 @@ pub(super) fn chamfer(
     model: &v10::Feature,
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> SourceMapping<(FeatureOperation, bool)> {
+) -> Reading<(FeatureOperation, bool)> {
     let length = |key, role| {
         signed(
             source,
@@ -222,7 +223,7 @@ pub(super) fn chamfer(
             ChamferMeasure::Native(text(other)?)
         }
     };
-    let input = context.input(model);
+    let input = context.state(model);
     let ids = picks::ids(source, "entities")?;
     if ids.is_empty() {
         return Err("entities names no edges".into());
@@ -291,7 +292,7 @@ pub(super) fn shell(
     model: &v10::Feature,
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+) -> Reading<FeatureOperation> {
     if !features::shell_record_valid(source.record) {
         return Err("a parameter is outside the shell definition".into());
     }
@@ -334,7 +335,7 @@ pub(super) fn hole(
     model: &v10::Feature,
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+) -> Reading<FeatureOperation> {
     let source_standard = features::parameter(source.record, "standardTappedOrClearance")
         .ok()
         .and_then(|parameter| parameter.get("value"))
@@ -579,13 +580,13 @@ fn standard(
     model: &v10::Feature,
     context: &Context<'_, '_>,
     options: &mut NativeOptions,
-) -> SourceMapping<(Option<StandardSize>, Option<ThreadSpec>)> {
+) -> Reading<(Option<StandardSize>, Option<ThreadSpec>)> {
     let get = |key| table.get(key).and_then(Value::as_str);
     let flag = |key| {
         table
             .get(key)
             .and_then(Value::as_bool)
-            .ok_or_else(|| format!("the standard table does not state {key}"))
+            .ok_or_else(|| Refusal::from(format!("the standard table does not state {key}")))
     };
     let kind = get("type").ok_or("the hole standard has no type")?;
     let standard = StandardSize {

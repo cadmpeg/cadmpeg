@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
-use cadmpeg_ir::document::Model;
 use cadmpeg_ir::sketches::SketchGeometryDefinition;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use super::refusal::{Cause, Control, Reading, Refusal};
 use super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
 use super::{definition, features, regions, rows, text, topology, Mapping};
 
@@ -42,15 +42,18 @@ const PARAMETER_IDS: &[&str] = &[
 ];
 const PATH_CONNECTION_ROUNDOFF_FACTOR: f64 = 64.0;
 const PATH_CONNECTION_WORK_LIMIT: usize = 1_000_000;
-pub(super) const PATH_BUDGET_EXHAUSTED: &str =
-    "the sweep path connectivity work budget is exhausted";
 
-pub(super) fn validate_record(feature: &Value) -> Mapping<()> {
+/// Refuse a record whose parameter list has no sweep form.
+pub(super) fn validate_record(feature: &Value) -> Reading<()> {
+    read_record(feature).map_err(|refusal| Refusal::new(Cause::Parameters, refusal))
+}
+
+fn read_record(feature: &Value) -> Reading<()> {
     let mut seen = BTreeSet::new();
     for row in rows(feature, "parameters")? {
         let key = text(row, "parameterId")?;
         if !seen.insert(key) {
-            return Err(format!("parameter {key} repeats"));
+            return Err(format!("parameter {key} repeats").into());
         }
         match key {
             "bodyType"
@@ -70,7 +73,7 @@ pub(super) fn validate_record(feature: &Value) -> Mapping<()> {
             | "booleanSurfaceScope" => {
                 for query in rows(row, "queries")? {
                     if !query.is_object() {
-                        return Err(format!("parameter {key} has a malformed query"));
+                        return Err(format!("parameter {key} has a malformed query").into());
                     }
                     if query.get("queryString").is_some() {
                         let source = text(query, "queryString")?;
@@ -83,7 +86,9 @@ pub(super) fn validate_record(feature: &Value) -> Mapping<()> {
                             .as_array()
                             .is_some_and(|ids| ids.iter().all(Value::is_string))
                         {
-                            return Err(format!("parameter {key} has malformed deterministic ids"));
+                            return Err(
+                                format!("parameter {key} has malformed deterministic ids").into()
+                            );
                         }
                     }
                 }
@@ -110,17 +115,20 @@ pub(super) fn validate_record(feature: &Value) -> Mapping<()> {
     Ok(())
 }
 
-pub(super) fn map(feature: &Value, model: &Model, inputs: &topology::Inputs<'_>) -> Mapping<Value> {
+pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Value> {
     for row in rows(feature, "parameters")? {
         let key = text(row, "parameterId")?;
         if !PARAMETER_IDS.contains(&key) {
-            return Err(format!("sweep parameter {key} is not supported yet"));
+            return Err(format!("sweep parameter {key} is not supported yet").into());
         }
         if key == "profileControl" && text(row, "value")? != "NONE" {
-            return Err("this sweep profile control is not supported yet".into());
+            return Err(Refusal::control(
+                Control::SweepProfile,
+                "this sweep profile control is not supported yet",
+            ));
         }
         if matches!(key, "lockFaces" | "lockDirectionQuery") && !rows(row, "queries")?.is_empty() {
-            return Err(format!("sweep {key} is not supported yet"));
+            return Err(format!("sweep {key} is not supported yet").into());
         }
     }
     if features::value(feature, "bodyType") != Some("SOLID") {
@@ -130,20 +138,26 @@ pub(super) fn map(feature: &Value, model: &Model, inputs: &topology::Inputs<'_>)
         features::value(feature, "operationType"),
         Some("NEW" | "ADD")
     ) {
-        return Err("this sweep Boolean operation is not supported yet".into());
+        return Err(Refusal::control(
+            Control::SweepBoolean,
+            "this sweep Boolean operation is not supported yet",
+        ));
     }
-    for key in [
-        "pathOppositeDirection",
-        "extendToFullPath",
-        "hasTwist",
-        "hasScale",
-        "trimEnds",
+    for (key, cause) in [
+        ("pathOppositeDirection", Cause::Other),
+        ("extendToFullPath", Cause::Other),
+        ("hasTwist", Cause::Control(Control::SweepTwist)),
+        ("hasScale", Cause::Control(Control::SweepScale)),
+        ("trimEnds", Cause::Other),
     ] {
         if features::enabled(feature, key)? {
-            return Err(format!("sweep {key} is not supported yet"));
+            return Err(Refusal::new(
+                cause,
+                format!("sweep {key} is not supported yet"),
+            ));
         }
     }
-    let (profile, path) = operands(feature, "profiles", model, inputs)?;
+    let (profile, path) = operands(feature, "profiles", inputs)?;
     Ok(definition(
         "sweep",
         json!({
@@ -158,10 +172,23 @@ pub(super) fn map(feature: &Value, model: &Model, inputs: &topology::Inputs<'_>)
 pub(super) fn operands(
     feature: &Value,
     profile_key: &str,
-    model: &Model,
     inputs: &topology::Inputs<'_>,
-) -> Mapping<(Value, Value)> {
-    let profile = features::profile(feature, profile_key, model, inputs)?;
+) -> Reading<(Value, Value)> {
+    read_operands(feature, profile_key, inputs).map_err(|refusal| {
+        if refusal.cause == Cause::PathBudget {
+            refusal
+        } else {
+            Refusal::new(Cause::SweepOperands, refusal)
+        }
+    })
+}
+
+fn read_operands(
+    feature: &Value,
+    profile_key: &str,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<(Value, Value)> {
+    let profile = features::profile(feature, profile_key, inputs)?;
     let sketches = inputs.sketches.borrow();
     let selected = features::sketch_entities_in_order(
         features::queries(feature, "path")?,
@@ -212,13 +239,16 @@ fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
     regions::curve_endpoints(&json!({"geometry": entity.geometry.json()}))
 }
 
-fn order_path(entities: &[Value], sketches: &[SolvedSketch]) -> Mapping<Vec<Value>> {
+fn order_path(entities: &[Value], sketches: &[SolvedSketch]) -> Reading<Vec<Value>> {
     if entities
         .len()
         .checked_mul(entities.len())
         .is_none_or(|n| n > PATH_CONNECTION_WORK_LIMIT)
     {
-        return Err(PATH_BUDGET_EXHAUSTED.into());
+        return Err(Refusal::new(
+            Cause::PathBudget,
+            "the sweep path connectivity work budget is exhausted",
+        ));
     }
     let ends = entities
         .iter()

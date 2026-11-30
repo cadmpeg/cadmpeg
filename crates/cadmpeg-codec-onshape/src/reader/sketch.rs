@@ -4,16 +4,17 @@ const POINT_U_TOLERANCE: f64 = 1e-6;
 const POINT_V_TOLERANCE: f64 = 1e-6;
 const EPS_FRAME_X_IN_PLANE: f64 = 64.0 * f64::EPSILON;
 const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use serde_json::Value;
 
+use super::expression::Dimension;
+use super::history::{History, Staged};
+use super::parameter::{self as quantities, Kind, Parameter, Row};
+use super::refusal::{Reading, Refusal};
 use super::Report;
 use super::{
     coordinate, definition,
@@ -29,11 +30,13 @@ pub(in crate::reader) use record::{
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
     feature: &Value,
-    face: &dyn Fn(&str) -> Mapping<Value>,
-    datum: &dyn Fn(&str) -> Mapping<Value>,
-) -> Mapping<Value> {
+    face: &dyn Fn(&str) -> Reading<Value>,
+    datum: &dyn Fn(&str) -> Reading<Value>,
+) -> Reading<Value> {
     let [query] = queries(feature, "sketchPlane")? else {
-        return Err("multiple sketch planes are not supported yet".into());
+        return Err(Refusal::form(
+            "multiple sketch planes are not supported yet",
+        ));
     };
     if query.get("deterministicIds").is_some() {
         for native in rows(query, "deterministicIds")? {
@@ -46,9 +49,11 @@ pub(super) fn frame(
         .get("deterministicIds")
         .and_then(Value::as_array)
         .filter(|ids| !ids.is_empty());
-    let face_frame = || -> Mapping<Value> {
+    let face_frame = || -> Reading<Value> {
         let [native] = deterministic.map(Vec::as_slice).unwrap_or_default() else {
-            return Err("a sketch on more than one face is not supported yet".into());
+            return Err(Refusal::form(
+                "a sketch on more than one face is not supported yet",
+            ));
         };
         let support = face(native.as_str().ok_or("a sketch face id is not a string")?)?;
         // Without a stored plane object the face closure returns the frame admitted from
@@ -56,7 +61,7 @@ pub(super) fn frame(
         if feature.get("plane").is_none() && support.get("u_axis").is_some() {
             return Ok(support);
         }
-        attachment_frame(feature, &support)
+        Ok(attachment_frame(feature, &support)?)
     };
     let plane = if query
         .get("queryString")
@@ -74,7 +79,7 @@ pub(super) fn frame(
             return if deterministic.is_some() {
                 face_frame()
             } else {
-                stored_frame(feature)
+                Ok(stored_frame(feature)?)
             };
         }
         if resolved.get("queryType").and_then(Value::as_str) != Some("DUMMY") {
@@ -119,7 +124,7 @@ pub(super) fn frame(
                     && query_string.trim_end_matches(';')
                         == format!("qCreatedBy(makeId(\"{name}\"),EntityType.FACE)")
             })
-            .ok_or("the sketch plane query is not supported yet")?
+            .ok_or_else(|| Refusal::form("the sketch plane query is not supported yet"))?
             .to_owned()
     };
     let (normal, u_axis) = match plane.as_str() {
@@ -129,7 +134,7 @@ pub(super) fn frame(
         _ => {
             let support = datum(&plane)?;
             return if feature.get("plane").is_some() {
-                attachment_frame(feature, &support)
+                Ok(attachment_frame(feature, &support)?)
             } else {
                 Ok(support)
             };
@@ -137,7 +142,7 @@ pub(super) fn frame(
     };
     let support = json!({"origin": topology::point([0.0; 3]), "normal": topology::point(normal), "u_axis": topology::point(u_axis)});
     if feature.get("plane").is_some() {
-        attachment_frame(feature, &support)
+        Ok(attachment_frame(feature, &support)?)
     } else {
         Ok(support)
     }
@@ -367,10 +372,10 @@ pub(super) fn map(
     feature: &Value,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
-    model: &mut Model,
+    history: &History,
+    staged: &mut Staged,
     report: &mut Report,
-    unresolved: &BTreeSet<String>,
-) -> Mapping<Value> {
+) -> Reading<Value> {
     if feature.get("btType").and_then(Value::as_str) != Some("BTMSketch-151") {
         return Err("only planar sketches are supported yet".into());
     }
@@ -387,12 +392,12 @@ pub(super) fn map(
             let Some(stored) = inputs.sketch_plane(native)? else {
                 return Ok(support);
             };
-            attachment_frame(&json!({"plane":stored}), &support)
+            Ok(attachment_frame(&json!({"plane":stored}), &support)?)
         },
         &|native| {
-            let frame = super::planes::created(model, native)?;
+            let frame = history.plane(native)?;
             created_plane.set(true);
-            Ok(frame)
+            Ok(frame.json())
         },
     )?;
     if feature.get("plane").is_none() && created_plane.get() {
@@ -522,15 +527,19 @@ pub(super) fn map(
         relations: Vec::new(),
         unread: false,
     };
-    for constraint in optional_rows(feature, "constraints")? {
+    let scope = DimensionScope {
+        native,
+        ordinal,
+        history,
+    };
+    for (index, constraint) in optional_rows(feature, "constraints")?.iter().enumerate() {
         let stated = constraint_row(
-            constraint,
-            native,
+            (constraint, index),
+            &scope,
             &plane,
             &loci,
             &sketch.entities,
-            model,
-            unresolved,
+            staged,
         )
         .and_then(|stated| {
             let repeats = stated
@@ -545,7 +554,7 @@ pub(super) fn map(
         match stated {
             Ok(stated) => {
                 if let Some(parameter) = stated.parameter {
-                    model.parameters.push(parameter);
+                    staged.parameters.push(parameter);
                 }
                 sketch.carriers.extend(stated.carrier);
                 sketch.relations.extend(stated.relations);
@@ -570,8 +579,8 @@ pub(super) fn map(
             }
         }
     }
-    sketch.arena()?.push(model);
-    inputs.sketches.borrow_mut().push(sketch);
+    sketch.arena()?;
+    staged.sketch = Some(sketch);
     Ok(definition(
         "sketch",
         json!({"sketch": {"kind": "planar", "sketch": sketch_id.as_str()}}),
@@ -581,7 +590,15 @@ pub(super) fn map(
 struct StatedConstraint {
     carrier: Option<SolvedEntity>,
     relations: Vec<SolvedRelation>,
-    parameter: Option<DesignParameter>,
+    parameter: Option<Parameter>,
+}
+
+/// The sketch feature whose dimensions are read.
+struct DimensionScope<'a> {
+    native: &'a str,
+    /// Its position in the history.
+    ordinal: usize,
+    history: &'a History,
 }
 
 /// The relation of a constraint the reader does not read. A parameter that
@@ -696,59 +713,52 @@ pub(super) fn constraint_output(constraint: &Value) -> Mapping<ConstraintOutput>
     })
 }
 
+/// The dimension that the parameter row `dimension` of the constraint
+/// `constraint` states.
 fn dimension_record(
     dimension: &Value,
     angular: bool,
-    id: &cadmpeg_ir::features::ParameterId,
-    native: &str,
-    value: Option<f64>,
-    model: &Model,
-    unresolved: &BTreeSet<String>,
-) -> Mapping<DesignParameter> {
-    let owner = super::id("feature", native);
-    let ordinal = model
-        .parameters
-        .iter()
-        .filter(|parameter| {
-            parameter
-                .owner
-                .as_ref()
-                .is_some_and(|scope| scope.as_str() == owner)
-        })
-        .count();
-    let stated = super::expression::definition(
-        dimension,
-        if angular {
-            super::expression::Dimension::Angle
-        } else {
-            super::expression::Dimension::Length
-        },
-        model,
-        unresolved,
-    )?;
-    let kind = if angular { "angle" } else { "length" };
-    let mut properties = stated.properties;
-    if value.is_none() {
-        properties["quantity_kind"] = json!(kind);
-    }
-    let mut record = json!({"id": id, "owner": owner, "ordinal": ordinal,
-        "name": format!("dimension{}", model.parameters.len()), "dependencies": stated.dependencies,
-        "properties": properties, "expression": stated.expression});
-    if let Some(value) = value {
-        record["value"] = json!({"kind":kind,"value":value});
-    }
-    json::from_value(record).map_err(|error| error.to_string())
+    (constraint, index): (&str, usize),
+    scope: &DimensionScope<'_>,
+    staged: &Staged,
+) -> Reading<Parameter> {
+    let history = scope.history;
+    let owner = quantities::owner(scope.native)?;
+    let kind = if angular {
+        Dimension::Angle
+    } else {
+        Dimension::Length
+    };
+    let value = quantity(dimension, angular, history).ok();
+    let id = quantities::mint(&format!("{}/{constraint}", scope.native))
+        .map_err(|_| "the sketch dimension id is not an id")?;
+    let parameter = Parameter {
+        id,
+        ordinal: staged.owned(history, &owner),
+        owner: Some(owner),
+        name: format!(
+            "dimension{}",
+            history.parameters.len() + staged.parameters.len()
+        ),
+        dimension: kind,
+        value,
+        definition: super::expression::definition(dimension, kind, history)?,
+        kind: Kind::SketchDimension,
+        row: Row::new(dimension, kind, scope.ordinal, index),
+    };
+    parameter.arena()?;
+    Ok(parameter)
 }
 
 fn constraint_row(
-    constraint: &Value,
-    native: &str,
+    (constraint, index): (&Value, usize),
+    scope: &DimensionScope<'_>,
     plane: &Value,
     loci: &BTreeMap<String, Locus>,
     entities: &[SolvedEntity],
-    model: &mut Model,
-    unresolved: &BTreeSet<String>,
+    staged: &Staged,
 ) -> Mapping<StatedConstraint> {
+    let native = scope.native;
     constraint_output(constraint)?;
     let kind = text(constraint, "constraintType")?;
     let cid = record::mint_constraint(native, text(constraint, "entityId")?)?;
@@ -888,21 +898,15 @@ fn constraint_row(
                     Err(reason)
                 }
             })?;
-            let stated = quantity(dimension, kind == "ANGLE", model, unresolved).ok();
-            let value = cadmpeg_ir::features::ParameterId::mint(id(
-                "parameter",
-                &format!("{native}/{}", text(constraint, "entityId")?),
-            ))
-            .map_err(|_| "the sketch dimension id is not an id")?;
-            parameter_record = Some(dimension_record(
+            let dimension = dimension_record(
                 dimension,
                 kind == "ANGLE",
-                &value,
-                native,
-                stated,
-                model,
-                unresolved,
-            )?);
+                (text(constraint, "entityId")?, index),
+                scope,
+                staged,
+            )?;
+            let value = dimension.id.clone();
+            parameter_record = Some(dimension);
             match kind {
                 "LENGTH" => Relation::Length {
                     of: entity("localFirst")?,

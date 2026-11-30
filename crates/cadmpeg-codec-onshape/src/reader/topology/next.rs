@@ -716,7 +716,7 @@ pub(super) fn prove(
         }
         if first {
             return Ok(
-                json!({"kind":"historical","value":{"state":state.row.get("id"),"native":"Onshape UP_TO_NEXT","faces":[candidate.id]}}),
+                json!({"kind":"historical","value":{"state":&state.input.id,"native":"Onshape UP_TO_NEXT","faces":[candidate.id]}}),
             );
         }
     }

@@ -9,8 +9,8 @@ fn connectivity_budget_refuses_work_before_curve_lookup() {
         .map(|index| json!(format!("curve-{index}")))
         .collect::<Vec<_>>();
     assert_eq!(
-        order_path(&entities, &[]).unwrap_err(),
-        PATH_BUDGET_EXHAUSTED
+        order_path(&entities, &[]).unwrap_err().cause,
+        Cause::PathBudget
     );
 }
 

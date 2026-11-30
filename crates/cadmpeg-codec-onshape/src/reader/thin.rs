@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::document::Model;
 use serde_json::Value;
 
+use super::history::History;
 use super::parameter_usage::ParameterUsage;
+use super::refusal::Reading;
 use super::sketch::{self, SolvedSketch};
 use super::{features, id, number, rows, text, topology, Mapping};
 
@@ -33,12 +34,11 @@ pub(super) const SIDE: &str = "definition.operation.value.output.body.thickness.
 pub(super) fn feature(
     source: &Value,
     definition: &Value,
-    model: &Model,
+    history: &History,
     inputs: &topology::Inputs<'_>,
     ordinal: usize,
-    unresolved: &BTreeSet<String>,
     usage: &ParameterUsage<'_>,
-) -> Mapping<(Value, Option<String>)> {
+) -> Reading<(Value, Option<String>)> {
     if features::value(source, "domain") != Some("MODEL") {
         return Err("thin construction has no stored MODEL domain".into());
     }
@@ -76,7 +76,7 @@ pub(super) fn feature(
         "startOffsetEntity",
     ]);
     if features::value(source, "operationType") != Some("NEW") {
-        inputs.load(ordinal, source)?.whole_body_scope(source)?;
+        features::load(inputs, ordinal, source)?.whole_body_scope(source)?;
     }
     let operation = definition
         .pointer("/value/value")
@@ -158,9 +158,8 @@ pub(super) fn feature(
         }
     }
     usage.account(&["wallShape"]);
-    let length = |key| -> Mapping<f64> {
-        let value =
-            features::quantity(features::parameter(source, key)?, false, model, unresolved)?;
+    let length = |key| -> Reading<f64> {
+        let value = features::quantity(features::parameter(source, key)?, false, history)?;
         if value < 0.0 {
             return Err("thin thickness is negative".into());
         }

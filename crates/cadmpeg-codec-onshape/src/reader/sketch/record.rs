@@ -52,6 +52,14 @@ impl SketchFrame {
         })
     }
 
+    /// The frame moved by `distance` along its normal.
+    pub(in crate::reader) fn offset(mut self, distance: f64) -> Self {
+        for (origin, normal) in self.origin.iter_mut().zip(self.normal) {
+            *origin += distance * normal;
+        }
+        self
+    }
+
     /// The design's form of the frame.
     pub(in crate::reader) fn value(self) -> Mapping<FrameValue> {
         let origin =

@@ -3,6 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::evaluation::FeatureInputTopology;
+use cadmpeg_ir::ids::FeatureInputTopologyId;
 use serde_json::Value;
 
 mod next;
@@ -62,8 +65,52 @@ pub(crate) enum OperandKind {
     Edge,
 }
 
+/// The sampled geometry of one edge of a stored state, in millimetres.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct EdgeSample {
+    pub(in crate::reader) edge: String,
+    pub(in crate::reader) interior: [f64; 3],
+    pub(in crate::reader) start: [f64; 3],
+    pub(in crate::reader) end: [f64; 3],
+    pub(in crate::reader) tangent: [f64; 3],
+    faces: Vec<String>,
+}
+
+/// The stored state before one feature.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct InputState {
+    pub(in crate::reader) id: FeatureInputTopologyId,
+    pub(in crate::reader) feature: String,
+    bodies: Vec<String>,
+    faces: Vec<String>,
+    edges: Vec<String>,
+    pub(in crate::reader) samples: Vec<EdgeSample>,
+    record: String,
+}
+
+impl InputState {
+    /// The input-topology arena's copy of the state.
+    pub(in crate::reader) fn arena(&self) -> Mapping<FeatureInputTopology> {
+        let samples: Vec<_> = self
+            .samples
+            .iter()
+            .map(|sample| {
+                json!({"edge": sample.edge, "interior": point(sample.interior),
+                    "start": point(sample.start), "end": point(sample.end),
+                    "tangent": point(sample.tangent), "faces": sample.faces, "supports": []})
+            })
+            .collect();
+        json::from_value(
+            json!({"id": self.id, "input_of": self.feature, "bodies": self.bodies,
+            "faces": self.faces, "edges": self.edges, "vertices": [], "edge_geometry": samples,
+            "face_owners": [], "face_geometry": [], "body_writers": [], "native_ref": self.record}),
+        )
+        .map_err(|error| error.to_string())
+    }
+}
+
 pub(crate) struct State {
-    pub row: Value,
+    pub(in crate::reader) input: InputState,
     faces: BTreeMap<String, Value>,
     /// Faces of bodies that no composite consumes.
     live_faces: BTreeSet<String>,
@@ -80,7 +127,8 @@ pub(crate) struct Inputs<'a> {
     body_features: Vec<usize>,
     provenance: std::cell::RefCell<Provenance<'a>>,
     pub(super) regions: std::cell::RefCell<super::regions::Recovery>,
-    pub(super) profiles: std::cell::RefCell<BTreeMap<(String, String), Mapping<Value>>>,
+    pub(super) profiles:
+        std::cell::RefCell<BTreeMap<(String, String), super::refusal::Reading<Value>>>,
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
     pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
 }
@@ -655,15 +703,10 @@ fn load(
     }
     for (edge_id, edge) in &edges {
         match sample(edge) {
-            Ok(mut sample) => {
-                let row = sample.as_object_mut().ok_or("edge sample is missing")?;
-                row.insert(
-                    "faces".into(),
-                    json!(adjacency.get(edge_id).cloned().unwrap_or_default()),
-                );
-                row.insert("supports".into(), json!([]));
-                samples.push(sample);
-            }
+            Ok(sample) => samples.push(EdgeSample {
+                faces: adjacency.get(edge_id).cloned().unwrap_or_default(),
+                ..sample
+            }),
             Err(reason) => report.push_coded(
                 edge_id,
                 crate::loss::OnshapeLossCode::EdgeGeometryUnsampled,
@@ -671,11 +714,18 @@ fn load(
             ),
         }
     }
-    let row = json!({"id": id("input", text(feature, "featureId")?), "input_of": id("feature", text(feature, "featureId")?),
-        "bodies": bodies, "faces": faces.keys().collect::<Vec<_>>(), "edges": edges.keys().collect::<Vec<_>>(),
-        "vertices": [], "edge_geometry": samples, "face_owners": [], "face_geometry": [], "body_writers": [], "native_ref": format!("{prefix}/bodydetails/{ordinal}.json")});
+    let native = text(feature, "featureId")?;
     Ok(State {
-        row,
+        input: InputState {
+            id: FeatureInputTopologyId::mint(id("input", native))
+                .map_err(|_| "the input state id is not an id")?,
+            feature: id("feature", native),
+            bodies: bodies.into_iter().collect(),
+            faces: faces.keys().cloned().collect(),
+            edges: edges.keys().cloned().collect(),
+            samples,
+            record: format!("{prefix}/bodydetails/{ordinal}.json"),
+        },
         faces,
         live_faces,
         edges,
@@ -683,7 +733,7 @@ fn load(
     })
 }
 
-fn sample(edge: &Value) -> Mapping<Value> {
+fn sample(edge: &Value) -> Mapping<EdgeSample> {
     let curve = edge
         .get("curve")
         .ok_or("the input edge has no analytic curve")?;
@@ -723,9 +773,14 @@ fn sample(edge: &Value) -> Mapping<Value> {
         }
         other => return Err(format!("{other} input edges are not supported yet")),
     };
-    Ok(
-        json!({"edge": text(edge, "id")?, "interior": point(mid), "start": point(start), "end": point(end), "tangent": point(tangent)}),
-    )
+    Ok(EdgeSample {
+        edge: text(edge, "id")?.to_owned(),
+        interior: mid,
+        start,
+        end,
+        tangent,
+        faces: Vec::new(),
+    })
 }
 
 impl State {
@@ -734,7 +789,7 @@ impl State {
     }
 
     pub(crate) fn whole_body_scope_key(&self, feature: &Value, key: &str) -> Mapping<()> {
-        let bodies = rows(&self.row, "bodies")?;
+        let bodies = &self.input.bodies;
         if bodies.len() != 1 {
             return Err("Boolean scopes with multiple input bodies are not supported yet".into());
         }
@@ -751,7 +806,7 @@ impl State {
         }
         let body = bodies
             .first()
-            .and_then(Value::as_str)
+            .map(String::as_str)
             .ok_or("the input body id is missing")?;
         if selected.len() != 1 || !selected.contains(body) {
             return Err(
@@ -784,7 +839,7 @@ impl State {
                 }
             }
         }
-        let mut value = json!({"state": self.row.get("id"), "native": format!("Onshape {key}")});
+        let mut value = json!({"state": &self.input.id, "native": format!("Onshape {key}")});
         value
             .as_object_mut()
             .ok_or("selection is missing")?
@@ -957,7 +1012,15 @@ impl State {
 impl State {
     pub(crate) fn testing(edges: Vec<Value>) -> Self {
         Self {
-            row: Value::Null,
+            input: InputState {
+                id: FeatureInputTopologyId::mint(id("input", "testing")).unwrap(),
+                feature: String::new(),
+                bodies: Vec::new(),
+                faces: Vec::new(),
+                edges: Vec::new(),
+                samples: Vec::new(),
+                record: String::new(),
+            },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
             complete_vertices: true,

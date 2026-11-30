@@ -8,10 +8,13 @@ mod derived;
 mod design;
 pub(super) mod expression;
 mod features;
+mod history;
 mod intersection;
+mod parameter;
 mod parameter_usage;
 mod planes;
 pub(super) mod query;
+mod refusal;
 mod regions;
 pub(in crate::reader) mod sketch;
 mod sweep;
@@ -26,9 +29,6 @@ use crate::loss::OnshapeLossCode;
 use archive::{Bundle, SCHEMA};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::design::projection::fields::{
-    FeatureField, ModelFeatureField, ModelParameterField, ParameterField,
-};
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
@@ -117,7 +117,7 @@ fn mapping_loss_code(
     feature: &Value,
     region_budget_exhausted: bool,
     valid_suppression: bool,
-    reason: &str,
+    cause: &refusal::Cause,
 ) -> OnshapeLossCode {
     if features::is_custom(feature) {
         // A namespaced feature keeps its own reason whatever its feature type.
@@ -131,15 +131,21 @@ fn mapping_loss_code(
         && valid_suppression
         && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
         && sweep::validate_record(feature).is_ok()
-        && !reason.starts_with(sweep::PATH_BUDGET_EXHAUSTED)
+        && *cause != refusal::Cause::PathBudget
     {
         OnshapeLossCode::SweepNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
-        planes::loss_code(feature, reason)
+        planes::loss_code(feature, cause)
     } else if valid_suppression
         && feature.get("featureType").and_then(Value::as_str) == Some("shell")
         && features::shell_record_valid(feature)
-        && reason.starts_with(features::SHELL_REFUSAL)
+        && matches!(
+            cause,
+            refusal::Cause::ShellForm
+                | refusal::Cause::Control(
+                    refusal::Control::HollowShell | refusal::Control::OutwardShell
+                )
+        )
     {
         OnshapeLossCode::ShellNotSupported
     } else {
@@ -754,7 +760,7 @@ fn studio_in(
     };
     let mut sources = design::Sources::new();
     let mut seen = std::collections::BTreeMap::<&str, &Value>::new();
-    let mut unresolved_variables = std::collections::BTreeSet::new();
+    let mut history = history::History::default();
     let mut assumed_sides = std::collections::BTreeSet::new();
     for (ordinal, feature) in features.iter().enumerate() {
         let mut thin_design = None;
@@ -791,25 +797,16 @@ fn studio_in(
                     if let Some(name) =
                         features::value(feature, "name").filter(|name| !name.trim().is_empty())
                     {
-                        unresolved_variables.insert(name.to_owned());
+                        history.unresolved.insert(name.to_owned());
                     } else {
-                        unresolved_variables.extend(
-                            model
-                                .ir
-                                .model
-                                .parameters
-                                .iter()
-                                .filter(|p| p.owner.is_none())
-                                .map(|p| p.name.clone()),
-                        );
+                        history.obscure_variables();
                     }
                     let source = design::Source::read(
                         feature,
                         ordinal,
                         None,
                         parameter_usage::ParameterUsage::new(feature),
-                        &model.ir.model,
-                        &unresolved_variables,
+                        &history,
                     );
                     sources.insert(format!("\0{ordinal}"), source);
                 }
@@ -838,34 +835,25 @@ fn studio_in(
             };
         if suppressed.as_ref().is_ok_and(|s| !s) {
             for name in &bindings {
-                if model
-                    .ir
-                    .model
-                    .parameters
-                    .iter()
-                    .any(|p| p.owner.is_none() && p.name == *name)
-                {
-                    unresolved_variables.insert((*name).to_owned());
+                if history.variables().any(|p| p.name == *name) {
+                    history.unresolved.insert((*name).to_owned());
                 }
             }
         }
         admit_history(ctx, feature, &mut model.ir.model)?;
         let usage = parameter_usage::ParameterUsage::new(feature);
-        let sizes = (
-            model.ir.model.sketches.len(),
-            model.ir.model.sketch_entities.len(),
-            model.ir.model.sketch_constraints.len(),
-            model.ir.model.parameters.len(),
-            model.ir.model.feature_input_topologies.len(),
-            model.ir.model.feature_result_topologies.len(),
-            inputs.sketches.borrow().len(),
-        );
+        let results = model.ir.model.feature_result_topologies.len();
+        let mut staged = history::Staged::default();
+        let mut result = None;
+        let mut plane = None;
         let mut reference = None;
         let mut dependencies = Vec::new();
         let mapped = if let Err(reason) = &suppressed {
-            Err(reason.clone())
+            Err(reason.clone().into())
         } else if suppressed == Ok(true) && derived::is_derived(feature) {
-            derived::reference(feature).map(|_| definition("stored_geometry", json!({})))
+            derived::reference(feature)
+                .map(|_| definition("stored_geometry", json!({})))
+                .map_err(refusal::Refusal::from)
         } else if derived::is_derived(feature) {
             match derived::map(session, feature, ordinal, &inputs, folder, depth, report) {
                 Ok(captured) => {
@@ -873,20 +861,20 @@ fn studio_in(
                     Ok(definition("stored_geometry", json!({})))
                 }
                 Err(derived::Failure::Fatal(error)) => return Err(error),
-                Err(derived::Failure::Local(reason)) => Err(reason),
+                Err(derived::Failure::Local(reason)) => Err(reason.into()),
             }
         } else if has_derived
             && feature.get("featureType").and_then(Value::as_str) == Some(derived::BOOLEAN_TYPE)
         {
-            derived::boolean(feature, ordinal, &inputs, &model.ir.model)
+            derived::boolean(feature, ordinal, &inputs, &history)
         } else {
             features::map(
                 feature,
                 ordinal,
                 &inputs,
-                &mut model.ir.model,
+                &history,
+                &mut staged,
                 report,
-                &unresolved_variables,
                 &usage,
             )
             .and_then(|definition| {
@@ -899,7 +887,7 @@ fn studio_in(
                     &definition,
                     ordinal,
                     &inputs,
-                    &model.ir.model,
+                    &history,
                 )?;
                 if features::value(feature, "bodyType") == Some("THIN")
                     && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
@@ -907,10 +895,9 @@ fn studio_in(
                     let (design, assumed) = thin::feature(
                         feature,
                         &definition,
-                        &model.ir.model,
+                        &history,
                         &inputs,
                         ordinal,
-                        &unresolved_variables,
                         &usage,
                     )?;
                     thin_design = Some(design);
@@ -925,30 +912,23 @@ fn studio_in(
                 Ok(definition)
             })
         };
+        let mapped = mapped.and_then(|definition| {
+            plane = staged.commit(&mut history, &inputs, &mut model.ir.model)?;
+            Ok(definition)
+        });
         let mut definition = match mapped {
             Ok(definition) => definition,
-            Err(reason) => {
+            Err(refusal::Refusal { reason, cause }) => {
                 let mut tail = report.notes.split_off(note_start);
                 tail.retain(|note| !OnshapeLossCode::SketchPlaneAssumed.matches(note));
                 report.notes.extend(tail);
-                model.ir.model.sketches.truncate(sizes.0);
-                model.ir.model.sketch_entities.truncate(sizes.1);
-                model.ir.model.sketch_constraints.truncate(sizes.2);
-                model.ir.model.parameters.truncate(sizes.3);
-                model.ir.model.feature_input_topologies.truncate(sizes.4);
-                model.ir.model.feature_result_topologies.truncate(sizes.5);
-                inputs.sketches.borrow_mut().truncate(sizes.6);
                 thin_design = None;
                 let region_budget_exhausted = inputs
                     .regions
                     .try_borrow()
                     .is_ok_and(|recovery| recovery.exhausted());
-                let code = mapping_loss_code(
-                    feature,
-                    region_budget_exhausted,
-                    suppressed.is_ok(),
-                    &reason,
-                );
+                let code =
+                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
                 loss(report, name, &reason, model.source_step.is_some(), code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
                     legacy_loss = report.notes.pop();
@@ -965,18 +945,10 @@ fn studio_in(
             if bindings.is_empty()
                 && feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
             {
-                unresolved_variables.extend(
-                    model
-                        .ir
-                        .model
-                        .parameters
-                        .iter()
-                        .filter(|p| p.owner.is_none())
-                        .map(|p| p.name.clone()),
-                );
+                history.obscure_variables();
             }
             for name in &bindings {
-                unresolved_variables.insert((*name).to_owned());
+                history.unresolved.insert((*name).to_owned());
             }
         }
         if suppressed == Ok(false)
@@ -984,20 +956,14 @@ fn studio_in(
             && feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
         {
             for name in &bindings {
-                unresolved_variables.remove(*name);
+                history.unresolved.remove(*name);
             }
         }
-        let mut source = design::Source::read(
-            feature,
-            ordinal,
-            thin_design.take(),
-            usage,
-            &model.ir.model,
-            &unresolved_variables,
-        );
+        let mut source =
+            design::Source::read(feature, ordinal, thin_design.take(), usage, &history);
         source.legacy_loss = legacy_loss;
         if suppressed.is_ok() && !features::is_custom(feature) {
-            if let Err(reason) = source.prepare_quantities(&model.ir.model, &unresolved_variables) {
+            if let Err(reason) = source.prepare_quantities(&history) {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
@@ -1008,12 +974,9 @@ fn studio_in(
                 Some("newSketch" | "assignVariable")
             )
         {
-            if let Err(reason) = features::report_evaluated_variables(
-                feature,
-                &model.ir.model,
-                &source.parameters,
-                report,
-            ) {
+            if let Err(reason) =
+                features::report_evaluated_variables(feature, &history, &source.parameters, report)
+            {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
@@ -1086,11 +1049,16 @@ fn studio_in(
                     &mut model.ir.model.feature_result_topologies,
                     json!({"id": id("result", native), "output_of": feature_id, "members": local.iter().map(|id| json!({"kind": "body", "id": id})).collect::<Vec<_>>()}),
                 )?;
+                result = Some(history::ResultBodies {
+                    feature: feature_id.clone(),
+                    bodies: local.into_iter().map(str::to_owned).collect(),
+                });
             }
             Ok(())
         })();
         if let Err(reason) = captured {
             dependencies.clear();
+            plane = None;
             source_properties = json!({});
             definition = self::definition(
                 "native",
@@ -1163,7 +1131,7 @@ fn studio_in(
             row["suppressed"] = json!(suppressed);
         }
         if let Err(reason) = push(&mut model.ir.model.features, row) {
-            model.ir.model.feature_result_topologies.truncate(sizes.5);
+            model.ir.model.feature_result_topologies.truncate(results);
             let mut tail = report.notes.split_off(note_start);
             tail.retain(|note| {
                 !OnshapeLossCode::SketchPlaneAssumed.matches(note)
@@ -1178,14 +1146,30 @@ fn studio_in(
                 format!("{reason}; omitted the feature"),
             );
         } else {
+            history.results.extend(result);
+            history.features.insert(feature_id.clone(), plane);
             sources.insert(feature_id, source);
         }
     }
-    project_design(ctx, &mut model.ir, report, &bar, &sources, &inputs)?;
+    project_design(
+        ctx,
+        &mut model.ir,
+        report,
+        &bar,
+        &sources,
+        &history,
+        &inputs,
+    )?;
     report
         .notes
         .extend(inputs.sampling_report.into_inner().notes);
-    annotate(&mut model, features, &assumed_sides)?;
+    annotate(
+        &mut model,
+        features,
+        &history,
+        &inputs.sketches.borrow(),
+        &assumed_sides,
+    )?;
     if depth > 0 {
         model.ir.finalize();
     }
@@ -1201,6 +1185,7 @@ fn project_design(
     report: &mut Report,
     bar: &RollbackBar,
     sources: &design::Sources<'_>,
+    history: &history::History,
     inputs: &topology::Inputs<'_>,
 ) -> Result<(), Error> {
     let mut refused = Vec::new();
@@ -1210,7 +1195,7 @@ fn project_design(
         ir,
         &mut report.notes,
         |ir, notes| {
-            refused = design::project(ctx, ir, notes, bar, sources, inputs)?;
+            refused = design::project(ctx, ir, notes, bar, sources, history, inputs)?;
             Ok(())
         },
     )?;
@@ -1341,42 +1326,46 @@ impl Model {
 fn annotate(
     model: &mut Model,
     features: &[Value],
+    history: &history::History,
+    sketches: &[sketch::SolvedSketch],
     assumed_sides: &std::collections::BTreeSet<String>,
 ) -> Result<(), Error> {
     use cadmpeg_ir::annotations::AnnotationBuilder;
     use cadmpeg_ir::Exactness;
     let mut annotations =
         AnnotationBuilder::resume(std::mem::take(&mut model.source_fidelity.annotations));
-    for topology in &model.ir.model.feature_input_topologies {
-        annotations.exactness(&topology.id, Exactness::Derived);
+    for state in &history.states {
+        annotations.exactness(&state.id, Exactness::Derived);
     }
-    for entity in &model.ir.model.sketch_entities {
-        if !matches!(
-            entity.geometry.definition(),
-            cadmpeg_ir::sketches::SketchGeometryDefinition::Point { .. }
-        ) {
+    for entity in sketches.iter().flat_map(sketch::SolvedSketch::all_entities) {
+        if entity.geometry.kind() != "point" {
             annotations
-                .field_exactness(entity.id(), "geometry", Exactness::Derived)
+                .field_exactness(&entity.id, "geometry", Exactness::Derived)
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
     }
-    for parameter in &model.ir.model.parameters {
-        if !parameter.dependencies.is_empty() || parameter.expression.contains('(') {
-            annotations
-                .field_exactness(&parameter.id, "value", Exactness::Derived)
-                .map_err(cadmpeg_core::CodecError::from)?;
+    let evaluated: std::collections::BTreeSet<_> = history
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.evaluated())
+        .map(|parameter| &parameter.id)
+        .collect();
+    for parameter in &model.ir.design.parameters {
+        if evaluated.contains(&parameter.id) {
+            let value = parameter.value.is_some().then_some("value");
+            for field in value.into_iter().chain(["kind"]) {
+                annotations
+                    .field_exactness(&parameter.id, field, Exactness::Derived)
+                    .map_err(cadmpeg_core::CodecError::from)?;
+            }
         }
     }
-    for feature in &model.ir.model.features {
-        annotations
-            .field_exactness(&feature.id, "definition", Exactness::Derived)
-            .map_err(cadmpeg_core::CodecError::from)?;
-        annotations
-            .field_exactness(&feature.id, "dependencies", Exactness::Derived)
-            .map_err(cadmpeg_core::CodecError::from)?;
-        annotations
-            .field_exactness(&feature.id, "outputs", Exactness::Derived)
-            .map_err(cadmpeg_core::CodecError::from)?;
+    for feature in &model.ir.design.features {
+        if history.features.contains_key(feature.id.as_str()) {
+            annotations
+                .field_exactness(&feature.id, "definition", Exactness::Derived)
+                .map_err(cadmpeg_core::CodecError::from)?;
+        }
     }
     let mut seen = std::collections::BTreeSet::new();
     for source in features {
@@ -1384,24 +1373,10 @@ fn annotate(
             continue;
         };
         let feature_id = id("feature", native);
-        if !seen.insert(native)
-            || !model
-                .ir
-                .model
-                .features
-                .iter()
-                .any(|feature| feature.id.as_str() == feature_id)
-        {
+        if !seen.insert(native) || !history.features.contains_key(&feature_id) {
             continue;
         }
-        let sketch_id = id("sketch", native);
-        if let Some(sketch) = model
-            .ir
-            .model
-            .sketches
-            .iter()
-            .find(|s| s.id.as_str() == sketch_id)
-        {
+        if let Some(sketch) = sketches.iter().find(|sketch| sketch.owner == feature_id) {
             let queries = features::queries(source, "sketchPlane").unwrap_or(&[]);
             let inferred = queries.iter().all(|q| {
                 q.get("deterministicIds")
@@ -1427,9 +1402,6 @@ fn annotate(
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
     }
-    cadmpeg_ir::design::projection::restate_exactness(&model.ir, &mut annotations, RESTATEMENT)?;
-    // The side is marked on the restated note, so the rest of the design
-    // `definition` keeps its mark.
     for feature in &model.ir.design.features {
         if assumed_sides.contains(feature.id.as_str()) {
             annotations
@@ -1476,55 +1448,6 @@ fn annotate(
     }
     model.source_fidelity.annotations = annotations.build();
     Ok(())
-}
-
-/// The model fields the decoder reads to build each design field. A design
-/// feature's definition is read from the source feature, and takes the
-/// `definition` mark [`annotate`] states on every feature.
-const RESTATEMENT: cadmpeg_ir::design::projection::Restatement =
-    cadmpeg_ir::design::projection::Restatement {
-        feature: feature_inputs,
-        parameter: parameter_inputs,
-        arrangement: |_| &[],
-        active_arrangements: &[],
-    };
-
-#[deny(clippy::wildcard_enum_match_arm)]
-fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
-    match field {
-        FeatureField::Name => &[ModelFeatureField::Name],
-        FeatureField::Suppressed => &[ModelFeatureField::Suppressed],
-        FeatureField::Definition
-        | FeatureField::Placement
-        | FeatureField::Component
-        | FeatureField::NativeRef
-        | FeatureField::Unstated => &[],
-    }
-}
-
-#[deny(clippy::wildcard_enum_match_arm)]
-fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
-    match field {
-        ParameterField::Owner => &[ModelParameterField::Owner],
-        ParameterField::Name => &[ModelParameterField::Name],
-        ParameterField::Kind => &[ModelParameterField::Value],
-        ParameterField::Definition => &[
-            ModelParameterField::ExpressionText,
-            ModelParameterField::Dependencies,
-            ModelParameterField::Properties,
-        ],
-        ParameterField::Unit => &[ModelParameterField::ExpressionText],
-        ParameterField::Value => &[ModelParameterField::Value],
-        ParameterField::NativeOptions | ParameterField::SourceSettings => {
-            &[ModelParameterField::Properties]
-        }
-        ParameterField::NativeRef => &[ModelParameterField::NativeRef],
-        ParameterField::Scope
-        | ParameterField::Position
-        | ParameterField::Display
-        | ParameterField::Tolerance
-        | ParameterField::Comment => &[],
-    }
 }
 
 #[cfg(test)]
