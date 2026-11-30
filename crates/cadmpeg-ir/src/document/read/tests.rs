@@ -11,6 +11,8 @@ use crate::report::strictness::Strictness;
 use crate::report::Severity;
 use crate::CadIr;
 
+mod stand_ins;
+
 fn wire() -> (CadIr, Value) {
     let ir = unit_cube().unwrap();
     let value = json::to_value(&ir).unwrap();
@@ -471,7 +473,13 @@ fn a_release_that_stops_on_an_error_keeps_the_records_it_dropped() {
         report: Vec::new(),
         parts: Vec::new(),
         part_entries: std::collections::BTreeMap::new(),
-        lost: vec![(point.as_str().to_owned(), 0)],
+        lost: vec![super::Lost {
+            id: Some(point.as_str().to_owned()),
+            path: "geometry.points".to_owned(),
+            spans: Vec::new(),
+            entry: 0,
+        }],
+        stood_in: std::collections::BTreeSet::new(),
         removed: crate::annotations::Removed::default(),
         read_dropped: std::collections::BTreeSet::new(),
         stop: None,
@@ -711,8 +719,8 @@ fn a_record_that_states_a_member_twice_retains_both_values() {
 }
 
 /// A record that holds an expression deeper than the bound of an expression
-/// is given up with its text retained, and the rest of the document is read
-/// (§2.5, §3.3).
+/// is stated in its stand-in with its text retained, and the rest of the
+/// document is read (§2.5, §3.3).
 #[test]
 fn a_record_past_the_expression_bound_is_given_up() {
     use crate::design::parameter::{DesignParameter, ParameterDefinition};
@@ -757,10 +765,19 @@ fn a_record_past_the_expression_bound_is_given_up() {
     let read = read(value.to_string().as_bytes());
 
     assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
-    assert_eq!(
-        read.document.design.parameters[..],
-        ir.design.parameters[1..]
+    let mut expected = ir.design.parameters;
+    expected[0].kind = crate::design::units::ValueKind::Native(
+        cadmpeg_core::text::NonBlankString::new("cadir:unread").unwrap(),
     );
+    expected[0].definition =
+        ParameterDefinition::Expression(crate::design::expr::Expression::Source {
+            dialect: crate::design::expr::ExpressionDialect::Native(
+                cadmpeg_core::text::NonBlankString::new("synthetic").unwrap(),
+            ),
+            tokens: Vec::new(),
+            unplaced: Vec::new(),
+        });
+    assert_eq!(read.document.design.parameters, expected);
     assert_eq!(read.document.geometry, ir.geometry);
     let stubs = read.document.native_unknowns("cadir").unwrap();
     let retained = read.fidelity.retained_record(stubs[0].id.as_str()).unwrap();

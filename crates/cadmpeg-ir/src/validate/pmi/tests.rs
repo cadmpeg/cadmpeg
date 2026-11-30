@@ -227,9 +227,18 @@ fn a_bound_nominal_takes_its_parameter_kind_as_its_quantity() {
                 Dimension::Negated(parameter_id("length")),
             ),
             bound(PmiDimensionKind::Angular, angle()),
-            bound(PmiDimensionKind::Other("slope".into()), ratio()),
-            bound(PmiDimensionKind::Other("taper".into()), angle()),
-            bound(PmiDimensionKind::Other("offset".into()), length()),
+            bound(
+                PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("slope")),
+                ratio(),
+            ),
+            bound(
+                PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("taper")),
+                angle(),
+            ),
+            bound(
+                PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("offset")),
+                length(),
+            ),
         ],
     );
     assert_errors(&mut ir, "", 0);
@@ -252,7 +261,7 @@ fn a_bound_nominal_takes_its_parameter_kind_as_its_quantity() {
 fn a_bound_nominal_binds_a_length_angle_or_dimensionless_parameter() {
     let other = |key: &str| {
         bound(
-            PmiDimensionKind::Other("count".into()),
+            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("count")),
             Dimension::Parameter(parameter_id(key)),
         )
     };
@@ -347,7 +356,7 @@ fn a_dimension_tolerance_goes_with_a_length_or_angle_and_a_fit_with_a_length() {
             None,
         ),
         stating(
-            PmiDimensionKind::Other("slope".into()),
+            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("slope")),
             None,
             Some(Tolerance::Deviations(deviations(-0.1, 0.1))),
             None,
@@ -375,7 +384,7 @@ fn a_dimension_tolerance_goes_with_a_length_or_angle_and_a_fit_with_a_length() {
 
     let mut ir = document([
         stating(
-            PmiDimensionKind::Other("slope".into()),
+            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("slope")),
             other(PmiQuantity::Ratio),
             Some(Tolerance::Deviations(deviations(-0.1, 0.1))),
             None,
@@ -468,7 +477,7 @@ fn decimals_are_a_length_or_angle_key() {
         stating(PmiDimensionKind::Size, None, None, Some(2)),
         stating(PmiDimensionKind::Angular, None, None, Some(1)),
         stating(
-            PmiDimensionKind::Other("offset".into()),
+            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("offset")),
             Some(literal(10.0, PmiQuantity::Length)),
             None,
             Some(2),
@@ -479,7 +488,7 @@ fn decimals_are_a_length_or_angle_key() {
 
     let mut ir = document([
         stating(
-            PmiDimensionKind::Other("ratio".into()),
+            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("ratio")),
             Some(literal(0.5, PmiQuantity::Ratio)),
             None,
             Some(2),
@@ -492,7 +501,12 @@ fn decimals_are_a_length_or_angle_key() {
             None,
             Some(2),
         ),
-        stating(PmiDimensionKind::Other("note".into()), None, None, Some(2)),
+        stating(
+            PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!("note")),
+            None,
+            None,
+            Some(2),
+        ),
     ]);
     assert_errors(
         &mut ir,
@@ -777,7 +791,7 @@ fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
     ir.model.drawings.extend([view, page]);
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("located"),
-        vec![unresolved("a"), unresolved("b")],
+        vec![unresolved("a"), unresolved("b"), unresolved("c")],
         PmiDefinition::Dimension(located),
     ));
     ir.model.pmi.push(PmiAnnotation::new(
@@ -826,7 +840,9 @@ fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("chamfer"),
         Vec::new(),
-        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Other("chamfer".into()))),
+        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::Other(
+            cadmpeg_core::nonblank_literal!("chamfer"),
+        ))),
     ));
     assert_errors(&mut ir, "unused", 0);
 }
@@ -898,10 +914,12 @@ fn a_view_element_names_a_view_and_states_no_instance() {
 
 #[test]
 fn an_other_dimension_kind_naming_a_typed_kind_is_refused() {
-    let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Other("chamfer".into())));
+    let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Other(
+        cadmpeg_core::nonblank_literal!("chamfer"),
+    )));
     assert_errors(&mut ir, "unused", 0);
     let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Other(
-        "curve length".into(),
+        cadmpeg_core::nonblank_literal!("curve length"),
     )));
     assert_errors(&mut ir, "names a typed kind", 1);
 }
@@ -938,6 +956,15 @@ fn first_side_divides_only_a_kind_that_has_sides_and_stays_in_range() {
     location.first_side = NonZeroU32::new(1);
     let mut ir = with_dimension(location);
     assert_errors(&mut ir, "target count", 1);
+
+    let mut location = PmiDimension::new(PmiDimensionKind::DirectedLocation);
+    location.first_side = NonZeroU32::new(1);
+    let mut ir = with_dimension(location);
+    ir.model.pmi[0].targets = vec![unresolved("a"), unresolved("b")];
+    assert_errors(&mut ir, "restates its absence", 1);
+
+    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_errors(&mut ir, "unused", 0);
 }
 
 #[test]

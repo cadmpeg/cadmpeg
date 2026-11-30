@@ -27,8 +27,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
 use cadmpeg_ir::pmi::{
-    DatumTargetForm, DimensionModifier, FitStandard, FitZone, GeometricToleranceKind, Placement,
-    PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
+    AngleSelection, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
+    GeometricToleranceKind, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
+    PmiValue,
 };
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::Storage;
@@ -448,6 +449,7 @@ pub(crate) struct Builder<'a> {
     dangling_appearance_bindings: BTreeSet<(AppearanceBindingId, String)>,
     colorless_appearance_bindings: BTreeSet<(AppearanceBindingId, String)>,
     written_pmi: usize,
+    assumed_dimension_kinds: usize,
     length_unit: Option<Ref>,
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
@@ -702,6 +704,7 @@ impl<'a> Builder<'a> {
             dangling_appearance_bindings: BTreeSet::new(),
             colorless_appearance_bindings: BTreeSet::new(),
             written_pmi: 0,
+            assumed_dimension_kinds: 0,
             length_unit: None,
             angle_unit: None,
             ratio_unit: None,
@@ -5546,13 +5549,13 @@ impl<'a> Builder<'a> {
                     let nominal = relation.literal_nominal();
                     let tolerance = relation.tolerance.as_ref();
                     let quantity = relation.quantity().unwrap_or(PmiQuantity::Length);
-                    // An area is not a length. Angular, ordinate, and extent
-                    // have no characteristic entity mapped here.
+                    // An area is not a length. Ordinate and extent have no
+                    // characteristic entity mapped here. Angular is written as
+                    // ANGULAR_SIZE until the size-or-location map exists.
                     if quantity == PmiQuantity::Area
                         || matches!(
                             dimension,
-                            PmiDimensionKind::Angular
-                                | PmiDimensionKind::Ordinate
+                            PmiDimensionKind::Ordinate
                                 | PmiDimensionKind::Extent
                                 | PmiDimensionKind::Area { .. }
                         )
@@ -5561,15 +5564,24 @@ impl<'a> Builder<'a> {
                     }
                     let aspect = target_ref(annotation).unwrap_or(fallback_aspect);
                     let name = annotation.name.as_deref().unwrap_or("");
-                    let (entity, kind_exact) = match dimension {
-                        PmiDimensionKind::Size => ("DIMENSIONAL_SIZE", true),
-                        PmiDimensionKind::Location => ("DIMENSIONAL_LOCATION", true),
+                    let (entity, assumed) = match dimension {
+                        PmiDimensionKind::Size => ("DIMENSIONAL_SIZE", false),
+                        PmiDimensionKind::Location => ("DIMENSIONAL_LOCATION", false),
                         PmiDimensionKind::DirectedLocation => {
-                            ("DIRECTED_DIMENSIONAL_LOCATION", true)
+                            ("DIRECTED_DIMENSIONAL_LOCATION", false)
                         }
-                        PmiDimensionKind::AngularSize => ("ANGULAR_SIZE", false),
-                        PmiDimensionKind::AngularLocation => ("ANGULAR_LOCATION", false),
-                        PmiDimensionKind::Linear => ("DIMENSIONAL_SIZE", false),
+                        PmiDimensionKind::Angular => ("ANGULAR_SIZE", true),
+                        PmiDimensionKind::AngularSize => (
+                            "ANGULAR_SIZE",
+                            relation.angle_selection != Some(AngleSelection::Small),
+                        ),
+                        PmiDimensionKind::AngularLocation => (
+                            "ANGULAR_LOCATION",
+                            relation.angle_selection != Some(AngleSelection::Small),
+                        ),
+                        PmiDimensionKind::Linear
+                        | PmiDimensionKind::CurveLength { .. }
+                        | PmiDimensionKind::Other(_) => ("DIMENSIONAL_SIZE", true),
                         // AP242 represents diameter and radius as a
                         // DIMENSIONAL_SIZE whose name identifies the size
                         // category; DIAMETER_SIZE and RADIUS_SIZE are not
@@ -5577,12 +5589,8 @@ impl<'a> Builder<'a> {
                         PmiDimensionKind::Diameter
                         | PmiDimensionKind::Radius
                         | PmiDimensionKind::SphericalDiameter
-                        | PmiDimensionKind::SphericalRadius => ("DIMENSIONAL_SIZE", true),
-                        PmiDimensionKind::CurveLength { .. } | PmiDimensionKind::Other(_) => {
-                            ("DIMENSIONAL_SIZE", false)
-                        }
-                        PmiDimensionKind::Angular
-                        | PmiDimensionKind::Ordinate
+                        | PmiDimensionKind::SphericalRadius => ("DIMENSIONAL_SIZE", false),
+                        PmiDimensionKind::Ordinate
                         | PmiDimensionKind::Extent
                         | PmiDimensionKind::Area { .. } => continue,
                     };
@@ -5597,7 +5605,7 @@ impl<'a> Builder<'a> {
                         PmiDimensionKind::Location | PmiDimensionKind::DirectedLocation => {
                             format!("{},$,{aspect},{aspect}", string(characteristic_name))
                         }
-                        PmiDimensionKind::AngularSize => {
+                        PmiDimensionKind::Angular | PmiDimensionKind::AngularSize => {
                             format!("{aspect},{},.SMALL.", string(characteristic_name))
                         }
                         PmiDimensionKind::AngularLocation => {
@@ -5778,8 +5786,8 @@ impl<'a> Builder<'a> {
                     }
                     annotation_refs.insert(annotation.id.clone(), characteristic);
                     let nominal_exact = relation.nominal.is_none() || nominal.is_some();
-                    self.written_pmi +=
-                        usize::from(targets_exact(annotation) && kind_exact && nominal_exact);
+                    self.written_pmi += usize::from(targets_exact(annotation) && nominal_exact);
+                    self.assumed_dimension_kinds += usize::from(assumed);
                 }
                 PmiDefinition::GeometricTolerance {
                     tolerance,
@@ -5808,7 +5816,7 @@ impl<'a> Builder<'a> {
                     {
                         continue;
                     }
-                    let kind_exact = !matches!(tolerance, GeometricToleranceKind::Other(value) if value != "geometric_tolerance");
+                    let kind_exact = !matches!(tolerance, GeometricToleranceKind::Other(value) if value.as_str() != "geometric_tolerance");
                     let entity = match tolerance {
                         GeometricToleranceKind::Straightness => "STRAIGHTNESS_TOLERANCE",
                         GeometricToleranceKind::Flatness => "FLATNESS_TOLERANCE",
@@ -6980,6 +6988,15 @@ impl<'a> Builder<'a> {
                 };
                 self.loss(StepLossCode::PmiAnnotationNotWritten, message);
             }
+        }
+        if self.assumed_dimension_kinds > 0 {
+            let assumed = self.assumed_dimension_kinds;
+            self.loss(
+                StepLossCode::PmiDimensionKindAssumed,
+                format!(
+                    "{assumed} PMI dimension(s) were written under an assumed or restated characteristic"
+                ),
+            );
         }
         // STEP-native source associations identify records already represented
         // by the writer's own STEP graph. They are not lossy foreign-source

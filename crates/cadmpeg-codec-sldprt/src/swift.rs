@@ -1119,14 +1119,6 @@ enum AnnotationDisposition {
 
 fn missing_projection(entity: &Entity) -> AnnotationDisposition {
     let class = short_class(&entity.class);
-    if class == "GdtDatum"
-        && entity
-            .strings
-            .get("DatumIdentifier")
-            .is_none_or(String::is_empty)
-    {
-        return AnnotationDisposition::Malformed("missing or empty DatumIdentifier");
-    }
     if tolerance_kind(class).is_some()
         && entity
             .doubles
@@ -1232,13 +1224,7 @@ fn project_with_feature_index_and_displays(
         .iter()
         .zip(&root.annotations.entities)
     {
-        if !(short_class(&entity.class) == "GdtDatum"
-            && !suppressed(entity)
-            && entity
-                .strings
-                .get("DatumIdentifier")
-                .is_some_and(|value| !value.is_empty()))
-        {
+        if short_class(&entity.class) != "GdtDatum" || suppressed(entity) {
             continue;
         }
         let Some(id) = pmi_id(&reference.id) else {

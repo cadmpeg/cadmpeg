@@ -93,6 +93,49 @@ fn a_lost_target_leaves_the_dimension_and_clears_its_first_side() {
 }
 
 #[test]
+fn a_lost_face_of_a_directed_location_is_not_a_pmi_finding() {
+    use crate::ids::PmiId;
+    use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
+    use crate::report::check::Check;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let lost = ir.geometry.faces[0].id.clone();
+    let kept_face = ir.geometry.faces[1].id.clone();
+    let annotation = PmiAnnotation::new(
+        PmiId::mint("test:model:pmi#across").unwrap(),
+        vec![
+            PmiTarget::Face { face: lost.clone() }.into(),
+            PmiTarget::Face {
+                face: kept_face.clone(),
+            }
+            .into(),
+        ],
+        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::DirectedLocation)),
+    );
+    let annotation_id = annotation.id.as_str().to_owned();
+    ir.model.pmi.push(annotation);
+    let (outcome, _) = run(&mut ir, seed("geometry", "faces", lost.as_str()));
+    let kept = ir
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == annotation_id)
+        .expect("dimension remains");
+    assert_eq!(kept.targets.len(), 1);
+    assert_eq!(kept.unstated, Some(Unstated::Members));
+    let pmi: Vec<_> = crate::validate::validate_neutral(&ir, Vec::new())
+        .expect("validation runs")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == Check::Pmi)
+        .map(|finding| finding.message)
+        .collect();
+    assert!(pmi.is_empty(), "{pmi:?}");
+    assert!(outcome.marked.contains(&annotation_id));
+    assert_closed(&ir, lost.as_str(), &outcome);
+}
+
+#[test]
 fn a_lost_semantic_leaves_the_presentation() {
     use crate::ids::PmiId;
     use crate::pmi::{PmiAnnotation, PmiDefinition, Presentation};

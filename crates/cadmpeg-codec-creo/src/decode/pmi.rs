@@ -7,6 +7,7 @@ mod elements;
 pub(super) mod tags;
 mod targets;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -739,7 +740,9 @@ fn kind(value: &[u8]) -> Option<GeometricToleranceKind> {
         b"SYMMETRY" => GeometricToleranceKind::Symmetry,
         b"CIRCULAR RUNOUT" => GeometricToleranceKind::CircularRunout,
         b"TOTAL RUNOUT" => GeometricToleranceKind::TotalRunout,
-        _ => GeometricToleranceKind::Other(std::str::from_utf8(value).ok()?.to_owned()),
+        _ => GeometricToleranceKind::Other(NonBlankString::new(
+            std::str::from_utf8(value).ok()?.to_owned(),
+        )?),
     })
 }
 

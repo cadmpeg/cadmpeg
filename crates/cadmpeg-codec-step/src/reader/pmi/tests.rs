@@ -11,7 +11,7 @@ const EPS_PMI_NUMERIC: f64 = 1.0e-12;
 use std::fmt::Write as _;
 use std::io::Cursor;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::{nonblank_literal, text::NonBlankString};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::export::write_step;
@@ -1237,7 +1237,7 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
     let mut unsupported = template;
     unsupported.id = PmiId::mint("test:pmi:tolerance#other").expect("identity grammar");
     unsupported.definition = PmiDefinition::GeometricTolerance {
-        tolerance: GeometricToleranceKind::Other("vendor_tolerance".into()),
+        tolerance: GeometricToleranceKind::Other(nonblank_literal!("vendor_tolerance")),
         magnitude: cadmpeg_ir::pmi::PmiMagnitude::new(
             cadmpeg_ir::PmiValue::new(0.1, cadmpeg_ir::PmiQuantity::Length).expect("finite value"),
         )

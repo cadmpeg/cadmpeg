@@ -1769,7 +1769,7 @@ fn drop_records_past_the_bounds(
         .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
         .collect();
     let native_codec = native_record_codecs(ir);
-    let removed = crate::give_up::drop_records(ctx, ir, bounds.keys().cloned().collect())?;
+    let removed = crate::give_up::unstate_records(ctx, ir, bounds.keys().cloned().collect())?;
     let mut losses = Vec::new();
     for (seed, released) in removed {
         let bound = bounds
@@ -1793,12 +1793,23 @@ fn drop_records_past_the_bounds(
             );
         }
         let Some(codec) = native_codec.get(&seed.id) else {
+            let stood_in = released.marked.contains(&seed.id);
             losses.extend(value_unwritable(
                 CadirEncoder::NAME,
                 &format!(
-                    "drops record {} of arena {}, which {bound}, with each record that needs \
-                     it; marked=[{marked}]",
-                    seed.id, seed.arena
+                    "{} record {} of arena {}, which {bound}{}; marked=[{marked}]",
+                    if stood_in {
+                        "states only the stand-in of"
+                    } else {
+                        "drops"
+                    },
+                    seed.id,
+                    seed.arena,
+                    if stood_in {
+                        ""
+                    } else {
+                        ", with each record that needs it"
+                    },
                 ),
                 std::iter::once(seed.id).chain(others),
             ));

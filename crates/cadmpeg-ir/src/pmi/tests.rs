@@ -289,7 +289,9 @@ fn a_literal_nominal_whose_quantity_disagrees_with_its_kind_is_a_finding() {
     let mut size = PmiDimension::new(PmiDimensionKind::Size);
     size.nominal = Some(Dimension::Literal(angle));
     assert!(size.nominal_disagrees_with_kind());
-    let mut other = PmiDimension::new(PmiDimensionKind::Other("ratio".into()));
+    let mut other = PmiDimension::new(PmiDimensionKind::Other(cadmpeg_core::nonblank_literal!(
+        "ratio"
+    )));
     other.nominal = Some(Dimension::Literal(
         PmiValue::new(0.5, PmiQuantity::Ratio).expect("finite ratio"),
     ));
@@ -709,9 +711,14 @@ fn curve_length_and_area_round_trip_as_value_objects() {
     let empty = PmiDimensionKind::CurveLength { path: Vec::new() };
     assert_eq!(
         round_trip(&empty),
-        json!({"kind": "curve_length", "value": {}})
+        json!({"kind": "curve_length", "value": {"path": []}})
     );
     assert!(json::from_value::<PmiDimensionKind>(json!({"kind": "curve_length"})).is_err());
+    assert!(
+        json::from_value::<PmiDimensionKind>(json!({"kind": "curve_length", "value": {}})).is_err()
+    );
+    assert!(json::from_value::<PmiDimensionKind>(json!({"kind": "other", "value": " "})).is_err());
+    assert!(json::from_value::<PmiDimensionKind>(json!({"kind": "other", "value": ""})).is_err());
     let path = PmiDimensionKind::CurveLength {
         path: vec![crate::references::InstanceTarget::new(
             PmiTarget::unresolved(
@@ -838,10 +845,17 @@ fn a_presentation_round_trips_its_form_and_keeps_empty_collections() {
     assert_eq!(wire["curves"], json!([]));
     assert_eq!(wire["assets"], json!([]));
 
-    presentation.text_style = TextStyle {
+    presentation.text_style = Some(TextStyle {
         height: Some(crate::scalar::PositiveLength::new(2.5).expect("positive height")),
         font_family: Some("iso".into()),
-    };
+    });
+    assert!(json::from_value::<Presentation>(json!({
+        "semantics": [],
+        "curves": [],
+        "assets": [],
+        "text_style": {}
+    }))
+    .is_err());
     presentation.curves =
         vec![crate::ids::CurveId::mint("test:geometry:curve#0").expect("valid identity")];
     presentation.assets =
@@ -877,4 +891,18 @@ fn a_presentation_round_trips_its_form_and_keeps_empty_collections() {
     }
     assert_eq!(round_trip(&PresentationForm::Note), json!({"kind": "note"}));
     assert!(json::from_value::<PresentationForm>(json!({"kind": "note", "value": null})).is_err());
+    assert_eq!(
+        round_trip(&PresentationForm::Balloon { tip: None }),
+        json!({"kind": "balloon"})
+    );
+    assert_eq!(
+        round_trip(&PresentationForm::Dimension(DimensionDisplay {
+            number_format: None,
+            negated: None,
+            line_directions: None,
+            anchors: Vec::new(),
+            line_at: None,
+        })),
+        json!({"kind": "dimension", "anchors": []})
+    );
 }

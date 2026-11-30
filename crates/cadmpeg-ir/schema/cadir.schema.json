@@ -18722,7 +18722,7 @@
               "const": "other"
             },
             "value": {
-              "type": "string"
+              "$ref": "#/$defs/NonBlankString"
             }
           },
           "required": [
@@ -34937,7 +34937,7 @@
               "$ref": "#/$defs/Placement"
             },
             "text_style": {
-              "description": "The stored size and family of the text.",
+              "description": "The stored size and family of the text, where the presentation states one.",
               "$ref": "#/$defs/TextStyle"
             },
             "semantics": {
@@ -34971,36 +34971,6 @@
           ]
         }
       ]
-    },
-    "PmiDimensionDisplay": {
-      "description": "How a dimension is drawn.",
-      "type": "object",
-      "properties": {
-        "number_format": {
-          "description": "The format of the number. Its `decimals` is the places shown.",
-          "$ref": "#/$defs/NumberFormat"
-        },
-        "negated": {
-          "description": "Whether the display shows the negative of the value.",
-          "type": "boolean"
-        },
-        "line_directions": {
-          "description": "The directions of the dimension line and the extension lines.",
-          "$ref": "#/$defs/LineDirections"
-        },
-        "anchors": {
-          "description": "Where the extension lines start, in the placement's frame. At most two.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FiniteCoordinates2"
-          }
-        },
-        "line_at": {
-          "description": "A point of the dimension line or arc, in the placement's frame.",
-          "$ref": "#/$defs/FiniteCoordinates2"
-        }
-      },
-      "additionalProperties": false
     },
     "PmiDimensionKind": {
       "description": "Semantic dimensional characteristic.",
@@ -35206,7 +35176,10 @@
                   }
                 }
               },
-              "additionalProperties": false
+              "additionalProperties": false,
+              "required": [
+                "path"
+              ]
             }
           },
           "required": [
@@ -35249,7 +35222,7 @@
               "const": "other"
             },
             "value": {
-              "type": "string"
+              "$ref": "#/$defs/NonBlankString"
             }
           },
           "required": [
@@ -36376,15 +36349,35 @@
               "type": "string",
               "const": "dimension"
             },
-            "value": {
-              "$ref": "#/$defs/PmiDimensionDisplay"
+            "number_format": {
+              "description": "The format of the number. Its `decimals` is the places shown.",
+              "$ref": "#/$defs/NumberFormat"
+            },
+            "negated": {
+              "description": "Whether the display shows the negative of the value.",
+              "type": "boolean"
+            },
+            "line_directions": {
+              "description": "The directions of the dimension line and the extension lines.",
+              "$ref": "#/$defs/LineDirections"
+            },
+            "anchors": {
+              "description": "Where the extension lines start, in the placement's frame. At most two.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FiniteCoordinates2"
+              }
+            },
+            "line_at": {
+              "description": "A point of the dimension line or arc, in the placement's frame.",
+              "$ref": "#/$defs/FiniteCoordinates2"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "anchors"
+          ]
         },
         {
           "description": "A balloon.",
@@ -36394,22 +36387,15 @@
               "type": "string",
               "const": "balloon"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "tip": {
-                  "description": "The point the balloon indicates, in the placement's frame.",
-                  "$ref": "#/$defs/FiniteCoordinates2"
-                }
-              },
-              "additionalProperties": false
+            "tip": {
+              "description": "The point the balloon indicates, in the placement's frame.",
+              "$ref": "#/$defs/FiniteCoordinates2"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "kind"
+          ]
         },
         {
           "description": "A leader, from its tip.",
@@ -36419,28 +36405,19 @@
               "type": "string",
               "const": "leader"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "path": {
-                  "description": "The leader's path, from the tip, in the placement's frame.",
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/$defs/FiniteCoordinates2"
-                  }
-                }
-              },
-              "additionalProperties": false,
-              "required": [
-                "path"
-              ]
+            "path": {
+              "description": "The leader's path, from the tip, in the placement's frame.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FiniteCoordinates2"
+              }
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "path"
+          ]
         },
         {
           "description": "A center mark.",
@@ -36450,22 +36427,15 @@
               "type": "string",
               "const": "center_mark"
             },
-            "value": {
-              "type": "object",
-              "properties": {
-                "radius": {
-                  "description": "The mark's radius.",
-                  "$ref": "#/$defs/NonNegativeLength"
-                }
-              },
-              "additionalProperties": false
+            "radius": {
+              "description": "The mark's radius.",
+              "$ref": "#/$defs/NonNegativeLength"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
+            "kind"
+          ]
         }
       ]
     },
@@ -54442,7 +54412,7 @@
       ]
     },
     "TextStyle": {
-      "description": "The stored size and family of a presentation's text.",
+      "description": "The stored size and family of a presentation's text.\n\nStates a height or a font family. A style that states neither does not read.",
       "type": "object",
       "properties": {
         "height": {
@@ -54454,7 +54424,8 @@
           "type": "string"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "minProperties": 1
     },
     "TextVerticalBox": {
       "description": "The box that a text's vertical alignment measures.",
