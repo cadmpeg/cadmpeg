@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm,
@@ -158,13 +159,13 @@ impl<'a> Writer<'_, 'a> {
         space: &mut Space,
     ) -> Option<Ref> {
         let plane = match &presentation.placement {
-            Some(Placement::Plane { plane, at }) => Some((plane, *at)),
+            Some(Placement::Plane { plane, .. }) => Some(plane),
             _ => None,
         };
-        let frame = plane.filter(|(plane, _)| plane.proper_rigid_frame().is_some());
+        let frame = plane.filter(|plane| plane.proper_rigid_frame().is_some());
         let literal = match &presentation.text {
             Some(text) => {
-                let literal = self.literal(presentation, text, frame);
+                let literal = self.literal(presentation, text);
                 if literal.is_none() {
                     self.charges
                         .reduced(annotation, "its text, for which no placement is stated");
@@ -195,7 +196,7 @@ impl<'a> Writer<'_, 'a> {
         }
         let path = match &presentation.form {
             Some(PresentationForm::Leader { path }) if path.len() > 1 => {
-                frame.and_then(|(plane, _)| self.leader(plane, path))
+                frame.and_then(|plane| self.leader(plane, path))
             }
             _ => None,
         };
@@ -229,7 +230,7 @@ impl<'a> Writer<'_, 'a> {
     }
 
     /// Lists `item` in the annotation plane of its presentation. A text with no
-    /// point in the plane states the plane by its own placement.
+    /// point and no rotation in the plane states the plane by its own placement.
     fn place(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -241,7 +242,12 @@ impl<'a> Writer<'_, 'a> {
         let Some(placement) = &presentation.placement else {
             return;
         };
-        let Placement::Plane { plane, at } = placement else {
+        let Placement::Plane {
+            plane,
+            at,
+            rotation,
+        } = placement
+        else {
             let what = if text {
                 "the fact that its point states no axes; those of the part are written"
             } else {
@@ -253,7 +259,11 @@ impl<'a> Writer<'_, 'a> {
             self.charges
                 .reduced(annotation, "the point of its plane that it is placed at");
         }
-        if text && at.is_none() {
+        if rotation.is_some() && !text {
+            self.charges
+                .reduced(annotation, "the rotation in its plane, which turns a text");
+        }
+        if text && at.is_none() && rotation.is_none() {
             return;
         }
         match self.placement("", plane) {
@@ -273,25 +283,32 @@ impl<'a> Writer<'_, 'a> {
     }
 
     /// The text literal, where the document places it.
-    fn literal(
-        &mut self,
-        presentation: &Presentation,
-        text: &str,
-        frame: Option<(&Transform, Option<FiniteVector<2>>)>,
-    ) -> Option<Ref> {
-        let placement = match (&presentation.placement, frame) {
-            (Some(Placement::Point(point)), _) => {
+    fn literal(&mut self, presentation: &Presentation, text: &str) -> Option<Ref> {
+        let placement = match &presentation.placement {
+            Some(Placement::Point(point)) => {
                 let point = geometry::point(&mut self.b.emitter, point.get());
                 self.b
                     .emitter
                     .emit("AXIS2_PLACEMENT_3D", &format!("'',{point},$,$"))
             }
-            (_, Some((plane, at))) => {
+            Some(Placement::Plane {
+                plane,
+                at,
+                rotation,
+            }) => {
                 let mut rows = plane.affine_rows();
                 if let Some(at) = at {
-                    let [x, y, z] = in_space(plane, &at);
+                    let [x, y, z] = in_space(plane, at);
                     for (row, value) in rows.iter_mut().zip([x, y, z]) {
                         row[3] = value;
+                    }
+                }
+                if let Some(rotation) = rotation {
+                    let (sin, cos) = rotation.get().portable_sin_cos();
+                    for row in &mut rows {
+                        let [x, y, ..] = *row;
+                        row[0] = x * cos + y * sin;
+                        row[1] = y * cos - x * sin;
                     }
                 }
                 self.placement("", &Transform::affine(rows)?)?

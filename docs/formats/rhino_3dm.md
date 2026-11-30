@@ -4612,11 +4612,12 @@ The dimension is `Linear`, `Angular`, `Diameter`, `Radius`, or `Ordinate`. The
 objects that a dimension measures are not stored as references, so it has no
 targets. A model-space dimension measures the model, and a page-space dimension
 that names a detail view measures that view. A page-space dimension that names
-none measures the page, which `measured` cannot state, and has a
-`drawing.fact-unstated` loss. A linear dimension is measured along its plane's x
-axis, and an ordinate along the plane axis it selects: as a model direction in
-model space, as the sheet's x or y axis on a page, and as the model direction
-that the page direction has in the measured detail view where it is neither.
+none measures the sheet of its page, where its plane is parallel to the page;
+the direction of a skew one has no member and a `drawing.fact-unstated` loss. A
+linear dimension is measured along its plane's x axis, and an ordinate along the
+plane axis it selects: as a model direction in model space, as the sheet's x or
+y axis on a page, and as the model direction that the page direction has in the
+measured detail view where it is neither.
 
 The nominal is the measured value of section 18.1, a derived field, except the
 angle of a legacy angular dimension, which is stored. A length is stated in
@@ -6534,7 +6535,9 @@ object's name and visibility; the native record keeps every stored field. A text
 and a dot are a `Note`, a leader is a `Leader` with its points as the path, and
 a V2 annotation of another kind states no form. A text or a leader lies in its
 plane at the plane origin, or on its sheet, as a dimension does (section
-18.1.1). A dot lies at its model point, or at its point on the sheet. The text
+18.1.1). The rotation of a modern text's content is the placement's `rotation`,
+on a sheet added to the angle of the plane's x axis. openNURBS turns no leader
+and no dimension by it. A dot lies at its model point, or at its point on the sheet. The text
 is the user text of a V4 or V5 annotation where it is not blank, and otherwise,
 or where the user text has a field that the rich text shows evaluated, the rich
 text, without RTF markup and with a stacked fraction `[[a/b]]` as `a/b`.

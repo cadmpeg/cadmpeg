@@ -10,6 +10,7 @@ use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::pmi::{Placement, PmiDefinition};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
 
 /// A plane with its x axis along y and its y axis along z.
@@ -110,6 +111,48 @@ fn text_keeps_its_point_in_the_plane() {
     round_trips(&ir);
     let (text, _) = write(&ir, StepSchema::Ap242Edition3);
     assert!(text.contains("CARTESIAN_POINT('',(10.,23.,34.))"), "{text}");
+}
+
+#[test]
+fn text_keeps_its_rotation_in_the_plane() {
+    let turned = |text: Option<&str>, at: Option<[f64; 2]>| {
+        let mut placement = placed(at);
+        placement["value"]["rotation"] = 0.5.into();
+        let curves = cadmpeg_core::json!({
+            "placement": placement.clone(), "curves": ["test:pmi:curve#1"]
+        });
+        let members = match text {
+            Some(text) => cadmpeg_core::json!({"text": text, "placement": placement}),
+            None => curves,
+        };
+        drawn(vec![presentation("note", &no_targets(), &members)])
+    };
+    for at in [[3.0, 4.0], [0.0, 0.0]] {
+        let stated = (at != [0.0, 0.0]).then_some(at);
+        let (text, _) = write(&turned(Some("moved"), stated), StepSchema::Ap242Edition3);
+        let ir = read(&text);
+        let PmiDefinition::Presentation(note) = &ir.model.pmi[0].definition else {
+            panic!("{:?}", ir.model.pmi);
+        };
+        let Some(Placement::Plane {
+            plane: written,
+            at: Some(point),
+            rotation: Some(rotation),
+        }) = &note.placement
+        else {
+            panic!("{:?}", note.placement);
+        };
+        assert!((rotation.get() - 0.5).abs() < 1.0e-12, "{rotation:?}");
+        let [x, y] = *point.as_raw();
+        assert!((x - at[0]).hypot(y - at[1]) < 1.0e-12, "{point:?}");
+        let rows = json::to_value(written.affine_rows()).expect("rows");
+        assert_eq!(rows, plane());
+    }
+
+    let (_, report) = write(&turned(None, None), StepSchema::Ap242Edition3);
+    assert!(charged(&report).iter().any(|(code, message)| {
+        *code == StepLossCode::PmiAnnotationReduced && message.contains("rotation in its plane")
+    }));
 }
 
 /// F4 (c) of the review: text and the curve under it.
