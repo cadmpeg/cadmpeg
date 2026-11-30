@@ -22,9 +22,11 @@ use crate::design::ops::sketch::{
     SketchPlane, SketchRelation, SketchSolve,
 };
 use crate::design::refs::Member;
+use crate::document::read::{ReadFailure, ReadOptions};
 use crate::give_up::stand_in;
 use crate::products::{Occurrence, ProductDefinition};
 use crate::report::check::Check;
+use crate::report::strictness::Strictness;
 use crate::scalar::Length;
 use crate::units::FinitePoint2;
 use crate::validate::design::fixture::{document, id, parameter};
@@ -263,35 +265,73 @@ fn left(input: &Value, broken: &Value) -> Left {
     }
 }
 
-/// Each way a later release or damage makes a record one that the read does
-/// not read: an object it adds a member to, and a value it states otherwise,
-/// in the record at `path`.
-fn breaks(record: &mut Value, path: &str) {
-    *at(record, path) = json!([[7]]);
+/// How a record comes not to read: by damage, or by what a later release adds
+/// to its type.
+#[derive(Clone, Copy, PartialEq)]
+enum Break {
+    Type,
+    Member,
+    Arm,
 }
 
-/// Reads the fixture with the value at `path` broken in the record of the
-/// arena at `arena` whose id ends with `key`, and asserts that it charges one
-/// entry, which names each lost record and each of `marked`.
+impl Break {
+    const ALL: [Self; 3] = [Self::Type, Self::Member, Self::Arm];
+
+    /// Breaks `record` at the value at `path`, or beside it, and returns the
+    /// code the read charges: `None` where the value has no arm.
+    fn apply(self, record: &mut Value, path: &str) -> Option<&'static str> {
+        let (holder, member) = match path.rsplit_once('.') {
+            Some((holder, member)) => (at(record, holder), member),
+            None => (record, path),
+        };
+        match self {
+            Self::Type => {
+                holder[member] = json!([[7]]);
+                return Some("decode/record.unreadable");
+            }
+            Self::Member => holder["later_member"] = json!(1),
+            Self::Arm => {
+                let value = &mut holder[member];
+                if ["kind", "sense", "status"].contains(&member) {
+                    *value = json!("later_arm");
+                } else if value.get("kind").is_some() {
+                    value["kind"] = json!("later_arm");
+                } else {
+                    return None;
+                }
+            }
+        }
+        Some("decode/record.undecoded")
+    }
+}
+
+/// Reads the fixture with the record of the arena at `arena` whose id ends
+/// with `key` broken at `path`, in each way, and asserts that each read
+/// charges one entry, which names each lost record and each of `marked`. A
+/// member beside an operation leaves its family read.
 #[track_caller]
-fn without(arena: &str, key: &str, path: &str, marked: &[&str]) -> Left {
+fn without(arena: &str, key: &str, path: &str, marked: &[&str]) -> Vec<Left> {
     let input = fixture();
-    let mut broken = input.clone();
-    breaks(record(&mut broken, arena, key), path);
-    let left = left(&input, &broken);
-    assert_eq!(
-        codes(&left.report),
-        ["decode/record.unreadable"],
-        "{:?}",
-        left.report
-    );
-    let message = &left.report[0].message;
-    let lost: Vec<&str> = left.lost.iter().map(String::as_str).collect();
-    let mut dropped = listed(message, "dropped");
-    dropped.dedup();
-    assert_eq!(dropped, lost, "{message}");
-    assert_eq!(listed(message, "marked"), marked, "{message}");
-    left
+    let mut reads = Vec::new();
+    for how in Break::ALL {
+        let mut broken = input.clone();
+        let Some(code) = how.apply(record(&mut broken, arena, key), path) else {
+            continue;
+        };
+        if path == "definition.operation" && how == Break::Member {
+            continue;
+        }
+        let left = left(&input, &broken);
+        assert_eq!(codes(&left.report), [code], "{:?}", left.report);
+        let message = &left.report[0].message;
+        let lost: Vec<&str> = left.lost.iter().map(String::as_str).collect();
+        let mut dropped = listed(message, "dropped");
+        dropped.dedup();
+        assert_eq!(dropped, lost, "{message}");
+        assert_eq!(listed(message, "marked"), marked, "{message}");
+        reads.push(left);
+    }
+    reads
 }
 
 /// The ids of `keys`, each the kind and key of a design record.
@@ -439,15 +479,60 @@ fn a_record_with_a_stand_in_loses_nothing_else() {
         ),
     ] {
         let named: String = id(kind, key);
-        let left = without(arena, &format!("#{key}"), path, &[&named]);
-        let mut input = fixture();
-        *record(&mut input, arena, &format!("#{key}")) = expected;
-        let mut value = left.value;
-        value["native"] = json!({});
-        input["native"] = json!({});
-        assert_eq!(value, input, "{arena} {path}");
-        assert_eq!(left.findings, BTreeSet::new(), "{arena} {path}");
+        for left in without(arena, &format!("#{key}"), path, &[&named]) {
+            let mut input = fixture();
+            *record(&mut input, arena, &format!("#{key}")) = expected.clone();
+            let mut value = left.value;
+            value["native"] = json!({});
+            input["native"] = json!({});
+            assert_eq!(value, input, "{arena} {path}");
+            assert_eq!(left.findings, BTreeSet::new(), "{arena} {path}");
+        }
     }
+}
+
+/// A read under `--no-salvage` refuses damage, and accepts what a later
+/// release adds (§3.4).
+#[test]
+fn a_strict_read_accepts_what_a_later_release_adds() {
+    let strict = ReadOptions {
+        strictness: Strictness {
+            pinned: true,
+            ..Strictness::default()
+        },
+        ..ReadOptions::default()
+    };
+    for (arena, key, path) in [
+        ("design.features", "#extrude", "definition.operation.value"),
+        ("design.containers", "#nested", "kind"),
+        ("geometry.bodies", ":other:body#0", "kind"),
+        ("geometry.points", ":point#0", "position"),
+    ] {
+        for how in Break::ALL {
+            let mut broken = fixture();
+            let Some(code) = how.apply(record(&mut broken, arena, key), path) else {
+                continue;
+            };
+            let read = CadIr::read(broken.to_string().as_bytes(), &strict);
+            if code == "decode/record.undecoded" {
+                assert_eq!(codes(&read.unwrap().report), [code], "{arena}");
+            } else {
+                assert!(
+                    matches!(read, Err(ReadFailure::StrictRejected { .. })),
+                    "{arena}"
+                );
+            }
+        }
+    }
+    let mut later = fixture();
+    let expected = read(later.to_string().as_bytes()).document;
+    for home in ["geometry", "model", "design"] {
+        later[home]["later_arena"] = json!([{"id": "test:later:record#1"}]);
+    }
+    later["later_member"] = json!(1);
+    let read = CadIr::read(later.to_string().as_bytes(), &strict).unwrap();
+    assert_eq!(read.document, expected);
+    assert_eq!(codes(&read.report), ["read/member.ignored"; 4]);
 }
 
 #[test]
@@ -481,6 +566,23 @@ fn the_stand_ins_of_the_spatial_types_read_as_their_types() {
         .unwrap();
 }
 
+/// The omitted collections of an operation's payload are stated in it, and
+/// not beside its tag.
+#[test]
+fn the_omitted_collections_of_an_operation_are_read_as_empty() {
+    let input = fixture();
+    let mut omitted = input.clone();
+    let fillet = record(&mut omitted, "design.features", "#fillet");
+    let payload = at(fillet, "definition.operation.value")
+        .as_object_mut()
+        .unwrap();
+    payload.remove("native_options").unwrap();
+    payload.remove("source_settings").unwrap();
+    let left = left(&input, &omitted);
+    assert_eq!(codes(&left.report), ["read/spelling.normalized"; 2]);
+    assert_eq!(left.value, input);
+}
+
 /// A carrier keeps its id as `Unknown`, so nothing built on it goes.
 #[test]
 fn a_carrier_that_does_not_read_is_unknown_and_loses_nothing_else() {
@@ -488,14 +590,15 @@ fn a_carrier_that_does_not_read_is_unknown_and_loses_nothing_else() {
     for field in ["surfaces", "curves"] {
         let arena = format!("geometry.{field}");
         let named = record_id(&arena, &input["geometry"][field][0]);
-        let left = without(&arena, &named, "geometry", &[&named]);
-        assert_eq!(left.changed, BTreeSet::from([named.clone()]));
-        assert_eq!(left.findings, BTreeSet::new());
-        let mut value = left.value;
-        assert_eq!(
-            *record(&mut value, &arena, &named),
-            json!({"id": named, "geometry": {"kind": "solved", "value": {"kind": "unknown"}}})
-        );
+        for left in without(&arena, &named, "geometry", &[&named]) {
+            assert_eq!(left.changed, BTreeSet::from([named.clone()]));
+            assert_eq!(left.findings, BTreeSet::new());
+            let mut value = left.value;
+            assert_eq!(
+                *record(&mut value, &arena, &named),
+                json!({"id": named, "geometry": {"kind": "solved", "value": {"kind": "unknown"}}})
+            );
+        }
     }
     let mut broken = input.clone();
     for surface in broken["geometry"]["surfaces"].as_array_mut().unwrap() {
@@ -579,41 +682,47 @@ fn a_value_through_a_configuration_that_does_not_read_is_unknown() {
 #[test]
 fn an_occurrence_that_does_not_read_marks_its_owner() {
     let root = "test:model:product-definition#document";
-    let left = without("model.occurrences", "#a", "prototype", &[root]);
-    assert_eq!(left.lost, ids(&[("occurrence", "a")]));
-    assert_eq!(left.changed, BTreeSet::from([root.to_owned()]));
-    assert_eq!(left.findings, BTreeSet::new());
+    for left in without("model.occurrences", "#a", "prototype", &[root]) {
+        assert_eq!(left.lost, ids(&[("occurrence", "a")]));
+        assert_eq!(left.changed, BTreeSet::from([root.to_owned()]));
+        assert_eq!(left.findings, BTreeSet::new());
+    }
 }
 
 #[test]
 fn a_body_that_does_not_read_takes_only_its_topology() {
     let input = fixture();
     let root = "test:model:product-definition#document";
-    let left = without("geometry.bodies", ":other:body#0", "kind", &[root]);
-    let other: BTreeSet<String> = records(&input)
-        .into_keys()
-        .map(|(_, id)| id)
-        .filter(|id| id.contains(":other:"))
-        .collect();
-    assert_eq!(left.lost, other);
-    assert_eq!(left.changed, BTreeSet::from([root.to_owned()]));
-    assert_eq!(left.findings, BTreeSet::new());
+    for left in without("geometry.bodies", ":other:body#0", "kind", &[root]) {
+        let other: BTreeSet<String> = records(&input)
+            .into_keys()
+            .map(|(_, id)| id)
+            .filter(|id| id.contains(":other:"))
+            .collect();
+        assert_eq!(left.lost, other);
+        assert_eq!(left.changed, BTreeSet::from([root.to_owned()]));
+        assert_eq!(left.findings, BTreeSet::new());
+    }
 }
 
 #[test]
 fn a_sketch_that_does_not_read_takes_its_entities_and_unresolves_its_features() {
     let (sketch, extrude): (String, String) = (id("feature", "sketch"), id("feature", "extrude"));
-    let left = without("design.sketches", "#profile", "plane", &[&extrude, &sketch]);
-    assert_eq!(
-        left.lost,
-        ids(&[
-            ("sketch", "profile"),
-            ("sketch-entity", "line"),
-            ("sketch-constraint", "horizontal")
-        ])
-    );
-    assert_eq!(left.changed, BTreeSet::from([sketch, extrude]));
-    assert_eq!(left.findings, BTreeSet::new());
+    for left in without("design.sketches", "#profile", "plane", &[&extrude, &sketch]) {
+        assert_eq!(
+            left.lost,
+            ids(&[
+                ("sketch", "profile"),
+                ("sketch-entity", "line"),
+                ("sketch-constraint", "horizontal")
+            ])
+        );
+        assert_eq!(
+            left.changed,
+            BTreeSet::from([sketch.clone(), extrude.clone()])
+        );
+        assert_eq!(left.findings, BTreeSet::new());
+    }
 }
 
 /// The loops and the coedges of `face`.
@@ -654,36 +763,40 @@ fn a_face_that_does_not_read_marks_its_shell_and_leaves_its_neighbours_whole() {
     let face = input["geometry"]["faces"][0].clone();
     let key = face["id"].as_str().unwrap();
     let shell = face["shell"].as_str().unwrap();
-    for (path, marked) in [
-        ("sense", vec![shell.to_owned()]),
-        ("shell", {
-            let mut shells: Vec<String> = records(&input)
-                .into_keys()
-                .filter(|(arena, _)| arena == "geometry.shells")
-                .map(|(_, id)| id)
-                .collect();
-            shells.sort();
-            shells
-        }),
-    ] {
-        let marked: Vec<&str> = marked.iter().map(String::as_str).collect();
-        let left = without("geometry.faces", key, path, &marked);
-        let mut lost = boundary(&input, key);
-        lost.extend([key.to_owned(), face["surface"].as_str().unwrap().to_owned()]);
-        assert_eq!(left.lost, lost, "{path}");
-        assert_rings(&left.ir);
-        let (before, after) = (records(&input), records(&left.value));
-        for changed in &left.changed {
-            if marked.contains(&changed.as_str()) {
-                continue;
-            }
-            let record = ("geometry.coedges".to_owned(), changed.clone());
-            let mut closed = after[&record].clone();
-            closed["radial_next"] = before[&record]["radial_next"].clone();
-            assert_eq!(closed, before[&record], "{path}");
-        }
-        assert_eq!(left.findings, BTreeSet::new(), "{path}");
+    for left in without("geometry.faces", key, "sense", &[shell]) {
+        assert_without_face(&input, &face, &left, &[shell]);
     }
+}
+
+/// A face whose shell does not read can be of any shell, so each is marked.
+#[test]
+fn a_face_whose_shell_does_not_read_marks_every_shell() {
+    let input = fixture();
+    let face = input["geometry"]["faces"][0].clone();
+    let mut broken = input.clone();
+    broken["geometry"]["faces"][0]["shell"] = json!([[7]]);
+    let shells = ["synthetic:cube:shell#0", "synthetic:other:shell#0"];
+    assert_without_face(&input, &face, &left(&input, &broken), &shells);
+}
+
+fn assert_without_face(input: &Value, face: &Value, left: &Left, marked: &[&str]) {
+    let key = face["id"].as_str().unwrap();
+    let mut lost = boundary(input, key);
+    lost.extend([key.to_owned(), face["surface"].as_str().unwrap().to_owned()]);
+    assert_eq!(left.lost, lost);
+    assert_eq!(listed(&left.report[0].message, "marked"), marked);
+    assert_rings(&left.ir);
+    let (before, after) = (records(input), records(&left.value));
+    for changed in &left.changed {
+        if marked.contains(&changed.as_str()) {
+            continue;
+        }
+        let record = ("geometry.coedges".to_owned(), changed.clone());
+        let mut closed = after[&record].clone();
+        closed["radial_next"] = before[&record]["radial_next"].clone();
+        assert_eq!(closed, before[&record]);
+    }
+    assert_eq!(left.findings, BTreeSet::new());
 }
 
 #[test]
@@ -702,14 +815,15 @@ fn a_region_or_a_shell_that_does_not_read_marks_its_owner() {
             "synthetic:other:region#0",
         ),
     ] {
-        let left = without(arena, key, path, &[owner]);
-        assert!(left.changed.contains(owner));
-        assert!(
-            left.lost.iter().all(|id| id.contains(":other:")),
-            "{:?}",
-            left.lost
-        );
-        assert_eq!(left.findings, BTreeSet::new(), "{arena}");
+        for left in without(arena, key, path, &[owner]) {
+            assert!(left.changed.contains(owner));
+            assert!(
+                left.lost.iter().all(|id| id.contains(":other:")),
+                "{:?}",
+                left.lost
+            );
+            assert_eq!(left.findings, BTreeSet::new(), "{arena}");
+        }
     }
 }
 
@@ -810,9 +924,10 @@ fn an_edge_that_does_not_read_leaves_its_faces_partial() {
         .collect();
     assert_eq!(faces.len(), 2);
     let marked: Vec<&str> = faces.iter().map(String::as_str).collect();
-    let left = without("geometry.edges", &edge, "ends", &marked);
-    assert_eq!(left.findings, BTreeSet::new());
-    assert_rings(&left.ir);
+    for left in without("geometry.edges", &edge, "ends", &marked) {
+        assert_eq!(left.findings, BTreeSet::new());
+        assert_rings(&left.ir);
+    }
 }
 
 /// Each record of one kind that does not read costs its own record and no
@@ -835,9 +950,9 @@ fn one_record_of_each_kind_that_does_not_read_costs_the_sum() {
     let mut lost = BTreeSet::new();
     for (arena, key, path) in cases {
         let mut one = input.clone();
-        breaks(record(&mut one, arena, key), path);
+        Break::Type.apply(record(&mut one, arena, key), path);
         lost.extend(left(&input, &one).lost);
-        breaks(record(&mut broken, arena, key), path);
+        Break::Type.apply(record(&mut broken, arena, key), path);
     }
     let left = left(&input, &broken);
     assert_eq!(left.lost, lost);
