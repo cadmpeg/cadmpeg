@@ -997,6 +997,47 @@ fn attach_current_pick(ir: &mut CadIr, target: Picked) {
     );
 }
 
+/// The named cube with a publication of `target`.
+fn publishing(target: Option<Picked>) -> CadIr {
+    let mut ir = named_cube();
+    let scope = ir.design.scopes[0].definition.clone();
+    ir.design
+        .publications
+        .push(crate::design::configuration::Publication {
+            id: id("publication", "entry"),
+            scope,
+            name: cadmpeg_core::text::NonBlankString::new("entry").unwrap(),
+            target,
+        });
+    ir
+}
+
+#[test]
+fn a_publication_states_a_pick_or_no_target() {
+    assert_clean(&publishing(None));
+    let named = publishing(Some(current_pick(PickTarget::Entity(generated(
+        "face", "a",
+    )))));
+    assert_clean(&named);
+    assert_finding(
+        &publishing(Some(current_pick(PickTarget::Native { within: None }))),
+        Check::Design,
+        Severity::Error,
+        "neither a native name nor a witness",
+    );
+}
+
+#[test]
+fn a_publication_without_a_target_omits_the_member() {
+    let ir = publishing(None);
+    let mut wire = json::to_value(&ir.design.publications[0]).unwrap();
+    assert!(wire.get("target").is_none());
+    let read: crate::design::configuration::Publication = json::from_value(wire.clone()).unwrap();
+    assert_eq!(read, ir.design.publications[0]);
+    wire["target"] = Value::Null;
+    assert!(json::from_value::<crate::design::configuration::Publication>(wire).is_err());
+}
+
 #[test]
 fn an_entity_pick_matches_a_name_of_its_anchored_state() {
     let mut ir = named_cube();

@@ -46957,7 +46957,7 @@
           "$ref": "#/$defs/NonBlankString"
         },
         "target": {
-          "description": "What the publication names, resolved in the scope's current geometry.",
+          "description": "What the publication names, resolved in the scope's current geometry.\n`None` where the source's target is not read or is broken.",
           "$ref": "#/$defs/Picked"
         }
       },
@@ -46965,8 +46965,7 @@
       "required": [
         "id",
         "scope",
-        "name",
-        "target"
+        "name"
       ]
     },
     "PublicationId": {

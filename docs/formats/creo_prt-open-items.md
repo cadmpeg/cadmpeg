@@ -215,6 +215,18 @@ The tokens occur in elements with `dim_type` 3 and 9.
 **Need.** We must know the value to give those features their design
 dimension.
 
+### SE-31. Terminal `R` of a text real
+
+**Question.** Does a terminal `R` in a type-2 scalar stand for the word that the
+repeated nibble gives, or for that word rounded at the last nibble?
+
+**Known.** `creo_prt.md` §1 "A terminal `R` instead repeats the last written
+nibble" gives the repeated word. `3FB9R` is then `3FB9999999999999`, one unit in
+the last place below the double nearest 0.1, which is `3FB999999999999A`.
+
+**Need.** We must know the rule to read such a real to its last place. A model
+that stores the same real in text form and in binary form shows it.
+
 ## 2. Curves and surfaces
 
 ### GS-01. Cone half-angle overrides

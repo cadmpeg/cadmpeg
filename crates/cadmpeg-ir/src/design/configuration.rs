@@ -469,7 +469,13 @@ pub struct Publication {
     /// The publication's name.
     pub name: NonBlankString,
     /// What the publication names, resolved in the scope's current geometry.
-    pub target: Picked,
+    /// `None` where the source's target is not read or is broken.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_target"
+    )]
+    pub target: Option<Picked>,
 }
 
 /// A named set of overrides of a scope's occurrences, constraint values, and
