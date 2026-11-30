@@ -1645,7 +1645,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     ));
     losses.extend(crate::design::components::placed::read(
         &mut design.design_parameter_scopes,
-        &model.features,
+        &timeline_scopes,
         &crate::design::components::placed::Sources {
             references: prereqs
                 .xref_table()
