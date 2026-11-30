@@ -230,6 +230,7 @@ fn surface_loft<'a>(
         .ok_or(NativeReason::Profile)?;
     let _regions_read = index.profiles.take_stated();
     if index.profiles.whole_sketch(token, *ordinal, sketch) != Some(profile.clone()) {
+        // discarded-value: refused, so this profile read is cleared and not noted.
         let _ = index.profiles.take_stated();
         return Err(NativeReason::Profile);
     }
@@ -306,6 +307,7 @@ fn loft(
             })
             .collect::<Vec<_>>();
         let [(ordinal, sketch, profile)] = profiles.as_slice() else {
+            // discarded-value: refused, so this profile read is cleared and not noted.
             let _ = index.profiles.take_stated();
             return Err(NativeReason::Profile.into());
         };

@@ -230,6 +230,7 @@ pub(super) fn project(
     let first = circles.next();
     let section_read = index.profiles.take_stated();
     if circles.next().is_some() {
+        // discarded-value: refused, so this profile read is cleared and not noted.
         let _ = index.profiles.take_stated();
         return Err(NativeReason::CircularSection);
     }
