@@ -24,6 +24,7 @@ use super::transforms::{
 };
 use super::typed_relations::marker_curve_endpoint_markers;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE};
+use crate::design_read::nodes::Node;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
 };
@@ -35,11 +36,8 @@ use crate::records::{
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::{
-    features::{FeatureDefinition, FeatureOperation},
-    scalar::{Angle, Length},
-};
 use std::collections::{HashMap, HashSet};
 
 const EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8: f64 = 1.0e-8;
@@ -720,7 +718,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     entities: &mut Vec<SketchEntity>,
     sketches: &[crate::design_read::sketches::Sketch],
     surfaces: &[cadmpeg_ir::geometry::Surface],
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -728,21 +726,14 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     const QUANTUM: f64 = 1.0e-8;
 
     let mut sketches_by_feature = HashMap::<&str, _>::new();
-    for feature in features {
-        let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            },
-        ) = feature.evaluation.definition()
-        else {
+    for node in nodes {
+        let Some(sketch) = node.sketch() else {
             continue;
         };
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
+        let native = node.native_ref.as_str();
         sketches_by_feature.insert(native, sketch);
     }
-    let ownership = owned_relation_parameters(features, parameters, lanes);
+    let ownership = owned_relation_parameters(nodes, parameters, lanes);
     let mut parameters_by_id = HashMap::<&cadmpeg_ir::features::ParameterId, _>::new();
     let mut parameter_key_bytes = 0usize;
     for parameter in parameters {
@@ -761,7 +752,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         markers_by_id.insert(marker.id(), marker);
     }
     let marker_transforms =
-        marker_transform_candidates_by_feature(features, sketches, entities, lanes);
+        marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
     let mut transforms = HashMap::<&str, _>::new();
     for (feature, sketch_id) in &sketches_by_feature {
         let mut circles = Vec::new();
@@ -823,7 +814,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         };
         let candidates =
             if let Some(sketch) = sketches.iter().find(|sketch| sketch.id == **sketch_id) {
-                marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM, features)
+                marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM, nodes)
             } else {
                 candidates
             };
@@ -987,25 +978,20 @@ pub(crate) fn project_dimensioned_sketch_geometry(
 /// ambiguous or missing witnesses remain native.
 pub(crate) fn project_relation_point_dimensioned_circles(
     entities: &mut Vec<SketchEntity>,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut sketches_by_feature = HashMap::<&str, _>::new();
-    for feature in features {
-        let FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-        }) = feature.evaluation.definition()
-        else {
+    for node in nodes {
+        let Some(sketch) = node.sketch() else {
             continue;
         };
-        let Some(native_ref) = feature.native_ref.as_deref() else {
-            continue;
-        };
+        let native_ref = node.native_ref.as_str();
         sketches_by_feature.contains_key(native_ref);
         sketches_by_feature.insert(native_ref, sketch);
     }
-    let ownership = owned_relation_parameters(features, parameters, lanes);
+    let ownership = owned_relation_parameters(nodes, parameters, lanes);
     let mut parameters_by_id = HashMap::<&cadmpeg_ir::features::ParameterId, _>::new();
     for parameter in parameters {
         parameters_by_id.contains_key(&parameter.id);
@@ -1703,14 +1689,14 @@ fn sketch_at<'s>(
 pub(crate) fn project_marker_dimensioned_circles(
     entities: &mut Vec<SketchEntity>,
     sketches: &mut [Sketch],
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
     const NATIVE_TO_IR: f64 = 1000.0;
     const QUANTUM: f64 = 1.0e-8;
 
-    let transforms = marker_transform_candidates_by_feature(features, sketches, entities, lanes);
+    let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
     let inputs = MarkerCircleInputs::new(parameters, lanes);
     let mut sketch_positions = HashMap::new();
     for (position, sketch) in sketches.iter().enumerate() {
@@ -1718,19 +1704,11 @@ pub(crate) fn project_marker_dimensioned_circles(
             .entry(sketch.id.clone())
             .or_insert(position);
     }
-    'feature: for feature in features {
-        let (
-            Some(native_ref),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
-            }),
-        ) = (
-            feature.native_ref.as_deref(),
-            feature.evaluation.definition(),
-        )
-        else {
+    'feature: for node in nodes {
+        let Some(sketch_id) = node.sketch() else {
             continue;
         };
+        let native_ref = node.native_ref.as_str();
         reconcile_direct_circle_dimension_carriers(
             entities,
             sketch_at(sketches, &sketch_positions, sketch_id),
@@ -1738,15 +1716,15 @@ pub(crate) fn project_marker_dimensioned_circles(
             native_ref,
             &inputs,
         );
-        let radial_dimensions = inputs.radial_dimensions(&feature.id).to_vec();
+        let radial_dimensions = inputs.radial_dimensions(&node.id).to_vec();
         if radial_dimensions.is_empty() {
             continue;
         }
-        let feature_key = feature
+        let feature_key = node
             .id
             .as_str()
             .rsplit_once('#')
-            .map_or(feature.id.as_str(), |(_, key)| key);
+            .map_or(node.id.as_str(), |(_, key)| key);
         let feature_markers = inputs.markers(native_ref);
         let mut markers = Vec::new();
         for marker in feature_markers

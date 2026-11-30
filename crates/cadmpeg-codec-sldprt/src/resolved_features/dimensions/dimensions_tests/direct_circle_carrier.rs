@@ -306,7 +306,7 @@ fn marker_circle_projection_adds_the_typed_circle_profile() {
     super::super::project_marker_dimensioned_circles(
         &mut entities,
         &mut sketches,
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[lane],
     )

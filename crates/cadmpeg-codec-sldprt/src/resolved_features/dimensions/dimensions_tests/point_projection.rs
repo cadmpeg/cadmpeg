@@ -130,7 +130,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
 
     project_relation_point_dimensioned_circles(
         &mut entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -149,7 +149,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
     let mut classless_entities = vec![entities[0].clone()];
     project_relation_point_dimensioned_circles(
         &mut classless_entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&classless_lane),
     )
@@ -172,7 +172,7 @@ fn explicit_point_circle_dimension_projects_with_declared_nonempty_lane() {
     let mut object_index_entities = vec![entities[0].clone()];
     project_relation_point_dimensioned_circles(
         &mut object_index_entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&object_index_lane),
     )
@@ -191,7 +191,7 @@ fn point_dimension_projection_adds_the_explicit_point_circle() {
     let (feature, parameter, lane, mut entities) = explicit_point_circle_input();
     project_relation_point_dimensioned_circles(
         &mut entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )

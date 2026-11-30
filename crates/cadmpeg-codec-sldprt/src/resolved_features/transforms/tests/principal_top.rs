@@ -71,7 +71,7 @@ fn custom_top_frame_keeps_ascending_model_axis_projection() {
 #[test]
 fn top_coordinate_provenance_follows_the_sketch_binding() {
     let sketch = sketch();
-    let mut feature = Feature {
+    let feature = Feature {
         product_definition: None,
         id: FeatureId::mint("synthetic:test:id#top-feature").unwrap(),
         ordinal: 0,
@@ -89,9 +89,12 @@ fn top_coordinate_provenance_follows_the_sketch_binding() {
             },
         )),
     };
-    record_component_marker_coordinates(&mut feature, Some(PrincipalPlane::Top));
+    let [mut node] = crate::test_support::design_read::nodes(&[feature])
+        .try_into()
+        .unwrap();
+    record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Top));
     assert_eq!(
-        feature_sketch_marker_transform(&sketch, 1.0, &[feature])
+        feature_sketch_marker_transform(&sketch, 1.0, &[node])
             .unwrap()
             .apply((2, 3)),
         Some((2, 3))
@@ -268,7 +271,7 @@ fn right_component_markers_are_sketch_coordinates_on_the_right_plane() {
             .apply((2, 3)),
         Some((-3, 2))
     );
-    let mut feature = Feature {
+    let feature = Feature {
         product_definition: None,
         id: FeatureId::mint("synthetic:test:id#right-feature").unwrap(),
         ordinal: 0,
@@ -286,9 +289,12 @@ fn right_component_markers_are_sketch_coordinates_on_the_right_plane() {
             },
         )),
     };
-    record_component_marker_coordinates(&mut feature, Some(PrincipalPlane::Right));
+    let [mut node] = crate::test_support::design_read::nodes(&[feature])
+        .try_into()
+        .unwrap();
+    record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Right));
     assert_eq!(
-        feature_sketch_marker_transform(&sketch, 1.0, &[feature])
+        feature_sketch_marker_transform(&sketch, 1.0, &[node])
             .unwrap()
             .apply((2, 3)),
         Some((2, 3))

@@ -442,7 +442,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
             &relation,
             &LaneIds::new(&lane),
             &RelationParameters::new(
-                std::slice::from_ref(&feature),
+                &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
                 std::slice::from_ref(&parameter),
             ),
         )
@@ -451,7 +451,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     );
     assert_eq!(
         owned_relation_parameters(
-            std::slice::from_ref(&feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
             std::slice::from_ref(&parameter),
             std::slice::from_ref(&FeatureInputLane {
                 relation_instances: vec![relation.clone()],
@@ -468,7 +468,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
             &relation,
             &LaneIds::new(&lane),
             &RelationParameters::new(
-                std::slice::from_ref(&feature),
+                &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
                 std::slice::from_ref(&mismatched_parameter),
             ),
         )
@@ -478,7 +478,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     let mut synthesized_parameters = vec![mismatched_parameter.clone()];
     crate::resolved_features::projections::synthesize_display_relation_parameters(
         &mut synthesized_parameters,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![relation.clone()],
             ..lane.clone()
@@ -503,7 +503,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     let mut nested_parameters = vec![mismatched_parameter];
     crate::resolved_features::projections::synthesize_display_relation_parameters(
         &mut nested_parameters,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![nested_relation],
             ..lane.clone()
@@ -522,7 +522,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     );
     assert_eq!(
         owned_relation_parameters(
-            std::slice::from_ref(&feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
             &synthesized_parameters,
             std::slice::from_ref(&FeatureInputLane {
                 relation_instances: vec![relation.clone()],
@@ -546,7 +546,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     }];
     assert_eq!(
         owned_relation_parameters(
-            std::slice::from_ref(&feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
             std::slice::from_ref(&exact_parameter),
             std::slice::from_ref(&exact_lane),
         )["relation"]
@@ -564,7 +564,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         ..relation.clone()
     };
     let ownership = owned_relation_parameters(
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![relation.clone(), driving_relation],
@@ -602,7 +602,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     driving_name.id = driving_scalar.name.clone();
     driving_name.value = driving_parameter.name.clone();
     let ownership = owned_relation_parameters(
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&driving_parameter),
         std::slice::from_ref(&FeatureInputLane {
             names: vec![lane.names[0].clone(), driving_name],
@@ -631,7 +631,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     parameter.value = Some(ParameterValue::Integer(12));
     type_display_relation_parameters(
         std::slice::from_mut(&mut parameter),
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![FeatureInputRelationInstance {
                 family: FeatureInputRelationFamily::CircleDiameter,
@@ -656,7 +656,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     parameter.native_ref = Some("driver".into());
     type_display_relation_parameters(
         std::slice::from_mut(&mut parameter),
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&FeatureInputLane {
             relation_instances: vec![
                 FeatureInputRelationInstance {
@@ -987,7 +987,7 @@ fn dimensioned_circle_materializes_from_an_alternate_handle_frame() {
         &mut entities,
         &[],
         &[],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[parameter],
         std::slice::from_ref(&lane),
     )
@@ -1470,19 +1470,21 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
     }
     annotations = builder.build();
 
-    bind_sketch_profiles(
-        &mut features,
-        crate::resolved_features::profiles::SketchArenas {
-            sketches: &mut sketches,
-            sketch_entities: &mut entities,
-            sketch_constraints: &mut constraints,
-            annotations: &mut annotations,
-        },
-        &[parameter],
-        &[history],
-        &[lane],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
-    );
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        bind_sketch_profiles(
+            read_nodes,
+            crate::resolved_features::profiles::SketchArenas {
+                sketches: &mut sketches,
+                sketch_entities: &mut entities,
+                sketch_constraints: &mut constraints,
+                annotations: &mut annotations,
+            },
+            &[parameter],
+            &[history],
+            &[lane],
+            &crate::resolved_features::profiles::ExactProfiles::default(),
+        );
+    });
 
     assert!(sketches.is_empty());
     assert!(entities.is_empty());
@@ -1554,8 +1556,15 @@ fn dimensioned_sketch_projection_projects_circle() {
         parameter,
         lane,
     } = dimensioned_circle_fixture();
-    project_dimensioned_sketch_geometry(&mut entities, &[], &[], &[feature], &[parameter], &[lane])
-        .unwrap();
+    project_dimensioned_sketch_geometry(
+        &mut entities,
+        &[],
+        &[],
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[parameter],
+        &[lane],
+    )
+    .unwrap();
     assert!(matches!(entities[2].geometry.definition(),
         SketchGeometryDefinition::Circle { center, radius }
             if *center == Point2::new(15.0, 40.0) && Length::from(*radius) == Length::new(4.0).unwrap()));
@@ -1574,7 +1583,7 @@ fn marker_circle_projection_leaves_fixture_unchanged() {
     crate::resolved_features::dimensions::project_marker_dimensioned_circles(
         &mut entities,
         &mut [],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[parameter],
         &[lane],
     )
@@ -1615,9 +1624,9 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
             .unwrap(),
         ));
     }
-    let features = [feature];
+    let nodes = crate::test_support::design_read::nodes(&[feature]);
     let result = crate::resolved_features::relation_loci::marker_transform_candidates_by_feature(
-        &features,
+        &nodes,
         &[],
         &entities,
         &[lane],

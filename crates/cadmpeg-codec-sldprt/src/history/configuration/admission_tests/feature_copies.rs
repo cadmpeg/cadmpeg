@@ -79,6 +79,7 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
             lanes: &[feature_input_lane("lane", Some("0"))],
             pmi_dimensions: &[],
             length_unit: None,
+            nodes: &crate::test_support::design_read::nodes(&features),
         },
         None,
     )?;

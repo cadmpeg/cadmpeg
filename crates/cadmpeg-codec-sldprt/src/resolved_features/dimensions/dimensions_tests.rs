@@ -1635,7 +1635,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
 
     project_relation_point_dimensioned_circles(
         &mut entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1663,7 +1663,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     );
     project_relation_point_dimensioned_circles(
         &mut ambiguous,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1675,7 +1675,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     missing_lane.relation_instances[0].operands[0].entity_ref = None;
     project_relation_point_dimensioned_circles(
         &mut missing,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&missing_lane),
     )
@@ -1751,7 +1751,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     .with_native_ref(Some("implicit-center".into()))];
     project_relation_point_dimensioned_circles(
         &mut implicit_entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&implicit_lane),
     )

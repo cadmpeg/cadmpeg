@@ -3,8 +3,18 @@
 
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::document::{CadIr, Model};
+use cadmpeg_ir::features::datums::DatumPlaneReference;
+use cadmpeg_ir::features::patterns::PatternTransform;
+use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
+use cadmpeg_ir::features::{
+    ConfigurationId, Feature, FeatureDefinition, FeatureOperation as Operation,
+};
 use cadmpeg_ir::sketches as arena;
 
+use std::collections::HashMap;
+
+use crate::design_read::nodes::{Node, Plane, PlaneReference, Profile, Role};
 use crate::design_read::relations::{
     SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchCoordinateAxis, SketchLocus,
     SketchNativeOperand, SketchSameCoordinate,
@@ -18,6 +28,7 @@ use crate::design_read::spatial_sketches::{
     SpatialSketchEntity, SpatialSketchGeometryDefinition as SpatialGeometry,
 };
 use crate::design_read::DesignRead;
+use crate::history::configuration::{copy_configuration_state_features, inherit_plane_references};
 
 /// What the decode read of the design that `ir` states.
 pub(crate) fn read_of(ir: &CadIr) -> DesignRead {
@@ -27,6 +38,8 @@ pub(crate) fn read_of(ir: &CadIr) -> DesignRead {
 /// What the decode read that filled `model`.
 pub(crate) fn read(model: &Model) -> DesignRead {
     DesignRead {
+        nodes: nodes(&model.features),
+        configuration_nodes: configuration_nodes(model),
         sketches: model.sketches.iter().map(sketch).collect(),
         sketch_entities: model.sketch_entities.iter().map(entity).collect(),
         sketch_constraints: model.sketch_constraints.iter().map(constraint).collect(),
@@ -411,5 +424,152 @@ fn spatial_constraint(filled: &arena::SpatialSketchConstraint) -> SpatialSketchC
         sketch: filled.sketch.clone(),
         definition: kind.try_into().unwrap(),
         native_ref: filled.native_ref.clone(),
+    }
+}
+
+/// The nodes that `features` state.
+pub(crate) fn nodes(features: &[Feature]) -> Vec<Node> {
+    features
+        .iter()
+        .map(|feature| Node {
+            id: feature.id.clone(),
+            name: feature.name.clone(),
+            suppressed: feature.suppressed == Some(true),
+            native_ref: feature.native_ref.clone().unwrap_or_default(),
+            role: role(feature, features),
+            component: feature
+                .source_properties
+                .get("MarkerCoordinateSystem")
+                .and_then(|value| {
+                    crate::resolved_features::transforms::PRINCIPAL_COMPONENTS
+                        .into_iter()
+                        .find(|(_, coordinates)| coordinates == value)
+                })
+                .map(|(plane, _)| plane),
+            references: feature.dependencies.iter().cloned().collect(),
+        })
+        .collect()
+}
+
+/// The nodes that the feature states of each configuration of `model` state.
+pub(crate) fn configuration_nodes(model: &Model) -> HashMap<ConfigurationId, Vec<Node>> {
+    let base = nodes(&model.features);
+    model
+        .configurations
+        .iter()
+        .map(|configuration| {
+            let mut nodes = nodes(&copy_configuration_state_features(
+                &model.features,
+                &configuration.feature_states,
+            ));
+            inherit_plane_references(&mut nodes, &base);
+            (configuration.id.clone(), nodes)
+        })
+        .collect()
+}
+
+/// Runs `pass` on the nodes of `features` and gives the features what it
+/// binds.
+pub(crate) fn on_nodes<R>(features: &mut [Feature], pass: impl FnOnce(&mut [Node]) -> R) -> R {
+    let mut read = nodes(features);
+    let result = pass(&mut read);
+    crate::arenas::nodes::bind(features, &read);
+    result
+}
+
+fn role(feature: &Feature, features: &[Feature]) -> Role {
+    let FeatureDefinition::Operation(operation) = feature.evaluation.definition() else {
+        return Role::Other;
+    };
+    match operation {
+        Operation::Sketch { sketch } => Role::Sketch(sketch.id().cloned()),
+        Operation::TreeNode {
+            role: FeatureTreeNodeRole::DissectedProfile,
+            ..
+        } => features
+            .iter()
+            .find(|other| {
+                feature.dependencies.contains(&other.id)
+                    && matches!(
+                        other.evaluation.definition(),
+                        FeatureDefinition::Operation(Operation::Sketch { .. })
+                    )
+            })
+            .map_or(Role::Other, |owner| Role::Dissected(owner.id.clone())),
+        Operation::SpatialSketch { sketch } => Role::SpatialSketch(sketch.clone()),
+        Operation::SketchBlockDefinition { sketch } => Role::Block(sketch.clone()),
+        Operation::SketchBlockInstance { block, placement } => Role::Instance {
+            block: feature
+                .source_properties
+                .get("BlockDefinition")
+                .and_then(|source| source.parse().ok())
+                .zip(block.clone()),
+            placement: *placement,
+        },
+        Operation::DatumPrincipalPlane { plane } => Role::Plane(Plane::Principal(*plane)),
+        Operation::DatumPlane { frame } => Role::Plane(Plane::Placed {
+            frame: *frame,
+            constructed: feature
+                .source_properties
+                .get(crate::records::REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY)
+                .is_some_and(|source| {
+                    source == crate::records::CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE
+                }),
+        }),
+        Operation::DatumOffsetPlane {
+            reference,
+            distance,
+        } => {
+            let property = |name: &str| {
+                feature
+                    .source_properties
+                    .get(name)
+                    .and_then(|value| crate::history::literals::parse_vector3(value))
+            };
+            Role::Plane(Plane::Offset {
+                reference: reference.as_ref().map(|reference| match reference {
+                    DatumPlaneReference::Feature { feature } => {
+                        PlaneReference::Feature(feature.clone())
+                    }
+                    DatumPlaneReference::ResolvedPlane { frame } => PlaneReference::Support(*frame),
+                    DatumPlaneReference::Face { .. } => PlaneReference::Face,
+                }),
+                distance: *distance,
+                stored: property("Normal").zip(property("UAxis")),
+            })
+        }
+        Operation::Extrude { profile, .. } => Role::Extrude(match profile {
+            ProfileRef::Planar(profile) => planar_profile(Some(profile), features),
+            _ => Profile::Unread,
+        }),
+        Operation::Revolve { construction, .. } => {
+            Role::Revolve(planar_profile(construction.profile(), features))
+        }
+        Operation::Sweep { shape, path, .. } => Role::Sweep {
+            profile: planar_profile(shape.referenced_profile(), features),
+            path: path.is_some(),
+        },
+        Operation::Pattern { pattern, .. }
+            if matches!(
+                pattern.definition(),
+                PatternTransform::Linear { .. } | PatternTransform::LinearOffsets { .. }
+            ) =>
+        {
+            Role::LinearPattern
+        }
+        _ => Role::Other,
+    }
+}
+
+fn planar_profile(profile: Option<&PlanarProfileRef>, features: &[Feature]) -> Profile {
+    match profile {
+        Some(PlanarProfileRef::Feature(id)) => features
+            .iter()
+            .find(|feature| feature.id == *id)
+            .and_then(|feature| feature.native_ref.clone())
+            .map_or(Profile::Unread, Profile::Record),
+        Some(PlanarProfileRef::Native(record)) => Profile::Record(record.clone()),
+        Some(PlanarProfileRef::Sketch(sketch)) => Profile::Sketch(sketch.clone()),
+        _ => Profile::Unread,
     }
 }

@@ -9,11 +9,11 @@
 //! that no `+84` names. The decoder states nothing for a face the rule does
 //! not settle.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::design_read::nodes::{Profile, Role};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design_read::DesignRead;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::records::{
@@ -233,10 +233,9 @@ pub(crate) struct SideGenerators {
 }
 
 impl SideGenerators {
-    /// The generators of the extrusions of `features`.
+    /// The generators of the extrusions of the nodes of `read`.
     pub(crate) fn derive(
-        features: &[Feature],
-        sketch_entities: &[SketchEntity],
+        read: &DesignRead,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
     ) -> Self {
@@ -248,34 +247,58 @@ impl SideGenerators {
             }
         }
         let mut entities = HashMap::<&SketchId, Vec<&SketchEntity>>::new();
-        for entity in sketch_entities {
+        for entity in &read.sketch_entities {
             entities.entry(&entity.sketch).or_default().push(entity);
         }
         let mut out = Self::default();
-        for feature in features {
-            let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
-                feature.evaluation.definition()
-            else {
+        let by_record = read
+            .nodes
+            .iter()
+            .map(|node| (node.native_ref.as_str(), node))
+            .collect::<HashMap<_, _>>();
+        let profiled = read
+            .sketches
+            .iter()
+            .filter(|sketch| !sketch.profiles.is_empty())
+            .map(|sketch| &sketch.id)
+            .collect::<HashSet<_>>();
+        let single = read
+            .sketches
+            .iter()
+            .filter(|sketch| sketch.profiles.len() == 1)
+            .map(|sketch| &sketch.id)
+            .collect::<HashSet<_>>();
+        let sketch_of = |profile: &Profile| match profile {
+            Profile::Unread => None,
+            Profile::Sketch(sketch) => Some(sketch.clone()),
+            Profile::Record(record) => {
+                let node = by_record.get(record.as_str())?;
+                match &node.role {
+                    Role::Dissected(owner) => read
+                        .nodes
+                        .iter()
+                        .find(|node| node.id == *owner)?
+                        .sketch()
+                        .filter(|sketch| single.contains(sketch)),
+                    _ => node.sketch().filter(|sketch| profiled.contains(sketch)),
+                }
+                .cloned()
+            }
+        };
+        for node in &read.nodes {
+            let Role::Extrude(profile) = &node.role else {
                 continue;
             };
-            let ProfileRef::Planar(
-                PlanarProfileRef::Sketch(sketch)
-                | PlanarProfileRef::SketchProfiles { sketch, .. }
-                | PlanarProfileRef::SketchRegions { sketch, .. }
-                | PlanarProfileRef::SketchEntities { sketch, .. },
-            ) = profile
-            else {
+            let Some(sketch) = sketch_of(profile) else {
                 continue;
             };
-            let Some(source) = feature
-                .native_ref
-                .as_deref()
-                .and_then(|record| history.get(record))
+            let Some(source) = history
+                .get(node.native_ref.as_str())
                 .and_then(crate::records::Feature::source_value)
             else {
                 continue;
             };
-            let Some(entities) = entities.get(sketch) else {
+            let Some(entities) = entities.get(&sketch) else {
                 continue;
             };
             out.extrusion(source, entities, &markers);

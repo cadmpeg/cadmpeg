@@ -17,6 +17,7 @@ use super::typed_relations::{
     relation_owner_markers, sketch_entity_contains_point,
 };
 use super::SKETCH_POINT_TOLERANCE;
+use crate::design_read::nodes::Node;
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
@@ -3895,7 +3896,7 @@ fn sort_profile_loci(loci: &mut Vec<SketchLocus>) {
 
 pub(super) fn profile_loci_by_marker(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     sketches: &[crate::design_read::sketches::Sketch],
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
@@ -3926,19 +3927,9 @@ pub(super) fn profile_loci_by_marker(
         })
         .filter_map(|operand| operand.entity_ref.as_deref())
         .collect::<HashSet<_>>();
-    let sketches_by_feature = features
+    let sketches_by_feature = nodes
         .iter()
-        .filter_map(|feature| {
-            let cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Sketch {
-                    sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-                },
-            ) = feature.evaluation.definition()
-            else {
-                return None;
-            };
-            Some((feature.native_ref.as_deref()?, sketch))
-        })
+        .filter_map(|node| Some((node.native_ref.as_str(), node.sketch()?)))
         .collect::<HashMap<_, _>>();
     let mut profile_loci = HashMap::<&SketchId, Vec<(Point2, SketchLocus)>>::new();
     let mut line_midpoints = HashMap::<&SketchId, Vec<(Point2, SketchLocus)>>::new();
@@ -3947,7 +3938,7 @@ pub(super) fn profile_loci_by_marker(
         .map(|entity| (entity.id(), entity))
         .collect::<HashMap<_, _>>();
     let transforms =
-        marker_transform_candidates_by_feature(features, sketches, sketch_entities, lanes);
+        marker_transform_candidates_by_feature(nodes, sketches, sketch_entities, lanes);
     let markers_by_id = lanes
         .iter()
         .flat_map(|lane| &lane.sketch_entities)
@@ -4464,7 +4455,7 @@ fn point_on_quantized_segment(point: (i64, i64), start: GridPoint, end: GridPoin
 }
 
 pub(super) fn marker_transform_candidates_by_feature<'a>(
-    features: &'a [cadmpeg_ir::features::Feature],
+    nodes: &'a [Node],
     sketches: &[crate::design_read::sketches::Sketch],
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
@@ -4492,18 +4483,11 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
         }
     }
     let mut sketches_by_feature = HashMap::<&str, &SketchId>::new();
-    for feature in features {
-        let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            },
-        ) = feature.evaluation.definition()
-        else {
+    for node in nodes {
+        let Some(sketch) = node.sketch() else {
             continue;
         };
-        let Some(native_ref) = feature.native_ref.as_deref() else {
-            continue;
-        };
+        let native_ref = node.native_ref.as_str();
         sketches_by_feature.insert(native_ref, sketch);
     }
     let mut result = HashMap::<&str, Vec<MarkerTransform>>::new();
@@ -4653,7 +4637,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
             };
             let candidates =
                 if let Some(sketch) = sketches.iter().find(|candidate| candidate.id == **sketch) {
-                    marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM, features)
+                    marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM, nodes)
                 } else {
                     candidates
                 };

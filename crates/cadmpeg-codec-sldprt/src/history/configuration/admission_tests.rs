@@ -289,6 +289,7 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
             lanes: &[feature_input_lane("lane", Some("0"))],
             pmi_dimensions: &[],
             length_unit: None,
+            nodes: &[],
         },
         None,
     )?;
@@ -428,13 +429,17 @@ fn run_spatial_ownership(policy: &DecodePolicy) -> Result<(), CodecError> {
         }],
         ..Default::default()
     };
-    let expected_read = read.clone();
     let mut expected = ir.clone();
     for state in expected.model.configurations[0].feature_states.values_mut() {
         state.definition = FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
             sketch: Some(sketch.clone()),
         });
     }
+    let expected_read = crate::design_read::DesignRead {
+        nodes: crate::test_support::design_read::nodes(&expected.model.features),
+        configuration_nodes: crate::test_support::design_read::configuration_nodes(&expected.model),
+        ..read.clone()
+    };
     let (losses, relation_points) = project_configuration_sketch_states(
         &ctx,
         &mut ir,
@@ -1081,6 +1086,7 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
         lanes: &lanes,
         pmi_dimensions: &[],
         length_unit: None,
+        nodes: &[],
     };
 
     let mut uncapped = base.clone();

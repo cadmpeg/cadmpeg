@@ -143,7 +143,7 @@ fn project_point(coordinates_m: [f64; 2]) -> (Vec<SketchEntity>, Vec<LossNote>, 
     let losses = project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     )
@@ -378,6 +378,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
             lanes: &native.feature_input_lanes,
             pmi_dimensions: &[],
             length_unit: None,
+            nodes: &crate::test_support::design_read::nodes(&ir.model.features),
         },
         None,
     )
@@ -540,7 +541,7 @@ impl Readings {
         project_relation_point_geometry(
             &mut self.entities,
             std::slice::from_ref(&self.frame),
-            std::slice::from_ref(&self.feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&self.feature)),
             std::slice::from_ref(&self.lane),
             &self.solid,
         )
@@ -818,7 +819,7 @@ fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, Str
     let mut decisions = project_relation_point_geometry(
         &mut entities,
         &sketches,
-        &[binding(&sketches[0])],
+        &crate::test_support::design_read::nodes(&[binding(&sketches[0])]),
         &[first_lane, second_lane.clone()],
         &SolidEdges::default(),
     );
@@ -838,7 +839,7 @@ fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, Str
     decisions.extend(project_relation_point_geometry(
         &mut entities,
         &sketches,
-        &[binding(&sketches[1])],
+        &crate::test_support::design_read::nodes(&[binding(&sketches[1])]),
         std::slice::from_ref(&second_lane),
         &SolidEdges::default(),
     ));

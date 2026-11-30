@@ -377,7 +377,10 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
         neutral("synthetic:test:id#owner", "Sketch1", "owner-native", 0),
         neutral("synthetic:test:id#alias", "Sketch1<3>", "alias-native", 1),
     ];
-    bind_unique_sketch_feature(&mut features, &[], std::slice::from_ref(&history));
+    let bindings = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
+        bind_unique_sketch_feature(nodes, &[], std::slice::from_ref(&history))
+    });
+    assert!(bindings.is_empty());
     assert!(matches!(
         features[0].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::Sketch {
@@ -391,11 +394,9 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
         [features[0].id.clone()]
     );
 
-    crate::resolved_features::component_paths::project_dissected_sketches(
-        &mut features,
-        &[],
-        &[history],
-    );
+    crate::test_support::design_read::on_nodes(&mut features, |nodes| {
+        crate::resolved_features::component_paths::project_dissected_sketches(nodes, &[history]);
+    });
     assert!(matches!(
         features[1].evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::TreeNode {

@@ -15,7 +15,9 @@ use crate::records::{
     FeatureInputName, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputKind, SketchInputLink, SketchRelationKind,
 };
-use crate::resolved_features::component_paths::project_dissected_sketches;
+use crate::resolved_features::component_paths::{
+    bind_dissected_consumers, project_dissected_sketches,
+};
 use crate::resolved_features::curves::closed_marker_profiles;
 use crate::resolved_features::curves::fitted_marker_circle;
 use crate::resolved_features::curves::resolve_connected_marker_arcs;
@@ -582,21 +584,23 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("marker profile fixture fits service policy");
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-        },
-        crate::resolved_features::profiles::MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
+    })
     .expect("marker profile projection fits service policy");
 
     assert_eq!(sketches.len(), 1);
@@ -639,21 +643,23 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
             sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
         }));
-    project_marker_backed_sketches(
-        &ctx,
-        &mut configured_features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-        },
-        crate::resolved_features::profiles::MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut configured_features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
+    })
     .expect("configured marker profile projection fits service policy");
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 13);
@@ -686,21 +692,23 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         }));
     let mut replacement_sketches = vec![compact_sketch];
     let mut replacement_entities = vec![compact_entity];
-    project_marker_backed_sketches(
-        &ctx,
-        &mut replacement_features,
-        &mut replacement_sketches,
-        MarkerSketchEntities {
-            projected: &mut replacement_entities,
-            held: &mut HeldMarkerGeometry::default(),
-        },
-        crate::resolved_features::profiles::MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut replacement_features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut replacement_sketches,
+            MarkerSketchEntities {
+                projected: &mut replacement_entities,
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
+    })
     .expect("replacement marker profile projection fits service policy");
     assert_eq!(replacement_sketches.len(), 1);
     assert_eq!(replacement_sketches[0].id, expected_sketch);
@@ -781,21 +789,23 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("marker profile fixture fits service policy");
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-        },
-        crate::resolved_features::profiles::MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            crate::resolved_features::profiles::MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
+    })
     .expect("marker profile projection fits service policy");
 
     assert_eq!(sketches.len(), 1);
@@ -1054,7 +1064,7 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     project_marker_dimensioned_circles(
         &mut invalid_entities,
         &mut invalid_sketches,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &[parameter(0, 10.0), parameter(1, 16.0)],
         std::slice::from_ref(&invalid_lane),
     )
@@ -1065,7 +1075,7 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     project_marker_dimensioned_circles(
         &mut entities,
         &mut sketches,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &[parameter(0, 10.0), parameter(1, 16.0)],
         std::slice::from_ref(&lane),
     )
@@ -1257,7 +1267,11 @@ fn dissected_child_classification_does_not_imply_profile_alias() {
     };
     let sketches = vec![sketch(single.clone(), 1), sketch(multiple, 2)];
 
-    project_dissected_sketches(&mut features, &sketches, std::slice::from_ref(&history));
+    let nodes = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
+        project_dissected_sketches(nodes, std::slice::from_ref(&history));
+        nodes.to_vec()
+    });
+    bind_dissected_consumers(&mut features, &nodes, &sketches);
 
     assert!(matches!(
         features[1].evaluation.definition(),

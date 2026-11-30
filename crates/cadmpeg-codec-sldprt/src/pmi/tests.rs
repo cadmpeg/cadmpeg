@@ -13,9 +13,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
-use super::{
-    dimension_subtype, exact_count, neutral_parameter_is_count, patch_payload, patch_slots,
-};
+use super::{dimension_subtype, exact_count, parameter_is_count, patch_payload, patch_slots};
 
 fn parse_payload(
     payload: &[u8],
@@ -180,9 +178,12 @@ fn linear_pattern_primary_and_secondary_counts_are_count_parameters() {
         native_ref: None,
     };
 
-    assert!(neutral_parameter_is_count(&feature, "D1", None));
-    assert!(neutral_parameter_is_count(&feature, "D2", None));
-    assert!(!neutral_parameter_is_count(&feature, "D3", None));
+    let [node] = crate::test_support::design_read::nodes(&[feature])
+        .try_into()
+        .unwrap();
+    assert!(parameter_is_count(&node, "D1", None));
+    assert!(parameter_is_count(&node, "D2", None));
+    assert!(!parameter_is_count(&node, "D3", None));
 }
 
 #[test]
@@ -204,7 +205,14 @@ fn explicit_keywords_dimension_precedes_pmi_value() {
     }];
     let record = dimension("Linear", 0.034);
 
-    super::apply_to_parameters(&mut parameters, &[feature], &[record], None, None).unwrap();
+    super::apply_to_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[record],
+        None,
+        None,
+    )
+    .unwrap();
 
     let parameter = &parameters[0];
     assert_eq!(parameter.expression, "12mm");
@@ -252,7 +260,7 @@ fn bare_keywords_length_in(
     }];
     let refined = super::apply_to_parameters(
         &mut parameters,
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[dimension(subtype, metres)],
         unit,
         places,
@@ -501,7 +509,14 @@ fn conflicting_pmi_dimensions_do_not_bind_a_parameter() {
     second.guid = "guid-2".into();
     let mut parameters = Vec::new();
 
-    super::apply_to_parameters(&mut parameters, &[feature], &[first, second], None, None).unwrap();
+    super::apply_to_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[first, second],
+        None,
+        None,
+    )
+    .unwrap();
 
     assert!(parameters.is_empty());
 }
@@ -515,8 +530,14 @@ fn equivalent_pmi_dimensions_bind_once_to_lowest_record_id() {
     alias.guid = "guid-2".into();
     let mut parameters = Vec::new();
 
-    super::apply_to_parameters(&mut parameters, &[feature], &[canonical, alias], None, None)
-        .unwrap();
+    super::apply_to_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[canonical, alias],
+        None,
+        None,
+    )
+    .unwrap();
 
     let [parameter] = parameters.as_slice() else {
         panic!("one PMI-backed parameter");
@@ -1385,7 +1406,7 @@ fn pmi_parameter_ordinal_overflow_is_refused_not_saturated() {
     }];
     let error = super::apply_to_parameters(
         &mut parameters,
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[dimension("Linear", 0.034)],
         None,
         None,

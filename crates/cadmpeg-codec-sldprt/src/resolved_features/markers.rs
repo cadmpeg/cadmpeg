@@ -23,6 +23,7 @@ use super::{
     is_class_token, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
     SPATIAL_VERTEX_PREFIX,
 };
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::spatial_sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
 };
@@ -35,7 +36,6 @@ use crate::records::{
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
@@ -58,7 +58,7 @@ use crate::layout::wide_spatial_marker_coordinate_prefix as spatial_pre;
 /// Relation-owned indexed point markers use the relation-tail decoder below;
 /// their native relation kind must remain intact for downstream binding.
 pub(crate) fn spatial_sketches(
-    model_features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> (Vec<SpatialSketch>, Vec<SpatialSketchEntity>) {
@@ -73,22 +73,13 @@ pub(crate) fn spatial_sketches(
         .collect::<Vec<_>>();
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
-    for feature in model_features {
-        let declared_spatial = matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::SpatialSketch { .. })
-        );
-        if !declared_spatial
-            && !matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-            )
-        {
-            continue;
-        }
-        let Some(native_ref) = feature.native_ref.as_deref() else {
-            continue;
+    for node in nodes {
+        let declared_spatial = match node.role {
+            Role::SpatialSketch(_) => true,
+            Role::Sketch(_) => false,
+            _ => continue,
         };
+        let native_ref = node.native_ref.as_str();
         let Some(record) = records.get(native_ref) else {
             continue;
         };
@@ -152,7 +143,7 @@ pub(crate) fn spatial_sketches(
                     .eq(points.iter().map(|(_, point, _)| point))
             })
         }) {
-            let Some(sketch_id) = spatial_sketch_id(feature.id.as_str()) else {
+            let Some(sketch_id) = spatial_sketch_id(node.id.as_str()) else {
                 continue;
             };
             let mut projected = Vec::new();
@@ -189,7 +180,7 @@ pub(crate) fn spatial_sketches(
             projected.extend(projected_lines);
             projected.sort_unstable_by_key(|left| left.0);
             let sketch_record_id = sketch_id.clone();
-            let name = feature.name.clone();
+            let name = node.name.clone();
             let configuration = if point_candidates.len() == 1 {
                 lane.configuration.clone()
             } else {
@@ -213,13 +204,7 @@ pub(crate) fn spatial_sketches(
                         .with_native_ref(native_ref),
                 );
             }
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(
-                    FeatureOperation::SpatialSketch {
-                        sketch: Some(sketch_id),
-                    },
-                ));
+            node.role = Role::SpatialSketch(Some(sketch_id));
             continue;
         }
         if !declared_spatial {
@@ -251,7 +236,7 @@ pub(crate) fn spatial_sketches(
         {
             continue;
         }
-        let Some(sketch_id) = spatial_sketch_id(feature.id.as_str()) else {
+        let Some(sketch_id) = spatial_sketch_id(node.id.as_str()) else {
             continue;
         };
         let mut projected = Vec::new();
@@ -273,7 +258,7 @@ pub(crate) fn spatial_sketches(
         }
 
         let sketch_record_id = sketch_id.clone();
-        let name = feature.name.clone();
+        let name = node.name.clone();
         let configuration = lane.configuration.clone();
         let native_lane_ref = lane.id.clone();
         sketches.push(SpatialSketch {
@@ -283,13 +268,7 @@ pub(crate) fn spatial_sketches(
             native_ref: Some(native_lane_ref),
         });
         entities.extend(projected);
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(
-                FeatureOperation::SpatialSketch {
-                    sketch: Some(sketch_id),
-                },
-            ));
+        node.role = Role::SpatialSketch(Some(sketch_id));
     }
     (sketches, entities)
 }

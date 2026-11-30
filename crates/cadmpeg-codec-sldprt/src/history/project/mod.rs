@@ -36,7 +36,7 @@ pub(crate) mod modify;
 pub(crate) mod pattern;
 #[cfg(test)]
 mod regeneration_tests;
-pub(super) mod sketch;
+pub(crate) mod sketch;
 pub(crate) mod solid;
 mod spin;
 #[cfg(test)]
@@ -530,7 +530,7 @@ pub(crate) fn custom_property_attributes(
 
 pub(crate) struct SourceBinding<'a> {
     pub(crate) native: &'a str,
-    neutral: FeatureId,
+    pub(crate) neutral: FeatureId,
 }
 
 pub(crate) fn unique_source_bindings(

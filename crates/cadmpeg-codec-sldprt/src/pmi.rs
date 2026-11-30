@@ -13,6 +13,7 @@ use cadmpeg_ir::Exactness;
 use rmp::Marker;
 
 use crate::container::ContainerScan;
+use crate::design_read::nodes::{Node, Role};
 use crate::loss::SldprtLossCode;
 use crate::records::PmiDimension;
 
@@ -48,24 +49,15 @@ fn dimension_subtype(
     }
 }
 
-fn neutral_parameter_is_count(
-    feature: &cadmpeg_ir::features::Feature,
+fn parameter_is_count(
+    node: &Node,
     name: &str,
     value: Option<&crate::design_read::parameters::ParameterValue>,
 ) -> bool {
     use crate::design_read::parameters::ParameterValue;
-    use cadmpeg_ir::features::patterns::PatternTransform;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     matches!(value, Some(ParameterValue::Integer(_)))
-        || (matches!(name, "D1" | "D2")
-            && matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Pattern {
-                    pattern: admitted_pattern,
-                    ..
-                }) if matches!(admitted_pattern.definition(), PatternTransform::Linear { .. } | PatternTransform::LinearOffsets { .. })
-            ))
+        || (matches!(name, "D1" | "D2") && node.role == Role::LinearPattern)
 }
 
 #[cfg(test)]
@@ -142,14 +134,14 @@ pub(crate) fn enrich_history_parameters(
     histories: &mut [crate::records::FeatureHistory],
     records: &[PmiDimension],
 ) {
-    enrich_history_parameters_with_features(histories, records, &[]);
+    enrich_history_parameters_with_nodes(histories, records, &[]);
 }
 
-/// Add uniquely owner-qualified PMI dimensions with neutral owner context.
-pub(crate) fn enrich_history_parameters_with_features(
+/// Add uniquely owner-qualified PMI dimensions, with the owners' `nodes`.
+pub(crate) fn enrich_history_parameters_with_nodes(
     histories: &mut [crate::records::FeatureHistory],
     records: &[PmiDimension],
-    neutral_features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
 ) {
     let mut owners = BTreeMap::<String, Vec<(usize, usize)>>::new();
     for (history_index, history) in histories.iter().enumerate() {
@@ -177,10 +169,9 @@ pub(crate) fn enrich_history_parameters_with_features(
                 ),
                 Some(crate::design_read::parameters::ParameterValue::Integer(_))
             )
-        }) || neutral_features.iter().any(|neutral| {
-            neutral.native_ref.as_deref() == Some(feature.id.as_str())
-                && neutral_parameter_is_count(neutral, name, None)
-        });
+        }) || nodes
+            .iter()
+            .any(|node| node.native_ref == feature.id && parameter_is_count(node, name, None));
         let expression = match dimension_subtype(record, empty_subtype_is_count) {
             crate::design_read::parameters::PmiDimensionSubtype::Linear
             | crate::design_read::parameters::PmiDimensionSubtype::Ordinate => {
@@ -394,7 +385,7 @@ pub(crate) struct RefinedLength {
 /// document's.
 pub(crate) fn apply_to_parameters(
     parameters: &mut Vec<crate::design_read::parameters::Parameter>,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     records: &[PmiDimension],
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     length_places: Option<u32>,
@@ -406,10 +397,10 @@ pub(crate) fn apply_to_parameters(
     use cadmpeg_ir::scalar::Length;
 
     let mut refined = Vec::new();
-    let mut feature_names = BTreeMap::<&str, Vec<&cadmpeg_ir::features::Feature>>::new();
-    for feature in features {
-        if let Some(name) = feature.name.as_deref() {
-            feature_names.entry(name).or_default().push(feature);
+    let mut feature_names = BTreeMap::<&str, Vec<&Node>>::new();
+    for node in nodes {
+        if let Some(name) = node.name.as_deref() {
+            feature_names.entry(name).or_default().push(node);
         }
     }
     for record in agreed_dimension_records(records) {
@@ -422,7 +413,7 @@ pub(crate) fn apply_to_parameters(
         let existing_parameter = parameters.iter().position(|parameter| {
             parameter.owner.as_ref() == Some(&owner.id) && parameter.name == name
         });
-        let empty_subtype_is_count = neutral_parameter_is_count(
+        let empty_subtype_is_count = parameter_is_count(
             owner,
             name,
             existing_parameter.and_then(|index| parameters[index].value.as_ref()),

@@ -544,8 +544,12 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     ));
     let stored = quantize(Point2::new(2.0, 3.0), 1.0e-8);
     assert_eq!(
-        feature_sketch_marker_transform(sketch, 1.0e-8, &features)
-            .and_then(|transform| transform.apply(stored)),
+        feature_sketch_marker_transform(
+            sketch,
+            1.0e-8,
+            &crate::test_support::design_read::nodes(&features)
+        )
+        .and_then(|transform| transform.apply(stored)),
         stored.cells()
     );
 }

@@ -118,7 +118,7 @@ fn unique_translation_joins_linked_endpoints_to_one_profile_entity() {
 
     let joins = profile_loci_by_marker(
         &resource_ctx,
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -848,7 +848,7 @@ fn line_handle_interior_points_identify_profile_entities() {
 
     let joins = profile_loci_by_marker(
         &resource_ctx,
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -1070,8 +1070,14 @@ fn symmetry_invariant_marker_identifies_profile_entity() {
 
     let mut entities = vec![entity];
     entities.extend(points);
-    let joins = profile_loci_by_marker(&resource_ctx, &[feature], &[], &entities, &[lane])
-        .expect("find the profile loci for each marker");
+    let joins = profile_loci_by_marker(
+        &resource_ctx,
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[],
+        &entities,
+        &[lane],
+    )
+    .expect("find the profile loci for each marker");
     assert_eq!(
         joins["circle-marker"],
         vec![crate::design_read::relations::SketchLocus::Entity(circle)]

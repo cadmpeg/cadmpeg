@@ -187,19 +187,21 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
     builder.note(&stream_id, &stream, 2, Some("profile"));
     let mut annotations = builder.build();
 
-    bind_sketch_profiles(
-        &mut features,
-        SketchArenas {
-            sketches: &mut sketches,
-            sketch_entities: &mut entities,
-            sketch_constraints: &mut Vec::new(),
-            annotations: &mut annotations,
-        },
-        &parameters,
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &ExactProfiles::default(),
-    );
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        bind_sketch_profiles(
+            read_nodes,
+            SketchArenas {
+                sketches: &mut sketches,
+                sketch_entities: &mut entities,
+                sketch_constraints: &mut Vec::new(),
+                annotations: &mut annotations,
+            },
+            &parameters,
+            std::slice::from_ref(&history),
+            std::slice::from_ref(&lane),
+            &ExactProfiles::default(),
+        );
+    });
 
     assert!(matches!(
         features[0].evaluation.definition(),

@@ -60,7 +60,7 @@ pub(super) fn project(
     )
     .unwrap();
     let mut typed = super::super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
         &super::read_of(ir),
         &super::super::read::Read::new(
             &native.feature_histories,

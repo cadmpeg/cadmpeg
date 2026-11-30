@@ -178,7 +178,8 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                 }
             })
             .collect::<Vec<_>>();
-        let indexed = RelationParameters::new(&features, &parameters);
+        let nodes = crate::test_support::design_read::nodes(&features);
+        let indexed = RelationParameters::new(&nodes, &parameters);
         for index in 0..6 {
             let relation = FeatureInputRelationInstance {
                 id: format!("relation-{index}"),

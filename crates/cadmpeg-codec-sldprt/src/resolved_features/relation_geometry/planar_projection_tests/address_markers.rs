@@ -87,7 +87,7 @@ fn project_compact_operand_markers_with_policy(policy: &DecodePolicy) -> Result<
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],

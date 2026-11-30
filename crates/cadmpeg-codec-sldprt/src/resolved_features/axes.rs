@@ -13,6 +13,7 @@ use super::scalars::FeatureObjectNames;
 use super::transforms::{frame_marker_transform, local_markers, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
+use crate::design_read::nodes::Node;
 use crate::design_read::sketches::Sketch;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
@@ -1288,6 +1289,7 @@ pub(crate) fn enrich_history_revolution_inputs(
 /// geometry.
 pub(crate) fn bind_profile_revolution_axes(
     model_features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     sketches: &[Sketch],
@@ -1389,7 +1391,7 @@ pub(crate) fn bind_profile_revolution_axes(
             record: profile_native,
             sketch: sketch_id,
             frame,
-            local: local_markers(sketch_id, model_features),
+            local: local_markers(sketch_id, nodes),
         };
         if let Some(axis) = profile_axis(lanes, &placed, generated_axis_surfaces) {
             assignments.push((

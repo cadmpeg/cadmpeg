@@ -578,7 +578,10 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         ],
     };
 
-    crate::history::bind::bind_unique_sketch_feature(&mut features, &[sketch], &[history]);
+    let bindings = crate::test_support::design_read::on_nodes(&mut features, |nodes| {
+        crate::history::bind::bind_unique_sketch_feature(nodes, &[sketch], &[history])
+    });
+    crate::history::bind::bind_sketch_consumers(&mut features, &bindings);
 
     assert!(matches!(
         features[1].evaluation.definition(),

@@ -117,7 +117,13 @@ fn parameter_scalar_binding_fixture() -> (
 #[test]
 fn parameter_scalar_binding_preserves_native_reference_and_value() {
     let (mut parameters, features, histories, lanes) = parameter_scalar_binding_fixture();
-    bind_parameter_scalars(&mut parameters, &features, &histories, &lanes).expect("scalar binding");
+    bind_parameter_scalars(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&features),
+        &histories,
+        &lanes,
+    )
+    .expect("scalar binding");
     assert_eq!(parameters[0].native_ref.as_deref(), Some("native-scalar"));
     assert!(
         matches!(parameters[0].value, Some(crate::design_read::parameters::ParameterValue::Real(value))
@@ -145,8 +151,13 @@ fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
         ));
         lanes[0].scalars[0].value = cadmpeg_ir::scalar::FiniteReal::new(0.00635).unwrap();
         lanes[0].scalars[0].archive_class = class;
-        bind_parameter_scalars(&mut parameters, &features, &histories, &lanes)
-            .expect("scalar binding");
+        bind_parameter_scalars(
+            &mut parameters,
+            &crate::test_support::design_read::nodes(&features),
+            &histories,
+            &lanes,
+        )
+        .expect("scalar binding");
         match millimetres {
             Some(mm) => assert!(
                 matches!(parameters[0].value, Some(ParameterValue::Length(value))
@@ -189,7 +200,13 @@ fn tied_object_names_bind_unowned_scalars_to_the_later_history_feature() {
         });
     for _ in 0..32 {
         let mut bound = parameters.clone();
-        bind_parameter_scalars(&mut bound, &features, &histories, &lanes).expect("scalar binding");
+        bind_parameter_scalars(
+            &mut bound,
+            &crate::test_support::design_read::nodes(&features),
+            &histories,
+            &lanes,
+        )
+        .expect("scalar binding");
         assert_eq!(
             bound
                 .each_ref()
@@ -234,8 +251,12 @@ fn display_relation_synthesis_fixture() -> (
 #[test]
 fn display_relation_synthesis_preserves_reference_parameter() {
     let (mut parameters, features, lanes) = display_relation_synthesis_fixture();
-    synthesize_display_relation_parameters(&mut parameters, &features, &lanes)
-        .expect("display relation synthesis");
+    synthesize_display_relation_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&features),
+        &lanes,
+    )
+    .expect("display relation synthesis");
     assert_eq!(parameters.len(), 1);
     assert_eq!(parameters[0].name, "D1@reference");
     assert_eq!(parameters[0].owner.as_ref(), Some(&features[0].id));

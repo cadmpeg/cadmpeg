@@ -935,7 +935,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     )
     .unwrap();
     let typed = super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
         &read_of(&ir),
         &super::read::Read::new(
             &native.feature_histories,
@@ -1117,7 +1117,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
     )
     .unwrap();
     let typed = super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
         &read_of(&ir),
         &super::read::Read::new(
             &native.feature_histories,
@@ -1214,7 +1214,7 @@ fn typed_timeline_with<'a>(
         std::collections::HashMap::new(),
     ));
     let typed = super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
         &read_of(ir),
         &super::read::Read::new(
             &native.feature_histories,
@@ -1605,7 +1605,7 @@ fn members_follow_the_features_they_depend_on() {
     )
     .unwrap();
     let typed = super::typed::project(
-        &ir.model,
+        &ir.model.tessellations,
         &read_of(&ir),
         &super::read::Read::new(
             &native.feature_histories,

@@ -38,8 +38,8 @@
 //!
 //! A block definition is a sketch with no plane, the operation of its
 //! feature. A sketch that no feature of the timeline restates is the
-//! operation of a member of the scope's root `Group` (§5.2): the v10 feature
-//! whose operation names it, else one minted for it.
+//! operation of a member of the scope's root `Group` (§5.2): the node that
+//! binds it, else one minted for it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -66,9 +66,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::{
-    FeatureDefinition, FeatureId, FeatureOperation as LegacyOperation, ParameterId,
-};
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SpatialSketchId};
@@ -86,6 +84,7 @@ use points::Points;
 use relations::{native_name, native_options, Relations};
 
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
+use crate::design_read::nodes::Node;
 use crate::design_read::relations::{
     SketchConstraint as Read, SketchConstraintDefinitionInput as Kind,
 };
@@ -313,7 +312,6 @@ impl DimensionCircle {
 /// What the projection reads besides the sketch records.
 pub(super) struct Context<'a> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
-    pub(super) model: &'a cadmpeg_ir::document::Model,
     pub(super) stated: &'a DesignRead,
     pub(super) entries: &'a Entries<'a>,
     pub(super) scope: &'a ProductDefinitionId,
@@ -337,7 +335,7 @@ pub(super) fn project(
     let mut out = Sketches::default();
     let mut preceding = HashSet::new();
     for feature in features.iter_mut() {
-        match timeline_sketch(feature, context.model, context.stated) {
+        match timeline_sketch(feature, context.stated) {
             TimelineSketch::Spatial(record) => {
                 spatial::restate(&feature.id, record, context, &Anchor::Input, &mut out);
                 feature.definition.operation = FeatureOperation::SpatialSketch(record.id.clone());
@@ -365,12 +363,8 @@ pub(super) fn project(
     Ok(out)
 }
 
-/// The legacy owners that become members of the root sketch group.
-pub(super) fn owners_outside(
-    model: &cadmpeg_ir::document::Model,
-    stated: &DesignRead,
-    features: &[Feature],
-) -> HashSet<FeatureId> {
+/// The nodes that become members of the root sketch group.
+pub(super) fn owners_outside(stated: &DesignRead, features: &[Feature]) -> HashSet<FeatureId> {
     if stated.sketches.is_empty() && stated.spatial_sketches.is_empty() {
         return HashSet::new();
     }
@@ -379,7 +373,7 @@ pub(super) fn owners_outside(
     let mut timeline = HashSet::new();
     for feature in features {
         timeline.insert(&feature.id);
-        match timeline_sketch(feature, model, stated) {
+        match timeline_sketch(feature, stated) {
             TimelineSketch::Planar(record, _) => {
                 planar.insert(&record.id);
             }
@@ -393,13 +387,13 @@ pub(super) fn owners_outside(
         .sketches
         .iter()
         .filter(|record| !planar.contains(&record.id))
-        .filter_map(|record| first_planar_owner(model, &record.id).map(|(owner, _)| owner))
+        .filter_map(|record| first_planar_owner(stated, &record.id).map(|(owner, _)| owner))
         .chain(
             stated
                 .spatial_sketches
                 .iter()
                 .filter(|record| !spatial.contains(&record.id))
-                .filter_map(|record| first_spatial_owner(model, &record.id)),
+                .filter_map(|record| first_spatial_owner(stated, &record.id)),
         )
         .filter(|owner| !timeline.contains(&owner.id))
         .map(|owner| owner.id.clone())
@@ -408,8 +402,8 @@ pub(super) fn owners_outside(
 
 /// The owners of the sketches of `context` that no feature of `features`
 /// restates, each sketch restated as its owner's operation. The owner is the
-/// v10 feature whose operation names the sketch, where no feature of
-/// `features` has its id, else a feature minted for the sketch.
+/// node that binds the sketch, where no feature of `features` has its id,
+/// else a feature minted for the sketch.
 fn outside(
     features: &[Feature],
     context: &Context<'_>,
@@ -425,10 +419,10 @@ fn outside(
         if restated.contains(&record.id) {
             continue;
         }
-        let (source, block) = first_planar_owner(context.model, &record.id)
+        let (source, block) = first_planar_owner(context.stated, &record.id)
             .map_or((None, false), |(owner, block)| (Some(owner), block));
         let id = source
-            .map(|feature| feature.id.clone())
+            .map(|node| node.id.clone())
             .filter(|id| features.iter().all(|feature| &feature.id != id))
             .unwrap_or_else(|| {
                 minted_owner(
@@ -445,11 +439,9 @@ fn outside(
         owners.push(Feature {
             unstated: None,
             name: source
-                .and_then(|feature| feature.name.clone())
+                .and_then(|node| node.name.clone())
                 .or_else(|| record.name.clone()),
-            suppressed: source
-                .and_then(|feature| feature.suppressed)
-                .map(Dimension::Literal),
+            suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
             definition: DesignDefinition {
                 operation: FeatureOperation::Sketch(record.id.clone()),
                 assembly: None,
@@ -459,7 +451,7 @@ fn outside(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: source.and_then(|feature| feature.native_ref.clone()),
+            native_ref: source.map(|node| node.native_ref.clone()),
             id,
         });
     }
@@ -472,9 +464,9 @@ fn outside(
         if restated.contains(&record.id) {
             continue;
         }
-        let source = first_spatial_owner(context.model, &record.id);
+        let source = first_spatial_owner(context.stated, &record.id);
         let id = source
-            .map(|feature| feature.id.clone())
+            .map(|node| node.id.clone())
             .filter(|id| features.iter().all(|feature| &feature.id != id))
             .unwrap_or_else(|| {
                 minted_owner(
@@ -486,11 +478,9 @@ fn outside(
         owners.push(Feature {
             unstated: None,
             name: source
-                .and_then(|feature| feature.name.clone())
+                .and_then(|node| node.name.clone())
                 .or_else(|| record.name.clone()),
-            suppressed: source
-                .and_then(|feature| feature.suppressed)
-                .map(Dimension::Literal),
+            suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
             definition: DesignDefinition {
                 operation: FeatureOperation::SpatialSketch(record.id.clone()),
                 assembly: None,
@@ -500,19 +490,11 @@ fn outside(
             placement: None,
             component: None,
             driven_by: None,
-            native_ref: source.and_then(|feature| feature.native_ref.clone()),
+            native_ref: source.map(|node| node.native_ref.clone()),
             id,
         });
     }
     Ok(owners)
-}
-
-/// The spatial sketch that the v10 feature `feature` owns.
-fn owned_spatial_sketch(feature: &cadmpeg_ir::features::Feature) -> Option<&SpatialSketchId> {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(LegacyOperation::SpatialSketch { sketch }) => sketch.as_ref(),
-        _ => None,
-    }
 }
 
 /// The spatial sketch record `id` of `stated`.
@@ -543,18 +525,14 @@ enum TimelineSketch<'a> {
     Other,
 }
 
-fn timeline_sketch<'a>(
-    feature: &Feature,
-    model: &cadmpeg_ir::document::Model,
-    stated: &'a DesignRead,
-) -> TimelineSketch<'a> {
-    let legacy = match &feature.definition.operation {
+fn timeline_sketch<'a>(feature: &Feature, stated: &'a DesignRead) -> TimelineSketch<'a> {
+    let node = match &feature.definition.operation {
         FeatureOperation::Unresolved {
             family: OperationFamily::SpatialSketch,
             ..
         } => {
-            return source(model, &feature.id)
-                .and_then(owned_spatial_sketch)
+            return node(stated, &feature.id)
+                .and_then(Node::spatial_sketch)
                 .and_then(|id| spatial_record(stated, id))
                 .map_or(TimelineSketch::Other, TimelineSketch::Spatial);
         }
@@ -562,32 +540,27 @@ fn timeline_sketch<'a>(
             family: OperationFamily::Sketch,
             ..
         } => {
-            let Some(legacy) = source(model, &feature.id) else {
+            let Some(node) = node(stated, &feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");
             };
-            legacy
+            node
         }
         FeatureOperation::Native { .. } => {
-            let Some(legacy) = source(model, &feature.id)
-                .filter(|legacy| owned_sketch(legacy).is_some_and(|(_, block)| block))
+            let Some(node) = node(stated, &feature.id)
+                .filter(|node| node.owned_sketch().is_some_and(|(_, block)| block))
             else {
                 return TimelineSketch::Other;
             };
-            legacy
+            node
         }
         _ => return TimelineSketch::Other,
     };
-    let Some((id, block)) = owned_sketch(legacy) else {
-        return TimelineSketch::Unread(
-            if matches!(
-                legacy.evaluation.definition(),
-                FeatureDefinition::Operation(LegacyOperation::Sketch { .. })
-            ) {
-                "the sketch feature names no planar sketch"
-            } else {
-                "the sketch feature has no decoded sketch"
-            },
-        );
+    let Some((id, block)) = node.owned_sketch() else {
+        return TimelineSketch::Unread(if node.is_unbound_sketch() {
+            "the sketch feature names no planar sketch"
+        } else {
+            "the sketch feature has no decoded sketch"
+        });
     };
     stated
         .sketches
@@ -599,46 +572,23 @@ fn timeline_sketch<'a>(
         )
 }
 
-fn first_planar_owner<'a>(
-    model: &'a cadmpeg_ir::document::Model,
-    id: &SketchId,
-) -> Option<(&'a cadmpeg_ir::features::Feature, bool)> {
-    model.features.iter().find_map(|feature| {
-        let (sketch, block) = owned_sketch(feature)?;
-        (sketch == id).then_some((feature, block))
+fn first_planar_owner<'a>(stated: &'a DesignRead, id: &SketchId) -> Option<(&'a Node, bool)> {
+    stated.nodes.iter().find_map(|node| {
+        let (sketch, block) = node.owned_sketch()?;
+        (sketch == id).then_some((node, block))
     })
 }
 
-fn first_spatial_owner<'a>(
-    model: &'a cadmpeg_ir::document::Model,
-    id: &SpatialSketchId,
-) -> Option<&'a cadmpeg_ir::features::Feature> {
-    model
-        .features
+fn first_spatial_owner<'a>(stated: &'a DesignRead, id: &SpatialSketchId) -> Option<&'a Node> {
+    stated
+        .nodes
         .iter()
-        .find(|feature| owned_spatial_sketch(feature) == Some(id))
+        .find(|node| node.spatial_sketch() == Some(id))
 }
 
-/// The v10 feature `id` of `model`.
-fn source<'a>(
-    model: &'a cadmpeg_ir::document::Model,
-    id: &FeatureId,
-) -> Option<&'a cadmpeg_ir::features::Feature> {
-    model.features.iter().find(|candidate| &candidate.id == id)
-}
-
-/// The planar sketch that the v10 feature `feature` owns, and whether it is
-/// a block definition.
-fn owned_sketch(feature: &cadmpeg_ir::features::Feature) -> Option<(&SketchId, bool)> {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(LegacyOperation::Sketch { sketch }) => {
-            Some((sketch.id()?, false))
-        }
-        FeatureDefinition::Operation(LegacyOperation::SketchBlockDefinition {
-            sketch: Some(sketch),
-        }) => Some((sketch, true)),
-        _ => None,
-    }
+/// The node `id` of `stated`.
+fn node<'a>(stated: &'a DesignRead, id: &FeatureId) -> Option<&'a Node> {
+    stated.nodes.iter().find(|node| &node.id == id)
 }
 
 /// The container member that owns a sketch: a feature of the timeline, with

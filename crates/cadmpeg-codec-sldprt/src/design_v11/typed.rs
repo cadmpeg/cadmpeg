@@ -11,11 +11,12 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::document::{Model, Topology};
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::tessellation::Tessellation;
 
 use super::names::{Names, Persistent};
 use super::parameters::Entries;
@@ -24,6 +25,7 @@ use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{ops, sketch, swept};
+use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
@@ -69,7 +71,7 @@ pub(super) struct Scope<'a> {
 
 /// Type the sketches, then the other operations, of `timeline`.
 pub(super) fn project<'a>(
-    model: &Model,
+    tessellations: &[Tessellation],
     stated: &DesignRead,
     read: &Read<'_>,
     timeline: &mut Timeline,
@@ -77,12 +79,11 @@ pub(super) fn project<'a>(
     scope: &Scope<'_>,
     persistent: Persistent<'a>,
 ) -> Result<Typed<'a>, cadmpeg_core::decode::ResourceLimit> {
-    let supports = supports(&model.features, read, timeline);
+    let supports = supports(&stated.nodes, read, timeline);
     let mut sketches = sketch::project(
         &mut timeline.features,
         &sketch::Context {
             ctx: scope.ctx,
-            model,
             stated,
             entries,
             scope: scope.definition,
@@ -99,13 +100,8 @@ pub(super) fn project<'a>(
         .collect::<HashSet<_>>();
     let names = Names::new(persistent, read.histories, &timeline.features_by_record)
         .with_generators(
-            SideGenerators::derive(
-                &model.features,
-                &stated.sketch_entities,
-                read.histories,
-                read.lanes,
-            )
-            .into_stated(|id| designed.contains(id)),
+            SideGenerators::derive(stated, read.histories, read.lanes)
+                .into_stated(|id| designed.contains(id)),
         );
     let order = timeline
         .features
@@ -130,7 +126,7 @@ pub(super) fn project<'a>(
         entities: &sketches.entities,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
-        solid: Evidence::new(scope.geometry, &model.tessellations),
+        solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
     };
     let operations = ops::project(&mut timeline.features, &context);
@@ -415,7 +411,7 @@ pub(super) fn named(feature: &FeatureId, name: Option<&str>) -> String {
 /// The datum feature of the built-in plane each sketch feature's profile
 /// names, and that plane's principal entity.
 fn supports(
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     read: &Read<'_>,
     timeline: &Timeline,
 ) -> HashMap<FeatureId, (FeatureId, PrincipalEntity)> {
@@ -424,7 +420,7 @@ fn supports(
         .iter()
         .filter_map(|feature| Some((&feature.id, principal_plane(feature)?)))
         .collect::<HashMap<_, _>>();
-    crate::resolved_features::sketch_supports::sketch_supports(features, read.histories, read.lanes)
+    crate::resolved_features::sketch_supports::sketch_supports(nodes, read.histories, read.lanes)
         .into_iter()
         .filter_map(|(sketch, plane)| {
             let sketch = timeline.features_by_record.get(sketch)?;

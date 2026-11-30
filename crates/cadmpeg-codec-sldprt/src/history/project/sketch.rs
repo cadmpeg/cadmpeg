@@ -75,7 +75,7 @@ pub(super) fn project_cosmetic_thread(feature: &Feature) -> FeatureDefinition {
     })
 }
 
-pub(in crate::history) fn sketch_block_placement(feature: &Feature) -> Option<Transform> {
+pub(crate) fn sketch_block_placement(feature: &Feature) -> Option<Transform> {
     let origin = parse_point3_mm(feature.properties.get("BlockOrigin")?)?.get();
     Transform::affine([
         [1.0, 0.0, 0.0, origin.x],

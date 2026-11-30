@@ -179,7 +179,7 @@ impl Fixture {
     fn type_parameter(&mut self) {
         type_display_relation_parameters(
             std::slice::from_mut(&mut self.parameter),
-            std::slice::from_ref(&self.feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&self.feature)),
             std::slice::from_ref(&self.lane),
         )
         .unwrap();
@@ -198,7 +198,7 @@ impl Fixture {
             &ctx,
             &mut constraints,
             std::slice::from_ref(&self.sketch),
-            std::slice::from_ref(&self.feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&self.feature)),
             &self.entities,
             std::slice::from_ref(&self.parameter),
             std::slice::from_ref(&self.lane),

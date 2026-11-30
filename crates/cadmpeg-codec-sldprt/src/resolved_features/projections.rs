@@ -21,6 +21,7 @@ use super::selections::{
     variable_fillet_dimension_index_for_feature,
 };
 use super::terminations::compact_surface_selection_value;
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
 use crate::records::{
@@ -120,7 +121,7 @@ impl ReferenceNames {
 /// a feature's own records already has its feature, so `read_from_profiles`
 /// admits only the sketches read from profile streams.
 pub(super) fn bind_circular_profile_by_dimension(
-    features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &mut [Node],
     sketches: &mut [Sketch],
     sketch_entities: &[SketchEntity],
     parameters: &[crate::design_read::parameters::Parameter],
@@ -152,16 +153,13 @@ pub(super) fn bind_circular_profile_by_dimension(
         let radius = radius.get();
         let mut matched = None;
         let mut ambiguous = false;
-        for (feature_index, feature) in features.iter().enumerate() {
-            if !matches!(
-                feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-            ) {
+        for (feature_index, node) in nodes.iter().enumerate() {
+            if !matches!(node.role, Role::Sketch(_)) {
                 continue;
             }
             let mut matches_dimension = false;
             for parameter in parameters {
-                if parameter.owner.as_ref() != Some(&feature.id) {
+                if parameter.owner.as_ref() != Some(&node.id) {
                     continue;
                 }
                 let Some(ParameterValue::Length(value)) = &parameter.value else {
@@ -201,27 +199,13 @@ pub(super) fn bind_circular_profile_by_dimension(
         }
         let sketch_id = sketches[sketch_index].id.clone();
         let name_index = sketches.iter().position(|sketch| sketch.id == sketch_id);
-        for feature in features.iter_mut() {
-            feature.evaluation.edit(|definition, _| {
-                let FeatureDefinition::Operation(FeatureOperation::Sketch {
-                    sketch: bound, ..
-                }) = definition
-                else {
-                    return;
-                };
-                if bound.id() == Some(&sketch_id) {
-                    *bound = cadmpeg_ir::features::SketchFeatureBinding::Planar(None);
-                }
-            });
-        }
-        let name = features[feature_index].name.as_deref().map(str::to_owned);
-        features[feature_index].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Sketch { sketch, .. }) =
-                definition
-            {
-                *sketch = cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id));
+        for node in nodes.iter_mut() {
+            if node.sketch() == Some(&sketch_id) {
+                node.role = Role::Sketch(None);
             }
-        });
+        }
+        let name = nodes[feature_index].name.clone();
+        nodes[feature_index].role = Role::Sketch(Some(sketch_id));
         if let Some(index) = name_index {
             sketches[index].name = name;
         }
@@ -231,16 +215,13 @@ pub(super) fn bind_circular_profile_by_dimension(
 /// Bind neutral parameters to uniquely owned native scalar records.
 pub(crate) fn bind_parameter_scalars<'a>(
     parameters: &mut [crate::design_read::parameters::Parameter],
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut neutral_owners = HashMap::new();
-    for feature in features {
-        let Some(native_ref) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        neutral_owners.insert(&feature.id, native_ref);
+    for node in nodes {
+        neutral_owners.insert(&node.id, node.native_ref.as_str());
     }
     let native_features = crate::records::HistoryFeatures::new(histories);
     for lane in lanes {
@@ -441,20 +422,17 @@ pub(crate) fn bind_parameter_scalars<'a>(
 /// display record to `native_ref`.
 pub(crate) fn synthesize_display_relation_parameters<'a>(
     parameters: &mut Vec<Parameter>,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut lane_refs = Vec::new();
     for lane in lanes {
         lane_refs.push(lane);
     }
-    let owned = owned_relation_parameters(features, parameters, lane_refs.iter().copied());
+    let owned = owned_relation_parameters(nodes, parameters, lane_refs.iter().copied());
     let mut features_by_native_ref = HashMap::new();
-    for feature in features {
-        let Some(native_ref) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        features_by_native_ref.insert(native_ref, feature);
+    for node in nodes {
+        features_by_native_ref.insert(node.native_ref.as_str(), node);
     }
     let mut relation_ids = HashSet::new();
     let mut parameter_ids = HashSet::new();
@@ -670,10 +648,10 @@ fn owned_driving_scalars<'a>(
 /// Apply relation-defined units and evaluated driving values to owned parameters.
 pub(crate) fn type_display_relation_parameters(
     parameters: &mut [crate::design_read::parameters::Parameter],
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let ownership = owned_relation_parameters(features, parameters, lanes);
+    let ownership = owned_relation_parameters(nodes, parameters, lanes);
     let drivers = owned_driving_scalars(&ownership, lanes);
     let mut families = HashMap::<&cadmpeg_ir::features::ParameterId, HashSet<_>>::new();
     for relation in lanes.iter().flat_map(|lane| &lane.relation_instances) {

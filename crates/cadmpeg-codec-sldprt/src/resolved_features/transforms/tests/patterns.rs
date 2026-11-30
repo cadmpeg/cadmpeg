@@ -1234,7 +1234,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         &ctx,
         &mut constraints,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &entities,
         &parameters,
         std::slice::from_ref(&lane),
@@ -1249,7 +1249,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
     project_relation_solved_line_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &parameters,
         std::slice::from_ref(&lane),
     )
@@ -1278,7 +1278,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         &ctx,
         &mut constraints,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &entities,
         &parameters,
         std::slice::from_ref(&lane),
@@ -1293,7 +1293,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         &ctx,
         &mut constraints,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &entities,
         &parameters,
         std::slice::from_ref(&lane),
@@ -1432,7 +1432,7 @@ fn roster_point_line_distance_materializes_one_solver_line() {
     project_relation_solved_line_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1452,7 +1452,7 @@ fn roster_point_line_distance_materializes_one_solver_line() {
         &ctx,
         &mut constraints,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &entities,
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
@@ -1632,9 +1632,10 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         pmi: None,
         native_ref: Some("scalar".into()),
     };
+    let nodes = crate::test_support::design_read::nodes(std::slice::from_ref(&feature));
     let transforms =
         crate::resolved_features::relation_loci::marker_transform_candidates_by_feature(
-            std::slice::from_ref(&feature),
+            &nodes,
             std::slice::from_ref(&sketch),
             &entities,
             std::slice::from_ref(&lane),
@@ -1643,7 +1644,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
     project_relation_solved_line_geometry(
         &mut entities,
         std::slice::from_ref(&sketch),
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1661,7 +1662,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         &ctx,
         &mut constraints,
         std::slice::from_ref(&sketch),
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &entities,
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
@@ -1812,7 +1813,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -1820,7 +1821,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
         &ctx,
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &parameters,
         std::slice::from_ref(&lane),
     )
@@ -1850,7 +1851,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
         .collect::<HashMap<_, _>>();
     let loci = profile_loci_by_marker(
         &ctx,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &[],
         &entities,
         std::slice::from_ref(&lane),

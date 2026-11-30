@@ -83,7 +83,7 @@ fn relation_at_projects(offset: impl FnOnce(&[u64]) -> u64) -> bool {
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[],
         &[lane],

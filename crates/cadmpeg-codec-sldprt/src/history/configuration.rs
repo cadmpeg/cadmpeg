@@ -13,6 +13,7 @@ mod profile_body_tests;
 #[cfg(test)]
 mod solid_tests;
 
+use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReference, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
@@ -76,7 +77,7 @@ fn copy_configuration_features(
     copied
 }
 
-fn copy_configuration_state_features(
+pub(crate) fn copy_configuration_state_features(
     features: &[cadmpeg_ir::features::Feature],
     states: &BTreeMap<FeatureId, cadmpeg_ir::features::parameters::ConfigurationFeatureState>,
 ) -> Vec<cadmpeg_ir::features::Feature> {
@@ -295,6 +296,8 @@ pub(crate) struct ConfigurationProjection {
     pub(crate) observed: ConfigurationSamples,
     /// The datums of each configuration that its own lane holds.
     pub(crate) datums: Vec<(ConfigurationId, Datums)>,
+    /// The nodes of each configuration that its own lane enriches.
+    pub(crate) nodes: HashMap<ConfigurationId, Vec<Node>>,
     pub(crate) unmatched: crate::loss::NamedCount,
 }
 
@@ -328,6 +331,8 @@ pub(crate) struct ConfigurationSources<'a> {
     pub(crate) pmi_dimensions: &'a [crate::records::PmiDimension],
     /// The length unit the part states, in which a bare display reads.
     pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    /// The nodes of the histories that every lane enriches.
+    pub(crate) nodes: &'a [Node],
 }
 
 fn project_configuration_design_states_within(
@@ -343,6 +348,7 @@ fn project_configuration_design_states_within(
         lanes,
         pmi_dimensions,
         length_unit,
+        nodes,
     } = sources;
     let mut resolved_base_features = copy_configuration_features(&ir.model.features);
     crate::resolved_features::operations::bind_extrusion_operations(
@@ -392,11 +398,7 @@ fn project_configuration_design_states_within(
         // Seed PMI types before lane enrichment so dimension semantics reject
         // incompatible native scalar candidates. Reapply afterward to add PMI
         // parameters that the lane does not carry without replacing overrides.
-        crate::pmi::enrich_history_parameters_with_features(
-            &mut projection,
-            pmi_dimensions,
-            &ir.model.features,
-        );
+        crate::pmi::enrich_history_parameters_with_nodes(&mut projection, pmi_dimensions, nodes);
         let mut observations = HashMap::<String, std::collections::BTreeSet<String>>::new();
         let mut observe = |feature: &str, name: &str| {
             observations
@@ -412,11 +414,7 @@ fn project_configuration_design_states_within(
         );
         crate::resolved_features::holes::
             enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut projection, scoped_lanes, observe);
-        crate::pmi::enrich_history_parameters_with_features(
-            &mut projection,
-            pmi_dimensions,
-            &ir.model.features,
-        );
+        crate::pmi::enrich_history_parameters_with_nodes(&mut projection, pmi_dimensions, nodes);
         let mut parameter_values = BTreeMap::new();
         let mut observed = HashSet::new();
         for feature in projection
@@ -470,6 +468,12 @@ fn project_configuration_design_states_within(
             HistoryEnrichment::Write,
             length_unit,
         )?;
+        let mut configuration_nodes = design_nodes::read(&projection, &datums, scoped_lanes)?;
+        inherit_plane_references(&mut configuration_nodes, nodes);
+        result.nodes.insert(
+            ir.model.configurations[configuration_index].id.clone(),
+            configuration_nodes,
+        );
         let mut features = project_features(&projection, &datums)?;
         crate::resolved_features::bindings::bind_pattern_inputs(
             &mut features,
@@ -726,6 +730,149 @@ pub(super) fn restore_configuration_tree_node_definitions(
     }
 }
 
+/// The frame of the plane that `reference` names among the nodes `base`.
+fn plane_reference_frame<'a>(
+    mut reference: &'a PlaneReference,
+    base: &HashMap<&FeatureId, &'a Node>,
+) -> Option<ConfigurationPlaneFrame> {
+    let mut visited = HashSet::new();
+    let mut offsets = Vec::new();
+    let (mut origin, normal, u_axis) = loop {
+        match reference {
+            PlaneReference::Face => return None,
+            PlaneReference::Support(frame) => {
+                break (
+                    frame.origin().get(),
+                    frame.normal().get(),
+                    frame.u_axis().get(),
+                )
+            }
+            PlaneReference::Feature(id) => {
+                if !visited.insert(id) {
+                    return None;
+                }
+                let Role::Plane(plane) = &base.get(id)?.role else {
+                    return None;
+                };
+                match plane {
+                    Plane::Principal(plane) => {
+                        break crate::resolved_features::compact_reference_planes::principal_sketch_frame(*plane)
+                    }
+                    Plane::Placed { frame, .. } => {
+                        break (
+                            frame.origin().get(),
+                            frame.normal().get(),
+                            frame.u_axis().get(),
+                        )
+                    }
+                    Plane::Offset {
+                        reference: next,
+                        distance,
+                        ..
+                    } => {
+                        offsets.push(distance.get());
+                        reference = next.as_ref()?;
+                    }
+                }
+            }
+        }
+    };
+    if !valid_plane_frame(normal, u_axis) {
+        return None;
+    }
+    let length = normal.norm();
+    for distance in offsets.into_iter().rev() {
+        origin = Point3::new(
+            origin.x + normal.x * distance / length,
+            origin.y + normal.y * distance / length,
+            origin.z + normal.z * distance / length,
+        );
+    }
+    Some((origin, normal, u_axis))
+}
+
+/// Give each offset plane of a configuration the reference that the plane of
+/// `base` names, where its own lane states none or states the frame of that
+/// reference.
+pub(crate) fn inherit_plane_references(nodes: &mut [Node], base: &[Node]) {
+    let base = base
+        .iter()
+        .map(|node| (&node.id, node))
+        .collect::<HashMap<_, _>>();
+    for node in nodes {
+        let Role::Plane(Plane::Offset { reference, .. }) = &mut node.role else {
+            continue;
+        };
+        let state = match reference {
+            None => None,
+            Some(PlaneReference::Support(frame))
+                if valid_plane_frame(frame.normal().get(), frame.u_axis().get()) =>
+            {
+                Some((
+                    frame.origin().get(),
+                    frame.normal().get(),
+                    frame.u_axis().get(),
+                ))
+            }
+            Some(_) => continue,
+        };
+        let Some(Role::Plane(Plane::Offset {
+            reference: Some(shared),
+            ..
+        })) = base.get(&node.id).map(|node| &node.role)
+        else {
+            continue;
+        };
+        if plane_reference_frame(shared, &base).is_some_and(|shared| {
+            state.is_none_or(|state| configuration_plane_frame_matches(state, shared))
+        }) {
+            *reference = Some(shared.clone());
+        }
+    }
+}
+
+/// Bind the spatial sketches of `nodes` that the configuration of `lane`
+/// shares with the part.
+fn bind_shared_spatial_sketches(
+    nodes: &mut [Node],
+    read: &DesignRead,
+    lane: &crate::records::FeatureInputLane,
+) {
+    let shared = read
+        .spatial_sketches
+        .iter()
+        .filter(|sketch| {
+            sketch.configuration.is_none()
+                || sketch.native_ref.as_deref() == Some(lane.id.as_str())
+                || lane.configuration.as_deref().is_some_and(|configuration| {
+                    sketch.configuration.as_deref() == Some(configuration)
+                })
+        })
+        .map(|sketch| &sketch.id)
+        .collect::<HashSet<_>>();
+    for node in nodes {
+        let sketch = match &node.role {
+            Role::SpatialSketch(None) => {
+                let id = node.id.as_str();
+                let text = match id.split_once(":model:feature#") {
+                    Some((prefix, suffix)) => format!("{prefix}:model:spatial-sketch#{suffix}"),
+                    None => id.to_owned(),
+                };
+                cadmpeg_ir::sketches::SpatialSketchId::mint(text).ok()
+            }
+            Role::Sketch(None) => read
+                .nodes
+                .iter()
+                .find(|base| base.id == node.id)
+                .and_then(|base| base.spatial_sketch().cloned()),
+            _ => None,
+        };
+        if let Some(sketch) = sketch.filter(|sketch| shared.contains(sketch)) {
+            node.role = Role::SpatialSketch(Some(sketch));
+        }
+    }
+}
+
 /// What the configuration sketch pass reads beside the lanes.
 pub(crate) struct ConfigurationSketchSources<'a> {
     pub(crate) read: &'a mut DesignRead,
@@ -750,6 +897,9 @@ pub(crate) fn project_configuration_sketch_states(
     ),
     cadmpeg_core::CodecError,
 > {
+    sources.read.nodes = crate::test_support::design_read::nodes(&ir.model.features);
+    sources.read.configuration_nodes =
+        crate::test_support::design_read::configuration_nodes(&ir.model);
     project_configuration_sketch_states_with_cache(
         ctx,
         ir,
@@ -793,7 +943,6 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         &ir.geometry.points,
         &ir.geometry.curves,
     );
-    let base_definitions = configuration_definitions(&ir.model.features);
     for (configuration_index, lane_index) in
         configuration_lane_assignments(&ir.model.configurations, lanes)
     {
@@ -806,71 +955,13 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         let states = &ir.model.configurations[configuration_index].feature_states;
         let mut features = copy_configuration_state_features(&ir.model.features, states);
         inherit_configuration_reference_plane_semantics(ctx, &mut features, &ir.model.features)?;
-        if !read.spatial_sketches.is_empty() {
-            let mut reusable_spatial_sketches = HashSet::new();
-            for sketch in &read.spatial_sketches {
-                if sketch.configuration.is_none()
-                    || sketch.native_ref.as_deref() == Some(scoped_lanes[0].id.as_str())
-                    || scoped_lanes[0]
-                        .configuration
-                        .as_deref()
-                        .is_some_and(|configuration| {
-                            sketch.configuration.as_deref() == Some(configuration)
-                        })
-                {
-                    reusable_spatial_sketches.insert(&sketch.id);
-                }
-            }
-            for feature in &mut features {
-                if let FeatureDefinition::Operation(FeatureOperation::SpatialSketch { sketch }) =
-                    feature.evaluation.definition()
-                {
-                    let id = feature.id.as_str();
-                    let text = if let Some((prefix, suffix)) = id.split_once(":model:feature#") {
-                        format!("{prefix}:model:spatial-sketch#{suffix}")
-                    } else {
-                        id.to_owned()
-                    };
-                    let Ok(expected) = cadmpeg_ir::sketches::SpatialSketchId::mint(text) else {
-                        continue;
-                    };
-                    if sketch.is_none() && reusable_spatial_sketches.contains(&expected) {
-                        feature
-                            .evaluation
-                            .set_definition(FeatureDefinition::Operation(
-                                FeatureOperation::SpatialSketch {
-                                    sketch: Some(expected),
-                                },
-                            ));
-                    }
-                    continue;
-                }
-                let FeatureDefinition::Operation(FeatureOperation::Sketch { sketch }) =
-                    feature.evaluation.definition()
-                else {
-                    continue;
-                };
-                let Some(FeatureDefinition::Operation(FeatureOperation::SpatialSketch {
-                    sketch: Some(base_sketch),
-                })) = base_definitions.get(&feature.id).copied()
-                else {
-                    continue;
-                };
-                if sketch.id().is_none() && reusable_spatial_sketches.contains(base_sketch) {
-                    let copied = base_sketch.clone();
-                    feature
-                        .evaluation
-                        .set_definition(FeatureDefinition::Operation(
-                            FeatureOperation::SpatialSketch {
-                                sketch: Some(copied),
-                            },
-                        ));
-                }
-            }
-        }
-        let values = read
-            .values
-            .get(&ir.model.configurations[configuration_index].id);
+        let configuration_id = ir.model.configurations[configuration_index].id.clone();
+        let mut nodes = read
+            .configuration_nodes
+            .remove(&configuration_id)
+            .unwrap_or_default();
+        bind_shared_spatial_sketches(&mut nodes, read, &scoped_lanes[0]);
+        let values = read.values.get(&configuration_id);
         let parameters = read
             .parameters
             .iter()
@@ -883,7 +974,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             })
             .collect::<Vec<_>>();
         crate::resolved_features::profiles::bind_sketch_profiles(
-            &mut features,
+            &mut nodes,
             crate::resolved_features::profiles::SketchArenas {
                 sketches: &mut read.sketches,
                 sketch_entities: &mut read.sketch_entities,
@@ -898,7 +989,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         let shared_plane_frames = HashMap::from([(
             std::ptr::from_ref(&scoped_lanes[0]).addr(),
             crate::resolved_features::curves::lane_sketch_plane_frames(
-                &features,
+                &nodes,
                 histories,
                 &scoped_lanes[0],
             ),
@@ -914,7 +1005,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         plane_bindings.extend(
             crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
                 ctx,
-                &mut features,
+                &mut nodes,
                 &mut read.sketches,
                 &mut read.sketch_entities,
                 histories,
@@ -927,7 +1018,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
                 cached_context,
                 ctx,
-                &mut features,
+                &mut nodes,
                 &mut read.sketches,
                 crate::resolved_features::profiles::MarkerSketchEntities {
                     projected: &mut read.sketch_entities,
@@ -942,20 +1033,26 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             )?,
         );
         crate::resolved_features::profiles::project_sketch_block_profiles(
-            &mut features,
+            &mut nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
             histories,
             scoped_lanes,
         );
-        bind_unique_sketch_feature(&mut features, &read.sketches, histories);
+        let bindings = bind_unique_sketch_feature(&mut nodes, &read.sketches, histories);
         crate::resolved_features::component_paths::project_dissected_sketches(
+            &mut nodes, histories,
+        );
+        crate::arenas::nodes::bind(&mut features, &nodes);
+        crate::history::bind::bind_sketch_consumers(&mut features, &bindings);
+        crate::resolved_features::component_paths::bind_dissected_consumers(
             &mut features,
+            &nodes,
             &read.sketches,
-            histories,
         );
         crate::resolved_features::axes::bind_profile_revolution_axes(
             &mut features,
+            &nodes,
             histories,
             scoped_lanes,
             &read.sketches,
@@ -976,14 +1073,14 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &mut read.sketch_entities,
             &read.sketches,
             &surfaces,
-            &features,
+            &nodes,
             &parameters,
             scoped_lanes,
         )?;
         crate::resolved_features::dimensions::project_marker_dimensioned_circles(
             &mut read.sketch_entities,
             &mut read.sketches,
-            &features,
+            &nodes,
             &parameters,
             scoped_lanes,
         )?;
@@ -991,21 +1088,21 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             crate::resolved_features::relation_geometry::project_relation_point_geometry(
                 &mut read.sketch_entities,
                 &read.sketches,
-                &features,
+                &nodes,
                 scoped_lanes,
                 &configuration_solid,
             ),
         );
         crate::resolved_features::dimensions::project_relation_point_dimensioned_circles(
             &mut read.sketch_entities,
-            &features,
+            &nodes,
             &parameters,
             scoped_lanes,
         )?;
         crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
             &mut read.sketch_entities,
             &read.sketches,
-            &features,
+            &nodes,
             &parameters,
             scoped_lanes,
         )?;
@@ -1013,7 +1110,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             ctx,
             &mut read.sketch_entities,
             &read.sketches,
-            &features,
+            &nodes,
             &parameters,
             scoped_lanes,
         )?;
@@ -1031,6 +1128,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         )?;
         crate::resolved_features::holes::project_hole_position_sketches(
             &mut features,
+            &nodes,
             &read.sketches,
             &read.sketch_entities,
             histories,
@@ -1059,6 +1157,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
         crate::resolved_features::holes::project_hole_axes_with_cache(
             ctx,
             &mut features,
+            &nodes,
             &read.sketch_entities,
             &crate::resolved_features::holes::HoleTopology {
                 surfaces: &surfaces,
@@ -1076,13 +1175,13 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             ctx,
             &mut read.sketch_constraints,
             &read.sketches,
-            &features,
+            &nodes,
             &read.sketch_entities,
             &parameters,
             scoped_cached_lanes,
         )?;
-        crate::resolved_features::sweeps::bind(
-            &mut features,
+        let sweeps = crate::resolved_features::sweeps::sweeps(
+            &nodes,
             histories,
             scoped_lanes,
             crate::resolved_features::sweeps::Geometry {
@@ -1092,6 +1191,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             },
             &mut losses,
         );
+        crate::resolved_features::sweeps::bind(&mut features, sweeps, &mut losses);
         crate::history::bind::bind_bound_sketch_profiles(&mut features, &read.sketches);
         for feature in features {
             let Some(state) = ir.model.configurations[configuration_index]
@@ -1102,6 +1202,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             };
             *state = configuration_feature_state(feature).1;
         }
+        read.configuration_nodes.insert(configuration_id, nodes);
     }
     let scoped_configuration_indices =
         configuration_lane_assignments(&ir.model.configurations, lanes);

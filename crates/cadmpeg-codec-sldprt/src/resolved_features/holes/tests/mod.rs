@@ -272,21 +272,23 @@ fn project_marker_sketches(
     .expect("fixture fits service policy");
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
-    project_marker_backed_sketches(
-        &ctx,
-        features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-        },
-        MarkerSources {
-            histories: std::slice::from_ref(history),
-            lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut HeldMarkerGeometry::default(),
+            },
+            MarkerSources {
+                histories: std::slice::from_ref(history),
+                lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut Vec::new(),
+        )
+    })
     .expect("marker projection fits service policy");
     (sketches, entities)
 }

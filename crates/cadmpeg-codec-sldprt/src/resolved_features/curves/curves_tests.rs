@@ -1476,7 +1476,8 @@ fn native_reference_index_matches_the_first_feature_scan() {
                 }
             })
             .collect::<Vec<_>>();
-        let indexed = super::features_by_native_ref(&features);
+        let nodes = crate::test_support::design_read::nodes(&features);
+        let indexed = super::nodes_by_record(&nodes);
         for native in (0..7).map(|native| format!("native-{native}")) {
             let scanned = features
                 .iter()

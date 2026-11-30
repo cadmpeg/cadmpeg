@@ -421,7 +421,9 @@ fn compact_spatial_profile_points_project_and_ignore_unindexed_anchors() {
     }];
 
     let (sketches, entities) =
-        spatial_sketches(&mut features, &[history], std::slice::from_ref(&lane));
+        crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+            spatial_sketches(read_nodes, &[history], std::slice::from_ref(&lane))
+        });
 
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 2);
@@ -527,7 +529,9 @@ fn current_indexed_profile_spatial_points_project_from_indexed_markers() {
     }];
 
     let (sketches, entities) =
-        spatial_sketches(&mut features, &[history], std::slice::from_ref(&lane));
+        crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+            spatial_sketches(read_nodes, &[history], std::slice::from_ref(&lane))
+        });
 
     assert_eq!(sketches.len(), 1);
     assert_eq!(entities.len(), 2);

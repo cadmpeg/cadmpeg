@@ -390,7 +390,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -398,7 +398,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -453,7 +453,7 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
     }));
     let loci = profile_loci_by_marker(
         &ctx,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -595,7 +595,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -615,7 +615,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
     }));
     let loci = profile_loci_by_marker(
         &ctx,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         &[],
         &entities,
         std::slice::from_ref(&lane),
@@ -760,7 +760,7 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
     project_relation_point_geometry(
         &mut entities,
         std::slice::from_ref(&sketch_record),
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -861,7 +861,7 @@ fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
         project_relation_point_geometry(
             &mut entities,
             std::slice::from_ref(&sketch_record),
-            std::slice::from_ref(&feature),
+            &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
             std::slice::from_ref(&lane),
             &crate::resolved_features::stream_readings::SolidEdges::default(),
         );
@@ -1109,13 +1109,15 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         .unwrap(),
     )];
 
-    bind_circular_profile_by_dimension(
-        &mut features,
-        &mut sketches,
-        &entities,
-        &parameters,
-        |_| true,
-    );
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        bind_circular_profile_by_dimension(
+            read_nodes,
+            &mut sketches,
+            &entities,
+            &parameters,
+            |_| true,
+        );
+    });
 
     assert!(matches!(
         features[0].evaluation.definition(),

@@ -305,60 +305,58 @@ fn decode_on(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut held,
-        },
-        MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid,
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut held,
+            },
+            MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid,
+            },
+            &mut Vec::new(),
+        )
+    })
     .unwrap();
     let mut losses = Vec::new();
     let unbound =
         finalize_unread_marker_entities(&mut entities, held, &mut losses).unbound_readings;
     let mut again = initial;
     let mut finalized = HeldMarkerGeometry::after_finalized(&entities);
-    project_marker_backed_sketches(
-        &ctx,
-        &mut again,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut finalized,
-        },
-        MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid,
-        },
-        &mut Vec::new(),
-    )
+    crate::test_support::design_read::on_nodes(&mut again, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut finalized,
+            },
+            MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid,
+            },
+            &mut Vec::new(),
+        )
+    })
     .unwrap();
     let rebound = bound_sketch(&again).cloned();
     crate::history::bind::bind_bound_sketch_profiles(&mut features, &sketches);
-    let mut model = cadmpeg_ir::document::Model::default();
-    model.features = features;
     let read = crate::design_read::DesignRead {
+        nodes: crate::test_support::design_read::nodes(&features),
         sketches,
         sketch_entities: entities,
         ..Default::default()
     };
-    crate::resolved_features::stream_readings::note_stream_readings(
-        &model,
-        &read,
-        &unbound,
-        &mut losses,
-    );
+    crate::resolved_features::stream_readings::note_stream_readings(&read, &unbound, &mut losses);
     Decoded {
-        features: model.features,
+        features,
         sketches: read.sketches,
         losses,
         rebound,

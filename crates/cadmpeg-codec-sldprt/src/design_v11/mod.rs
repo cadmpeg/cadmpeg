@@ -191,7 +191,7 @@ pub(crate) fn project(
     } = part;
     let active = equations::active_slot(histories, ir.source.as_ref());
     let mut timeline = tree::timeline(histories)?;
-    timeline.grouped = sketch::owners_outside(&ir.model, read, &timeline.features);
+    timeline.grouped = sketch::owners_outside(read, &timeline.features);
     timeline
         .skipped
         .retain(|(_, feature)| !timeline.grouped.contains(feature));
@@ -249,7 +249,7 @@ pub(crate) fn project(
         .map(|(_, datums)| datums)
         .collect();
     let typed = typed::project(
-        &ir.model,
+        &ir.model.tessellations,
         read,
         &read::Read::new(
             histories,

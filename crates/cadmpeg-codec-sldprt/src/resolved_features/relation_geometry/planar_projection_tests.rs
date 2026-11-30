@@ -62,7 +62,7 @@ fn project_with_policy(policy: DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[],
         &[lane],
@@ -85,7 +85,7 @@ fn project_solved_point_with_policy(policy: DecodePolicy) -> Result<(), CodecErr
         &ctx,
         &mut entities,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[lane],
     )?;
@@ -101,7 +101,13 @@ fn solved_point_projection_succeeds() {
 fn project_solved_line_with_policy() -> Result<(), CodecError> {
     let (sketch, feature, lane) = planar_fixture();
     let mut entities = Vec::new();
-    project_relation_solved_line_geometry(&mut entities, &[sketch], &[feature], &[], &[lane])?;
+    project_relation_solved_line_geometry(
+        &mut entities,
+        &[sketch],
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[],
+        &[lane],
+    )?;
     assert!(entities.is_empty());
     Ok(())
 }
@@ -117,7 +123,7 @@ fn project_relation_point_with_policy() {
     project_relation_point_geometry(
         &mut entities,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[lane],
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -247,7 +253,7 @@ fn project_owned_loci_with_policy(policy: &DecodePolicy) -> Result<(), CodecErro
         &ctx,
         &mut constraints,
         &[owner_sketch],
-        &[owner],
+        &crate::test_support::design_read::nodes(&[owner]),
         &entities,
         &[],
         &[lane],
@@ -346,7 +352,7 @@ fn project_dimensional_with_policy(policy: &DecodePolicy) -> Result<(), CodecErr
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[entity],
         &[parameter],
         &[lane],
@@ -419,7 +425,7 @@ fn project_dimensional_points_with_policy(policy: &DecodePolicy) -> Result<(), C
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -492,7 +498,7 @@ fn project_dimensional_lines_with_policy(policy: &DecodePolicy) -> Result<(), Co
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -561,7 +567,7 @@ fn project_repeated_circles_with_policy(policy: &DecodePolicy) -> Result<(), Cod
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -636,7 +642,7 @@ fn project_dynamic_lines_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -735,7 +741,7 @@ fn project_dynamic_marker_points_with_policy(policy: &DecodePolicy) -> Result<()
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -782,7 +788,7 @@ fn project_native_marker_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[],
         &[lane],

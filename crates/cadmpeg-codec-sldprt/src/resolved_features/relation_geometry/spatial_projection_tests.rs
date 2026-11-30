@@ -52,7 +52,7 @@ fn project_with_policy() {
         &mut constraints,
         &mut entities,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[lane],
     );

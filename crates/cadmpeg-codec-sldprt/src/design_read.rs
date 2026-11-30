@@ -6,11 +6,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::features::{ConfigurationId, ParameterId};
 
+pub(crate) mod nodes;
 pub(crate) mod parameters;
 pub(crate) mod relations;
 pub(crate) mod sketches;
 pub(crate) mod spatial_sketches;
 
+use nodes::Node;
 use parameters::{Parameter, ParameterValue};
 use relations::SketchConstraint;
 use sketches::{Sketch, SketchEntity};
@@ -22,6 +24,9 @@ pub(crate) type ConfigurationValues =
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct DesignRead {
+    pub(crate) nodes: Vec<Node>,
+    /// The nodes of each configuration that its own lane enriches.
+    pub(crate) configuration_nodes: HashMap<ConfigurationId, Vec<Node>>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) values: ConfigurationValues,
     pub(crate) sketches: Vec<Sketch>,

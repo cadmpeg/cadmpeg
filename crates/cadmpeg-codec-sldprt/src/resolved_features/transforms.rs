@@ -2,6 +2,7 @@
 
 use super::grid::{quantize, GridCoordinate, GridPoint};
 
+use crate::design_read::nodes::Node;
 use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
@@ -122,8 +123,9 @@ impl MarkerTransform {
     }
 }
 
-const MARKER_COORDINATE_SYSTEM: &str = "MarkerCoordinateSystem";
-const PRINCIPAL_COMPONENTS: [(cadmpeg_ir::features::PrincipalPlane, &str); 2] = [
+/// The principal planes in whose component frames the marker pairs of a
+/// sketch are sketch coordinates.
+pub(crate) const PRINCIPAL_COMPONENTS: [(cadmpeg_ir::features::PrincipalPlane, &str); 2] = [
     (
         cadmpeg_ir::features::PrincipalPlane::Top,
         "principal-top-component",
@@ -134,33 +136,27 @@ const PRINCIPAL_COMPONENTS: [(cadmpeg_ir::features::PrincipalPlane, &str); 2] = 
     ),
 ];
 
-/// The marker coordinate system of the principal component frame `frame`.
-fn principal_component_coordinates(frame: (Point3, Vector3, Vector3)) -> Option<&'static str> {
+/// Whether `frame` is a principal component frame.
+fn principal_component_frame(frame: (Point3, Vector3, Vector3)) -> bool {
     PRINCIPAL_COMPONENTS
         .into_iter()
-        .find(|(plane, _)| super::compact_reference_planes::principal_sketch_frame(*plane) == frame)
-        .map(|(_, coordinates)| coordinates)
+        .any(|(plane, _)| super::compact_reference_planes::principal_sketch_frame(plane) == frame)
 }
 
-/// Records on `feature` that its sketch's marker pairs are sketch
-/// coordinates in the frame of the principal plane `component`, which the
-/// profile's own principal-plane component record names
-/// (`PlaneBinding::Principal`).
+/// Records on `node` that its sketch's marker pairs are sketch coordinates in
+/// the frame of the principal plane `component`, which the profile's own
+/// principal-plane component record names (`PlaneBinding::Principal`).
 pub(super) fn record_component_marker_coordinates(
-    feature: &mut cadmpeg_ir::features::Feature,
+    node: &mut Node,
     component: Option<cadmpeg_ir::features::PrincipalPlane>,
 ) {
-    let coordinates = component.and_then(|component| {
-        PRINCIPAL_COMPONENTS
+    if let Some(component) = component {
+        if PRINCIPAL_COMPONENTS
             .into_iter()
-            .find(|(plane, _)| *plane == component)
-            .map(|(_, coordinates)| coordinates)
-    });
-    if let Some(value) = coordinates {
-        feature.source_properties.insert(
-            cadmpeg_core::nonblank_literal!("MarkerCoordinateSystem"),
-            value.to_owned(),
-        );
+            .any(|(plane, _)| plane == component)
+        {
+            node.component = Some(component);
+        }
     }
 }
 
@@ -186,7 +182,7 @@ pub(super) fn frame_marker_transform(
 ) -> Option<MarkerTransform> {
     let (origin, normal, u_axis) = frame;
     let (origin, normal, u_axis) = (origin.get(), normal.get(), u_axis.get());
-    if local && principal_component_coordinates((origin, normal, u_axis)).is_some()
+    if local && principal_component_frame((origin, normal, u_axis))
         || support_plane_sketch_kind(sketch) && local_pair_frame(origin, normal, u_axis)
     {
         return Some(MarkerTransform::identity());
@@ -198,21 +194,17 @@ pub(super) fn frame_marker_transform(
 pub(super) fn feature_sketch_marker_transform(
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
 ) -> Option<MarkerTransform> {
-    component_sketch_marker_transform(sketch, quantum, local_markers(&sketch.id, features))
+    component_sketch_marker_transform(sketch, quantum, local_markers(&sketch.id, nodes))
 }
 
 /// Whether the marker pairs of `sketch` are sketch coordinates in the frame
 /// of the principal plane that its feature names.
-pub(super) fn local_markers(
-    sketch: &cadmpeg_ir::sketches::SketchId,
-    features: &[cadmpeg_ir::features::Feature],
-) -> bool {
-    features.iter().any(|feature| {
-        matches!(feature.evaluation.definition(), cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Sketch { sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(id)) }) if id == sketch)
-            && feature.source_properties.get(MARKER_COORDINATE_SYSTEM).is_some_and(|value| PRINCIPAL_COMPONENTS.iter().any(|(_, component)| value == component))
-    })
+pub(super) fn local_markers(sketch: &cadmpeg_ir::sketches::SketchId, nodes: &[Node]) -> bool {
+    nodes
+        .iter()
+        .any(|node| node.component.is_some() && node.sketch() == Some(sketch))
 }
 
 /// The transform the sketch placement gives the feature-input marker pair. On
@@ -431,10 +423,10 @@ pub(super) fn marker_transforms_with_frame_fallback(
     candidates: Vec<MarkerTransform>,
     sketch: &crate::design_read::sketches::Sketch,
     quantum: f64,
-    features: &[cadmpeg_ir::features::Feature],
+    nodes: &[Node],
 ) -> Vec<MarkerTransform> {
     if candidates.is_empty() {
-        feature_sketch_marker_transform(sketch, quantum, features)
+        feature_sketch_marker_transform(sketch, quantum, nodes)
             .into_iter()
             .collect()
     } else {

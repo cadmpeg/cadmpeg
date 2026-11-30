@@ -881,8 +881,10 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
     alternate_configuration.id = "alternate-lane".into();
     alternate_configuration.configuration = Some("alternate".into());
 
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_position_sketches(
         &mut features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &entities,
         std::slice::from_ref(&history),
@@ -917,8 +919,10 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
     );
 
     let mut paired_features = vec![model_hole(), features[1].clone()];
+    let read_nodes = crate::test_support::design_read::nodes(&paired_features);
     project_hole_position_sketches(
         &mut paired_features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &[],
         std::slice::from_ref(&history),
@@ -980,8 +984,10 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
         constructed_marker
     });
     let mut incomplete_features = vec![model_hole(), features[1].clone()];
+    let read_nodes = crate::test_support::design_read::nodes(&incomplete_features);
     project_hole_position_sketches(
         &mut incomplete_features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &[],
         std::slice::from_ref(&history),
@@ -1073,8 +1079,10 @@ fn unique_unindexed_point_locus_is_projected() {
     };
     let mut features = vec![hole, sketch_feature];
 
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_position_sketches(
         &mut features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &[],
         std::slice::from_ref(&history),
@@ -1105,8 +1113,10 @@ fn unique_unindexed_point_locus_is_projected() {
     lane.sketch_entities
         .push(marker("ambiguous-locus", 3, [0.006, 0.007]));
     let mut ambiguous_features = vec![model_hole(), features[1].clone()];
+    let read_nodes = crate::test_support::design_read::nodes(&ambiguous_features);
     project_hole_position_sketches(
         &mut ambiguous_features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &[],
         std::slice::from_ref(&history),
@@ -1899,9 +1909,11 @@ fn hole_axes_do_not_claim_unowned_same_radius_surfaces() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("hole axis fixture fits service policy");
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_axes(
         &ctx,
         &mut features,
+        &read_nodes,
         &[],
         &HoleTopology {
             surfaces: &surfaces,
@@ -1936,8 +1948,10 @@ fn table_top_position_sketch_places_the_hole_on_the_top_mapping() {
     let (sketches, entities) = super::project_marker_sketches(&mut features, &history, &lanes);
     assert_eq!(sketches.len(), 1);
 
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_position_sketches(
         &mut features,
+        &read_nodes,
         &sketches,
         &entities,
         std::slice::from_ref(&history),
