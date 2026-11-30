@@ -1059,7 +1059,7 @@ fn negated_or_line_directions_are_refused_on_an_angular_dimension() {
     presentation.form = Some(PresentationForm::Dimension(DimensionDisplay {
         number_format: None,
         negated: None,
-        line_directions: Some(crate::semantic_annotations::LineDirections {
+        line_directions: Some(crate::pmi::display::LineDirections {
             dimension_line: crate::scalar::Angle::new(0.0).expect("finite angle"),
             extension_lines: crate::scalar::Angle::new(1.0).expect("finite angle"),
         }),

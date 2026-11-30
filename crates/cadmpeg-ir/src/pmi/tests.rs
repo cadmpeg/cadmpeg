@@ -885,7 +885,7 @@ fn a_presentation_round_trips_its_form_and_keeps_empty_collections() {
         PresentationForm::Dimension(DimensionDisplay {
             number_format: None,
             negated: Some(false),
-            line_directions: Some(crate::semantic_annotations::LineDirections {
+            line_directions: Some(crate::pmi::display::LineDirections {
                 dimension_line: crate::scalar::Angle::new(0.0).expect("finite angle"),
                 extension_lines: crate::scalar::Angle::new(1.0).expect("finite angle"),
             }),
