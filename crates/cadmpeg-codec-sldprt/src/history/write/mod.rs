@@ -123,7 +123,7 @@ pub(crate) fn apply_feature_name_changes(
 /// Resolve neutral/native feature edit authority and update the write history.
 ///
 /// Bitwise comparison against the codec digests the decode recorded in
-/// `digests`. Absent digest: sync lanes from the neutral side.
+/// `digests`. Absent digest: features are not written.
 pub(crate) fn prepare_features_for_write(
     ir: &cadmpeg_ir::CadIr,
     digests: &cadmpeg_ir::source_fidelity::CodecDigests,
@@ -149,8 +149,13 @@ pub(crate) fn prepare_features_for_write(
             (None, None) => false,
         };
     if baseline_neutral.is_none() && baseline_native.is_none() {
-        validate_selection_edits(&ir.model.features, native.as_ref(), edits)?;
-        return sync_neutral_features(ir, &ir.model.parameters, &ir.geometry.bodies, native, edits);
+        return if ir.model.features.is_empty() {
+            Ok(features::PreparedFeatures::default())
+        } else {
+            Err(CodecError::NotImplemented(
+                "the decode sidecar holds no digest of the SLDPRT feature history".into(),
+            ))
+        };
     }
     match (neutral_changed, native_changed) {
         (false, _) => Ok(features::PreparedFeatures::default()),

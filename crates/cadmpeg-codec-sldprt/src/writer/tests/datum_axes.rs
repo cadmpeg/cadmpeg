@@ -12,7 +12,7 @@ fn semantic_writer_keeps_stored_partial_or_controlled_axes_and_names_the_edit() 
     use cadmpeg_ir::features::{datums::DatumAxisDraft, FeatureDefinition, FeatureOperation};
     for case in 0..5 {
         let mut source = sldprt_with_body(&triangle_body());
-        source.extend(make_block(0x42,"Contents/Keywords",br#"<Keywords><ReferenceAxis Name="Axis" Type="ReferenceAxis" id="26" Origin="1mm,2mm,3mm" Direction="0,0,1"/></Keywords>"#));
+        source.extend(make_block(0x42,"swXmlContents/KeyWords",br#"<Keywords><ReferenceAxis Name="Axis" Type="ReferenceAxis" id="26" Origin="1mm,2mm,3mm" Direction="0,0,1"/></Keywords>"#));
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();

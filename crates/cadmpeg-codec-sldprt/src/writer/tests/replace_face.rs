@@ -16,7 +16,7 @@ fn replace_face_writer_keeps_stored_tangent_chain_settings_it_cannot_encode() {
         let mut source = sldprt_with_body(&triangle_body());
         source.extend(make_block(
             0x42,
-            "Contents/Keywords",
+            "swXmlContents/KeyWords",
             br#"<Keywords><ReplaceFace Name="Patch" Type="ReplaceFace" id="21" Faces="face:4,face:5" ReplacementFaces="face:8"/></Keywords>"#,
         ));
         let decoded = SldprtCodec

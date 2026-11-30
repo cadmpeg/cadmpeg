@@ -51,7 +51,7 @@ fn refused_dimension_part(opening: &[u8]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -241,7 +241,7 @@ fn token_dimension_part(reach: f64, stream: LaneStream, linear_resolution: f64) 
     let mut source = sldprt_with_body(&triangle_body_with_resolution(linear_resolution));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     match stream {
@@ -339,10 +339,9 @@ fn a_refused_sketch_dimension_of_a_configuration_stream_lane_reaches_the_decode_
     }
 }
 
-/// A part decoded with a refused sketch dimension and written unchanged, with
-/// and without its decode sidecar, keeps its native records and the linear
-/// tolerance its body stores: the write states the tolerance the native
-/// records load at.
+/// A part decoded with a refused sketch dimension and written unchanged keeps
+/// the linear tolerance its body stores, and with its decode sidecar its
+/// native records: the write states the tolerance they load at.
 #[test]
 fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
     const OFF_VALUE_METRES: f64 = 1.0e-4;
@@ -364,11 +363,12 @@ fn a_part_written_unchanged_keeps_its_native_records_and_linear_tolerance() {
             .unwrap()
             .write_to(&mut output)
             .unwrap();
-        assert!(
-            !report
+        assert_eq!(
+            report
                 .losses
                 .iter()
                 .any(|loss| loss.code.local_code() == "native.records-omitted"),
+            fidelity.is_none(),
             "{:?}",
             report.losses
         );

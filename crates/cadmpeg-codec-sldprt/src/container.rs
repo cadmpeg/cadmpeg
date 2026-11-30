@@ -326,6 +326,20 @@ impl<'a> Section<'a> {
         Some(self.payload())
     }
 
+    /// Whether this is the feature history that earlier cadmpeg releases wrote
+    /// into a part: `Contents/Keywords` or `Contents/Keywords-<n>`.
+    pub(crate) fn holds_generated_summary(self) -> bool {
+        self.source_stream()
+            .as_str()
+            .strip_prefix("Contents/Keywords")
+            .is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.strip_prefix('-').is_some_and(|index| {
+                        !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            })
+    }
+
     pub(crate) fn ps_streams(self) -> &'a [crate::parasolid::ExtractedStream] {
         match self {
             Self::Block(block) => &block.ps_streams,
@@ -428,11 +442,13 @@ fn completed_scan<'a>(
         noncanonical,
     };
     let solidworks = scan_solidworks_envelopes(
-        scan.sections().filter_map(|section| {
-            section
-                .xml_payload()
-                .map(|payload| (section.name(), payload))
-        }),
+        scan.sections()
+            .filter(|section| !section.holds_generated_summary())
+            .filter_map(|section| {
+                section
+                    .xml_payload()
+                    .map(|payload| (section.name(), payload))
+            }),
         ctx,
         "SLDPRT envelope XML tree",
     )?;

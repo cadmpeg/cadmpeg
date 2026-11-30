@@ -32,7 +32,7 @@ struct Written {
 
 fn decoded(keywords: &[u8]) -> cadmpeg_test_support::EditableDecodeResult {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "Contents/Keywords", keywords));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap()
@@ -69,7 +69,7 @@ fn write_edited_under(
     let written_keywords = scan
         .blocks
         .iter()
-        .find(|block| block.section.name() == Some("Contents/Keywords"))
+        .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .unwrap()
         .payload
         .clone();
@@ -493,8 +493,16 @@ fn wide_feature() -> String {
 fn a_refused_history_keeps_the_stored_blocks_of_its_member_for_every_history_of_it() {
     let second = wide_feature();
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "Contents/Keywords", KEYWORDS.as_bytes()));
-    source.extend(make_block(0x42, "Contents/Keywords", second.as_bytes()));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        KEYWORDS.as_bytes(),
+    ));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        second.as_bytes(),
+    ));
     let mut decoded: cadmpeg_test_support::EditableDecodeResult = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap()
@@ -543,7 +551,7 @@ fn a_refused_history_keeps_the_stored_blocks_of_its_member_for_every_history_of_
     let mut stored = crate::test_support::container::scan(&bytes)
         .blocks
         .iter()
-        .filter(|block| block.section.name() == Some("Contents/Keywords"))
+        .filter(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .map(|block| block.payload.clone())
         .collect::<Vec<_>>();
     stored.sort();
