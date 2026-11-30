@@ -147,7 +147,7 @@ fn entry(key: &str, text: &str) -> String {
     format!("{} ({text})", entity(key).as_str())
 }
 
-fn note(typed: &super::super::typed::Typed) -> String {
+fn note(typed: &super::super::typed::Typed<'_>) -> String {
     let note = typed
         .dimension_circles
         .as_ref()
