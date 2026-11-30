@@ -63,7 +63,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Part",
-          "native_ref": "#1",
           "occurrences": [],
           "part_number": "P1",
           "source_name": "Part",
@@ -74,7 +73,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

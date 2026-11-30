@@ -73,7 +73,6 @@ fn body(name: &str, label: Option<&str>) -> Body {
         color: None,
         visible: None,
         unstated: None,
-        native_ref: None,
     }
 }
 
@@ -151,6 +150,7 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         });
         members.push(Member::Feature(id.clone()));
@@ -1157,7 +1157,7 @@ fn a_joint_origin_a_grounding_and_a_rigid_group_change_no_state() {
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
-    for kind in ["JointOrigin", "Ground", "MotionLink"] {
+    for kind in ["JointOrigin", "Ground", "MotionLink", "Canvas", "Decal"] {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);
@@ -1291,7 +1291,6 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<Read, String>>, UnknownR
             record: Some(spline.clone()),
         }),
         source_object: None,
-        native_ref: None,
     };
     let unknown = UnknownRecord::retained(spline, 0, bytes, Vec::new());
     let unreferenced = UnknownRecord::retained(

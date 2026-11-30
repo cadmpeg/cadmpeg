@@ -290,9 +290,12 @@ fn configuration_lane_does_not_inherit_shared_hole_semantics() {
     project_configuration_sketch_states(
         &ctx,
         &mut ir,
-        &[],
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut crate::design_read::DesignRead::default(),
+            histories: &[],
+            exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+        },
         &[feature_input_lane("lane", Some("0"))],
-        &crate::resolved_features::profiles::ExactProfiles::default(),
         &mut annotations,
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )

@@ -3,6 +3,7 @@ use super::{
     project_relation_bindings, project_relation_point_geometry,
     project_relation_solved_line_geometry, project_relation_solved_point_geometry,
 };
+use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
 use crate::records::{FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
@@ -11,7 +12,7 @@ use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, SketchFeatureBinding,
 };
-use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement, SketchProfiles};
+use cadmpeg_ir::sketches::SketchId;
 use std::collections::BTreeMap;
 
 fn planar_fixture() -> (Sketch, Feature, FeatureInputLane) {
@@ -19,7 +20,6 @@ fn planar_fixture() -> (Sketch, Feature, FeatureInputLane) {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::Unresolved {},
         profiles: SketchProfiles::default(),
         native_ref: Some("lane".into()),
@@ -62,7 +62,7 @@ fn project_with_policy(policy: DecodePolicy) -> Result<(), CodecError> {
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[],
         &[lane],
@@ -85,7 +85,7 @@ fn project_solved_point_with_policy(policy: DecodePolicy) -> Result<(), CodecErr
         &ctx,
         &mut entities,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[lane],
     )?;
@@ -101,7 +101,13 @@ fn solved_point_projection_succeeds() {
 fn project_solved_line_with_policy() -> Result<(), CodecError> {
     let (sketch, feature, lane) = planar_fixture();
     let mut entities = Vec::new();
-    project_relation_solved_line_geometry(&mut entities, &[sketch], &[feature], &[], &[lane])?;
+    project_relation_solved_line_geometry(
+        &mut entities,
+        &[sketch],
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[],
+        &[lane],
+    )?;
     assert!(entities.is_empty());
     Ok(())
 }
@@ -117,7 +123,7 @@ fn project_relation_point_with_policy() {
     project_relation_point_geometry(
         &mut entities,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[lane],
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -130,11 +136,10 @@ fn relation_point_projection_succeeds() {
 }
 
 fn project_owned_loci_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{
-        SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-    };
+    use cadmpeg_ir::sketches::SketchEntityId;
     let sketch = SketchId::mint("synthetic:test:id#owned-sketch").unwrap();
     let mut entities = Vec::new();
     let mut markers = Vec::new();
@@ -248,7 +253,7 @@ fn project_owned_loci_with_policy(policy: &DecodePolicy) -> Result<(), CodecErro
         &ctx,
         &mut constraints,
         &[owner_sketch],
-        &[owner],
+        &crate::test_support::design_read::nodes(&[owner]),
         &entities,
         &[],
         &[lane],
@@ -305,12 +310,11 @@ fn assert_owned_loci_refusal(project: impl Fn(&DecodePolicy) -> Result<(), Codec
 }
 
 fn project_dimensional_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
+    use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition,
-    };
+    use cadmpeg_ir::sketches::SketchEntityId;
     let (sketch, feature, lane) = planar_fixture();
     let entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#dimension-circle").unwrap(),
@@ -322,8 +326,7 @@ fn project_dimensional_with_policy(policy: &DecodePolicy) -> Result<(), CodecErr
         .unwrap(),
     )
     .with_geometry_ref(Some("relation".into()));
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -333,7 +336,7 @@ fn project_dimensional_with_policy(policy: &DecodePolicy) -> Result<(), CodecErr
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -349,7 +352,7 @@ fn project_dimensional_with_policy(policy: &DecodePolicy) -> Result<(), CodecErr
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[entity],
         &[parameter],
         &[lane],
@@ -365,12 +368,11 @@ fn planar_dimensional_relation_succeeds() {
 }
 
 fn project_dimensional_points_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+    use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition, SketchLocus,
-    };
+    use cadmpeg_ir::sketches::SketchEntityId;
     let (sketch, feature, mut lane) = planar_fixture();
     lane.relation_instances[0].family =
         crate::records::FeatureInputRelationFamily::PointPointDistance;
@@ -396,8 +398,7 @@ fn project_dimensional_points_with_policy(policy: &DecodePolicy) -> Result<(), C
             .with_geometry_ref(Some(format!("relation:operand:{index}")))
         })
         .collect();
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#point-dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -407,7 +408,7 @@ fn project_dimensional_points_with_policy(policy: &DecodePolicy) -> Result<(), C
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -424,7 +425,7 @@ fn project_dimensional_points_with_policy(policy: &DecodePolicy) -> Result<(), C
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -440,12 +441,11 @@ fn planar_dimensional_points_succeeds() {
 }
 
 fn project_dimensional_lines_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition,
-    };
+    use cadmpeg_ir::sketches::SketchEntityId;
     let (sketch, feature, mut lane) = planar_fixture();
     lane.relation_instances[0].family =
         crate::records::FeatureInputRelationFamily::LineLineDistance;
@@ -472,8 +472,7 @@ fn project_dimensional_lines_with_policy(policy: &DecodePolicy) -> Result<(), Co
             .with_geometry_ref(None)
         })
         .collect();
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#line-dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -483,7 +482,7 @@ fn project_dimensional_lines_with_policy(policy: &DecodePolicy) -> Result<(), Co
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -499,7 +498,7 @@ fn project_dimensional_lines_with_policy(policy: &DecodePolicy) -> Result<(), Co
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -515,12 +514,11 @@ fn planar_dimensional_lines_succeeds() {
 }
 
 fn project_repeated_circles_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
+    use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition,
-    };
+    use cadmpeg_ir::sketches::SketchEntityId;
     let (sketch, feature, mut lane) = planar_fixture();
     lane.relation_instances[0].scalars =
         crate::records::relation_scalars::RelationScalars::from_refs(
@@ -543,8 +541,7 @@ fn project_repeated_circles_with_policy(policy: &DecodePolicy) -> Result<(), Cod
             .with_geometry_ref(Some("scalar".into()))
         })
         .collect();
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -554,7 +551,7 @@ fn project_repeated_circles_with_policy(policy: &DecodePolicy) -> Result<(), Cod
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -570,7 +567,7 @@ fn project_repeated_circles_with_policy(policy: &DecodePolicy) -> Result<(), Cod
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -586,12 +583,11 @@ fn planar_repeated_circles_succeeds() {
 }
 
 fn project_dynamic_lines_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition,
-    };
+    use cadmpeg_ir::sketches::SketchEntityId;
     let (sketch, feature, mut lane) = planar_fixture();
     lane.relation_instances[0].family =
         crate::records::FeatureInputRelationFamily::LineLineDistance;
@@ -620,8 +616,7 @@ fn project_dynamic_lines_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
             .with_geometry_ref(Some(format!("feature:solver-line:{index}")))
         })
         .collect();
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#line-dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -631,7 +626,7 @@ fn project_dynamic_lines_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -647,7 +642,7 @@ fn project_dynamic_lines_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -663,13 +658,12 @@ fn planar_dynamic_lines_succeeds() {
 }
 
 fn project_dynamic_marker_points_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+    use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks};
-    use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
     use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::sketches::{
-        SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-        SketchGeometryDefinition, SketchLocus,
-    };
+    use cadmpeg_ir::sketches::SketchEntityId;
     let (sketch, feature, mut lane) = planar_fixture();
     lane.relation_instances[0].family =
         crate::records::FeatureInputRelationFamily::PointPointDistance;
@@ -720,8 +714,7 @@ fn project_dynamic_marker_points_with_policy(policy: &DecodePolicy) -> Result<()
         entity.native_ref = Some(format!("child-{index}"));
         entities.push(entity);
     }
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#marker-dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -731,7 +724,7 @@ fn project_dynamic_marker_points_with_policy(policy: &DecodePolicy) -> Result<()
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -748,7 +741,7 @@ fn project_dynamic_marker_points_with_policy(policy: &DecodePolicy) -> Result<()
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -795,14 +788,16 @@ fn project_native_marker_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[],
         &[],
         &[lane],
     )?;
     assert_eq!(constraints.len(), 1);
-    let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native {
-        entities, operands, ..
+    let crate::design_read::relations::SketchConstraintDefinitionInput::Native {
+        entities,
+        operands,
+        ..
     } = constraints[0].definition.kind()
     else {
         panic!("native marker relation");
@@ -810,9 +805,8 @@ fn project_native_marker_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
     assert!(entities.is_empty());
     assert_eq!(
         operands,
-        &vec![cadmpeg_ir::sketches::SketchNativeOperand {
+        &vec![crate::design_read::relations::SketchNativeOperand {
             native_kind: cadmpeg_core::nonblank_literal!("sldprt:marker-local-id"),
-            field: None,
             object_index: Some(3),
             native_ref: Some("opaque-point".into()),
         }]

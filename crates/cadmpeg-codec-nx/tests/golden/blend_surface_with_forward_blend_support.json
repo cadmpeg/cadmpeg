@@ -116,9 +116,6 @@
         "procedural_surfaces": [
           {
             "definition": {
-              "cache": {
-                "kind": "legacy"
-              },
               "cross_section": "circular",
               "kind": "blend",
               "radius": {
@@ -141,9 +138,6 @@
           },
           {
             "definition": {
-              "cache": {
-                "kind": "legacy"
-              },
               "cross_section": "circular",
               "kind": "blend",
               "radius": {
@@ -278,7 +272,6 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
         "tessellations": []
       },

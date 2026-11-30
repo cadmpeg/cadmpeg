@@ -13,6 +13,7 @@ use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStat
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::ops::assembly::{named_occurrences, Namer};
 use crate::design::ops::sketch::{
     Planar, Sketch, SketchConstraint, SketchEntity, Spatial, SpatialSketch,
 };
@@ -148,6 +149,8 @@ pub(in crate::validate) struct DesignRecords<'a> {
     empty_spanned: Rc<BTreeSet<&'a str>>,
     /// Memoized `moved_occurrences(ir)`.
     moved: OnceCell<BTreeSet<&'a str>>,
+    /// The occurrences whose prototype a configuration replaces.
+    replaced: OnceCell<BTreeSet<&'a str>>,
     /// Memoized body ids in `ir.geometry.bodies` with `transform.is_some()`.
     transformed_bodies: OnceCell<HashSet<&'a str>>,
     /// Memoized evaluation ids with content keyed by `scope` then position.
@@ -158,17 +161,6 @@ pub(in crate::validate) struct DesignRecords<'a> {
     constraints_by_sketch: OnceCell<HashMap<&'a str, Vec<&'a SketchConstraint<Planar>>>>,
     /// Memoized planar sketch entities keyed by `sketch`.
     entities_by_sketch: OnceCell<HashMap<&'a str, Vec<&'a SketchEntity<Planar>>>>,
-}
-
-/// How a feature names an occurrence (§6.7).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::validate) enum Namer {
-    /// A `Combine`'s `new_component`.
-    Combine,
-    /// A `Place` or a `PlaceSet`.
-    Placement,
-    /// A component pattern or mirror.
-    Creator,
 }
 
 /// A container's members: in order for an ordered container.
@@ -285,6 +277,7 @@ impl<'a> DesignRecords<'a> {
             spanned: RefCell::new(HashMap::new()),
             empty_spanned: Rc::new(BTreeSet::new()),
             moved: OnceCell::new(),
+            replaced: OnceCell::new(),
             transformed_bodies: OnceCell::new(),
             evaluations_by_scope_position: OnceCell::new(),
             sketches_by_owner: OnceCell::new(),
@@ -306,36 +299,14 @@ impl<'a> DesignRecords<'a> {
         let mut named: BTreeMap<&str, Vec<(&str, Namer, bool)>> = BTreeMap::new();
         for feature in &self.ir.design.features {
             let id = feature.id.as_str();
-            let found: Vec<(&str, Namer, bool)> = match &feature.definition.operation {
-                FeatureOperation::Combine(combine) => combine
-                    .new_component
-                    .iter()
-                    .map(|new| (new.occurrence.as_str(), Namer::Combine, false))
-                    .collect(),
-                FeatureOperation::Place(place) => {
-                    vec![(place.occurrence.as_str(), Namer::Placement, true)]
-                }
-                FeatureOperation::PlaceSet(set) => set
-                    .occurrences
-                    .iter()
-                    .map(|occurrence| (occurrence.as_str(), Namer::Placement, false))
-                    .collect(),
-                FeatureOperation::ComponentPattern(pattern) => pattern
-                    .instances
-                    .iter()
-                    .flat_map(|instance| &instance.occurrences)
-                    .map(|occurrence| (occurrence.as_str(), Namer::Creator, false))
-                    .collect(),
-                FeatureOperation::MirrorComponents(mirror) => mirror
-                    .results
-                    .iter()
-                    .map(|result| (result.occurrence.as_str(), Namer::Creator, false))
-                    .collect(),
-                _ => Vec::new(),
+            let operation = &feature.definition.operation;
+            let place = matches!(operation, FeatureOperation::Place(_));
+            let Some((namer, occurrences)) = named_occurrences(operation) else {
+                continue;
             };
-            for (occurrence, namer, place) in found {
+            for occurrence in occurrences {
                 named
-                    .entry(occurrence)
+                    .entry(occurrence.as_str())
                     .or_default()
                     .push((id, namer, place));
             }
@@ -725,6 +696,22 @@ impl<'a> DesignRecords<'a> {
                 .map(crate::ids::OccurrenceId::as_str)
                 .collect()
         })
+    }
+
+    /// Whether a configuration replaces the prototype of `occurrence`.
+    pub(in crate::validate) fn prototype_is_replaced(&self, occurrence: &str) -> bool {
+        self.replaced
+            .get_or_init(|| {
+                self.ir
+                    .design
+                    .configurations
+                    .iter()
+                    .flat_map(|configuration| &configuration.overrides.occurrences)
+                    .filter(|(_, value)| value.prototype.is_some())
+                    .map(|(occurrence, _)| occurrence.as_str())
+                    .collect()
+            })
+            .contains(occurrence)
     }
 
     /// Whether any occurrence of the model places `definition`.

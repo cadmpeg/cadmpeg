@@ -945,7 +945,6 @@ mod tests {
             stage: None,
             name: None,
             body: ProgramBody::Neutral(Vec::new()),
-            native_ref: None,
         });
         assert_ne!(local(&programs), base_local);
         assert_ne!(content(&programs), base_content);
@@ -955,14 +954,14 @@ mod tests {
             id: design::id("publication", "entry"),
             scope: design::id("definition", "part"),
             name: NonBlankString::new("entry").unwrap(),
-            target: Picked {
+            target: Some(Picked {
                 target: PickTarget::Native { within: None },
                 context: None,
                 native: None,
                 domain: None,
                 witness: None,
                 resolved: None,
-            },
+            }),
         });
         assert_ne!(local(&publications), base_local);
         assert_ne!(content(&publications), base_content);
@@ -1295,7 +1294,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "bc8c292f2a495717e85855d09d020574b437677da1b198edbc2e99edea4c1e14"
+            "2aa1fabd2539372db7994cc1d5f16179c6019c3dbf27f6417f271f1937719925"
         );
         assert_eq!(
             document_local_sha256(
@@ -1306,7 +1305,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "60633c343b60c65ca44cc4c1287a486ac343f249b3a6585868223dd017775fac"
+            "cd5af94cc6deed731fcc012e554c5baae809f8ea7c821d56b853acdcbe7d121e"
         );
     }
 
@@ -1385,7 +1384,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "c5bde4aae9091770281feec285749c4ffc0c9f802bf40bf136453db148a11403"
+            "ae9bfe7422301a96c2b048d16c7d4428b191f3e16dddf5b4db4d6b41383e5ee1"
         );
         assert_eq!(
             document_local_sha256(
@@ -1623,7 +1622,6 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.procedural_curves.push(ProceduralCurve::new(
                 construction,
@@ -1668,7 +1666,6 @@ mod tests {
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
             }
             let arena = DecodeArena::new();

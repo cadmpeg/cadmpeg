@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::design_read::parameters::ParameterValue as HistoryValue;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
@@ -11,7 +12,6 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::parameters::ParameterValue as HistoryValue;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
@@ -82,16 +82,17 @@ impl Patcher<'_> {
         let name = parameter.name.as_ref()?.as_str();
         // The design states no owner of a global variable, whose record is
         // that of the part's equations.
-        let model = &self.stored.model;
-        let stated = model
+        let stated = self
+            .source
             .parameters
             .iter()
             .find(|stated| stated.id == parameter.id)?;
-        let owner = model
-            .features
+        let owner = self
+            .source
+            .nodes
             .iter()
-            .find(|feature| Some(&feature.id) == stated.owner.as_ref())?;
-        let place = self.record(owner.native_ref.as_deref()?)?;
+            .find(|node| Some(&node.id) == stated.owner.as_ref())?;
+        let place = self.record(&owner.native_ref)?;
         let record = &self.native.feature_histories[place.0].features[place.1];
         record
             .parameters
@@ -129,7 +130,7 @@ impl Patcher<'_> {
     fn unbound_scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
         let ((history, at), name) = self.parameter_record(parameter)?;
         let record = &self.native.feature_histories[history].features[at].id;
-        let value = history_value(&parameter.kind, parameter.value.as_ref()?)?;
+        let value = history_value(parameter.kind.as_ref(), parameter.value.as_ref()?)?;
         let number = scalar_number(&value)?;
         let mut candidates = Vec::new();
         for (lane, records) in self.native.feature_input_lanes.iter().enumerate() {
@@ -159,8 +160,7 @@ impl Patcher<'_> {
 
     /// Whether a PMI record holds `parameter`'s value.
     fn pmi_record(&self, parameter: &DesignParameter) -> bool {
-        self.stored
-            .model
+        self.source
             .parameters
             .iter()
             .any(|stated| stated.id == parameter.id && stated.pmi.is_some())
@@ -210,14 +210,13 @@ impl Patcher<'_> {
         let value = parameter
             .value
             .as_ref()
-            .and_then(|value| history_value(&parameter.kind, value));
+            .and_then(|value| history_value(parameter.kind.as_ref(), value));
         if let Some(value) = value.as_ref().filter(|_| before.value != parameter.value) {
             self.write_value(before, value)?;
         }
         self.values.insert(parameter.id.clone());
         if let Some(stated) = self
-            .written
-            .model
+            .source
             .parameters
             .iter_mut()
             .find(|stated| stated.id == parameter.id)
@@ -255,12 +254,14 @@ impl Patcher<'_> {
     /// Writes the value of each of `driven`, whose text the decoder's
     /// evaluation reads and the design's does not.
     pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
-        let model = &mut self.written.model;
-        evaluate_parameters(self.ctx, &model.features, &mut model.parameters)?;
+        evaluate_parameters(
+            self.ctx,
+            &self.native.feature_histories,
+            &mut self.source.parameters,
+        )?;
         for parameter in driven {
             let value = self
-                .written
-                .model
+                .source
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
@@ -291,15 +292,6 @@ impl Patcher<'_> {
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
         self.rename_references(&feature.id, &old, name.as_str());
-        if let Some(stated) = self
-            .written
-            .model
-            .features
-            .iter_mut()
-            .find(|stated| stated.id == feature.id)
-        {
-            stated.name = Some(name.as_str().to_owned());
-        }
         Ok(())
     }
 
@@ -333,8 +325,8 @@ impl Patcher<'_> {
             let Some(text) = record.parameters.get_mut(name.as_str()) else {
                 continue;
             };
-            let refers = stored
-                .model
+            let refers = self
+                .source
                 .parameters
                 .iter()
                 .find(|stated| stated.id == parameter.id)
@@ -382,15 +374,6 @@ impl Patcher<'_> {
     ) -> Result<(), Unwritable> {
         let (history, at) = self.feature_record(feature)?;
         self.native.feature_histories[history].features[at].suppressed = flag;
-        if let Some(stated) = self
-            .written
-            .model
-            .features
-            .iter_mut()
-            .find(|stated| stated.id == feature.id)
-        {
-            stated.suppressed = Some(flag);
-        }
         Ok(())
     }
 }
@@ -434,14 +417,20 @@ pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     }
 }
 
-/// The decoder's form of `value`, of the kind `kind`.
-pub(super) fn history_value(kind: &ValueKind, value: &ParameterValue) -> Option<HistoryValue> {
+/// The decoder's form of `value`, of the kind `kind`. A number of no stated
+/// kind is a real.
+pub(super) fn history_value(
+    kind: Option<&ValueKind>,
+    value: &ParameterValue,
+) -> Option<HistoryValue> {
     Some(match value {
         ParameterValue::Number(number) => match kind {
-            ValueKind::Quantity(Quantity::LENGTH) => {
+            Some(ValueKind::Quantity(Quantity::LENGTH)) => {
                 HistoryValue::Length(Length::new(number.get())?)
             }
-            ValueKind::Quantity(Quantity::ANGLE) => HistoryValue::Angle(Angle::new(number.get())?),
+            Some(ValueKind::Quantity(Quantity::ANGLE)) => {
+                HistoryValue::Angle(Angle::new(number.get())?)
+            }
             _ => HistoryValue::Real(*number),
         },
         ParameterValue::Integer(integer) => HistoryValue::Integer(*integer),

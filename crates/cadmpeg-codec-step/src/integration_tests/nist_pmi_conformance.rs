@@ -192,6 +192,8 @@ fn dimensions(ir: &CadIr) -> Vec<Dimension> {
                             DimensionModifier::Reference => "auxiliary",
                             DimensionModifier::Statistical => "statistical",
                             DimensionModifier::ControlledRadius => "controlled radius",
+                            DimensionModifier::Envelope => "envelope requirement",
+                            DimensionModifier::Independency => "independency",
                             DimensionModifier::Other(text) => text.as_str(),
                         }
                         .to_owned()
@@ -265,7 +267,7 @@ fn tolerances(ir: &CadIr) -> Vec<Tolerance> {
         .filter_map(|annotation| match &annotation.definition {
             PmiDefinition::GeometricTolerance {
                 tolerance,
-                magnitude,
+                magnitude: Some(magnitude),
                 datum_system,
                 modifiers,
                 ..
@@ -742,7 +744,7 @@ fn nist_ftc_06_preserves_the_spherical_position_tolerance_zone() {
         .expect("spherical position tolerance");
     let PmiDefinition::GeometricTolerance {
         zones,
-        magnitude,
+        magnitude: Some(magnitude),
         tolerance: kind,
         ..
     } = &tolerance.definition
@@ -851,7 +853,7 @@ fn nist_ftc_10_fit_and_zero_material_tolerances_match_the_nist_definition() {
             .expect("FTC-10 all-around tolerance");
         let PmiDefinition::GeometricTolerance {
             tolerance,
-            magnitude,
+            magnitude: Some(magnitude),
             modifiers,
             ..
         } = &annotation.definition

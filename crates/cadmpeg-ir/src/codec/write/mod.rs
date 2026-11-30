@@ -14,7 +14,7 @@ use crate::codec::FormatId;
 use crate::design::container::Container;
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
-use crate::products::{ProductDefinition, Storage};
+use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{
@@ -49,9 +49,10 @@ mod native;
 pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
-    feature_lowered, fit_dropped, fit_restated, link_unwritten, native_records_omitted,
-    output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
-    record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
+    feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped, link_unwritten,
+    native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
+    partial_topology_omitted, record_invalid, record_residual_unavailable, rule_invalid,
+    solid_partial, value_quantized, value_unwritable,
 };
 mod partial;
 pub mod saved;
@@ -93,6 +94,10 @@ pub trait EncoderBackend {
 
     /// Whether the wrapper reports stale current states for this target.
     const REPORT_STALE_CURRENT: bool = true;
+
+    /// Whether the writer writes an instance of a definition that the source
+    /// deactivates as it writes a suppressed one (§4, §8.1).
+    const APPLIES_DEACTIVATION: bool = false;
 
     /// Whether the format stores one definition per file (§3.4, Encode
     /// sets). For such a backend [`Encoder::plan`] produces one output per
@@ -422,6 +427,9 @@ fn plan_output<E: EncoderBackend>(
             incomplete,
         ));
     }
+    if E::NAME != CadirEncoder::NAME {
+        losses.extend(unhomed_members::<E>(input.ir));
+    }
     if E::REPORT_STALE_CURRENT {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};
@@ -519,6 +527,118 @@ fn plan_output<E: EncoderBackend>(
     };
     report.synthesis_cause = synthesis_cause;
     Ok((report, coverage, bytes, annotations))
+}
+
+/// The loss of the factory of each table-driven member.
+fn unwritten_factories(format: &str, ir: &CadIr) -> Option<LossNote> {
+    let generated = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| definition.generated_from.is_some())
+        .map(|definition| definition.id.as_str());
+    value_unwritable(
+        format,
+        "cannot store the factory a table-driven member came from for these product definitions",
+        generated,
+    )
+}
+
+/// The losses of the product and feature members that no target but CADIR
+/// holds.
+fn unhomed_members<E: EncoderBackend>(ir: &CadIr) -> Vec<LossNote> {
+    let format = E::NAME;
+    let applied: std::collections::BTreeSet<_> = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|_| E::APPLIES_DEACTIVATION)
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let mut representations = Vec::new();
+    let mut deactivations = Vec::new();
+    for definition in &ir.model.product_definitions {
+        if definition
+            .representations
+            .as_ref()
+            .is_some_and(|stated| !stated.is_empty())
+            || matches!(
+                definition.default_representation,
+                Some(RepresentationRef::Named(_))
+            )
+        {
+            representations.push(definition.id.as_str());
+        }
+        if definition.active == Some(false) && !applied.contains(&definition.id) {
+            deactivations.push(definition.id.as_str());
+        }
+    }
+    let driven = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.driven_by.is_some())
+        .map(|feature| feature.id.as_str());
+    let mut named = Vec::new();
+    for occurrence in &ir.model.occurrences {
+        if occurrence.representation.is_some()
+            || occurrence
+                .overrides
+                .iter()
+                .any(|nested| nested.representation.is_some())
+        {
+            named.push(occurrence.id.as_str());
+        }
+    }
+    for overrides in ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            ir.design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        )
+    {
+        for (id, value) in &overrides.occurrences {
+            if value.representation.is_some()
+                || value
+                    .nested
+                    .iter()
+                    .any(|nested| nested.representation.is_some())
+            {
+                named.push(id.as_str());
+            }
+        }
+    }
+    [
+        value_unwritable(
+            format,
+            "cannot store the representations of these product definitions",
+            representations,
+        ),
+        unwritten_factories(format, ir),
+        value_unwritable(
+            format,
+            "cannot store the deactivation of these product definitions",
+            deactivations,
+        ),
+        value_unwritable(
+            format,
+            "cannot store the driving feature of these features",
+            driven,
+        ),
+        value_unwritable(
+            format,
+            "cannot store which representation of their prototype these occurrences show",
+            named,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The report, coverage, payload, and annotations of one planned output.
@@ -623,10 +743,11 @@ fn plan_encode_set<E: EncoderBackend>(
     }
     let Some((mut report, coverage)) = planned else {
         return Err(unwritten.into_iter().next().map_or_else(
-            || EncodeError::Backend(CodecError::malformed("an encode set holds no output")),
+            || EncodeError::failed(CodecError::malformed("an encode set holds no output")),
             |(_, error)| error,
         ));
     };
+    report.losses.extend(unwritten_factories(E::NAME, input.ir));
     let mut named = std::collections::BTreeSet::new();
     for (output, error) in &unwritten {
         let definition = output
@@ -706,7 +827,7 @@ fn merge_output(
         for (key, count) in report.census.counts {
             let total = merged.census.counts.entry(key).or_default();
             *total = total.checked_add(count).ok_or_else(|| {
-                EncodeError::Backend(CodecError::malformed(
+                EncodeError::failed(CodecError::malformed(
                     "the census of the encode set overflows",
                 ))
             })?;
@@ -770,14 +891,14 @@ pub enum EncodeError {
     /// default, or the writer cannot deliver the target from this document.
     #[error("{0}")]
     UnsupportedTarget(Box<TargetRefusal>),
-    /// An output the writer produces has no name in
-    /// [`EncodeInput::outputs`], or the name of an earlier output, or a plan
-    /// with more than one output is given one destination
-    /// ([`ExportPlan::write_to`]). Nothing is planned or written.
-    #[error("the encode names no output for definition {definition}")]
+    /// An output the writer produces has no name of its own. Nothing is
+    /// written.
+    #[error("{}", .reason.message(.definition))]
     OutputUnnamed {
-        /// The definition whose output has no name.
+        /// The definition whose output has no name of its own.
         definition: ProductDefinitionId,
+        /// What the output lacks.
+        reason: UnnamedOutput,
     },
     /// A session ceiling of the caller's limits ran out.
     #[error(
@@ -792,18 +913,60 @@ pub enum EncodeError {
     /// completed export report. Nothing is written.
     #[error("{0}")]
     StrictRejected(StrictWriteRejection),
-    /// Interim: a backend refusal that §3.4 states as a report entry or as
-    /// another variant, kept until each writer moves to that form.
-    #[error(transparent)]
-    Backend(CodecError),
+    /// The writer failed in a way no other variant names.
+    #[error("{0}")]
+    Failed(WriterFailure),
+}
+
+/// Why an output has no name of its own (§3.4, Encode sets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UnnamedOutput {
+    /// [`EncodeInput::outputs`] holds no name for it.
+    NoName,
+    /// [`EncodeInput::outputs`] gives it the name of an earlier output.
+    RepeatedName,
+    /// A plan with several outputs is given one destination
+    /// ([`ExportPlan::write_to`]).
+    OneDestination,
+}
+
+impl UnnamedOutput {
+    fn message(self, definition: &ProductDefinitionId) -> String {
+        match self {
+            Self::NoName => format!("the encode names no output for definition {definition}"),
+            Self::RepeatedName => {
+                format!("the output of definition {definition} has the name of an earlier output")
+            }
+            Self::OneDestination => format!(
+                "the plan has several outputs, and one destination cannot hold the output of \
+                 definition {definition}"
+            ),
+        }
+    }
+}
+
+/// The text of a writer's failure. The text is for people: no release keeps
+/// its wording.
+#[derive(Debug)]
+pub struct WriterFailure(CodecError);
+
+impl std::fmt::Display for WriterFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 impl EncodeError {
+    const fn failed(error: CodecError) -> Self {
+        Self::Failed(WriterFailure(error))
+    }
+
     /// A planning failure. Planning writes into memory and touches no
     /// destination, so it meets no failure of the destination's I/O, which
     /// is [`Self::Io`] (§3.4). A backend that meets an I/O failure reading
     /// its retained source data passes it up as [`CodecError::Io`], and it
-    /// is [`Self::Backend`]. A write gives up no part, so each of its
+    /// is [`Self::Failed`]. A write gives up no part, so each of its
     /// resource refusals has [`LimitScope::Session`] (§2.5).
     fn from_backend(error: CodecError) -> Self {
         match error {
@@ -812,7 +975,7 @@ impl EncodeError {
                 scope: LimitScope::Session,
                 ..limit
             }),
-            error => Self::Backend(error),
+            error => Self::failed(error),
         }
     }
 }
@@ -899,15 +1062,19 @@ fn planned_outputs(
                 (Outputs::Root, Some(definition)) => {
                     return Err(EncodeError::OutputUnnamed {
                         definition: definition.clone(),
+                        reason: UnnamedOutput::NoName,
                     })
                 }
                 (Outputs::Named(names), Some(definition)) => {
-                    let unnamed = || EncodeError::OutputUnnamed {
+                    let unnamed = |reason| EncodeError::OutputUnnamed {
                         definition: definition.clone(),
+                        reason,
                     };
-                    let name = names.get(definition).ok_or_else(unnamed)?;
+                    let name = names
+                        .get(definition)
+                        .ok_or_else(|| unnamed(UnnamedOutput::NoName))?;
                     if !taken.insert(name) {
-                        return Err(unnamed());
+                        return Err(unnamed(UnnamedOutput::RepeatedName));
                     }
                     Some(name.clone())
                 }
@@ -924,8 +1091,10 @@ static PERMISSIVE: Strictness = Strictness {
     codes: std::collections::BTreeSet::new(),
 };
 
-/// Borrowed inputs used to plan an export.
+/// Borrowed inputs used to plan an export. Build one with
+/// [`EncodeInput::new`] and its `with_` methods.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct EncodeInput<'a> {
     /// Neutral document to export.
     pub ir: &'a CadIr,
@@ -948,11 +1117,12 @@ pub struct EncodeInput<'a> {
     /// without their state). Every other writer ignores it.
     pub missing_states: MissingStateForm,
     /// The report entries on which the caller refuses the write (§3.4,
-    /// Refusals). The default refuses none.
+    /// Refusals). The default refuses none. A code that only
+    /// [`Self::validation`] gives the report refuses nothing without it.
     pub strictness: &'a Strictness,
-    /// Interim: the caller's validation of the document. The sealed wrapper
-    /// charges `export:record.invalid` for each of its Errors that the output
-    /// carries (§3.4, Refusals).
+    /// The caller's validation of the document. The sealed wrapper charges
+    /// `export:record.invalid` for each of its Errors that the output carries
+    /// (§3.4, Refusals), and charges none where it is `None`.
     pub validation: Option<&'a ValidationReport>,
 }
 
@@ -1357,8 +1527,11 @@ impl ExportPlan {
                 .skip(1)
                 .find_map(|output| output.definition.clone())
                 .map_or_else(
-                    || EncodeError::Backend(CodecError::malformed("the plan holds no output")),
-                    |definition| EncodeError::OutputUnnamed { definition },
+                    || EncodeError::failed(CodecError::malformed("the plan holds no output")),
+                    |definition| EncodeError::OutputUnnamed {
+                        definition,
+                        reason: UnnamedOutput::OneDestination,
+                    },
                 ));
         };
         writer.write_all(bytes)?;

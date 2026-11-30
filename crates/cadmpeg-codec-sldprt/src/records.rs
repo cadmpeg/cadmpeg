@@ -348,14 +348,6 @@ impl Feature {
 
 /// The revolution axis, filled from the feature-input lane.
 pub(crate) const REVOLUTION_AXIS_PROPERTIES: [&str; 2] = ["AxisOrigin", "AxisDirection"];
-/// The reverse byte the decoder read with a revolution's axis, `Stored` or
-/// `Reversed`. Its presence states that `AxisDirection` gives the turn: the
-/// decoder writes `AxisDirection` already reversed for `Reversed`.
-pub(crate) const TURN_SENSE_PROPERTY: &str = "TurnSense";
-/// What the decoder fills from the feature-input lane while a revolution's
-/// record states none of its axis: the axis and its turn sense.
-pub(crate) const REVOLUTION_AXIS_DERIVED_PROPERTIES: [&str; 3] =
-    ["AxisOrigin", "AxisDirection", TURN_SENSE_PROPERTY];
 /// Where a reference plane's sketch U axis comes from, filled with its frame.
 pub(crate) const REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY: &str = "UAxisSource";
 /// The U-axis source of a reference plane whose record stores its normal and
@@ -739,7 +731,16 @@ pub(crate) struct FeatureInputBodySelection {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_mode"
     )]
-    pub(crate) mode: Option<cadmpeg_ir::features::operation_settings::BodyRetentionMode>,
+    pub(crate) mode: Option<BodyRetention>,
+}
+
+/// What a deletion of bodies does with the bodies it selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BodyRetention {
+    Unresolved,
+    DeleteSelected,
+    KeepSelected,
 }
 
 /// One compact feature-local edge-selection vector.
@@ -3016,11 +3017,7 @@ cadmpeg_core::named_optional_field!(deserialize_input_class, String, "input_clas
 cadmpeg_core::named_optional_field!(deserialize_text, String, "text");
 cadmpeg_core::named_optional_field!(deserialize_part_name, String, "part_name");
 cadmpeg_core::named_optional_field!(deserialize_configuration, String, "configuration");
-cadmpeg_core::named_optional_field!(
-    deserialize_mode,
-    cadmpeg_ir::features::operation_settings::BodyRetentionMode,
-    "mode"
-);
+cadmpeg_core::named_optional_field!(deserialize_mode, BodyRetention, "mode");
 cadmpeg_core::named_optional_field!(
     deserialize_terminal_feature_ref,
     String,

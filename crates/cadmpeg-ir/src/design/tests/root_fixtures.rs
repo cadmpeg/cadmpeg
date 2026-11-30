@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::fixtures::{
-    self, container, entity_refs, feature, id, name_entries, name_tables, occurrence_path,
-    positive_length, real, record_refs, selections, text,
+    self, container, entity_refs, feature, id, name_entries, name_tables, native_name,
+    occurrence_path, positive_length, real, record_refs, selections, text,
 };
 use crate::design::configuration::{
     Arrangement, ArrangementAppearance, ArrangementKind, ArrangementMove, ArrangementRef,
@@ -19,8 +19,8 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::feature::{
-    Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, Link, LinkState, OperationFamily,
-    StoredOrigin,
+    Driver, Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, Link, LinkState,
+    OperationFamily, StoredOrigin,
 };
 use crate::design::ops::assembly::{AssemblyContext, ContextEffect};
 use crate::design::ops::body::TransformStep;
@@ -36,7 +36,7 @@ use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{Design, Topology};
 use crate::pmi::{FitStandard, FitZone, LimitsAndFits};
-use crate::products::NestedOverride;
+use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::{Fraction, PositiveReal};
 use crate::spreadsheets::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange};
 use crate::transform::Transform;
@@ -256,6 +256,10 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
     ]
 }
 
+pub(super) fn drivers() -> Vec<Driver> {
+    vec![Driver::Feature(feature(7)), Driver::Native(native_name())]
+}
+
 pub(super) fn fuzzy_tolerances() -> Vec<FuzzyTolerance> {
     vec![
         FuzzyTolerance::KernelDefault,
@@ -381,11 +385,15 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
             bodies: Some(vec![id("body", 1)]),
             tessellations: vec![id("tessellation", 1)],
             origin: StoredOrigin::Linked(Box::new(links().remove(0))),
+            native_options: native_options(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Imported {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Unresolved {
             family: OperationFamily::Fillet,
@@ -438,6 +446,7 @@ pub(super) fn features() -> Vec<Feature> {
             definition: feature_definitions().remove(1),
             placement: Some(frame()),
             component: Some(id("product-definition", 1)),
+            driven_by: Some(Driver::Feature(feature(9))),
             native_ref: Some("sldprt:feature#1".to_owned()),
         },
         Feature {
@@ -448,6 +457,7 @@ pub(super) fn features() -> Vec<Feature> {
             definition: feature_definitions().remove(0),
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         },
     ]
@@ -482,12 +492,14 @@ pub(super) fn nested_overrides() -> Vec<NestedOverride> {
             transform: Some(Transform::identity()),
             suppressed: Some(false),
             visible: Some(false),
+            representation: Some(RepresentationRef::Named(text("Simplified"))),
         },
         NestedOverride {
             path: occurrence_path(),
             transform: None,
             suppressed: None,
             visible: None,
+            representation: None,
         },
     ]
 }
@@ -497,6 +509,7 @@ pub(super) fn occurrence_overrides() -> Vec<OccurrenceOverride> {
         OccurrenceOverride {
             suppressed: Some(true),
             visible: Some(false),
+            representation: Some(RepresentationRef::Full),
             transform: Some(Transform::identity()),
             configuration: Some(ConfigurationRef::Local(id("configuration", 3))),
             prototype: Some(id("product-definition", 3)),
@@ -769,12 +782,13 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             owner: Some(ParameterOwner::Feature(feature(1))),
             position: None,
             name: Some(text("D1")),
-            kind: ValueKind::Quantity(Quantity::LENGTH),
+            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: Some(fixtures::mm()),
             definition: parameter_definitions().remove(0),
             value: Some(ParameterValue::Number(real(10.0))),
             display: Some(DimensionDisplay::Radius),
             tolerance: Some(Tolerance::Deviations(deviations())),
+            decimals: None,
             comment: Some("Depth".to_owned()),
             native_options: native_options(),
             source_settings: NativeOptions::from([(
@@ -789,12 +803,13 @@ pub(super) fn design_parameters() -> Vec<DesignParameter> {
             owner: None,
             position: None,
             name: None,
-            kind: ValueKind::Text,
+            kind: Some(ValueKind::Text),
             unit: None,
             definition: ParameterDefinition::Driven,
             value: None,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
@@ -850,7 +865,9 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
             name: Some(text("Default")),
             thickness: Some(Dimension::Parameter(id("parameter", 1))),
             bend: BendSpec {
-                radius: Some(Dimension::Literal(positive_length(1.5))),
+                radius: Some(Dimension::Literal(
+                    crate::scalar::NonNegativeLength::new(1.5).unwrap(),
+                )),
                 radius_side: Some(RadiusSide::Inside),
                 relief: None,
             },

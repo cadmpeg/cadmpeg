@@ -53,7 +53,6 @@
         {
           "id": "step:product:occurrence#12",
           "name": "Mapped child",
-          "native_ref": "#12",
           "overrides": [],
           "prototype": "step:product:product#8",
           "transform": [
@@ -91,7 +90,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Root assembly",
-          "native_ref": "#6",
           "occurrences": [
             "step:product:occurrence#12"
           ],
@@ -109,7 +107,6 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Child part",
-          "native_ref": "#10",
           "occurrences": [],
           "part_number": "CHILD",
           "source_name": "Child part",
@@ -119,7 +116,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

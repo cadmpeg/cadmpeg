@@ -170,17 +170,18 @@ pub(super) fn check_identities(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut 
     });
 }
 
-/// Checks design references against native namespaces the document holds.
+/// Every `native_ref` of a design record names a native record of the
+/// document (part 10, Scope and linkage). That of a current state, a planar
+/// sketch entity, and an evaluation may be a source key (`keyed`): the
+/// `SolidWorks` decoder states `PMARK` numbers and body-stream ids there.
 fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir = index.ir;
-    let mut check = |owner: &str, native_ref: Option<&String>| {
+    let owns = |target: &str| ids.native_record_owns(target);
+    let keyed =
+        |target: &str| crate::validate::annotations_native::native_link_resolves(ir, owns, target);
+    let mut check = |owner: &str, native_ref: Option<&String>, resolves: &dyn Fn(&str) -> bool| {
         let Some(target) = native_ref else { return };
-        let resolves = crate::validate::annotations_native::native_link_resolves(
-            ir,
-            |target| ids.native_record_owns(target),
-            target,
-        );
-        if !resolves {
+        if !resolves(target) {
             super::error(
                 findings,
                 owner,
@@ -194,11 +195,15 @@ fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: 
     let design = &ir.design;
     for scope in &design.scopes {
         for current in &scope.current {
-            check(scope.definition.as_str(), current.native_ref.as_ref());
+            check(
+                scope.definition.as_str(),
+                current.native_ref.as_ref(),
+                &keyed,
+            );
         }
     }
     for feature in &design.features {
-        check(feature.id.as_str(), feature.native_ref.as_ref());
+        check(feature.id.as_str(), feature.native_ref.as_ref(), &owns);
     }
     for (holder, _, definition) in index.feature_definitions() {
         let link = match &definition.operation {
@@ -210,47 +215,68 @@ fn check_native_refs(index: &DesignRecords<'_>, ids: &ModelIndex<'_>, findings: 
             _ => None,
         };
         if let Some(link) = link {
-            check(holder, link.native_ref.as_ref());
+            check(holder, link.native_ref.as_ref(), &owns);
         }
     }
     for sketch in &design.sketches {
-        check(sketch.id.as_str(), sketch.native_ref.as_ref());
+        check(sketch.id.as_str(), sketch.native_ref.as_ref(), &owns);
     }
     for entity in &design.sketch_entities {
-        check(entity.id.as_str(), entity.native_ref.as_ref());
+        check(entity.id.as_str(), entity.native_ref.as_ref(), &keyed);
     }
     for constraint in &design.sketch_constraints {
-        check(constraint.id.as_str(), constraint.native_ref.as_ref());
+        check(
+            constraint.id.as_str(),
+            constraint.native_ref.as_ref(),
+            &owns,
+        );
     }
     for sketch in &design.spatial_sketches {
-        check(sketch.id.as_str(), sketch.native_ref.as_ref());
+        check(sketch.id.as_str(), sketch.native_ref.as_ref(), &owns);
     }
     for entity in &design.spatial_sketch_entities {
-        check(entity.id.as_str(), entity.native_ref.as_ref());
+        check(entity.id.as_str(), entity.native_ref.as_ref(), &owns);
     }
     for constraint in &design.spatial_sketch_constraints {
-        check(constraint.id.as_str(), constraint.native_ref.as_ref());
+        check(
+            constraint.id.as_str(),
+            constraint.native_ref.as_ref(),
+            &owns,
+        );
     }
     for parameter in &design.parameters {
-        check(parameter.id.as_str(), parameter.native_ref.as_ref());
+        check(parameter.id.as_str(), parameter.native_ref.as_ref(), &owns);
     }
     for spreadsheet in &design.spreadsheets {
-        check(spreadsheet.id.as_str(), spreadsheet.native_ref.as_ref());
+        check(
+            spreadsheet.id.as_str(),
+            spreadsheet.native_ref.as_ref(),
+            &owns,
+        );
     }
     for rule in &design.sheet_metal_rules {
-        check(rule.id.as_str(), rule.native_ref.as_ref());
-    }
-    for program in &design.programs {
-        check(program.id.as_str(), program.native_ref.as_ref());
+        check(rule.id.as_str(), rule.native_ref.as_ref(), &owns);
     }
     for configuration in &design.configurations {
-        check(configuration.id.as_str(), configuration.native_ref.as_ref());
+        check(
+            configuration.id.as_str(),
+            configuration.native_ref.as_ref(),
+            &owns,
+        );
     }
     for arrangement in &design.arrangements {
-        check(arrangement.id.as_str(), arrangement.native_ref.as_ref());
+        check(
+            arrangement.id.as_str(),
+            arrangement.native_ref.as_ref(),
+            &owns,
+        );
     }
     for evaluation in &design.evaluations {
-        check(evaluation.id.as_str(), evaluation.native_ref.as_ref());
+        check(
+            evaluation.id.as_str(),
+            evaluation.native_ref.as_ref(),
+            &keyed,
+        );
     }
 }
 

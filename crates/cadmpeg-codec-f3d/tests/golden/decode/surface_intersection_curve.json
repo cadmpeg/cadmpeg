@@ -407,7 +407,9 @@
                 []
               ]
             },
-            "discontinuity_flag": true
+            "asm": {
+              "discontinuity_flag": true
+            }
           }
         }
       ]
@@ -431,7 +433,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],

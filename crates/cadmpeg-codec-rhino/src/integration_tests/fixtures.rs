@@ -4,6 +4,7 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::chunks::ArchiveVersion;
+use crate::test_support::{length_option, native_feature, native_option};
 
 /// The world plane an annotation userdata payload carries.
 pub(super) fn plane() -> Vec<u8> {
@@ -32,22 +33,32 @@ pub(super) fn anonymous_major(
     crate::test_support::test_dump::crc_chunk(archive, 0x4000_8000, &payload)
 }
 
-/// The native parameters of the one typed hatch feature in `result`.
-pub(super) fn hatch_parameters(
+/// The feature of the one hatch object in `result`, with its loop curves and
+/// its fill loss.
+pub(super) fn retained_hatch(
     result: &EditableDecodeResult,
-) -> &std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, String> {
-    result
-        .ir()
-        .model
-        .features
+) -> &cadmpeg_ir::design::feature::Feature {
+    let feature = native_feature(result.ir(), "hatch");
+    assert!(result.ir().model.features.is_empty());
+    assert!(!result.ir().geometry.curves.is_empty());
+    assert!(result
+        .report()
+        .losses
         .iter()
-        .find_map(|feature| match feature.evaluation.definition() {
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Native {
-                    kind, parameters, ..
-                },
-            ) if kind.as_str() == "hatch" => Some(parameters),
-            _ => None,
-        })
-        .expect("typed hatch feature")
+        .any(|loss| { loss.code == crate::loss::RhinoLossCode::HatchFillNotTransferred.kind() }));
+    feature
+}
+
+/// Asserts that `hatch` states the base point `expected`, in millimetres.
+pub(super) fn assert_hatch_basepoint(
+    hatch: &cadmpeg_ir::design::feature::Feature,
+    expected: Option<[f64; 2]>,
+) {
+    for (key, index) in [("basepoint.x", 0), ("basepoint.y", 1)] {
+        assert_eq!(
+            native_option(hatch, key).cloned(),
+            expected.map(|point| length_option(point[index])),
+            "{key}"
+        );
+    }
 }

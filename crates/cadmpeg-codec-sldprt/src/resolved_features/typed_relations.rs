@@ -31,15 +31,16 @@ use super::transforms::{
 use super::{
     LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER, SKETCH_POINT_TOLERANCE,
 };
+use crate::design_read::relations::{
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus, SketchNativeOperand,
+};
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::nonblank_literal;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchEntity, SketchEntityId,
-    SketchGeometryDefinition, SketchId, SketchLocus, SketchNativeOperand,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{HashMap, HashSet};
 
 const EPS_TYPED_RELATIONS_TYPED_MARKER_RELATION_DEFINITION_IN_SKETCH_E12: f64 = 1.0e-12;
@@ -343,7 +344,6 @@ pub(super) fn native_marker_relation_definition(
     for link in marker.links() {
         operands.push(SketchNativeOperand {
             native_kind: nonblank_literal!("sldprt:marker-local-id"),
-            field: None,
             object_index: Some(u32::from(link.local_id)),
             native_ref: Some(link.entity_ref.clone()),
         });
@@ -351,14 +351,12 @@ pub(super) fn native_marker_relation_definition(
     for owner in owners {
         operands.push(SketchNativeOperand {
             native_kind: nonblank_literal!("sldprt:marker-constraint-owner"),
-            field: None,
             object_index: owner.object_index().or(owner.local_id()),
             native_ref: Some(owner.id().to_owned()),
         });
     }
     Ok(SketchConstraintDefinitionInput::Native {
         native_kind: nonblank_literal!("sldprt:marker-relation:{}", marker.kind().native_code()),
-        native_state: None,
         native_flags: None,
         native_properties: std::collections::BTreeMap::new(),
         entities,
@@ -484,7 +482,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                     if first != second {
                         return Ok(Some(SketchConstraintDefinitionInput::SameCoordinate {
                             relation: marker_resolved_or_none!(
-                                cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
+                                crate::design_read::relations::SketchSameCoordinate::try_new(
                                     first,
                                     second,
                                     same_coordinate,
@@ -511,7 +509,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                 )? {
                     return Ok(Some(SketchConstraintDefinitionInput::SameCoordinate {
                         relation: marker_resolved_or_none!(
-                            cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
+                            crate::design_read::relations::SketchSameCoordinate::try_new(
                                 first,
                                 second,
                                 same_coordinate,
@@ -545,7 +543,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                             if let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) {
                                 return Ok(Some(SketchConstraintDefinitionInput::SameCoordinate {
                                     relation: marker_resolved_or_none!(
-                                        cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
+                                        crate::design_read::relations::SketchSameCoordinate::try_new(
                                             first,
                                             second,
                                             same_coordinate,
@@ -671,7 +669,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                 let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) else {
                     return Ok(Some(native()?));
                 };
-                match cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
+                match crate::design_read::relations::SketchSameCoordinate::try_new(
                     first,
                     second,
                     same_coordinate,
@@ -921,7 +919,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) else {
                 return Ok(Some(native()?));
             };
-            match cadmpeg_ir::sketches::SketchSameCoordinate::try_new(
+            match crate::design_read::relations::SketchSameCoordinate::try_new(
                 first,
                 second,
                 if kind == HorizontalPoints {
@@ -1132,12 +1130,6 @@ pub(super) fn sketch_entity_contains_point(entity: &SketchEntity, point: Point2)
             distance <= SKETCH_POINT_TOLERANCE
                 && (-SKETCH_POINT_TOLERANCE..=1.0 + SKETCH_POINT_TOLERANCE).contains(&parameter)
         }
-        SketchGeometryDefinition::ReferenceLine { origin, direction } => {
-            let length = direction.u.hypot(direction.v);
-            length > SKETCH_POINT_TOLERANCE
-                && ((point.u - origin.u) * direction.v - (point.v - origin.v) * direction.u).abs()
-                    <= SKETCH_POINT_TOLERANCE * length
-        }
         SketchGeometryDefinition::Circle { center, radius } => {
             same_dimension_length((point.u - center.u).hypot(point.v - center.v), radius.get())
         }
@@ -1202,73 +1194,8 @@ pub(super) fn sketch_entity_contains_point(entity: &SketchEntity, point: Point2)
                 None => true,
             }
         }
-        SketchGeometryDefinition::Hyperbola {
-            center,
-            major_angle,
-            major_radius,
-            minor_radius,
-            bounds,
-        } => {
-            let cosine = major_angle.get().cos();
-            let sine = major_angle.get().sin();
-            let du = point.u - center.u;
-            let dv = point.v - center.v;
-            let x = du.mul_add(cosine, dv * sine);
-            let y = (-du).mul_add(sine, dv * cosine);
-            if !x.is_finite() || !y.is_finite() {
-                return false;
-            }
-            let ratio = y / minor_radius.get();
-            let parameter = if ratio.is_finite() {
-                ratio.asinh()
-            } else {
-                (y.abs().ln() - minor_radius.get().ln() + std::f64::consts::LN_2).copysign(y)
-            };
-            let Some(Ok((_, expected_x))) =
-                cadmpeg_ir::scalar::FiniteReal::new(parameter).map(|parameter| {
-                    cadmpeg_ir::math::scaled_sinh_cosh(major_radius.magnitude(), parameter)
-                })
-            else {
-                return false;
-            };
-            let on_curve = (x - expected_x.get()).abs() <= SKETCH_POINT_TOLERANCE * (1.0 + x.abs());
-            on_curve
-                && bounds.as_ref().is_none_or(|[start, end]| {
-                    (start.get().min(end.get()) - SKETCH_POINT_TOLERANCE
-                        ..=start.get().max(end.get()) + SKETCH_POINT_TOLERANCE)
-                        .contains(&parameter)
-                })
-        }
-        SketchGeometryDefinition::Parabola {
-            vertex,
-            axis_angle,
-            focal_length,
-            bounds,
-        } => {
-            let cosine = axis_angle.get().cos();
-            let sine = axis_angle.get().sin();
-            let du = point.u - vertex.u;
-            let dv = point.v - vertex.v;
-            let x = du * cosine + dv * sine;
-            let parameter = -du * sine + dv * cosine;
-            let Some(axial) = cadmpeg_ir::math::product_quotient(
-                [parameter, parameter],
-                [4.0, focal_length.get()],
-            ) else {
-                return false;
-            };
-            let on_curve = (x - axial.get()).abs() <= SKETCH_POINT_TOLERANCE * (1.0 + x.abs());
-            on_curve
-                && bounds.as_ref().is_none_or(|[start, end]| {
-                    (start.get().min(end.get()) - SKETCH_POINT_TOLERANCE
-                        ..=start.get().max(end.get()) + SKETCH_POINT_TOLERANCE)
-                        .contains(&parameter)
-                })
-        }
         SketchGeometryDefinition::Point { .. }
-        | SketchGeometryDefinition::Text { .. }
         | SketchGeometryDefinition::Nurbs { .. }
-        | SketchGeometryDefinition::ExternalReference { .. }
         | SketchGeometryDefinition::Native { .. } => false,
     }
 }

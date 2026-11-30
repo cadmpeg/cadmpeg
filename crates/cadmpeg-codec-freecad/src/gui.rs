@@ -601,7 +601,6 @@ fn transfer_schema_one(
             base_color: Some(decode_color(packed_color, transparency)?),
             textures: Vec::new(),
             properties: material_properties,
-            native_ref: None,
         });
         for (index, body) in body_ids.into_iter().enumerate() {
             plan.bindings.push(AppearanceBinding {
@@ -803,7 +802,6 @@ fn transfer_primitive_appearance(
         properties: admitted_size
             .map(|width| [(property, width)].into())
             .unwrap_or_default(),
-        native_ref: None,
     });
     for (index, target) in targets.into_iter().enumerate() {
         plan.bindings.push(AppearanceBinding {
@@ -3746,7 +3744,6 @@ fn material_appearance(
             ),
         ]
         .into(),
-        native_ref: None,
     })
 }
 
@@ -3953,7 +3950,6 @@ fn transfer_topology_colors(
                     )),
                     textures: Vec::new(),
                     properties: inherited_properties.clone(),
-                    native_ref: None,
                 });
                 emitted_appearance = true;
             }
@@ -4131,7 +4127,6 @@ mod shape_association_tests {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         ir

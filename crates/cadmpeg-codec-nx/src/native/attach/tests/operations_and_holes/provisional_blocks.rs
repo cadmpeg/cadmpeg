@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::native::attach::feature_projection::{new_body_boolean_op, NewBodyEvidence};
+use crate::native::attach::feature_projection::{makes_new_body, NewBodyEvidence};
 use crate::native::history::BodyWriterHistory;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
@@ -15,126 +14,102 @@ fn nx_block_new_body_ignores_only_the_provisional_initial_writer() {
         let mut history = BodyWriterHistory::default();
         history.record_writer(None, None, std::slice::from_ref(&body), &provisional);
 
-        assert_eq!(
-            new_body_boolean_op(&NewBodyEvidence {
-                has_complete_projection: true,
-                has_complete_primitive_construction: false,
-                outputs: std::slice::from_ref(&body),
-                body_reference_count: 0,
-                provisional_feature: Some(&provisional),
-                native_primary_body: None,
-                offset_store_primary_body: None,
-                history: &history,
-            }),
-            BooleanOp::NewBody
-        );
+        assert!(makes_new_body(&NewBodyEvidence {
+            has_complete_projection: true,
+            has_complete_primitive_construction: false,
+            outputs: std::slice::from_ref(&body),
+            body_reference_count: 0,
+            provisional_feature: Some(&provisional),
+            native_primary_body: None,
+            offset_store_primary_body: None,
+            history: &history,
+        }));
 
         let fallback_prior =
             FeatureId::mint("synthetic:test:id#fallback-prior-feature").expect("identity grammar");
         let mut fallback_history = BodyWriterHistory::default();
         fallback_history.record_writer(None, None, std::slice::from_ref(&body), &fallback_prior);
-        assert_eq!(
-            new_body_boolean_op(&NewBodyEvidence {
-                has_complete_projection: true,
-                has_complete_primitive_construction: false,
-                outputs: std::slice::from_ref(&body),
-                body_reference_count: 0,
-                provisional_feature: Some(&provisional),
-                native_primary_body: None,
-                offset_store_primary_body: None,
-                history: &fallback_history,
-            }),
-            BooleanOp::Unresolved
-        );
+        assert!(!makes_new_body(&NewBodyEvidence {
+            has_complete_projection: true,
+            has_complete_primitive_construction: false,
+            outputs: std::slice::from_ref(&body),
+            body_reference_count: 0,
+            provisional_feature: Some(&provisional),
+            native_primary_body: None,
+            offset_store_primary_body: None,
+            history: &fallback_history,
+        }));
 
         let prior = FeatureId::mint("synthetic:test:id#prior-feature").expect("identity grammar");
         history.record_writer(Some(7), None, std::slice::from_ref(&body), &prior);
-        assert_eq!(
-            new_body_boolean_op(&NewBodyEvidence {
-                has_complete_projection: true,
-                has_complete_primitive_construction: false,
-                outputs: std::slice::from_ref(&body),
-                body_reference_count: 1,
-                provisional_feature: Some(&provisional),
-                native_primary_body: Some(7),
-                offset_store_primary_body: None,
-                history: &history,
-            }),
-            BooleanOp::Unresolved
-        );
-        assert_eq!(
-            new_body_boolean_op(&NewBodyEvidence {
-                has_complete_projection: false,
-                has_complete_primitive_construction: false,
-                outputs: std::slice::from_ref(&body),
-                body_reference_count: 0,
-                provisional_feature: Some(&provisional),
-                native_primary_body: None,
-                offset_store_primary_body: None,
-                history: &history,
-            }),
-            BooleanOp::Unresolved
-        );
+        assert!(!makes_new_body(&NewBodyEvidence {
+            has_complete_projection: true,
+            has_complete_primitive_construction: false,
+            outputs: std::slice::from_ref(&body),
+            body_reference_count: 1,
+            provisional_feature: Some(&provisional),
+            native_primary_body: Some(7),
+            offset_store_primary_body: None,
+            history: &history,
+        }));
+        assert!(!makes_new_body(&NewBodyEvidence {
+            has_complete_projection: false,
+            has_complete_primitive_construction: false,
+            outputs: std::slice::from_ref(&body),
+            body_reference_count: 0,
+            provisional_feature: Some(&provisional),
+            native_primary_body: None,
+            offset_store_primary_body: None,
+            history: &history,
+        }));
 
         let offset_prior =
             FeatureId::mint("synthetic:test:id#offset-prior-feature").expect("identity grammar");
         let mut offset_history = BodyWriterHistory::default();
         offset_history.record_writer(None, Some("store:block#7"), &[], &offset_prior);
-        assert_eq!(
-            new_body_boolean_op(&NewBodyEvidence {
-                has_complete_projection: true,
-                has_complete_primitive_construction: false,
-                outputs: std::slice::from_ref(&body),
-                body_reference_count: 1,
-                provisional_feature: Some(&provisional),
-                native_primary_body: None,
-                offset_store_primary_body: Some("store:block#7"),
-                history: &offset_history,
-            }),
-            BooleanOp::Unresolved
-        );
+        assert!(!makes_new_body(&NewBodyEvidence {
+            has_complete_projection: true,
+            has_complete_primitive_construction: false,
+            outputs: std::slice::from_ref(&body),
+            body_reference_count: 1,
+            provisional_feature: Some(&provisional),
+            native_primary_body: None,
+            offset_store_primary_body: Some("store:block#7"),
+            history: &offset_history,
+        }));
 
         let offset_without_prior = BodyWriterHistory::default();
-        assert_eq!(
-            new_body_boolean_op(&NewBodyEvidence {
-                has_complete_projection: true,
-                has_complete_primitive_construction: false,
-                outputs: std::slice::from_ref(&body),
-                body_reference_count: 1,
-                provisional_feature: Some(&provisional),
-                native_primary_body: None,
-                offset_store_primary_body: Some("store:block#8"),
-                history: &offset_without_prior,
-            }),
-            BooleanOp::NewBody
-        );
+        assert!(makes_new_body(&NewBodyEvidence {
+            has_complete_projection: true,
+            has_complete_primitive_construction: false,
+            outputs: std::slice::from_ref(&body),
+            body_reference_count: 1,
+            provisional_feature: Some(&provisional),
+            native_primary_body: None,
+            offset_store_primary_body: Some("store:block#8"),
+            history: &offset_without_prior,
+        }));
 
-        assert_eq!(
-            new_body_boolean_op(&NewBodyEvidence {
-                has_complete_projection: true,
-                has_complete_primitive_construction: false,
-                outputs: std::slice::from_ref(&body),
-                body_reference_count: 2,
-                provisional_feature: Some(&provisional),
-                native_primary_body: None,
-                offset_store_primary_body: None,
-                history: &offset_without_prior,
-            }),
-            BooleanOp::Unresolved
-        );
+        assert!(!makes_new_body(&NewBodyEvidence {
+            has_complete_projection: true,
+            has_complete_primitive_construction: false,
+            outputs: std::slice::from_ref(&body),
+            body_reference_count: 2,
+            provisional_feature: Some(&provisional),
+            native_primary_body: None,
+            offset_store_primary_body: None,
+            history: &offset_without_prior,
+        }));
 
-        assert_eq!(
-            new_body_boolean_op(&NewBodyEvidence {
-                has_complete_projection: true,
-                has_complete_primitive_construction: true,
-                outputs: std::slice::from_ref(&body),
-                body_reference_count: 2,
-                provisional_feature: Some(&provisional),
-                native_primary_body: None,
-                offset_store_primary_body: None,
-                history: &offset_without_prior,
-            }),
-            BooleanOp::NewBody
-        );
+        assert!(makes_new_body(&NewBodyEvidence {
+            has_complete_projection: true,
+            has_complete_primitive_construction: true,
+            outputs: std::slice::from_ref(&body),
+            body_reference_count: 2,
+            provisional_feature: Some(&provisional),
+            native_primary_body: None,
+            offset_store_primary_body: None,
+            history: &offset_without_prior,
+        }));
     });
 }

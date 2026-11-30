@@ -240,6 +240,45 @@ fn linear_drive_targets_keep_their_units_through_a_write() {
 }
 
 #[test]
+fn a_force_limit_of_zero_survives_and_an_unusable_one_is_charged() {
+    let limited = |value: &str| {
+        LAYER.replace(
+            "float drive:angular:physics:stiffness = 10",
+            &format!(
+                "float drive:angular:physics:stiffness = 10\n        float drive:angular:physics:maxForce = {value}"
+            ),
+        )
+    };
+    let max_force = |result: &cadmpeg_ir::codec::DecodeResult| {
+        let JointKind::Motion { drives, .. } = &joints(result.ir())[0].kind else {
+            panic!("motion")
+        };
+        drives[0]
+            .max_force
+            .map(cadmpeg_ir::scalar::NonNegativeReal::get)
+    };
+    let zero = decode(&limited("0"));
+    assert_eq!(max_force(&zero), Some(0.0));
+    let (text, _) = encode(zero.ir());
+    assert!(
+        text.contains("float drive:angular:physics:maxForce = 0\n"),
+        "{text}"
+    );
+    assert_eq!(max_force(&decode(&text)), Some(0.0));
+    for (value, charged) in [("inf", false), ("-inf", true), ("nan", true), ("-5", true)] {
+        let result = decode(&limited(value));
+        assert_eq!(max_force(&result), None, "{value}");
+        assert_eq!(
+            result.report().losses.iter().any(|loss| loss.code
+                == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("drive:angular:physics:maxForce")),
+            charged,
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn unwritable_motion_limit_and_alignment_are_reported() {
     let (mut ir, _, _) = decode(LAYER).into_parts();
     let joint = joint_feature(&mut ir, "/A/Hinge");
@@ -639,7 +678,6 @@ fn a_collider_of_a_brep_body_is_written_on_its_mesh_and_read_back() {
         shape: cadmpeg_ir::physics::ColliderShape::ConvexHull,
         enabled: true,
         material: None,
-        native_ref: None,
     });
     let (written, _) = encode(&ir);
     let mesh = written.split("def Mesh \"Mesh\"").nth(1).expect("a mesh");
@@ -1352,7 +1390,6 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
             ),
             inertia: None,
             material: None,
-            native_ref: None,
         });
     ir
 }

@@ -207,7 +207,6 @@ pub(super) fn parameter(key: &str, owner: ProcessOwner) -> ProcessParameter {
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         definition: ProcessDefinition::Computed,
         value: Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap())),
-        native_ref: None,
     }
 }
 
@@ -317,19 +316,17 @@ pub(crate) fn document() -> CadIr {
         class: MachiningFeatureClass::RoundHole,
         native_kind: native("hole"),
         geometry: Vec::new(),
-        native_ref: None,
     });
     process.groups.push(ProcessGroup {
         id: id("group", "method"),
         kind: GroupKind::Method,
         name: None,
         parent: None,
-        native_ref: None,
     });
     process.tools.push(tool("1", ToolClass::FlatEndmill));
     process.presets.push(Preset {
         id: id("preset", "1"),
-        tool: id("tool", "1"),
+        tool: Some(id("tool", "1")),
         name: None,
         nc: no_numbers(),
         technology: empty_technology(),
@@ -349,7 +346,6 @@ pub(crate) fn document() -> CadIr {
             tool: id("tool", "1"),
             nc: no_numbers(),
         }],
-        native_ref: None,
     });
     process.programs.push(Program {
         id: id("program", "1"),
@@ -412,6 +408,7 @@ pub(super) fn place_pin(ir: &mut CadIr) {
         transform: None,
         suppressed: None,
         visible: None,
+        representation: None,
         overrides: Vec::new(),
         name: None,
         native_ref: None,

@@ -212,6 +212,7 @@ fn decode_zero_entity_transfers_parametric_surface_curve_without_a_cache() {
                 context,
                 tail: None,
             },
+        ..
     } = construction.definition()
     else {
         panic!("parametric surface-curve construction")

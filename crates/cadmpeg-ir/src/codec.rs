@@ -97,7 +97,8 @@ impl fmt::Display for Confidence {
     }
 }
 
-/// Options controlling source decoding.
+/// Options controlling source decoding. Build them with
+/// `..DecodeOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeOptions {
     /// How much of the source to transfer.
@@ -266,6 +267,7 @@ impl DecodeResult {
     ///
     /// Intended for internal read-back validation that inspects only `ir()`
     /// and discards `source_fidelity().content_digest`.
+    #[doc(hidden)]
     pub fn from_decoded_without_digests(
         ctx: &DecodeContext<'_>,
         decoded: Decoded,
@@ -994,9 +996,19 @@ pub mod write;
 #[cfg(test)]
 mod tests;
 
-/// The scope a decode records: the delivered scope, less each class the
-/// request excludes whose arenas the document leaves empty.
+/// The scope a decode records.
+///
+/// `process` is not a requested class. A decode that holds design holds it
+/// too, and the fold then drops it where the request excludes it and the
+/// process arenas are empty. A geometry-depth scope cannot hold it: process
+/// requires design.
 fn recorded_scope(ir: &CadIr, delivered: ContentScope, requested: ContentScope) -> ContentScope {
+    let with_process = delivered.with(ArenaClass::Process, true);
+    let delivered = if with_process.unmet_requirement().is_none() {
+        with_process
+    } else {
+        delivered
+    };
     ArenaClass::ALL
         .into_iter()
         .rev()

@@ -931,7 +931,6 @@ mod subset_carriers {
             geometry: CurveGeometry::Solved(source.1.clone().unwrap()),
             parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(RANGE),
             source_object: None,
-            native_ref: None,
         });
         let edge_curve = edge.curve().unwrap().clone();
         let mut span = 0.0;
@@ -947,7 +946,6 @@ mod subset_carriers {
                     geometry: CurveGeometry::Solved(line_placeholder()),
                     parameter_range: None,
                     source_object: None,
-                    native_ref: None,
                 });
                 curve_id
             };

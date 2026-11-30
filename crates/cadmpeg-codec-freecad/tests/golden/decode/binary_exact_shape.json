@@ -28,9 +28,11 @@
                 "bodies": [
                   "fcstd:model:body#BinaryCarrier:Shape:BinaryCarrier.Shape.bin:17%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -916,7 +918,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

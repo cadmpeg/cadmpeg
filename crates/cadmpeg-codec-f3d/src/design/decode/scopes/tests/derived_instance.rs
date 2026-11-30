@@ -397,16 +397,13 @@ fn decoded_multiple_sources_share_their_component_record_definition() {
         std::slice::from_ref(&scope),
     );
     let mut feature = derived_feature(&scope);
-    assert!(
-        crate::design::components::project_derived_instance_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &paths,
-            &projection.occurrences
-        )
-        .unwrap()
-        .is_empty()
-    );
+    assert!(crate::design::components::placed::tests::project_features(
+        std::slice::from_mut(&mut feature),
+        std::slice::from_ref(&scope),
+        &paths,
+        &projection.occurrences
+    )
+    .is_empty());
     assert!(
         matches!(feature.evaluation.definition(),FeatureDefinition::Operation(FeatureOperation::InsertComponents {
         components:InsertedComponents::Resolved { occurrences: selected,native }
@@ -441,13 +438,12 @@ fn one_missing_source_keeps_the_known_occurrence_and_all_source_matrices() {
         std::slice::from_ref(&scope),
     );
     let mut feature = derived_feature(&scope);
-    let losses = crate::design::components::project_derived_instance_features(
+    let losses = crate::design::components::placed::tests::project_features(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
         &paths,
         &projection.occurrences,
-    )
-    .unwrap();
+    );
     assert!(
         matches!(feature.evaluation.definition(),FeatureDefinition::Operation(FeatureOperation::InsertComponents {
         components:InsertedComponents::Partial { occurrences:selected,native }
@@ -582,13 +578,12 @@ fn ambiguous_occurrence_identity_retains_an_unresolved_component_selection() {
         std::slice::from_ref(&scope),
     );
     let mut feature = derived_feature(&scope);
-    let losses = crate::design::components::project_derived_instance_features(
+    let losses = crate::design::components::placed::tests::project_features(
         std::slice::from_mut(&mut feature),
         std::slice::from_ref(&scope),
         &paths,
         &projection.occurrences,
-    )
-    .unwrap();
+    );
     assert!(matches!(
         feature.evaluation.definition(),
         FeatureDefinition::Operation(FeatureOperation::InsertComponents {
@@ -752,16 +747,13 @@ fn typed_source_sets_project_all_decoded_occurrences() {
         std::slice::from_ref(&scope),
     );
     let mut feature = derived_feature(&scope);
-    assert!(
-        crate::design::components::project_derived_instance_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &paths,
-            &projection.occurrences
-        )
-        .unwrap()
-        .is_empty()
-    );
+    assert!(crate::design::components::placed::tests::project_features(
+        std::slice::from_mut(&mut feature),
+        std::slice::from_ref(&scope),
+        &paths,
+        &projection.occurrences
+    )
+    .is_empty());
     assert!(
         matches!(feature.evaluation.definition(),FeatureDefinition::Operation(FeatureOperation::InsertComponents {components:InsertedComponents::Resolved {occurrences:selected,..}}) if selected.len()==2)
     );
@@ -941,13 +933,12 @@ fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() 
             &[],
         );
         let mut feature = derived_feature(&scope);
-        let losses = crate::design::components::project_derived_instance_features(
+        let losses = crate::design::components::placed::tests::project_features(
             std::slice::from_mut(&mut feature),
             std::slice::from_ref(&scope),
             &paths,
             &projection.occurrences,
-        )
-        .unwrap();
+        );
         if count == 0 {
             assert!(
                 matches!(feature.evaluation.definition(), FeatureDefinition::Operation(

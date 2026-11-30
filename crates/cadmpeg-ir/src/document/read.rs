@@ -66,7 +66,8 @@ const ROOT_MEMBERS: &[&str] = &[
     "native",
 ];
 
-/// The caller's ceilings and strictness for one read.
+/// The caller's ceilings and strictness for one read. Build them with
+/// `..ReadOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadOptions {
     /// The ceilings of the read (§2.5).
@@ -139,6 +140,7 @@ impl CadirRead {
 
 /// Why a read states no document.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ReadFailure {
     /// The input holds no JSON object.
     #[error("the input holds no JSON object: {0}")]
@@ -586,9 +588,15 @@ impl Reader<'_, '_> {
                 marked
             })
             .collect();
-        let given_up: Vec<(String, BTreeSet<String>)> = lost
+        let given_up: Vec<crate::give_up::GivenUp> = lost
             .iter()
-            .filter_map(|lost| Some((lost.id.clone()?, self.names(lost))))
+            .filter_map(|lost| {
+                Some(crate::give_up::GivenUp {
+                    id: lost.id.clone()?,
+                    named: self.names(lost),
+                    state: lost.path.starts_with("design.evaluations"),
+                })
+            })
             .collect();
         let mut released = Vec::new();
         let outcome = crate::give_up::release_lost(
@@ -627,7 +635,7 @@ impl Reader<'_, '_> {
             Ok(()) => {}
             Err(error @ CodecError::ResourceLimit(_)) => return Err(session_failure(&error)),
             Err(other) => {
-                let ids: Vec<&str> = given_up.iter().map(|(id, _)| id.as_str()).collect();
+                let ids: Vec<&str> = given_up.iter().map(|record| record.id.as_str()).collect();
                 self.report.push(Cause::Unreadable.note(format!(
                     "the records that need the given-up records [{}] are not released: {other}",
                     ids.join(", ")

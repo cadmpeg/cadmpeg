@@ -87,7 +87,10 @@ impl Walk for StockRule {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
         match self {
             Self::RelativeCylinder(offsets) => offsets.walk(into),
-            Self::Solid(selection) => selection.walk(into),
+            Self::Solid {
+                selection,
+                placement: _,
+            } => selection.walk(into),
             Self::Relative(_) | Self::Fixed { .. } | Self::PreviousSetup(_) | Self::Native(_) => {
                 Ok(())
             }
@@ -332,7 +335,6 @@ impl Walk for MachiningFeature {
             class: _,
             native_kind: _,
             geometry,
-            native_ref: _,
         } = self;
         geometry.walk(into)
     }
@@ -345,7 +347,6 @@ impl Walk for ProcessGroup {
             kind,
             name: _,
             parent: _,
-            native_ref: _,
         } = self;
         kind.walk(into)
     }
@@ -369,7 +370,6 @@ impl Walk for ProcessParameter {
             kind: _,
             definition,
             value: _,
-            native_ref: _,
         } = self;
         definition.walk(into)
     }

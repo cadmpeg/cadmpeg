@@ -75,6 +75,15 @@ pub(crate) struct DesignRevolveConstruction {
     pub(crate) reversed: bool,
 }
 
+impl DesignRevolveConstruction {
+    /// Whether the revolution makes one full turn, which no side directs.
+    pub(crate) fn turns_full(&self) -> bool {
+        self.second_side.is_none()
+            && matches!(self.travel, DesignRevolveTravel::Angle(angle)
+                if angle == PositiveAngle::FULL_TURN)
+    }
+}
+
 /// Travel of a `Revolve` scope.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignRevolveTravel {

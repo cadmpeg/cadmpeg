@@ -16,6 +16,7 @@ use cadmpeg_ir::report::strictness::Strictness;
 use super::carriers::{history_value, scalar_number, write_scalar};
 use super::text::references;
 use super::{Edit, Patcher, Unwritable};
+use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::records::FeatureInputScalarRole;
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
@@ -28,7 +29,7 @@ fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Optio
     own.value.clone().or_else(|| match &own.expression {
         Some(Expression::Neutral(Neutral(node))) => {
             let value = evaluate(node, &mut |_| None).ok()?;
-            kind_value(&parameter.kind, value).ok()
+            kind_value(parameter.kind.as_ref()?, value).ok()
         }
         _ => None,
     })
@@ -180,8 +181,7 @@ impl Patcher<'_> {
         let record = &mut self.native.feature_histories[history].configurations[at];
         name.clone_into(&mut record.name);
         if let Some(stated) = self
-            .written
-            .model
+            .source
             .configurations
             .iter_mut()
             .find(|stated| stated.id == configuration.id)
@@ -211,20 +211,10 @@ impl Patcher<'_> {
         let (lane, scalar) = self
             .configuration_scalar(&configuration.id, &parameter.id)
             .ok_or("no stored scalar of the configuration states the parameter")?;
-        let value =
-            history_value(&parameter.kind, value).ok_or("the decoder reads no such value")?;
+        let value = history_value(parameter.kind.as_ref(), value)
+            .ok_or("the decoder reads no such value")?;
         let number = scalar_number(&value).ok_or("a stored scalar holds a number")?;
-        write_scalar(&mut self.native, lane, scalar, number)?;
-        if let Some(stated) = self
-            .written
-            .model
-            .configurations
-            .iter_mut()
-            .find(|stated| stated.id == configuration.id)
-        {
-            stated.parameter_values.insert(parameter.id.clone(), value);
-        }
-        Ok(())
+        Ok(write_scalar(&mut self.native, lane, scalar, number)?)
     }
 
     /// The place of the one scalar that states the parameter in the lane of
@@ -234,23 +224,20 @@ impl Patcher<'_> {
         configuration: &ConfigurationId,
         parameter: &ParameterId,
     ) -> Option<(usize, usize)> {
-        let model = &self.written.model;
-        let parameter = model
+        let read = &self.source;
+        let parameter = read
             .parameters
             .iter()
             .find(|candidate| candidate.id == *parameter)
-            .filter(|parameter| !is_reference_relation_parameter(parameter))?;
+            .filter(|parameter| !is_reference_relation_parameter(&parameter.properties))?;
         let owner = parameter.owner.as_ref()?;
-        let record = model
-            .features
-            .iter()
-            .find(|feature| feature.id == *owner)?
-            .native_ref
-            .as_deref()?;
-        let (_, lane_index) =
-            configuration_lane_assignments(&model.configurations, &self.native.feature_input_lanes)
-                .into_iter()
-                .find(|(index, _)| model.configurations[*index].id == *configuration)?;
+        let record = &read.nodes.iter().find(|node| node.id == *owner)?.native_ref;
+        let (_, lane_index) = configuration_lane_assignments(
+            read.configurations.iter().map(Configuration::slot),
+            &self.native.feature_input_lanes,
+        )
+        .into_iter()
+        .find(|(index, _)| read.configurations[*index].id == *configuration)?;
         let lane = &self.native.feature_input_lanes[lane_index];
         let names = lane
             .names
@@ -268,7 +255,7 @@ impl Patcher<'_> {
         starts.sort_by_key(|(offset, _)| *offset);
         let position = starts
             .iter()
-            .position(|(_, feature)| feature.id == record)?;
+            .position(|(_, feature)| feature.id == *record)?;
         let start = starts[position].0;
         let end = starts.get(position + 1).map(|(offset, _)| *offset);
         let mut candidates = BTreeMap::<bool, Vec<usize>>::new();
@@ -299,8 +286,7 @@ impl Patcher<'_> {
         active: &ConfigurationId,
     ) -> Result<(), Unwritable> {
         let name = self
-            .written
-            .model
+            .source
             .configurations
             .iter()
             .find(|configuration| configuration.id == *active)
@@ -318,7 +304,7 @@ impl Patcher<'_> {
                 self.replayed.design.scopes[at].active_configuration = Some(active.clone());
             }
         }
-        for configuration in &mut self.written.model.configurations {
+        for configuration in &mut self.source.configurations {
             configuration.active = configuration.id == *active;
         }
         Ok(())

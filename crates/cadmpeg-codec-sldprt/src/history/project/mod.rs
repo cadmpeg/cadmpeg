@@ -6,18 +6,18 @@ use crate::records::{Feature, FeatureContent, FeatureHistory};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::features::direct_edit::SplitFaceTool;
-use cadmpeg_ir::features::parameters::DesignConfiguration;
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::{
     ConfigurationId, FeatureDefinition, FeatureId, FeatureOperation, FeatureSourceContent,
     ParameterId, UnresolvedFamily,
 };
-use cadmpeg_ir::ids::AttributeId;
+use cadmpeg_ir::ids::{AttributeId, PmiId};
+use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write};
 
 use crate::history::classify::{
-    feature_tree_node_role, is_custom_property, is_semantic_note, principal_plane_in_history,
+    feature_tree_node_role, is_custom_property, is_note, principal_plane_in_history,
     HistoryMetadata,
 };
 use crate::records::FeatureSource;
@@ -36,7 +36,7 @@ pub(crate) mod modify;
 pub(crate) mod pattern;
 #[cfg(test)]
 mod regeneration_tests;
-pub(super) mod sketch;
+pub(crate) mod sketch;
 pub(crate) mod solid;
 mod spin;
 #[cfg(test)]
@@ -314,51 +314,37 @@ pub(crate) fn project_features(
     project_feature_model(histories, datums).map(|projection| projection.features)
 }
 
-/// Project standalone history notes into the semantic-annotation arena.
-pub(crate) fn project_semantic_notes(
+/// The presentations of the standalone notes of `histories`.
+pub(crate) fn project_notes(
     histories: &[FeatureHistory],
-) -> Result<Vec<cadmpeg_ir::semantic_annotations::SemanticAnnotation>, CodecError> {
-    let mut notes = Vec::new();
-    for history in histories {
-        for feature in &history.features {
-            if !is_semantic_note(feature) {
-                continue;
-            }
+) -> Result<Vec<PmiAnnotation>, CodecError> {
+    histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| is_note(feature))
+        .map(|feature| {
             let native_id = feature
                 .id
                 .strip_prefix("sldprt:history:feature#")
                 .unwrap_or(&feature.id);
-            let id = format!(
-                "sldprt:semantic-annotation:note#{}",
+            let id = PmiId::mint(format!(
+                "sldprt:history:note#{}",
                 EncodedNativeKey(native_id)
-            );
-            let id = cadmpeg_ir::semantic_annotations::SemanticAnnotationId::mint(id)
-                .map_err(|_| CodecError::malformed("invalid SLDPRT semantic note ID"))?;
-            let mut text = Vec::new();
-            if let Some(value) = &feature.text {
-                let value = value.to_owned();
-                text.push(value);
-            }
-            notes.push(cadmpeg_ir::semantic_annotations::SemanticAnnotation {
-                text,
-                references: BTreeMap::new(),
-                value: None,
-                format: None,
-                position: None,
-                parameters: BTreeMap::new(),
-                assets: Vec::new(),
-                ..cadmpeg_ir::semantic_annotations::SemanticAnnotation::new(
-                    id,
-                    cadmpeg_ir::ids::Identity::try_from(feature.id.as_str())
-                        .map_err(|_| CodecError::malformed("invalid SLDPRT feature ID"))?,
-                    cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text,
-                    Some(feature.kind.clone()),
-                    Some(feature.id.clone()),
-                )
-            });
-        }
-    }
-    Ok(notes)
+            ))
+            .map_err(|_| CodecError::malformed("invalid SLDPRT note ID"))?;
+            let text = feature
+                .text
+                .as_ref()
+                .map(|text| text.replace("\r\n", "\n").replace('\r', "\n"));
+            let mut presentation = Presentation::new(text, None, Vec::new());
+            presentation.form = Some(PresentationForm::Note);
+            let mut note =
+                PmiAnnotation::new(id, Vec::new(), PmiDefinition::Presentation(presentation));
+            note.name = Some(feature.name.clone()).filter(|name| !name.is_empty());
+            note.native_ref = Some(feature.id.clone());
+            Ok(note)
+        })
+        .collect()
 }
 
 fn bind_native_construction_features(
@@ -522,7 +508,6 @@ pub(crate) fn custom_property_attributes(
                 target: AttributeTarget::Document.into(),
                 name,
                 values: values.into_iter().map(Some).collect(),
-                native_ref: None,
             });
         }
     }
@@ -531,7 +516,7 @@ pub(crate) fn custom_property_attributes(
 
 pub(crate) struct SourceBinding<'a> {
     pub(crate) native: &'a str,
-    neutral: FeatureId,
+    pub(crate) neutral: FeatureId,
 }
 
 pub(crate) fn unique_source_bindings(
@@ -735,37 +720,6 @@ pub(crate) fn neutral_configuration_id(native_id: &str) -> Result<ConfigurationI
     .map_err(|_| CodecError::malformed("invalid SLDPRT configuration ID"))
 }
 
-/// Project decoded native configurations into neutral design configurations.
-pub(crate) fn project_configurations(
-    histories: &[FeatureHistory],
-) -> Result<Vec<DesignConfiguration>, CodecError> {
-    let mut projected = Vec::new();
-    for history in histories {
-        for configuration in &history.configurations {
-            let id = neutral_configuration_id(&configuration.id)?;
-            let properties = configuration.properties.clone();
-            let material = configuration.material.clone();
-            let native_ref = configuration.id.clone();
-            let name = configuration.name.clone();
-            projected.push(DesignConfiguration {
-                id,
-                ordinal: configuration.ordinal,
-                active: false,
-                source_index: configuration.partition_index(),
-                name: Some(name),
-                material,
-                properties,
-                bodies: None,
-                parameter_values: BTreeMap::new(),
-                feature_states: BTreeMap::new(),
-                parameter_overrides: BTreeMap::new(),
-                native_ref: Some(native_ref),
-            });
-        }
-    }
-    Ok(projected)
-}
-
 /// Project every native feature dimension into the neutral parameter arena.
 fn project_definition(
     feature: &Feature,
@@ -787,7 +741,7 @@ fn project_definition(
     }
     if let Some(role) = feature_tree_node_role(feature, history_features) {
         return Ok(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role,
+            role: crate::arenas::nodes::tree_node_role(role),
             children: cadmpeg_ir::features::tree::TreeChildren::default(),
         }));
     }
@@ -938,7 +892,7 @@ fn project_definition(
     } else if class == Some(FeatureClass::Scale) {
         project_scale(feature)
     } else if class == Some(FeatureClass::Hole) {
-        project_hole(feature, features_by_source, history_features)?
+        project_hole(feature, features_by_source, history_features)
             .unwrap_or_else(|| native_definition(feature))
     } else if class == Some(FeatureClass::Revolve) {
         project_revolve(feature, native_by_source)

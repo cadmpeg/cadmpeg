@@ -142,7 +142,6 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
         target: entity.into(),
         name: "Part Number".into(),
         values,
-        native_ref: None,
     };
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.design
@@ -154,12 +153,13 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
             owner: None,
             position: None,
             name: None,
-            kind: crate::design::units::ValueKind::Text,
+            kind: Some(crate::design::units::ValueKind::Text),
             unit: None,
             definition: crate::design::parameter::ParameterDefinition::Driven,
             value: None,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: std::collections::BTreeMap::new(),
             source_settings: std::collections::BTreeMap::new(),
@@ -908,7 +908,6 @@ fn an_omitted_process_arena_is_charged_as_a_process_record() {
             kind: crate::process::groups::GroupKind::Method,
             name: None,
             parent: None,
-            native_ref: None,
         });
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
     dispositions.process.groups = ArenaDisposition::Omitted;
@@ -973,7 +972,6 @@ fn an_arena_omitted_loss_lists_the_sorted_ids_after_the_count() {
                 kind: crate::process::groups::GroupKind::Method,
                 name: None,
                 parent: None,
-                native_ref: None,
             });
     }
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
@@ -1026,6 +1024,78 @@ fn the_unwritable_and_residual_codes_are_listed_warnings() {
     assert_eq!(note.code.local_code(), "record.residual-unavailable");
     assert_eq!(note.severity, Severity::Warning);
     assert!(super::value_unwritable("x", "r", Vec::<String>::new()).is_none());
+}
+
+#[test]
+fn a_writer_reports_the_members_its_target_does_not_hold() {
+    use cadmpeg_core::text::NonBlankString;
+
+    use crate::design::feature::Driver;
+    use crate::design::refs::ConfigurationRef;
+    use crate::products::{GeneratedFrom, Occurrence, Representation, RepresentationRef};
+    use crate::validate::design::fixture;
+
+    let mut ir = fixture::document();
+    let part = ir.model.product_definitions[0].id.clone();
+    ir.model.product_definitions[0].generated_from = Some(GeneratedFrom {
+        definition: Some(part.clone()),
+        configuration: Some(ConfigurationRef::Named(
+            NonBlankString::new("base").unwrap(),
+        )),
+    });
+    ir.model.product_definitions[0].active = Some(false);
+    ir.model.product_definitions[0].representations = Some(vec![Representation {
+        name: NonBlankString::new("simplified").unwrap(),
+        content: None,
+    }]);
+    ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
+    let occurrence: crate::ids::OccurrenceId = fixture::id("occurrence", "a");
+    ir.model.occurrences.push({
+        let mut occurrence = Occurrence::new(occurrence.clone(), part, None);
+        occurrence.representation = Some(RepresentationRef::Named(
+            NonBlankString::new("simplified").unwrap(),
+        ));
+        occurrence
+    });
+
+    let reasons = [
+        "cannot store the representations of these product definitions",
+        "cannot store the factory a table-driven member came from for these product definitions",
+        "cannot store the deactivation of these product definitions",
+        "cannot store the driving feature of these features",
+        "cannot store which representation of their prototype these occurrences show",
+    ];
+    let f3d = F3dCoverageEncoder(ArenaCoverage::Complete)
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap();
+    let messages: Vec<_> = f3d
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .collect();
+    for reason in reasons {
+        assert!(
+            messages.iter().any(|message| message.contains(reason)),
+            "{reason} missing from {messages:?}"
+        );
+    }
+
+    let cadir = CadirEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    let cadir_messages: Vec<_> = cadir
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .collect();
+    for reason in reasons {
+        assert!(
+            cadir_messages
+                .iter()
+                .all(|message| !message.contains(reason)),
+            "{reason} charged on CADIR: {cadir_messages:?}"
+        );
+    }
 }
 
 #[test]
@@ -1772,7 +1842,7 @@ fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::Desig
         owner: None,
         position: None,
         name: Some(cadmpeg_core::text::NonBlankString::new(key).unwrap()),
-        kind: crate::design::units::ValueKind::Boolean,
+        kind: Some(crate::design::units::ValueKind::Boolean),
         unit: None,
         definition: crate::design::parameter::ParameterDefinition::Expression(Expression::Neutral(
             Neutral(
@@ -1785,6 +1855,7 @@ fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::Desig
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),

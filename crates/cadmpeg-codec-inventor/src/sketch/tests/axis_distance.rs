@@ -5,9 +5,10 @@ use super::{closed_square_inventory, hinted_relation, test_entity, test_line};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::{
-    project, PmDcSketchConstraint, PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLAG,
+    PmDcSketchConstraint, PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLAG,
     SKETCH_TYPE,
 };
+use crate::test_support::sketches::project;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
@@ -49,7 +50,8 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
         crate::sketch::project_constraint(&ctx, &distance, &entities, &parameters, &axis_lines)
             .expect("distance operands resolve")
             .expect("distance projection");
-    json::to_value(projected.arena.definition).expect("definition wire")
+    let copy = crate::sketch::read::arena_constraint(&projected.relation).expect("copy");
+    json::to_value(copy.definition).expect("definition wire")
 }
 
 #[test]

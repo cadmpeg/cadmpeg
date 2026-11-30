@@ -114,9 +114,21 @@ fn a_changed_procedural_construction_or_carrier_keeps_its_pair_on_the_wire() {
     .unwrap();
     assert!(base.surfaces[0].geometry.solved_cache().is_some());
     let mut state = base.clone();
-    state.procedural_curves[0].native_ref = Some("earlier construction".to_owned());
-    state.curves[1].native_ref = Some("earlier curve".to_owned());
-    state.surfaces[0].native_ref = Some("earlier surface".to_owned());
+    state.procedural_curves[0].edit_definition(|definition| {
+        *definition = ProceduralCurveDefinition::Exact {
+            cache: Some(
+                crate::geometry::legacy_cache::LegacyCache::try_new(0.01).expect("admissible"),
+            ),
+        };
+    });
+    state.curves[1].parameter_range =
+        Some(crate::topology::IncreasingParameterInterval::new([0.0, 1.0]).expect("increasing"));
+    state.surfaces[0].source_object = Some(crate::provenance::SourceObjectAssociation {
+        geometry_role: None,
+        format: crate::codec_id!("test"),
+        object_id: cadmpeg_core::text::NonBlankString::new("earlier surface").expect("nonempty"),
+        instance_path: Vec::new(),
+    });
     let delta = StateDelta::between(&held(state.clone()), &held(base));
     assert_eq!(delta.records.curves, state.curves[..2]);
     assert_eq!(delta.records.surfaces, state.surfaces[..1]);

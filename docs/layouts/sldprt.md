@@ -3376,6 +3376,23 @@ Parsed by:
 | 20 | 16 | `marker` | `bytes[16]` | little | spec | the 16 bytes `7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54` · value `[125, 195, 148, 37, 173, 73, 178, 84, 125, 195, 148, 37, 173, 73, 178, 84]` |
 | 36 | 2 | `zero_tail` | `u16` | little | spec | and u16 `0` · value `0` |
 
+## `identity_hop_body`
+
+Spec §2.3 · layout: byte offsets · size: 14 B
+
+Head of an identity-representation object whose `moFR_c` object is tagged and refers to a document already written.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/hops.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `zero` | `u16` | little | spec | declaration: u16 `0` · value `0` |
+| 2 | 2 | `record_tag` | `u16` | little | spec | the u16 class tag of `moFR_c` |
+| 4 | 2 | `document` | `u16` | little | spec | the u16 reference to the `moExtObject_c` object |
+| 6 | 4 | `producer` | `u32` | little | spec | the u32 object identifier of the producing feature |
+| 10 | 4 | `timestamp` | `u32` | little | spec | and the u32 time stamp |
+
 ## `three_int_identity_own`
 
 Spec §2.3 · layout: byte offsets · size: 12 B

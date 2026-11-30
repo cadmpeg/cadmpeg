@@ -26,13 +26,12 @@ use cadmpeg_ir::units::UnitVector3;
 use super::super::read::Read;
 use super::super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
-use crate::history::literals::parse_angle_rad;
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
 use crate::records;
 use crate::resolved_features::datums::{
-    same_plane, AxesFrame, Axis, Datums, Offset, OffsetReference, Plane, PlaneFace,
-    PlaneFaceIdentity, PlaneFrame,
+    same_plane, AxesFrame, Axis, Offset, OffsetReference, Plane, PlaneFace, PlaneFaceIdentity,
+    PlaneFrame,
 };
 
 /// A datum's id and its name where it has one.
@@ -40,20 +39,18 @@ type Named = (FeatureId, Option<String>);
 
 /// The datums that state less than their source, or an assumed value.
 #[derive(Default)]
-pub(in super::super) struct Losses {
+pub(super) struct Losses {
     /// The datums whose record states no geometry that the decoder reads.
-    unread: Vec<Named>,
+    pub(super) unread: Vec<Named>,
     /// The planes whose origin and x axis the decoder constructs.
     constructed_axis: Vec<Named>,
     /// The planes with an angular `D1` whose x axis is their angular frame's
     /// u-axis.
     angled_axis: Vec<Named>,
-    /// The datums that a configuration states otherwise.
-    configured: Vec<Named>,
 }
 
 impl Losses {
-    pub(in super::super) fn notes(&self) -> Vec<LossNote> {
+    pub(super) fn notes(&self) -> Vec<LossNote> {
         [
             (
                 SldprtLossCode::DesignDatumUnresolved,
@@ -73,12 +70,6 @@ impl Losses {
                  their x axis; offset planes on them can store another u-axis for it",
                 &self.angled_axis,
             ),
-            (
-                SldprtLossCode::DesignDatumConfigurationDropped,
-                "datums state the active configuration's geometry; their geometry decodes \
-                 differently in another configuration",
-                &self.configured,
-            ),
         ]
         .into_iter()
         .filter(|(_, _, datums)| !datums.is_empty())
@@ -97,14 +88,16 @@ impl Losses {
     }
 }
 
-/// The datum of `feature`, whose record is `record`.
+/// The datum of `feature`, whose record is `record` and whose first dimension
+/// is an angle where it is `angled`.
 pub(super) fn read(
     feature: &Feature,
     record: &records::Feature,
     read: &Read<'_>,
+    angled: bool,
     losses: &mut Losses,
 ) -> Option<FeatureOperation> {
-    let element = element(record, read.datums, read)?;
+    let element = element(record, read)?;
     let datum = || (feature.id.clone(), feature.name.clone());
     if states_nothing(&element) {
         losses.unread.push(datum());
@@ -117,20 +110,9 @@ pub(super) fn read(
     {
         if plane.constructed {
             losses.constructed_axis.push(datum());
-        } else if record
-            .parameters
-            .get("D1")
-            .is_some_and(|text| parse_angle_rad(text).is_some())
-        {
+        } else if angled {
             losses.angled_axis.push(datum());
         }
-    }
-    if read
-        .configured
-        .iter()
-        .any(|datums| self::element(record, datums, read).as_ref() != Some(&element))
-    {
-        losses.configured.push(datum());
     }
     Some(FeatureOperation::Datum(Box::new(Datum {
         element,
@@ -140,8 +122,9 @@ pub(super) fn read(
     })))
 }
 
-/// The datum that `datums` hold for `record`.
-fn element(record: &records::Feature, datums: &Datums, read: &Read<'_>) -> Option<DatumElement> {
+/// The datum that the datums of `read` hold for `record`.
+fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
+    let datums = read.datums;
     Some(match classify(record)? {
         FeatureClass::ReferencePlane => {
             let unread = Plane::default();
@@ -173,6 +156,27 @@ fn element(record: &records::Feature, datums: &Datums, read: &Read<'_>) -> Optio
                 .and_then(|frame| frame_value(*frame, read.angular)),
         )),
         _ => return None,
+    })
+}
+
+/// The features that `element` picks.
+pub(in crate::design_v11) fn picked(element: &DatumElement) -> impl Iterator<Item = &FeatureId> {
+    let inputs = match element {
+        DatumElement::Plane(plane) => &plane.inputs[..],
+        DatumElement::Axis(axis) => &axis.inputs,
+        DatumElement::Frame(frame) => &frame.inputs,
+        DatumElement::Points(points) => points.first().map_or(&[][..], |point| &point.inputs[..]),
+    };
+    let picks = inputs.iter().flat_map(|input| match &input.reference {
+        Some(InputReference::Picks(Selection {
+            picks: Picks::Named(picks),
+            ..
+        })) => picks.as_slice(),
+        _ => &[],
+    });
+    picks.filter_map(|pick| match &pick.target {
+        PickTarget::Datum { feature, .. } => Some(feature),
+        _ => None,
     })
 }
 
@@ -209,7 +213,7 @@ fn offset_plane(
     // A configuration has the document's reference where it stores none of
     // its own, or the frame of that plane.
     let document = read
-        .datums
+        .document
         .offsets
         .get(&record.id)
         .and_then(|document| document.reference.as_ref());
@@ -217,7 +221,7 @@ fn offset_plane(
         (None, document) => document,
         (Some(OffsetReference::Support(frame)), Some(OffsetReference::Plane(named)))
             if read
-                .datums
+                .document
                 .placed
                 .get(named)
                 .is_some_and(|placed| same_plane(*placed, *frame)) =>
@@ -360,7 +364,10 @@ fn unread() -> InputReference {
 
 /// The plane of `frame`, where its u axis is perpendicular to its normal
 /// within the angular tolerance `angular`.
-fn plane_value((origin, normal, u_axis): PlaneFrame, angular: f64) -> Option<PlaneValue> {
+pub(super) fn plane_value(
+    (origin, normal, u_axis): PlaneFrame,
+    angular: f64,
+) -> Option<PlaneValue> {
     let value = PlaneValue {
         origin: FinitePoint3::new(origin)?,
         normal: unit(normal)?,

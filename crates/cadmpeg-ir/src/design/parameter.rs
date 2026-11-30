@@ -54,8 +54,15 @@ pub struct DesignParameter {
         deserialize_with = "deserialize_name"
     )]
     pub name: Option<NonBlankString>,
-    /// The declared quantity.
-    pub kind: ValueKind,
+    /// The declared quantity. `None` states that the source does not say it
+    /// or the decoder has not read it: the value is the source's number,
+    /// unconverted, with meaning only to a writer of the same codec.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind"
+    )]
+    pub kind: Option<ValueKind>,
     /// The unit the source declares for the parameter. It occurs only with a
     /// `Quantity` kind and has that quantity's exponents.
     #[serde(
@@ -91,6 +98,14 @@ pub struct DesignParameter {
         deserialize_with = "deserialize_tolerance"
     )]
     pub tolerance: Option<Tolerance>,
+    /// The key by which a definition's general tolerance by decimal places
+    /// looks up the dimension's entry.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_decimals"
+    )]
+    pub decimals: Option<u8>,
     /// The source's comment on the parameter.
     #[serde(
         default,
@@ -219,6 +234,10 @@ pub enum Tolerance {
         )]
         deviations: Option<FitDeviations>,
     },
+    /// The dimension has no tolerance of its own; the definition's general
+    /// tolerance applies.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    General,
     /// The dimension is theoretically exact: it has no tolerance of its own
     /// and the general tolerance does not apply to it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -279,8 +298,10 @@ pub enum LimitSide {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_comment<T>, T, "comment");
+cadmpeg_core::named_optional_field!(deserialize_decimals<T>, T, "decimals");
 cadmpeg_core::named_optional_field!(deserialize_deviations<T>, T, "deviations");
 cadmpeg_core::named_optional_field!(deserialize_display<T>, T, "display");
+cadmpeg_core::named_optional_field!(deserialize_kind<T>, T, "kind");
 cadmpeg_core::named_optional_field!(deserialize_mate<T>, T, "mate");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");

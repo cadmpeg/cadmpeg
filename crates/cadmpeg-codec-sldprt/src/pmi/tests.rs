@@ -8,16 +8,12 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::SldprtCodec;
 
+use crate::design_read::parameters::{Parameter, ParameterValue, PmiDimensionSubtype};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::parameters::{
-    DesignConfiguration, DesignParameter, ParameterValue, PmiDimensionSubtype,
-};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
-use super::{
-    dimension_subtype, exact_count, neutral_parameter_is_count, patch_payload, patch_slots,
-};
+use super::{dimension_subtype, exact_count, parameter_is_count, patch_payload, patch_slots};
 
 fn parse_payload(
     payload: &[u8],
@@ -182,17 +178,19 @@ fn linear_pattern_primary_and_secondary_counts_are_count_parameters() {
         native_ref: None,
     };
 
-    assert!(neutral_parameter_is_count(&feature, "D1", None));
-    assert!(neutral_parameter_is_count(&feature, "D2", None));
-    assert!(!neutral_parameter_is_count(&feature, "D3", None));
+    let [node] = crate::test_support::design_read::nodes(&[feature])
+        .try_into()
+        .unwrap();
+    assert!(parameter_is_count(&node, "D1", None));
+    assert!(parameter_is_count(&node, "D2", None));
+    assert!(!parameter_is_count(&node, "D3", None));
 }
 
 #[test]
 fn explicit_keywords_dimension_precedes_pmi_value() {
     let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
-    let mut parameters = vec![DesignParameter {
-        product_definition: None,
+    let mut parameters = vec![Parameter {
         id: ParameterId::mint("synthetic:test:id#keywords-parameter").expect("identity grammar"),
         owner: Some(owner),
         ordinal: 0,
@@ -200,14 +198,21 @@ fn explicit_keywords_dimension_precedes_pmi_value() {
         expression: "12mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(12.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("keywords-dimension".into()),
     }];
     let record = dimension("Linear", 0.034);
 
-    super::apply_to_parameters(&mut parameters, &[feature], &[record], None, None).unwrap();
+    super::apply_to_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[record],
+        None,
+        None,
+    )
+    .unwrap();
 
     let parameter = &parameters[0];
     assert_eq!(parameter.expression, "12mm");
@@ -237,11 +242,10 @@ fn bare_keywords_length_in(
     metres: f64,
     unit: Option<UnitSymbol>,
     places: Option<u32>,
-) -> (DesignParameter, Vec<super::RefinedLength>) {
+) -> (Parameter, Vec<super::RefinedLength>) {
     let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
-    let mut parameters = vec![DesignParameter {
-        product_definition: None,
+    let mut parameters = vec![Parameter {
         id: ParameterId::mint("synthetic:test:id#keywords-parameter").expect("identity grammar"),
         owner: Some(owner),
         ordinal: 0,
@@ -249,14 +253,14 @@ fn bare_keywords_length_in(
         expression: expression.into(),
         display: None,
         value,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
     }];
     let refined = super::apply_to_parameters(
         &mut parameters,
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[dimension(subtype, metres)],
         unit,
         places,
@@ -271,7 +275,7 @@ fn bare_keywords_length(
     value: Option<ParameterValue>,
     subtype: &str,
     metres: f64,
-) -> DesignParameter {
+) -> Parameter {
     bare_keywords_length_in(expression, value, subtype, metres, None, None).0
 }
 
@@ -279,7 +283,7 @@ fn real(number: f64) -> ParameterValue {
     ParameterValue::Real(FiniteReal::new(number).unwrap())
 }
 
-fn length_of(parameter: &DesignParameter) -> Option<f64> {
+fn length_of(parameter: &Parameter) -> Option<f64> {
     match parameter.value {
         Some(ParameterValue::Length(length)) => Some(length.get()),
         _ => None,
@@ -449,32 +453,29 @@ fn configuration_values_after_refinement(values: &[ParameterValue]) -> Vec<Param
         Some(2),
     );
     assert_eq!(refined.len(), 1);
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    for (ordinal, value) in values.iter().enumerate() {
-        ir.model.configurations.push(DesignConfiguration {
-            id: cadmpeg_ir::features::ConfigurationId::mint(format!(
+    let ids = (0..values.len())
+        .map(|ordinal| {
+            cadmpeg_ir::features::ConfigurationId::mint(format!(
                 "synthetic:test:id#configuration{ordinal}"
             ))
-            .expect("identity grammar"),
-            ordinal: u32::try_from(ordinal).unwrap(),
-            active: false,
-            source_index: None,
-            name: None,
-            material: None,
-            properties: BTreeMap::new(),
-            bodies: None,
-            parameter_values: BTreeMap::from([(parameter.id.clone(), value.clone())]),
-            parameter_overrides: BTreeMap::new(),
-            feature_states: BTreeMap::new(),
-            native_ref: None,
-        });
-    }
-    ir.model.parameters.push(parameter.clone());
-    crate::history::configuration::convert_refined_configuration_values(&mut ir, &refined);
-    ir.model
-        .configurations
-        .iter()
-        .map(|configuration| configuration.parameter_values[&parameter.id].clone())
+            .expect("identity grammar")
+        })
+        .collect::<Vec<_>>();
+    let mut read = crate::design_read::DesignRead {
+        values: ids
+            .iter()
+            .zip(values)
+            .map(|(id, value)| {
+                let values = BTreeMap::from([(parameter.id.clone(), value.clone())]);
+                (id.clone(), values)
+            })
+            .collect(),
+        parameters: vec![parameter.clone()],
+        ..Default::default()
+    };
+    crate::history::configuration::convert_refined_configuration_values(&mut read, &refined);
+    ids.iter()
+        .map(|id| read.values[id][&parameter.id].clone())
         .collect()
 }
 
@@ -508,7 +509,14 @@ fn conflicting_pmi_dimensions_do_not_bind_a_parameter() {
     second.guid = "guid-2".into();
     let mut parameters = Vec::new();
 
-    super::apply_to_parameters(&mut parameters, &[feature], &[first, second], None, None).unwrap();
+    super::apply_to_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[first, second],
+        None,
+        None,
+    )
+    .unwrap();
 
     assert!(parameters.is_empty());
 }
@@ -522,8 +530,14 @@ fn equivalent_pmi_dimensions_bind_once_to_lowest_record_id() {
     alias.guid = "guid-2".into();
     let mut parameters = Vec::new();
 
-    super::apply_to_parameters(&mut parameters, &[feature], &[canonical, alias], None, None)
-        .unwrap();
+    super::apply_to_parameters(
+        &mut parameters,
+        &crate::test_support::design_read::nodes(&[feature]),
+        &[canonical, alias],
+        None,
+        None,
+    )
+    .unwrap();
 
     let [parameter] = parameters.as_slice() else {
         panic!("one PMI-backed parameter");
@@ -1363,6 +1377,7 @@ fn u16_precision_survives_plain_patch_round_trip() {
     let original = payload.clone();
     patch_payload(
         decoded.ir(),
+        &crate::test_support::design_read::read_of(decoded.ir()).parameters,
         &record.parent,
         &mut payload,
         &|_| true,
@@ -1377,8 +1392,7 @@ fn u16_precision_survives_plain_patch_round_trip() {
 fn pmi_parameter_ordinal_overflow_is_refused_not_saturated() {
     let owner = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
     let feature = named_feature("synthetic:test:id#feature", "Pattern1");
-    let mut parameters = vec![DesignParameter {
-        product_definition: None,
+    let mut parameters = vec![Parameter {
         id: ParameterId::mint("synthetic:test:id#other-parameter").expect("identity grammar"),
         owner: Some(owner),
         ordinal: u32::MAX,
@@ -1386,14 +1400,14 @@ fn pmi_parameter_ordinal_overflow_is_refused_not_saturated() {
         expression: "12mm".into(),
         display: None,
         value: Some(ParameterValue::Length(Length::new(12.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("other-dimension".into()),
     }];
     let error = super::apply_to_parameters(
         &mut parameters,
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[dimension("Linear", 0.034)],
         None,
         None,
@@ -1405,6 +1419,8 @@ fn pmi_parameter_ordinal_overflow_is_refused_not_saturated() {
 
 #[test]
 fn a_count_beyond_float_precision_keeps_the_stored_value_and_is_named() {
+    use cadmpeg_ir::features::parameters::{ParameterValue, PmiDimensionSubtype};
+
     let payload = crate::test_support::pmi::pmi_semantic_payload_record(
         "D1@Sketch1",
         "01234567-89ab-cdef-0123-456789abcdef",
@@ -1433,6 +1449,7 @@ fn a_count_beyond_float_precision_keeps_the_stored_value_and_is_named() {
     let mut patched = payload.clone();
     let kept = patch_payload(
         decoded.ir(),
+        &crate::test_support::design_read::read_of(decoded.ir()).parameters,
         &parent,
         &mut patched,
         &|_| true,
@@ -1519,6 +1536,7 @@ fn pmi_patch_admits_records_at_the_maximum_field_depth() {
     assert!(!matches!(
         patch_payload(
             &ir,
+            &[],
             "block",
             &mut [],
             &|_| true,

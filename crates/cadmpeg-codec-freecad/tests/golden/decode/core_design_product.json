@@ -243,9 +243,11 @@
                 "bodies": [
                   "fcstd:model:body#DesignedFeature:Shape:DesignedFeature.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
@@ -9071,7 +9073,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -775,53 +775,50 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
 
 #[test]
 fn auxiliary_sweep_path_resolves_selected_native_edges() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use std::collections::BTreeSet;
-
-    let bytes = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/core_operations.FCStd");
+    let bytes = crate::test_support::test_archive::rewrite_entry(
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/core_operations.FCStd"),
+        "Document.xml",
+        |entry| {
+            let document = String::from_utf8(entry.to_vec()).unwrap();
+            let start = document.find("<Object name=\"Sweep\">").unwrap();
+            let end = start + document[start..].find("</Object>").unwrap();
+            let sweep = document[start..end]
+                .replace("Properties Count=\"13\"", "Properties Count=\"15\"")
+                .replace(
+                    "name=\"Frenet\" type=\"App::PropertyBool\"",
+                    "name=\"AuxiliaryCurvilinear\" type=\"App::PropertyBool\"",
+                );
+            let spine = sweep.find("<Property name=\"Spine\"").unwrap();
+            let after = spine + sweep[spine..].find("</Property>").unwrap() + "</Property>".len();
+            let auxiliary =
+                sweep[spine..after].replace("name=\"Spine\"", "name=\"AuxiliarySpine\"");
+            let sweep = [
+                &sweep[..after],
+                &auxiliary,
+                "<Property name=\"Mode\" type=\"App::PropertyEnumeration\"><Integer value=\"3\"/></Property>",
+                &sweep[after..],
+            ]
+            .concat();
+            [&document[..start], &sweep, &document[end..]]
+                .concat()
+                .replace(
+                    "type=\"Part::Sweep\" name=\"Sweep\"",
+                    "type=\"PartDesign::AdditivePipe\" name=\"Sweep\"",
+                )
+                .into_bytes()
+        },
+    );
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = decoded.ir().native.namespace("fcstd").unwrap();
-    let mut properties = native
+    let properties = decoded
+        .ir()
+        .native
+        .namespace("fcstd")
+        .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
-    let entries = native
-        .arena_as::<crate::native::EntryRecord>("entries")
-        .unwrap();
     let sweep_object_id = crate::native::native_id("object", "Sweep");
-    let auxiliary_id = crate::native::native_id("property", "Sweep.AuxiliarySpine");
-    let mut auxiliary = properties
-        .iter()
-        .find(|property| property.owner == sweep_object_id && property.name == "Spine")
-        .expect("authored Sweep.Spine selector")
-        .clone();
-    auxiliary.id = auxiliary_id.clone();
-    auxiliary.name = "AuxiliarySpine".to_owned();
-    properties.push(auxiliary);
-
-    let mut ir = decoded.ir().clone();
-    let sweep = ir
-        .model
-        .features
-        .iter_mut()
-        .find(|feature| feature.native_ref.as_deref() == Some(sweep_object_id.as_str()))
-        .expect("authored Sweep feature");
-    sweep.evaluation.edit(|definition, _| {
-        let operation = match definition {
-            FeatureDefinition::Operation(operation)
-            | FeatureDefinition::PostProcess { operation, .. } => operation,
-        };
-        let FeatureOperation::Sweep { orientation, .. } = operation else {
-            panic!("authored Sweep definition: {operation:#?}")
-        };
-        *orientation = Some(cadmpeg_ir::features::sweeps::SweepOrientation::Auxiliary {
-            path: PathRef::Native(auxiliary_id.clone()),
-            tangent: false,
-            curvilinear: true,
-        });
-    });
-
     let occurrences = shape_occurrences(&decoded);
     let spine_object_id = crate::native::native_id("object", "SweepSpine");
     let shape_id = properties
@@ -844,21 +841,8 @@ fn auxiliary_sweep_path_resolves_selected_native_edges() {
             cadmpeg_ir::ids::EdgeId::mint(id.topology_id.clone()).unwrap()
         })
         .collect::<Vec<_>>();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    crate::design::resolve_operation_selections(
-        &ctx,
-        &mut ir,
-        &properties,
-        &entries,
-        &occurrences,
-        &BTreeSet::new(),
-        &std::collections::HashSet::new(),
-    )
-    .unwrap();
-
-    let sweep = ir
+    let sweep = decoded
+        .ir()
         .model
         .features
         .iter()
