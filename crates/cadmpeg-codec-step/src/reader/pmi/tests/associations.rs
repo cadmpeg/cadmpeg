@@ -379,3 +379,50 @@ fn a_datum_target_holds_its_region_apart_from_the_feature_it_is_on() {
     assert_eq!(targets(&result, 63), [23]);
     assert!(region(63).is_empty());
 }
+
+#[test]
+fn statements_of_one_dimension_that_disagree_are_charged() {
+    let result = decode(
+        "#5=DIRECTION('',(0.,0.,1.));
+#6=DIRECTION('',(1.,0.,0.));
+#7=DIRECTION('',(0.,1.,0.));
+#43=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(5.),#1) QUALIFIED_REPRESENTATION_ITEM((#51,#52,#53,#54)) REPRESENTATION_ITEM('nominal value'));
+#44=AXIS2_PLACEMENT_3D('orientation',#21,#5,#6);
+#45=AXIS2_PLACEMENT_3D('orientation',#21,#5,#7);
+#51=TYPE_QUALIFIER('maximum');
+#52=TYPE_QUALIFIER('minimum');
+#53=VALUE_FORMAT_TYPE_QUALIFIER('NR2 1.3');
+#54=VALUE_FORMAT_TYPE_QUALIFIER('NR2 1.2');
+#55=SHAPE_DIMENSION_REPRESENTATION('',(#43,#44,#45),#2);
+#57=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#60,#55);
+#60=DIMENSIONAL_SIZE(#11,'radius');",
+    );
+    for code in [
+        StepLossCode::PmiValueFormatDisagreed,
+        StepLossCode::PmiOrientationAmbiguous,
+        StepLossCode::PmiTypeQualifierUnread,
+    ] {
+        assert!(charged(&result, code, "#60"), "{code:?}");
+    }
+    let radius = dimension(&result, 60);
+    assert_eq!(radius.along, None);
+    assert_eq!(
+        radius.tolerance,
+        Some(Tolerance::SingleLimit(LimitSide::Maximum))
+    );
+}
+
+#[test]
+fn a_path_of_a_dimension_that_is_no_length_is_charged() {
+    let result = decode(
+        "#43=MEASURE_REPRESENTATION_ITEM('nominal value',POSITIVE_RATIO_MEASURE(2.),#1);
+#55=SHAPE_DIMENSION_REPRESENTATION('',(#43),#2);
+#57=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#60,#55);
+#60=DIMENSIONAL_SIZE_WITH_PATH(#11,'',#13);",
+    );
+    assert!(charged(
+        &result,
+        StepLossCode::PmiDimensionPathOmitted,
+        "#13"
+    ));
+}
