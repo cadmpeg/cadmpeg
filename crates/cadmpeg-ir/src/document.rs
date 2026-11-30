@@ -1251,8 +1251,14 @@ macro_rules! declare_document_arenas {
                 mut references: crate::give_up::References,
             ) -> crate::give_up::References {
                 use crate::schema::ArenaRecord;
-                $(for entity in &self.$home.$field {
-                    references.hold(entity.record_identity());
+                $({
+                    let arena = crate::give_up::Arena::Home {
+                        home: stringify!($home),
+                        field: stringify!($field),
+                    };
+                    for entity in self.$home.$field.iter().filter(|_| arena.identifies()) {
+                        references.hold(entity.record_identity());
+                    }
                 })*
                 self.native.hold_ids(&mut references);
                 $({
