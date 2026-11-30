@@ -2,10 +2,11 @@
 //! Operations stated from the operands their properties store.
 
 use cadmpeg_core::decode::DecodeDepth;
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::document::CadIr;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::decode;
 use crate::test_support::test_archive::archive;
@@ -46,7 +47,7 @@ fn feature<'a>(ir: &'a CadIr, name: &str) -> &'a Feature {
 
 /// The operation of feature `name` as its CADIR form.
 fn operation(ir: &CadIr, name: &str) -> Value {
-    json::to_value(&feature(ir, name).definition.operation).unwrap()
+    serde_erase::json::to_value(&feature(ir, name).definition.operation).unwrap()
 }
 
 const SKETCH: (&str, &str, &str) = ("Sketch", "Sketcher::SketchObject", "");
