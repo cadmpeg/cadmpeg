@@ -452,7 +452,6 @@ fn a_parameter_whose_signature_declares_no_value_type_has_an_inferred_kind() {
             &crate::decode::ModelingGraphScope::Unscoped,
             &crate::design_v11::Records {
                 parameters: &records,
-                sketches: &[],
                 constraints: &[],
                 operations: &[],
             },

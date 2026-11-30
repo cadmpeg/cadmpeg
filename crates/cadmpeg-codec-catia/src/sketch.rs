@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::unique_index::UniqueIndex;
 
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
 
 use record::{ConstraintOperand, ConstraintRecord};
@@ -42,18 +41,18 @@ fn insert_property(
 /// operand's semantic role remains unresolved by design.
 pub(crate) fn transfer_constraint_ranges(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
     native: &CatiaNative,
     feature_transfer: &mut DesignFeatureTransfer,
     graph_scope: &crate::decode::ModelingGraphScope,
 ) -> Result<HashSet<String>, cadmpeg_core::CodecError> {
-    let indexes = ConstraintIndexes::new(native, ir);
+    let indexes = ConstraintIndexes::new(native, feature_transfer);
+    let features = feature_transfer.by_design_object();
     let mut sketch_owners = ChainStops::new(|id: &str| {
         owner_chain_step(id, indexes.design_objects.get(id).copied(), |id| {
-            feature_transfer.feature_ids.contains_key(id)
+            features.contains_key(id)
         })
     });
-    let mut constraint_keys = SketchConstraintKeys::of(ir);
+    let mut admitted = HashSet::new();
     let mut transferred = HashSet::new();
     let mut records = Vec::new();
 
@@ -77,7 +76,7 @@ pub(crate) fn transfer_constraint_ranges(
             Err(cadmpeg_core::CodecError::Malformed(_)) => continue,
             Err(error) => return Err(error),
         };
-        if constraint_keys.contains(&constraint_id, &entity.id) {
+        if !admitted.insert(constraint_id.clone()) {
             continue;
         }
         let constraint_kind = range.constraint.value.clone();
@@ -92,17 +91,11 @@ pub(crate) fn transfer_constraint_ranges(
             native_ref: Some(entity.id.clone()),
         };
         ctx.charge_entities(1, "admit CATIA sketch constraint")?;
-        constraint_keys.insert(
-            record.id.clone(),
-            record.native_ref.clone().unwrap_or_default(),
-        );
-        ir.model.sketch_constraints.push(record.arena());
         records.push(record);
         let range_record = entity.object_record.clone();
         transferred.insert(range_record);
         transferred.insert(binding.source_object_record);
     }
-    drop(sketch_owners);
     feature_transfer.constraints.extend(records);
 
     Ok(transferred)
@@ -122,11 +115,14 @@ struct ConstraintIndexes<'a> {
 }
 
 impl<'a> ConstraintIndexes<'a> {
-    fn new(native: &'a CatiaNative, ir: &CadIr) -> Self {
+    fn new(native: &'a CatiaNative, transfer: &DesignFeatureTransfer) -> Self {
         let entity_records = unique_entity_records(native);
         let object_records = unique_object_records(native);
         let design_objects = unique_design_objects(native);
-        let sketch_ids = sketch_ids_by_native_ref(ir);
+        let mut sketch_ids = UniqueIndex::new();
+        for sketch in transfer.sketches() {
+            sketch_ids.insert(sketch.native_ref.clone(), sketch.id.clone());
+        }
         Self {
             entity_records,
             object_records,
@@ -338,51 +334,6 @@ fn unique_design_objects(native: &CatiaNative) -> UniqueIndex<&str, &CatiaDesign
     )
 }
 
-fn sketch_ids_by_native_ref(ir: &CadIr) -> UniqueIndex<String, SketchId> {
-    let mut index = UniqueIndex::new();
-    for sketch in &ir.model.sketches {
-        let Some(native_ref) = sketch.native_ref.as_deref() else {
-            continue;
-        };
-        let key = native_ref.to_owned();
-        let id = sketch.id.clone();
-        index.insert(key, id);
-    }
-    index
-}
-
-/// Identities and native references of the sketch constraints in the model.
-/// A transferred constraint must not repeat either one.
-struct SketchConstraintKeys {
-    ids: HashSet<SketchConstraintId>,
-    native_refs: HashSet<String>,
-}
-
-impl SketchConstraintKeys {
-    fn of(ir: &CadIr) -> Self {
-        let mut keys = Self {
-            ids: HashSet::new(),
-            native_refs: HashSet::new(),
-        };
-        for constraint in &ir.model.sketch_constraints {
-            keys.ids.insert(constraint.id.clone());
-            if let Some(native_ref) = &constraint.native_ref {
-                keys.native_refs.insert(native_ref.clone());
-            }
-        }
-        keys
-    }
-
-    fn contains(&self, id: &SketchConstraintId, native_ref: &str) -> bool {
-        self.ids.contains(id) || self.native_refs.contains(native_ref)
-    }
-
-    fn insert(&mut self, id: SketchConstraintId, native_ref: String) {
-        self.ids.insert(id);
-        self.native_refs.insert(native_ref);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::transfer_constraint_ranges;
@@ -390,14 +341,11 @@ mod tests {
     use crate::native::CatiaConstraintRange;
     use crate::native::CatiaNative;
     use crate::native::CatiaObjectRecord;
-    use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::sketches::SketchConstraint;
-    use cadmpeg_ir::sketches::SketchConstraintId;
+    use crate::operation::{Operation, Record};
+    use crate::sketch::record::SketchRecord;
+    use cadmpeg_ir::features::FeatureId;
     use cadmpeg_ir::sketches::SketchId;
-    use std::collections::HashMap;
     use std::collections::HashSet;
-
-    use cadmpeg_ir::sketches::{Sketch, SketchConstraintDefinitionInput, SketchPlacement};
 
     use crate::design_feature::DesignFeatureTransfer;
     use crate::native::entity_record::CatiaEntityRecordBody;
@@ -470,10 +418,21 @@ mod tests {
         }
     }
 
+    fn feature(id: FeatureId, native_ref: &str, operation: Operation) -> Record {
+        Record {
+            id,
+            native_ref: native_ref.to_string(),
+            ordinal: 0,
+            class: "Sketch".to_string(),
+            operation,
+            owner: None,
+            parents: Vec::new(),
+        }
+    }
+
     fn fixture(
         storage: bool,
     ) -> (
-        CadIr,
         CatiaNative,
         DesignFeatureTransfer,
         crate::decode::ModelingGraphScope,
@@ -587,26 +546,22 @@ mod tests {
             }],
             ..CatiaNative::default()
         };
-        let mut ir = CadIr::empty();
-        ir.model.sketches.push(Sketch {
-            id: SketchId::mint("synthetic:test:sketch#0".to_string()).expect("valid test fixture"),
-            name: None,
-            configuration: None,
-            visible: None,
-            placement: SketchPlacement::Unresolved {},
-            profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-            native_ref: Some("sketch-object".to_string()),
-        });
+        let id = FeatureId::mint("synthetic:test:feature#0").expect("identity grammar");
+        let sketch = SketchRecord {
+            id: SketchId::mint("synthetic:test:sketch#0").expect("valid test fixture"),
+            feature: id.clone(),
+            native_ref: "sketch-object".to_string(),
+            frame: None,
+        };
         let feature_transfer = DesignFeatureTransfer {
-            feature_ids: HashMap::from([(
-                "sketch-object".to_string(),
-                cadmpeg_ir::features::FeatureId::mint("synthetic:test:feature#0".to_string())
-                    .expect("identity grammar"),
-            )]),
+            operations: vec![feature(
+                id,
+                "sketch-object",
+                Operation::Sketch(Box::new(sketch)),
+            )],
             ..DesignFeatureTransfer::default()
         };
         (
-            ir,
             native,
             feature_transfer,
             crate::decode::ModelingGraphScope::Scoped("graph".to_string()),
@@ -616,7 +571,7 @@ mod tests {
     #[test]
     fn blank_native_operand_fields_remain_unresolved() {
         for name in ["", " \t"] {
-            let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
+            let (mut native, mut transfer, graph_scope) = fixture(false);
             native.object_graphs[0].records[1].id = name.to_owned();
             native.entity_records[1].object_record = name.to_owned();
             native.entity_records[0]
@@ -626,17 +581,17 @@ mod tests {
                 .object_record = name.to_owned();
 
             let transferred = crate::test_support::with_service_context(|ctx| {
-                transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
+                transfer_constraint_ranges(ctx, &native, &mut transfer, &graph_scope)
             })
             .expect("unresolved source operand");
             assert!(transferred.is_empty());
-            assert!(ir.model.sketch_constraints.is_empty());
+            assert!(transfer.constraints.is_empty());
         }
     }
 
     #[test]
     fn blank_native_operand_classes_remain_unresolved() {
-        let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
+        let (mut native, mut transfer, graph_scope) = fixture(false);
         native.object_graphs[0].records[1]
             .class
             .as_mut()
@@ -653,21 +608,20 @@ mod tests {
         ));
 
         let transferred = crate::test_support::with_service_context(|ctx| {
-            transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
+            transfer_constraint_ranges(ctx, &native, &mut transfer, &graph_scope)
         })
         .expect("unresolved source operand");
         assert!(transferred.is_empty());
-        assert!(ir.model.sketch_constraints.is_empty());
+        assert!(transfer.constraints.is_empty());
     }
 
     #[test]
     fn transfers_a_uniquely_owned_constraint_range_as_opaque_native_constraint() {
-        let (mut ir, native, mut transfer, graph_scope) = fixture(false);
+        let (native, mut transfer, graph_scope) = fixture(false);
 
         assert_eq!(
             crate::test_support::with_service_context(|ctx| transfer_constraint_ranges(
                 ctx,
-                &mut ir,
                 &native,
                 &mut transfer,
                 &graph_scope
@@ -675,54 +629,44 @@ mod tests {
             .expect("valid sketch constraint transfer"),
             HashSet::from(["range-record".to_string(), "source-record".to_string()])
         );
-        assert_eq!(ir.model.sketch_constraints.len(), 1);
-        let constraint = &ir.model.sketch_constraints[0];
+        assert_eq!(transfer.constraints.len(), 1);
+        let constraint = &transfer.constraints[0];
         assert_eq!(constraint.sketch.as_str(), "synthetic:test:sketch#0");
         assert_eq!(
             constraint.native_ref.as_deref(),
             Some("catia:outer:entity-record#range")
         );
-        let SketchConstraintDefinitionInput::Native {
-            native_kind,
-            native_properties,
-            entities,
-            parameter,
-            operands,
-            ..
-        } = constraint.definition.kind()
-        else {
-            panic!("expected opaque native constraint");
-        };
-        assert_eq!(native_kind, "CstAttr_Dimension");
-        assert_eq!(native_properties["catia_range_value"], "Range");
+        assert_eq!(constraint.kind.as_str(), "CstAttr_Dimension");
+        assert_eq!(constraint.properties["catia_range_value"], "Range");
         assert_eq!(
-            native_properties["catia_constraint_value"],
+            constraint.properties["catia_constraint_value"],
             "CstAttr_Dimension"
         );
         assert_eq!(
-            native_properties["catia_evaluation_bits"],
+            constraint.properties["catia_evaluation_bits"],
             "4060000000000000"
         );
-        assert_eq!(native_properties["catia_framing"], "DimensionC1");
-        assert!(entities.is_empty());
-        assert!(parameter.is_none());
-        assert_eq!(operands.len(), 1);
-        assert_eq!(operands[0].native_kind, "ConstraintField");
+        assert_eq!(constraint.properties["catia_framing"], "DimensionC1");
+        let operand = &constraint.operand;
+        assert_eq!(operand.native_kind, "ConstraintField");
         assert_eq!(
-            operands[0].field.as_ref().map(|field| field.name.as_str()),
+            operand
+                .field
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
             Some("source-record")
         );
         assert_eq!(
-            operands[0].native_ref.as_deref(),
+            operand.native_ref.as_deref(),
             Some("catia:outer:entity-record#source")
         );
     }
 
     #[test]
     fn sketch_range_entity_limit_refuses_before_constraint_push() {
-        let (mut ir, native, mut transfer, graph_scope) = fixture(false);
+        let (native, mut transfer, graph_scope) = fixture(false);
         let error = crate::test_support::with_entity_limit(0, |ctx| {
-            transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
+            transfer_constraint_ranges(ctx, &native, &mut transfer, &graph_scope)
         })
         .expect_err("one range constraint exceeds zero entities");
         assert!(
@@ -730,12 +674,12 @@ mod tests {
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
                 && limit.operation == "admit CATIA sketch constraint")
         );
-        assert!(ir.model.sketch_constraints.is_empty());
+        assert!(transfer.constraints.is_empty());
     }
 
     #[test]
     fn sketch_dimension_scalar_remains_native_without_a_quantity() {
-        let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
+        let (mut native, mut transfer, graph_scope) = fixture(false);
         native.entity_records[0].range_interval = Some(crate::native::CatiaRangeInterval {
             range: CatiaEntitySchemaValue {
                 offset: 0,
@@ -758,30 +702,24 @@ mod tests {
         });
 
         crate::test_support::with_service_context(|ctx| {
-            transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
+            transfer_constraint_ranges(ctx, &native, &mut transfer, &graph_scope)
         })
         .expect("valid sketch constraint transfer");
 
-        assert!(ir.model.parameters.is_empty());
-
-        let SketchConstraintDefinitionInput::Native {
-            parameter: constraint_parameter,
-            ..
-        } = ir.model.sketch_constraints[0].definition.kind()
-        else {
-            panic!("expected native constraint");
-        };
-        assert!(constraint_parameter.is_none());
+        assert_eq!(transfer.constraints.len(), 1);
+        assert!(!transfer.constraints[0]
+            .properties
+            .keys()
+            .any(|key| key.contains("quantity")));
     }
 
     #[test]
     fn transfers_a_unique_storage_owned_constraint_range() {
-        let (mut ir, native, mut transfer, graph_scope) = fixture(true);
+        let (native, mut transfer, graph_scope) = fixture(true);
 
         assert_eq!(
             crate::test_support::with_service_context(|ctx| transfer_constraint_ranges(
                 ctx,
-                &mut ir,
                 &native,
                 &mut transfer,
                 &graph_scope
@@ -789,12 +727,12 @@ mod tests {
             .expect("valid sketch constraint transfer"),
             HashSet::from(["range-record".to_string(), "source-record".to_string()])
         );
-        assert_eq!(ir.model.sketch_constraints.len(), 1);
+        assert_eq!(transfer.constraints.len(), 1);
     }
 
     #[test]
     fn refuses_a_constraint_range_with_repeated_incidences() {
-        let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
+        let (mut native, mut transfer, graph_scope) = fixture(false);
         let range = native.entity_records[0]
             .constraint_range_mut()
             .expect("constraint range");
@@ -805,7 +743,6 @@ mod tests {
         assert_eq!(
             crate::test_support::with_service_context(|ctx| transfer_constraint_ranges(
                 ctx,
-                &mut ir,
                 &native,
                 &mut transfer,
                 &graph_scope
@@ -813,7 +750,7 @@ mod tests {
             .expect("valid sketch constraint transfer"),
             HashSet::new()
         );
-        assert!(ir.model.sketch_constraints.is_empty());
+        assert!(transfer.constraints.is_empty());
     }
 
     #[test]
@@ -821,7 +758,7 @@ mod tests {
         const CHAIN: usize = 4096;
         let link = |index: usize| format!("synthetic:test:object#link-{index}");
         let transferred = |closes: bool| {
-            let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
+            let (mut native, mut transfer, graph_scope) = fixture(false);
             native.design_objects.truncate(1);
             native
                 .design_objects
@@ -840,10 +777,10 @@ mod tests {
                 .design_objects
                 .push(design_object(&link(CHAIN - 1), Some(&last)));
             crate::test_support::with_service_context(|ctx| {
-                transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
+                transfer_constraint_ranges(ctx, &native, &mut transfer, &graph_scope)
             })
             .expect("valid sketch constraint transfer");
-            ir.model.sketch_constraints.len()
+            transfer.constraints.len()
         };
         assert_eq!(transferred(true), 1);
         assert_eq!(transferred(false), 0);
@@ -851,19 +788,16 @@ mod tests {
 
     #[test]
     fn refuses_a_constraint_range_owned_by_a_non_sketch_feature() {
-        let (mut ir, native, mut transfer, graph_scope) = fixture(false);
-        transfer.feature_ids.insert(
-            "source-object".to_string(),
-            cadmpeg_ir::features::FeatureId::mint(
-                "synthetic:test:id#source-object:feature".to_string(),
-            )
-            .expect("identity grammar"),
-        );
+        let (native, mut transfer, graph_scope) = fixture(false);
+        transfer.operations.push(feature(
+            FeatureId::mint("synthetic:test:id#source-object:feature").expect("identity grammar"),
+            "source-object",
+            Operation::Plane,
+        ));
 
         assert_eq!(
             crate::test_support::with_service_context(|ctx| transfer_constraint_ranges(
                 ctx,
-                &mut ir,
                 &native,
                 &mut transfer,
                 &graph_scope
@@ -871,19 +805,19 @@ mod tests {
             .expect("valid sketch constraint transfer"),
             HashSet::new()
         );
-        assert!(ir.model.sketch_constraints.is_empty());
+        assert!(transfer.constraints.is_empty());
     }
 
     #[test]
     fn unique_entity_records_index_the_fixture_entity() {
-        let (_, native, _, _) = fixture(false);
+        let (native, _, _) = fixture(false);
         let admitted = super::unique_entity_records(&native);
         assert!(admitted.get(native.entity_records[0].id.as_str()).is_some());
     }
 
     #[test]
     fn constraint_range_properties_carry_the_constraint_value() {
-        let (_, native, _, _) = fixture(false);
+        let (native, _, _) = fixture(false);
         let range = native.entity_records[0]
             .constraint_range()
             .expect("constraint range");
@@ -891,39 +825,21 @@ mod tests {
         assert_eq!(admitted["catia_constraint_value"], "CstAttr_Dimension");
     }
 
-    fn seeded_constraint_variants(constraint: &SketchConstraint) -> [SketchConstraint; 2] {
-        [
-            SketchConstraint {
-                id: SketchConstraintId::mint("synthetic:test:sketch-constraint#seeded".to_string())
-                    .expect("valid test fixture"),
-                ..constraint.clone()
-            },
-            SketchConstraint {
-                native_ref: Some("synthetic:test:seeded-native-ref".to_string()),
-                ..constraint.clone()
-            },
-        ]
-    }
-
     #[test]
-    fn constraint_ranges_skip_identities_already_in_the_model() {
-        let transfer_ranges = |ir: &mut CadIr| {
-            let (_, native, mut transfer, graph_scope) = fixture(false);
+    fn a_repeated_constraint_identity_is_admitted_once() {
+        let (mut native, mut transfer, graph_scope) = fixture(false);
+        let repeated = native.entity_records[0].clone();
+        let transferred = |native: &CatiaNative, transfer: &mut DesignFeatureTransfer| {
             crate::test_support::with_service_context(|ctx| {
-                transfer_constraint_ranges(ctx, ir, &native, &mut transfer, &graph_scope)
+                transfer_constraint_ranges(ctx, native, transfer, &graph_scope)
             })
             .expect("valid sketch constraint transfer")
         };
-        let (mut ir, ..) = fixture(false);
-        assert_eq!(transfer_ranges(&mut ir).len(), 2);
-        assert!(transfer_ranges(&mut ir).is_empty());
-        assert_eq!(ir.model.sketch_constraints.len(), 1);
-
-        for seeded in seeded_constraint_variants(&ir.model.sketch_constraints[0]) {
-            let (mut seeded_ir, ..) = fixture(false);
-            seeded_ir.model.sketch_constraints.push(seeded);
-            assert!(transfer_ranges(&mut seeded_ir).is_empty());
-            assert_eq!(seeded_ir.model.sketch_constraints.len(), 1);
-        }
+        assert_eq!(transferred(&native, &mut transfer).len(), 2);
+        native.entity_records.push(repeated);
+        let (_, mut again, _) = fixture(false);
+        transferred(&native, &mut again);
+        assert_eq!(transfer.constraints.len(), 1);
+        assert_eq!(again.constraints.len(), 1);
     }
 }

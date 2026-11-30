@@ -378,13 +378,6 @@ fn decode_retains_outer_object_graph_order_and_references() {
         ),
         0
     );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_CONFIGURATION_COUNT.as_str()
-        ),
-        0
-    );
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
             && loss.severity == cadmpeg_ir::report::Severity::Blocking

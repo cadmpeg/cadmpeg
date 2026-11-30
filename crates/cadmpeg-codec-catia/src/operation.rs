@@ -1,74 +1,177 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, as the decoder reads it.
 //!
-//! Each operand has a field of its role. The design operation is built from
-//! this record. [`Operation::arena`] is the copy the feature arena still
+//! Each operand has a field of its role. The design feature is built from
+//! this record. [`Record::arena`] is the copy the feature arena still
 //! carries for the writers that read it.
 
-use cadmpeg_ir::design::feature::OperationFamily;
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::options::BooleanOp;
-use cadmpeg_ir::features::{FeatureId, PrincipalPlane};
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::features::FeatureId;
+
+use crate::sketch::record::SketchRecord;
 
 mod arena;
 
-/// A feature's operation and the identity the feature arena shares.
+/// A feature the decoder admits from a design object.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Record {
     pub(crate) id: FeatureId,
-    pub(crate) native_ref: Option<String>,
+    /// The design object.
+    pub(crate) native_ref: String,
+    /// The byte offset of the design object's first field: its place in the
+    /// source.
+    pub(crate) ordinal: u64,
+    /// The class the admission read.
+    pub(crate) class: String,
     pub(crate) operation: Operation,
+    /// The nearest admitted feature on the design object's owner chain.
+    pub(crate) owner: Option<FeatureId>,
+    /// The earlier admitted features that the design object's payload
+    /// relations select, in relation order.
+    pub(crate) parents: Vec<FeatureId>,
 }
 
-/// The body a Boolean absorbs, when that body is read.
+/// One of the part's principal planes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrincipalPlane {
+    Xy,
+    Yz,
+    Zx,
+}
+
+/// What a solid swept feature does with the material it builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Effect {
+    Add,
+    Remove,
+}
+
+/// The combination a Boolean feature's class names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BooleanKind {
+    Add,
+    Remove,
+    Intersect,
+    Assemble,
+}
+
+/// The body a Boolean absorbs.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ToolBody {
-    /// The tool container's object record: the pick's name.
     pub(crate) object_record: String,
-    /// The design identity of that container.
+    /// The design identity of that body.
     pub(crate) container: ContainerId,
 }
 
-/// One feature's operation. An operand the decoder does not read is absent
-/// (`tool: None`) or is the feature's `unstated` mark, not a guessed value.
+/// The curve a feature's class establishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Curve {
+    Line,
+    Helix,
+    Spiral,
+    Intersection,
+    Projection,
+    Combined,
+}
+
+/// One feature's operation. A feature of a class whose payload the decoder
+/// does not read holds the kind the class establishes and no operand.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Operation {
-    /// The feature owns `sketch`. The sketch's entities are stored and not read.
-    Sketch { sketch: SketchId },
+    /// The feature owns this sketch. The sketch's entities are stored and not read.
+    Sketch(Box<SketchRecord>),
+    /// A sketch record the decoder admits no sketch for.
+    UnreadSketch,
     /// An origin plane, coincident with one principal plane.
-    Principal { plane: PrincipalPlane },
-    /// A plane whose construction is stored and not read.
-    ReferencePlane,
-    /// A Boolean. The target is the body the feature sits in, which this
-    /// record does not name. `tool` is the body it absorbs; `None` where that
-    /// body is stored and not read.
-    Combine {
-        op: BooleanOp,
+    Origin {
+        plane: PrincipalPlane,
+    },
+    Point,
+    Plane,
+    AxisSystem,
+    Curve(Curve),
+    Extrude {
+        effect: Effect,
+    },
+    SurfaceExtrude,
+    Revolve {
+        effect: Effect,
+    },
+    Sweep {
+        effect: Effect,
+    },
+    Stiffener,
+    Loft,
+    EdgeFillet,
+    TritangentFillet,
+    Chamfer,
+    Shell,
+    Draft,
+    ThickSurface,
+    OffsetSurface,
+    Thickness,
+    Hole,
+    Thread,
+    Pattern,
+    Template,
+    /// The target is the body that lists the feature. `tool` is the body it
+    /// absorbs; `None` where that body is stored and not read.
+    Boolean {
+        kind: BooleanKind,
         tool: Option<ToolBody>,
     },
-    /// A class whose family is known and whose operands are not read.
-    Family { family: OperationFamily },
+    /// A body cut by a surface. The target is the body that lists the feature.
+    Split,
+    SurfaceSplit,
+    Trim,
+    RemoveFace,
+    Fill,
+    Join,
+    CloseSurface,
+    SewSurface,
+    Extract,
+    Extrapolate,
+    Transform,
+    Wall,
+    SheetMetal,
     /// A class with no known family. The file does not establish an operand.
-    Native { class: String },
+    Native {
+        class: String,
+    },
     /// A member whose record is not read.
     Unread,
 }
 
 impl Operation {
-    /// The feature is marked where a stored operand is not read. A target
-    /// stated as an unread pick is not such an operand, and a class with no
-    /// family does not establish one.
+    /// The feature leaves a stored operand unread.
     pub(crate) fn unread_operand(&self) -> bool {
-        match self {
-            Self::Sketch { .. }
-            | Self::ReferencePlane
-            | Self::Family { .. }
-            | Self::Unread
-            | Self::Combine { tool: None, .. } => true,
-            Self::Principal { .. } | Self::Native { .. } | Self::Combine { tool: Some(_), .. } => {
-                false
-            }
-        }
+        !matches!(
+            self,
+            Self::Origin { .. } | Self::Native { .. } | Self::Boolean { tool: Some(_), .. }
+        )
+    }
+
+    /// The feature neither adds material to the body that lists it nor
+    /// changes that body's material.
+    pub(crate) fn leaves_solid(&self) -> bool {
+        matches!(
+            self,
+            Self::Sketch(_)
+                | Self::UnreadSketch
+                | Self::Origin { .. }
+                | Self::Point
+                | Self::Plane
+                | Self::AxisSystem
+                | Self::Curve(_)
+                | Self::SurfaceExtrude
+                | Self::Loft
+                | Self::OffsetSurface
+                | Self::SurfaceSplit
+                | Self::Trim
+                | Self::Fill
+                | Self::Join
+                | Self::Extract
+                | Self::Extrapolate
+        )
     }
 }

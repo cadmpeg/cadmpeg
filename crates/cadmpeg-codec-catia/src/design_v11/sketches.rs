@@ -5,9 +5,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, FrameValue, InputReference,
-};
+use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
@@ -15,38 +13,28 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, Sketch, SketchConstraint, SketchPlane, SketchRelation, SketchSolve,
 };
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 
-use crate::sketch::record::{ConstraintOperand, ConstraintRecord};
+use super::selections;
+use crate::sketch::record::{ConstraintOperand, ConstraintRecord, SketchFrame, SketchRecord};
 
-/// A sketch owned by `owner`. Its plane is the frame the decoder reads
-/// (`frame`), or one input whose picks are unread, anchored `at` (§5.8).
-pub(super) fn sketch(
-    id: SketchId,
-    owner: FeatureId,
-    native_ref: Option<String>,
-    frame: Option<FrameValue>,
-    at: Anchor,
-) -> Sketch {
+/// The design sketch of `record`. Its plane is the frame the decoder reads,
+/// or one input whose picks are unread, anchored `at` (§5.8).
+pub(super) fn sketch(record: &SketchRecord, native_options: NativeOptions, at: Anchor) -> Sketch {
+    let frame = record.frame.and_then(SketchFrame::design);
     let inputs = if frame.is_some() {
         Vec::new()
     } else {
         vec![ConstructionInput {
             role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at,
-                picks: Picks::Unread,
-                native: None,
-            })),
+            reference: Some(InputReference::Picks(selections::unread(at))),
             value: None,
             reversed: None,
         }]
     };
     Sketch {
-        id,
-        owner,
+        id: record.id.clone(),
+        owner: record.feature.clone(),
         name: None,
         plane: SketchPlane::Placed(Box::new(Construction {
             inputs,
@@ -60,9 +48,9 @@ pub(super) fn sketch(
             state: None,
             status: EvaluationStatus::Current,
         },
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
-        native_ref,
+        native_ref: Some(record.native_ref.clone()),
     }
 }
 
@@ -115,28 +103,16 @@ fn model_operand(operand: &ConstraintOperand, at: Anchor) -> Result<Operand<Plan
             .object_index
             .map(|index| NativeNameValue::Integers(vec![i64::from(index)]))
     }) else {
-        return Ok(Operand::Model(Box::new(Selection {
-            at,
-            picks: Picks::Unread,
-            native: None,
-        })));
+        return Ok(Operand::Model(Box::new(selections::unread(at))));
     };
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("catia"),
             value,
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
+        ..selections::picked(PickTarget::Native { within: None })
     };
-    Ok(Operand::Model(Box::new(Selection {
-        at,
-        picks: Picks::Named(Members::new(vec![pick]).map_err(CodecError::malformed)?),
-        native: None,
-    })))
+    Ok(Operand::Model(Box::new(selections::named(at, vec![pick])?)))
 }
 
 /// Options for what the operand stores beside the pick's own name. The class
