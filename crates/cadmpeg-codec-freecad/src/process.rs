@@ -308,14 +308,15 @@ fn emit_controller(
     }
     let owner = cadmpeg_ir::process::groups::ProcessOwner::Preset(preset_id.clone());
     emit_parameters(
-        ir,
+        &mut Out { ir, losses },
         props,
-        &skip,
-        &class,
-        key,
+        &ParameterNaming {
+            skip: &skip,
+            class: &class,
+            object_key: key,
+            prefix: "",
+        },
         &owner,
-        "",
-        losses,
         &mut unstated,
     )?;
     ir.process.presets.push(Preset {
@@ -461,14 +462,15 @@ fn emit_bit(
     });
     let owner = cadmpeg_ir::process::groups::ProcessOwner::Tool(id.clone());
     emit_parameters(
-        ir,
+        &mut Out { ir, losses },
         props,
-        &skip,
-        &class,
-        key,
+        &ParameterNaming {
+            skip: &skip,
+            class: &class,
+            object_key: key,
+            prefix: "",
+        },
         &owner,
-        "",
-        losses,
         &mut unstated,
     )?;
     ir.process.tools.push(Tool {
@@ -636,13 +638,12 @@ fn emit_job(
     }
     let wcs_placement = placement.filter(|transform| transform != &Transform::identity());
     let stock = stock_of(
-        ir,
+        &mut Out { ir, losses },
         graph,
         prop(props, "Stock"),
         key,
         &setup_id,
         &name,
-        losses,
         &mut setup_unstated,
     )?;
     let workpieces = workpieces_of(
@@ -662,14 +663,15 @@ fn emit_job(
             let sheet_props = graph.props(sheet.id());
             let sheet_class = proxy_class(sheet_props).unwrap_or_default();
             emit_parameters(
-                ir,
+                &mut Out { ir, losses },
                 sheet_props,
-                &structural_names(),
-                &sheet_class,
-                id_key(sheet.id()),
+                &ParameterNaming {
+                    skip: &structural_names(),
+                    class: &sheet_class,
+                    object_key: id_key(sheet.id()),
+                    prefix: "SetupSheet.",
+                },
                 &cadmpeg_ir::process::groups::ProcessOwner::Setup(setup_id.clone()),
-                "SetupSheet.",
-                losses,
                 &mut setup_unstated,
             )?;
         } else {
@@ -693,16 +695,17 @@ fn emit_job(
     for step in &steps {
         if let StepRef::Operation(object_id) = step {
             emit_operation_tree(
-                ir,
+                &mut Out { ir, losses },
                 graph,
                 object_id,
                 drafts,
                 presets,
                 &workpiece_keys,
-                reached,
-                &mut emitted,
-                &mut operations,
-                losses,
+                &mut OperationWalk {
+                    reached,
+                    emitted: &mut emitted,
+                    operations: &mut operations,
+                },
             )?;
         }
     }
@@ -775,25 +778,27 @@ fn emit_job(
         }
     }
     emit_parameters(
-        ir,
+        &mut Out { ir, losses },
         &program_props,
-        &HashSet::new(),
-        &class,
-        key,
+        &ParameterNaming {
+            skip: &HashSet::new(),
+            class: &class,
+            object_key: key,
+            prefix: "",
+        },
         &cadmpeg_ir::process::groups::ProcessOwner::Program(program_id.clone()),
-        "",
-        losses,
         &mut program_unstated,
     )?;
     emit_parameters(
-        ir,
+        &mut Out { ir, losses },
         &setup_props,
-        &HashSet::new(),
-        &class,
-        key,
+        &ParameterNaming {
+            skip: &HashSet::new(),
+            class: &class,
+            object_key: key,
+            prefix: "",
+        },
         &cadmpeg_ir::process::groups::ProcessOwner::Setup(setup_id.clone()),
-        "",
-        losses,
         &mut setup_unstated,
     )?;
     ir.process.setups.push(Setup {
@@ -951,19 +956,40 @@ fn operation_steps(
     refs
 }
 
-#[allow(clippy::too_many_arguments)]
+struct Out<'a> {
+    ir: &'a mut cadmpeg_ir::document::CadIr,
+    losses: &'a mut Vec<LossNote>,
+}
+
+struct OperationWalk<'a> {
+    reached: &'a mut HashSet<String>,
+    emitted: &'a mut HashMap<String, OperationId>,
+    operations: &'a mut Vec<Operation>,
+}
+
+#[derive(Clone, Copy)]
+struct ParameterNaming<'a> {
+    skip: &'a HashSet<String>,
+    class: &'a str,
+    object_key: &'a str,
+    prefix: &'a str,
+}
+
 fn emit_operation_tree(
-    ir: &mut cadmpeg_ir::document::CadIr,
+    out: &mut Out<'_>,
     graph: &Graph<'_>,
     object_id: &str,
     drafts: &[Draft],
     presets: &HashMap<String, PresetId>,
     workpiece_keys: &[HashSet<String>],
-    reached: &mut HashSet<String>,
-    emitted: &mut HashMap<String, OperationId>,
-    operations: &mut Vec<Operation>,
-    losses: &mut Vec<LossNote>,
+    walk: &mut OperationWalk<'_>,
 ) -> Result<(), CodecError> {
+    let Out { ir, losses } = out;
+    let OperationWalk {
+        reached,
+        emitted,
+        operations,
+    } = walk;
     if emitted.contains_key(object_id) {
         return Ok(());
     }
@@ -978,16 +1004,17 @@ fn emit_operation_tree(
     if let DraftKind::Modifier { base } = &drafts[index].kind {
         let base = base.clone();
         emit_operation_tree(
-            ir,
+            &mut Out { ir, losses },
             graph,
             &base,
             drafts,
             presets,
             workpiece_keys,
-            reached,
-            emitted,
-            operations,
-            losses,
+            &mut OperationWalk {
+                reached,
+                emitted,
+                operations,
+            },
         )?;
     }
     if emitted.contains_key(object_id) {
@@ -1101,11 +1128,10 @@ fn build_operation(
     if let Some(mode) = cut_mode(
         prop(props, "CutMode"),
         &class,
-        ir,
+        &mut Out { ir, losses },
         key,
         &owner,
         &name,
-        losses,
         &mut unstated,
     )? {
         technology.cut_mode = Some(mode);
@@ -1181,14 +1207,15 @@ fn build_operation(
         skip.insert("Positions".to_owned());
     }
     emit_parameters(
-        ir,
+        &mut Out { ir, losses },
         props,
-        &skip,
-        &class,
-        key,
+        &ParameterNaming {
+            skip: &skip,
+            class: &class,
+            object_key: key,
+            prefix: "",
+        },
         &owner,
-        "",
-        losses,
         &mut unstated,
     )?;
     if prop(props, "Path").is_some_and(|property| !unreadable(property)) {
@@ -1293,14 +1320,15 @@ fn emit_function_parameters(
         }
     }
     emit_parameters(
-        ir,
+        &mut Out { ir, losses },
         props,
-        &skip,
-        &class,
-        id_key(object.id()),
+        &ParameterNaming {
+            skip: &skip,
+            class: &class,
+            object_key: id_key(object.id()),
+            prefix: &format!("{}.", id_key(object.id())),
+        },
         &cadmpeg_ir::process::groups::ProcessOwner::Setup(setup_id.clone()),
-        &format!("{}.", id_key(object.id())),
-        losses,
         unstated,
     )
 }
@@ -1430,17 +1458,16 @@ fn workpieces_of(
     placed
 }
 
-#[allow(clippy::too_many_arguments)]
 fn stock_of(
-    ir: &mut cadmpeg_ir::document::CadIr,
+    out: &mut Out<'_>,
     graph: &Graph<'_>,
     stock: Option<&PropertyRecord>,
     job_key: &str,
     setup_id: &SetupId,
     job_name: &str,
-    losses: &mut Vec<LossNote>,
     unstated: &mut bool,
 ) -> Result<Option<StockRule>, CodecError> {
+    let Out { ir, losses } = out;
     let Some(stock_id) = first_link(stock) else {
         return Ok(None);
     };
@@ -1561,14 +1588,15 @@ fn stock_of(
     }
     let mut stock_unstated = false;
     emit_parameters(
-        ir,
+        &mut Out { ir, losses },
         props,
-        &skip,
-        &class,
-        id_key(stock.id()),
+        &ParameterNaming {
+            skip: &skip,
+            class: &class,
+            object_key: id_key(stock.id()),
+            prefix: "Stock.",
+        },
         &owner,
-        "Stock.",
-        losses,
         &mut stock_unstated,
     )?;
     if stock_unstated {
@@ -1770,18 +1798,20 @@ fn set_selection(picks: Vec<Picked>) -> Option<SetSelection> {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_parameters(
-    ir: &mut cadmpeg_ir::document::CadIr,
+    out: &mut Out<'_>,
     props: &[&PropertyRecord],
-    skip: &HashSet<String>,
-    class: &str,
-    object_key: &str,
+    naming: &ParameterNaming<'_>,
     owner: &cadmpeg_ir::process::groups::ProcessOwner,
-    prefix: &str,
-    losses: &mut Vec<LossNote>,
     unstated: &mut bool,
 ) -> Result<(), CodecError> {
+    let Out { ir, losses } = out;
+    let ParameterNaming {
+        skip,
+        class,
+        object_key,
+        prefix,
+    } = *naming;
     let expressions = expression_map(prop(props, "ExpressionEngine"));
     for property in props {
         if unreadable(property) {
@@ -2003,17 +2033,16 @@ fn text_definition() -> cadmpeg_ir::process::groups::ProcessDefinition {
     cadmpeg_ir::process::groups::ProcessDefinition::Computed
 }
 
-#[allow(clippy::too_many_arguments)]
 fn cut_mode(
     property: Option<&PropertyRecord>,
     class: &str,
-    ir: &mut cadmpeg_ir::document::CadIr,
+    out: &mut Out<'_>,
     object_key: &str,
     owner: &cadmpeg_ir::process::groups::ProcessOwner,
     name: &str,
-    losses: &mut Vec<LossNote>,
     unstated: &mut bool,
 ) -> Result<Option<Choice<CutMode>>, CodecError> {
+    let Out { ir, losses } = out;
     let Some(property) = property else {
         return Ok(None);
     };
