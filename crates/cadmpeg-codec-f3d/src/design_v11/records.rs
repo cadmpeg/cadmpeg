@@ -11,6 +11,7 @@ use cadmpeg_ir::native::NativeNamespace;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
+use crate::history_records::AsmHistory;
 use crate::ids::document_prefix;
 use crate::native::F3dNative;
 use crate::records::bodies::DesignBodyBinding;
@@ -62,6 +63,9 @@ macro_rules! declare_records {
             pub(super) design_configurations: Vec<DesignConfiguration>,
             /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
+            /// The native ids of the ASM history states that hold a body.
+            /// The records of a merged archive name none.
+            pub(super) body_states: BTreeSet<String>,
         }
 
         impl Records {
@@ -88,6 +92,7 @@ macro_rules! declare_records {
                         .arenas()
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
+                    body_states: BTreeSet::new(),
                 })
             }
         }
@@ -104,6 +109,12 @@ macro_rules! declare_records {
                     design_dimension_null_locus_pairs: native.design_dimension_null_locus_pairs,
                     design_configurations: native.design_configurations,
                     stored_histories: !native.asm_histories.is_empty(),
+                    body_states: native
+                        .asm_histories
+                        .iter()
+                        .flat_map(AsmHistory::body_states)
+                        .map(str::to_owned)
+                        .collect(),
                 }
             }
         }

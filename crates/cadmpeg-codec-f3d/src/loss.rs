@@ -441,7 +441,6 @@ pub(crate) enum F3dLossCode {
     FeatureStoredBodiesRecipeAbsent,
     FeatureHistoryBodyBounded,
     FeatureHistoryBodyUndecoded,
-    FeatureHistoryBodyConsumedWithheld,
     /// Later body changes retain a native operation after the linked feature history.
     FeatureBodyHistoryIncomplete,
     FeatureBodyHistoryOwnerUnresolved,
@@ -1744,7 +1743,6 @@ impl F3dLossCode {
             Self::FeatureStoredBodiesEmpty => "feature.stored-bodies-empty",
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
             Self::FeatureHistoryBodyUndecoded => "feature.history-body-undecoded",
-            Self::FeatureHistoryBodyConsumedWithheld => "feature.history-body-consumed-withheld",
             Self::FeatureBodyHistoryIncomplete => "feature.body-history-incomplete",
             Self::FeatureBodyHistoryOwnerUnresolved => "feature.body-history-owner-unresolved",
             Self::FeatureBodyHistoryUnread => "feature.body-history-unread",
@@ -3001,7 +2999,6 @@ impl F3dLossCode {
             | Self::FeatureStoredBodiesRecipeAbsent
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
-            | Self::FeatureHistoryBodyConsumedWithheld
             | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeatureOutputStateChainUnbound
@@ -3796,7 +3793,6 @@ impl F3dLossCode {
             | Self::FeatureStoredBodiesRecipeAbsent
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
-            | Self::FeatureHistoryBodyConsumedWithheld
             | Self::FeatureOwnedBodyPairingAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeatureOutputStateChainUnbound
@@ -4809,7 +4805,6 @@ mod tests {
                 "feature.stored-bodies-recipe-absent",
                 "feature.history-body-bounded",
                 "feature.history-body-undecoded",
-                "feature.history-body-consumed-withheld",
                 "feature.body-history-incomplete",
                 "feature.body-history-owner-unresolved",
                 "feature.body-history-unread",

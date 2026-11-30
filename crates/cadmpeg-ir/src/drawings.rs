@@ -14,6 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::assets::AssetId;
 use crate::design::options::NativeOptions;
 use crate::features::geometry::FinitePoint3;
 use crate::geometry::pcurve::PcurveNurbs;
@@ -588,9 +589,9 @@ pub struct Drawing {
     pub visible: Option<bool>,
     /// What this record is.
     pub definition: DrawingDefinition,
-    /// The records of the embedded files the source record names, in source
-    /// order: a template's file, a section's hatch patterns.
-    pub assets: Vec<Identity>,
+    /// The files the source record names, in source order: a template's
+    /// file, a section's hatch patterns.
+    pub assets: Vec<AssetId>,
     /// The native record this drawing was read from. Absent when the
     /// document holds none.
     #[serde(

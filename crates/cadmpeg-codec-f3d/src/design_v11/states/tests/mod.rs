@@ -42,8 +42,8 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 use super::{
     attach_bound, bind, held, history_owners, inherited_bodies, mark_current, marked, omitted,
     placed, plan, poses_assumed, project, resolve, role, step, stopped, tails_assumed, unresolved,
-    unstated, wants, Chain, Consumed, Entry, History, Kind, Marks, Plan, Planned, Reader, Role,
-    Rule, Scope, Tail, Tails,
+    unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks, Plan, Planned,
+    Reader, Role, Rule, Scope, Tail, Tails,
 };
 
 mod gaps_and_stops;
@@ -582,6 +582,7 @@ fn run_under(
         tails: &tails,
         pairs: &pairs,
         bindings: &[],
+        body_states: &BTreeSet::new(),
         losses: &mut losses,
     };
     stops.extend(
@@ -843,6 +844,42 @@ fn each_item_steps_the_history_that_stores_its_state() {
     assert_eq!(content(b).1.records.points, [point("x", 1.0)]);
     assert!(content(a).1.records.points.is_empty());
     assert_eq!(content(a).1.removed, [RecordRef::Point(point("y", 0.0).id)]);
+}
+
+#[test]
+fn a_body_before_the_first_item_of_a_history_is_charged() {
+    let design = design(&["a", "b"], "b", vec![body("1", None)]);
+    let stored = [Stored {
+        name: "BREP.x.smbh",
+        states: &[12, 13, 14],
+    }];
+    let (entries, _) = walk(
+        &design,
+        vec![bound(0, 13, Some(12)), bound(0, 14, Some(13))],
+        &stored,
+    );
+    let losses = |held: &[i64]| {
+        let held = held
+            .iter()
+            .map(|state| format!("f3d:asm:state#{state}"))
+            .collect();
+        unstated_starts(
+            &design.scope.definition,
+            &entries,
+            &histories(&stored),
+            &held,
+        )
+    };
+    assert!(losses(&[13, 14]).is_empty());
+    let [loss] = losses(&[12, 13, 14]).try_into().expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    for named in [
+        design.scope.definition.as_str(),
+        feature_id("a").as_str(),
+        "state 12 of BREP.x.smbh",
+    ] {
+        assert!(loss.message.contains(named), "{}", loss.message);
+    }
 }
 
 #[test]

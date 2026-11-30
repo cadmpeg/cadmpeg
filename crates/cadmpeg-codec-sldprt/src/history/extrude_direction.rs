@@ -316,7 +316,7 @@ pub(crate) fn retain_contradicted_directions(ir: &mut CadIr) -> Retained {
                 && !settlement.held.contains(&feature.id)
                 && reversed(feature.evaluation.definition())
         })
-        .map(label)
+        .map(|feature| label(feature.name.as_deref(), feature.id.as_str()))
         .collect();
     retained
 }
@@ -361,12 +361,9 @@ fn active_verdicts(
     verdicts
 }
 
-/// The feature's name and id, or its id where it has no name.
-pub(crate) fn label(feature: &Feature) -> String {
-    feature.name.as_ref().map_or_else(
-        || feature.id.as_str().to_owned(),
-        |name| format!("\"{name}\" ({})", feature.id.as_str()),
-    )
+/// The name and the id of a record, or its id where it has no name.
+pub(crate) fn label(name: Option<&str>, id: &str) -> String {
+    name.map_or_else(|| id.to_owned(), |name| format!("\"{name}\" ({id})"))
 }
 
 /// Settles the travel of each contradicted or confirmed model extrusion, and
@@ -390,7 +387,9 @@ fn settle_travel(
         let original = feature.evaluation.definition().clone();
         feature.evaluation.edit(|definition, _| settle(definition));
         if reversed(&original) {
-            retained.reversals.push(label(feature));
+            retained
+                .reversals
+                .push(label(feature.name.as_deref(), feature.id.as_str()));
             settlement.fallen.insert(feature.id.clone());
             set_unread(feature, true);
         } else if confirmed.contains(&feature.id) {
@@ -488,7 +487,7 @@ fn settle_configuration_reversals(
         .map(|(id, state)| (id.clone(), state.definition.clone()))
         .collect();
     for configuration in &mut ir.model.configurations {
-        let name = configuration_label(configuration);
+        let name = label(configuration.name.as_deref(), configuration.id.as_str());
         let is_active = configuration.active;
         let states = |extrusions| ConfigurationStates {
             configuration: name.clone(),
@@ -502,7 +501,10 @@ fn settle_configuration_reversals(
                 continue;
             }
             let feature = features.get(id).copied();
-            let extrusion = feature.map_or_else(|| id.as_str().to_owned(), label);
+            let extrusion = label(
+                feature.and_then(|feature| feature.name.as_deref()),
+                id.as_str(),
+            );
             let verdict = active_verdicts.get(id).copied();
             if fallen.contains(id) || verdict == Some(false) {
                 retain(&mut state.definition);
@@ -542,16 +544,6 @@ fn reversed(definition: &FeatureDefinition) -> bool {
             direction: ExtrudeDirection::ReversedProfileNormal {},
             ..
         }
-    )
-}
-
-/// The configuration's name and id, or its id where it has no name.
-pub(crate) fn configuration_label(
-    configuration: &cadmpeg_ir::features::parameters::DesignConfiguration,
-) -> String {
-    configuration.name.as_ref().map_or_else(
-        || configuration.id.as_str().to_owned(),
-        |name| format!("\"{name}\" ({})", configuration.id.as_str()),
     )
 }
 

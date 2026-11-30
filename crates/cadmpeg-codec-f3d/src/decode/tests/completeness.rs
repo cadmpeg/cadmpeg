@@ -457,7 +457,6 @@ fn reverse_shape_requires_resolved_bodies() {
 fn product_feature_definitions_require_neutral_reference_ids() {
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::ids::OccurrenceId;
-    use cadmpeg_ir::products::JointId;
 
     assert!(!feature_definition_is_incomplete(
         &FeatureDefinition::Operation(FeatureOperation::InsertComponent {
@@ -466,12 +465,9 @@ fn product_feature_definitions_require_neutral_reference_ids() {
         })
     ));
     assert!(!feature_definition_is_incomplete(
-        &FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {
-            joint: JointId::mint("model:test:joint#assembly").expect("identity grammar"),
-        })
+        &FeatureDefinition::Operation(FeatureOperation::AssemblyJoint {})
     ));
     assert!(OccurrenceId::mint(String::new()).is_err());
-    assert!(JointId::mint(String::new()).is_err());
 }
 
 #[test]

@@ -58,7 +58,8 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
             ctx,
             &mut ir,
             DecodeDepth::Design,
-            &crate::design_v11::Members::default(),
+            &[],
+            &std::collections::HashMap::new(),
             None,
             &mut losses,
         )

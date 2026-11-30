@@ -6,9 +6,10 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 
 use super::{
     marker_is_construction, project_marker_backed_sketches, HeldMarkerGeometry,
@@ -246,21 +247,23 @@ fn projection(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("fixture fits service policy");
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut held,
-        },
-        MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut losses,
-    )
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        project_marker_backed_sketches(
+            &ctx,
+            read_nodes,
+            &mut sketches,
+            MarkerSketchEntities {
+                projected: &mut entities,
+                held: &mut held,
+            },
+            MarkerSources {
+                histories: &histories,
+                lanes: &lanes,
+                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+            },
+            &mut losses,
+        )
+    })
     .expect("projection fits service policy");
     (kind, marker_id, entities, held, losses)
 }

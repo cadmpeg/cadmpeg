@@ -2,18 +2,19 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement, SketchProfiles,
+};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId, SketchFeatureBinding,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::records::{FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 
@@ -89,7 +90,6 @@ fn sketch(id: &SketchId, name: &str, profiles: Vec<Vec<SketchEntityUse>>) -> Ske
         id: id.clone(),
         name: Some(name.into()),
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -168,8 +168,7 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
             SketchFeatureBinding::Planar(Some(marker_id.clone())),
         ),
     ];
-    let parameters = [DesignParameter {
-        product_definition: None,
+    let parameters = [Parameter {
         id: ParameterId::mint("synthetic:test:id#a-diameter").unwrap(),
         owner: Some(features[0].id.clone()),
         ordinal: 0,
@@ -177,7 +176,7 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
         expression: format!("<MOD-DIAM>{}", 2.0 * RADIUS),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(2.0 * RADIUS).unwrap())),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -188,19 +187,21 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
     builder.note(&stream_id, &stream, 2, Some("profile"));
     let mut annotations = builder.build();
 
-    bind_sketch_profiles(
-        &mut features,
-        SketchArenas {
-            sketches: &mut sketches,
-            sketch_entities: &mut entities,
-            sketch_constraints: &mut Vec::new(),
-            annotations: &mut annotations,
-        },
-        &parameters,
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &ExactProfiles::default(),
-    );
+    crate::test_support::design_read::on_nodes(&mut features, |read_nodes| {
+        bind_sketch_profiles(
+            read_nodes,
+            SketchArenas {
+                sketches: &mut sketches,
+                sketch_entities: &mut entities,
+                sketch_constraints: &mut Vec::new(),
+                annotations: &mut annotations,
+            },
+            &parameters,
+            std::slice::from_ref(&history),
+            std::slice::from_ref(&lane),
+            &ExactProfiles::default(),
+        );
+    });
 
     assert!(matches!(
         features[0].evaluation.definition(),

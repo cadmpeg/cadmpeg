@@ -30,6 +30,7 @@ pub(crate) mod patterns;
 pub(crate) mod position;
 pub(crate) mod primitives;
 pub(crate) mod scope;
+pub(crate) mod scope_joint;
 pub(crate) mod sheet_metal;
 pub(crate) mod silhouette_split;
 pub(crate) mod split_face;

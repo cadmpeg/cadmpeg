@@ -1114,27 +1114,26 @@ fn component_local_ids(components: &[FeatureInputComponentPathEntry]) -> String 
 }
 
 /// Retain component-reference sweep paths without flattening their instances.
-pub(crate) fn project_sweep_reference_paths(
-    features: &mut [cadmpeg_ir::features::Feature],
+/// The path that the reference-curve component of a sweep names.
+#[derive(Clone, PartialEq)]
+pub(crate) struct SweepReferencePath {
+    /// The component's own key.
+    native: String,
+    /// The records of the features that the component's path names.
+    records: Vec<String>,
+}
+
+/// The reference path of each sweep that every lane states alike, by the
+/// sweep's record.
+pub(crate) fn sweep_reference_paths(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) {
-    use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::FeatureId;
+) -> HashMap<String, SweepReferencePath> {
     let history_features = histories
         .iter()
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
-    let mut feature_ids = HashMap::<String, Option<FeatureId>>::new();
-    for feature in features.iter() {
-        if let Some(native) = &feature.native_ref {
-            feature_ids
-                .entry(native.clone())
-                .and_modify(|id| *id = None)
-                .or_insert_with(|| Some(feature.id.clone()));
-        }
-    }
-    let mut votes = HashMap::<String, Vec<Option<(PathRef, Vec<FeatureId>)>>>::new();
+    let mut votes = HashMap::<String, Vec<Option<SweepReferencePath>>>::new();
     for lane in lanes {
         let mut classes = lane
             .classes
@@ -1210,7 +1209,7 @@ pub(crate) fn project_sweep_reference_paths(
                         let Some(Some(components)) = candidates.pop() else {
                             return None;
                         };
-                        let mut dependencies = Vec::new();
+                        let mut records = Vec::new();
                         let terminal = component_path_terminal_feature(
                             &components,
                             history_features.iter().copied(),
@@ -1231,9 +1230,7 @@ pub(crate) fn project_sweep_reference_paths(
                                     };
                                     if component_feature_precedes(source.into(), (*feature).into())
                                     {
-                                        if let Some(Some(id)) = feature_ids.get(&id) {
-                                            dependencies.push(id.clone());
-                                        }
+                                        records.push(id);
                                     }
                                 }
                             }
@@ -1241,7 +1238,7 @@ pub(crate) fn project_sweep_reference_paths(
                         let native = format!(
                             "sldprt:feature-input:component-reference-curve:{lane_key}:{wrapper}"
                         );
-                        generated.push((PathRef::Native(native), dependencies));
+                        generated.push(SweepReferencePath { native, records });
                     }
                 }
                 let direct = declared_prefix.filter(|prefix| (start..end).contains(prefix));
@@ -1251,22 +1248,20 @@ pub(crate) fn project_sweep_reference_paths(
                     }
                     if let Some(source) = component_profile_source_at(payload, prefix) {
                         if let Some(producer) = sweep_source_feature(source, feature, histories) {
-                            let dependencies = feature_ids
-                                .get(&producer.id)
-                                .and_then(Option::as_ref)
-                                .cloned()
-                                .into_iter()
-                                .collect();
+                            let records = vec![producer.id.clone()];
                             let native = format!(
                                 "sldprt:feature-input:component-reference-curve:{lane_key}:{class_offset}"
                             );
-                            return Some((PathRef::Native(native), dependencies));
+                            return Some(SweepReferencePath { native, records });
                         }
                     }
                     let native = format!(
                         "sldprt:feature-input:component-reference-curve:{lane_key}:{class_offset}"
                     );
-                    return Some((PathRef::Native(native), Vec::new()));
+                    return Some(SweepReferencePath {
+                        native,
+                        records: Vec::new(),
+                    });
                 }
                 if generated.len() == 1 {
                     generated.pop()
@@ -1277,23 +1272,43 @@ pub(crate) fn project_sweep_reference_paths(
             votes.entry(feature.id.clone()).or_default().push(observed);
         }
     }
+    votes
+        .into_iter()
+        .filter_map(|(sweep, choices)| {
+            let first = choices.first()?.clone()?;
+            (choices.len() == lanes.len()
+                && choices.iter().all(|choice| choice.as_ref() == Some(&first)))
+            .then_some((sweep, first))
+        })
+        .collect()
+}
+
+pub(crate) fn project_sweep_reference_paths(
+    features: &mut [cadmpeg_ir::features::Feature],
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) {
+    use cadmpeg_ir::features::profiles::PathRef;
+    use cadmpeg_ir::features::FeatureId;
+    let mut feature_ids = HashMap::<String, Option<FeatureId>>::new();
+    for feature in features.iter() {
+        if let Some(native) = &feature.native_ref {
+            feature_ids
+                .entry(native.clone())
+                .and_modify(|id| *id = None)
+                .or_insert_with(|| Some(feature.id.clone()));
+        }
+    }
+    let paths = sweep_reference_paths(histories, lanes);
     for feature in features {
-        let Some(native) = feature.native_ref.as_deref() else {
+        let Some(SweepReferencePath { native, records }) = feature
+            .native_ref
+            .as_deref()
+            .and_then(|native| paths.get(native))
+        else {
             continue;
         };
-        let Some(choices) = votes.get(native) else {
-            continue;
-        };
-        if choices.len() != lanes.len() {
-            continue;
-        }
-        let Some(Some(first)) = choices.first() else {
-            continue;
-        };
-        if choices.iter().any(|choice| choice.as_ref() != Some(first)) {
-            continue;
-        }
-        let (path, dependencies) = first;
+        let path = PathRef::Native(native.clone());
         let mut bound = false;
         feature.evaluation.edit(|definition, _| {
             if let FeatureDefinition::Operation(FeatureOperation::Sweep { path: slot, .. }) =
@@ -1306,7 +1321,10 @@ pub(crate) fn project_sweep_reference_paths(
             }
         });
         if bound {
-            for dependency in dependencies {
+            for dependency in records
+                .iter()
+                .filter_map(|record| feature_ids.get(record)?.as_ref())
+            {
                 if dependency != &feature.id {
                     feature.dependencies.insert(dependency.clone());
                 }

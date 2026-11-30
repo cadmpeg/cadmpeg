@@ -145,7 +145,19 @@ pub(crate) fn recovers_techdraw_page_template_and_view_graph() {
             }]
         })
     );
-    assert_eq!(drawing(&result, "Template").assets.len(), 1);
+    let [file] = result.ir().model.assets.as_slice() else {
+        panic!("the template's file");
+    };
+    assert_eq!(
+        drawing(&result, "Template").assets,
+        std::slice::from_ref(&file.id)
+    );
+    assert_eq!(
+        file.media_type
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("image/svg+xml")
+    );
     assert_eq!(
         definition(&result, "View"),
         cadmpeg_core::json!({

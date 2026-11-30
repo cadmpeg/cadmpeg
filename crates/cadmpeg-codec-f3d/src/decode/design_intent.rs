@@ -13,7 +13,7 @@ use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::parameters::DesignParameter;
 use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::geometry::Surface;
-use cadmpeg_ir::products::{AssemblyJoint, Occurrence};
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};
@@ -27,6 +27,7 @@ use crate::container::{self, ContainerScan};
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::history_records::AsmHistory;
 use crate::native::F3dNative;
+use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::{
     bodies::DesignBodyBounds,
     canvas::DesignCanvasImage,
@@ -77,7 +78,7 @@ pub(super) struct DesignInputs<'a> {
 /// Product structure that Design features name.
 pub(super) struct DesignProducts<'a> {
     pub(super) occurrences: &'a [Occurrence],
-    pub(super) assembly_joints: &'a [AssemblyJoint],
+    pub(super) joints: &'a [ScopeJoint],
     pub(super) definitions: &'a [cadmpeg_ir::products::ProductDefinition],
     pub(super) component_definitions_by_record:
         &'a std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::ProductDefinitionId>,
@@ -124,7 +125,9 @@ pub(crate) struct DesignIntentFailure {
 /// Native Design records that phase 2 produces.
 #[derive(Debug, Default)]
 pub(super) struct DesignNative {
-    pub(super) history_body_consumers: crate::history::history_bodies::ConsumerContext,
+    pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
+    /// The ASM history of each parameter scope that binds one, by scope id.
+    pub(super) scope_histories: std::collections::HashMap<String, String>,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
     persistent_references: Vec<PersistentReference>,
@@ -186,7 +189,8 @@ impl DesignNative {
     /// Record headers join the phase-1 headers.
     pub(super) fn store(self, native: &mut F3dNative) {
         let Self {
-            history_body_consumers: _,
+            body_history_tails: _,
+            scope_histories: _,
             asm_histories,
             asm_face_boundaries,
             persistent_references,
@@ -283,7 +287,6 @@ impl DesignNative {
 #[derive(Debug, Default)]
 pub(super) struct DesignModel {
     pub(super) features: Vec<Feature>,
-    pub(super) history_bodies: Vec<cadmpeg_ir::history_body::HistoryBody>,
     pub(super) parameters: Vec<DesignParameter>,
     /// Canvas and decal assets that the geometry assets do not hold yet.
     pub(super) assets: Vec<Asset>,
@@ -297,14 +300,12 @@ impl DesignModel {
     pub(super) fn store(self, model: &mut Model) {
         let Self {
             features,
-            history_bodies,
             parameters,
             assets,
             feature_input_topologies,
             feature_result_topologies,
         } = self;
         model.features = features;
-        model.history_bodies = history_bodies;
         model.parameters = parameters;
         model.assets.extend(assets);
         model.feature_input_topologies = feature_input_topologies;
@@ -753,7 +754,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_sheet_metal_settings,
         &design.asm_histories,
     );
-    let mut derived_snapshots = crate::history::history_bodies::derived_base_snapshots(
+    crate::history::history_bodies::derived_base_snapshots(
         ctx,
         scan,
         &mut design.design_parameter_scopes,
@@ -975,25 +976,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .iter()
         .map(|feature| &feature.id)
         .collect::<std::collections::HashSet<_>>();
-    derived_snapshots.retain(|snapshot| {
-        snapshot
-            .produced_by
-            .as_ref()
-            .is_some_and(|id| feature_ids.contains(id))
-    });
-    let snapshot_ids = derived_snapshots
-        .iter()
-        .map(|snapshot| &snapshot.id)
-        .collect::<std::collections::HashSet<_>>();
     for scope in &mut design.design_parameter_scopes {
+        if feature_ids.contains(&crate::ids::neutral_feature_id(scope)) {
+            continue;
+        }
         if let Some(source) = &mut scope.derived_base_source {
-            if source
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| !snapshot_ids.contains(&snapshot.history_body))
-            {
-                source.snapshot = None;
-            }
+            source.snapshot = None;
         }
     }
     let loft_result_kinds = crate::history::history_bodies::loft_result_kinds(
@@ -1005,9 +993,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             histories: &design.asm_histories,
             bindings: &scope_histories,
             primary_brep: geometry.primary_brep,
-            groups: &design.design_construction_operand_groups,
-            operands: &design.design_body_recipe_operands,
-            recipes: &prereqs.construction_recipes,
         },
         &mut losses,
     );
@@ -1094,26 +1079,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut model.feature_result_topologies,
         (tool_results, replaced_tools),
     ));
-    // After the body selections: a Split names its input-state bodies there.
-    let (history_bodies, remaining_work) = crate::history::history_bodies::fill(
-        ctx,
-        scan,
-        crate::history::history_bodies::Inputs {
-            features: &model.features,
-            scopes: &design.design_parameter_scopes,
-            histories: &design.asm_histories,
-            bindings: &scope_histories,
-            primary_brep: geometry.primary_brep,
-            groups: &design.design_construction_operand_groups,
-            operands: &design.design_body_recipe_operands,
-            recipes: &prereqs.construction_recipes,
-        },
-        geometry.bodies,
-        derived_snapshots,
-        &mut losses,
-    )?;
-    model.history_bodies = history_bodies;
-    design.history_body_consumers.remaining_work = remaining_work;
     crate::history::body_writers::attach(
         &model.features,
         (&design.design_parameter_scopes, &design.asm_histories),
@@ -1517,7 +1482,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     losses.extend(target_losses);
     crate::history::extrude_target::arena(&mut model.features, &targets);
-    design.history_body_consumers.tails = crate::history::body_history_tail::collect(
+    design.body_history_tails = crate::history::body_history_tail::collect(
         &model.features,
         &design.asm_histories,
         &bound_outputs.placements,
@@ -1655,18 +1620,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         })
         .map(|scope| scope.id.as_str())
         .collect::<std::collections::BTreeSet<_>>();
-    let bound_now = products
-        .assembly_joints
-        .iter()
-        .filter(|joint| {
-            !joint
-                .native_ref
-                .as_deref()
-                .is_some_and(|scope| bound_at_merge.contains(scope))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    crate::design::assembly::bind_assembly_joint_features(&mut model.features, &bound_now);
+    crate::design::assembly::bind_assembly_joint_features(
+        &mut model.features,
+        products
+            .joints
+            .iter()
+            .filter(|joint| !bound_at_merge.contains(joint.scope.as_str())),
+    );
     crate::history::input_topologies::retain_selected_edge_geometry(
         inputs.ctx,
         &model.features,
@@ -1700,7 +1660,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design
         .design_record_headers
         .retain(|header| !phase_one_headers.contains(header.id.as_str()));
-    design.history_body_consumers.bindings = scope_histories;
+    design.scope_histories = scope_histories;
     Ok(DesignOutputs {
         native: design,
         model,

@@ -663,6 +663,19 @@ impl Arrangement {
             .map_err(|reason| *reason)
     }
 
+    /// The edge of each piece of `entity`, in piece order: pieces that run
+    /// along each other have one edge, and a piece that bounds no face of
+    /// the curves that are read has none.
+    ///
+    /// # Errors
+    ///
+    /// The entity is no curve that is read, or the sketch has no faces, as
+    /// [`Self::faces`] says.
+    pub fn borders(&self, entity: &SketchEntityId) -> Projected<&[Option<usize>]> {
+        let curve = self.slot(entity)?;
+        Ok(&self.faces()?.pieces[curve])
+    }
+
     /// Whether the curves that are not read bound no face: each is open and
     /// clear of every other curve.
     fn unread_bounds_nothing(&self) -> bool {

@@ -469,7 +469,7 @@ fn bounded_width(
 fn bend_radius(
     stored: Option<f64>,
     source: &mut Source<'_>,
-) -> Result<Option<Dimension<PositiveLength>>, ParameterId> {
+) -> Result<Option<Dimension<NonNegativeLength>>, ParameterId> {
     let parameter = source.role("BendRadius", &ValueKind::Quantity(Quantity::LENGTH));
     if let Some(parameter) = parameter {
         return if states(parameter, |value| value == 0.0) {
@@ -478,7 +478,10 @@ fn bend_radius(
             Ok(Some(Dimension::Parameter(parameter.id.clone())))
         };
     }
-    let radius = stored.and_then(PositiveLength::new).map(Dimension::Literal);
+    let radius = stored
+        .filter(|value| *value > 0.0)
+        .and_then(NonNegativeLength::new)
+        .map(Dimension::Literal);
     if radius.is_none() {
         source.unstated("the bend radius");
     }
@@ -583,7 +586,14 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
             let gap = value(gap_owner_record_index, "the gap");
             let length = value(length_owner_record_index, "the length");
             match stored.gap_form {
-                Some(DesignHemGapForm::Flat) => HemForm::Flat { length, gap },
+                Some(DesignHemGapForm::Flat) => HemForm::Flat {
+                    length,
+                    gap: gap.map(|gap| match gap {
+                        Dimension::Literal(gap) => Dimension::Literal(gap.into()),
+                        Dimension::Parameter(gap) => Dimension::Parameter(gap),
+                        Dimension::Negated(gap) => Dimension::Negated(gap),
+                    }),
+                },
                 Some(DesignHemGapForm::Open) => HemForm::Open { length, gap },
                 None => {
                     for (name, value) in [
