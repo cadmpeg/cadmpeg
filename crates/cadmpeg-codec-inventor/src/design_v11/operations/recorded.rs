@@ -20,7 +20,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, ContourSide, Extent, ExtrudeOrigin, Operation, PathRead, PlaneSource,
+    BodyBoolean, CombineOp, ContourSide, Extent, ExtrudeOrigin, Operation, PlaneSource,
     PlaneTarget, SplitTool, Termination, TrimSide,
 };
 
@@ -210,7 +210,7 @@ fn project(operation: &Operation, sketches: SketchData<'_>) -> Projected<Feature
                 Some(profile),
                 sketches,
             )?),
-            path: path_selection(path)?,
+            path: selections::path_read(path)?,
             controls: new::SweepControls {
                 orientation: None,
                 twist: None,
@@ -400,10 +400,6 @@ fn legacy_boolean(op: BodyBoolean) -> LegacyBoolean {
         BodyBoolean::Join => LegacyBoolean::Join,
         BodyBoolean::Intersect => LegacyBoolean::Intersect,
     }
-}
-
-fn path_selection(path: &PathRead) -> Projected<cadmpeg_ir::design::selection::OrderedSelection> {
-    selections::path_read(path)
 }
 
 fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {

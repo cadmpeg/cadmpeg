@@ -93,7 +93,8 @@ fn selected_path_curves_keep_source_order_at_the_input_state() {
         sketch,
         curves: curves.to_vec().try_into().expect("curves"),
     };
-    let selected = path(&source).expect("selected path");
+    let read = crate::feature::operation::Operation::path_of(&source).expect("path read");
+    let selected = path_read(&read).expect("selected path");
     assert_eq!(selected.at, Anchor::Input);
     let Picks::Named(members) = selected.picks else {
         panic!("named path members");
@@ -116,10 +117,9 @@ fn selected_path_curves_keep_source_order_at_the_input_state() {
 #[test]
 fn native_path_keeps_the_complete_operand_at_the_input_state() {
     let text = "inventor:pmdc:property#path";
-    let selected = path(&cadmpeg_ir::features::profiles::PathRef::Native(
-        text.to_owned(),
-    ))
-    .expect("native path");
+    let source = cadmpeg_ir::features::profiles::PathRef::Native(text.to_owned());
+    let read = crate::feature::operation::Operation::path_of(&source).expect("path read");
+    let selected = path_read(&read).expect("native path");
     assert_eq!(selected.at, Anchor::Input);
     assert!(matches!(selected.picks, Picks::Unread));
     assert_eq!(
