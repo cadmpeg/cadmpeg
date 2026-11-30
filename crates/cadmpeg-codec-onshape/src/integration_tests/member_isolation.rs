@@ -480,7 +480,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
             .get(&sketch)
             .unwrap()
             .fields()
-            .get("placement"),
+            .get("plane"),
         Some(&cadmpeg_ir::Exactness::Derived)
     );
     let feature = crate::reader::id("feature", "drawn-profile");

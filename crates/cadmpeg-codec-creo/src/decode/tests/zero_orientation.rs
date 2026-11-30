@@ -510,7 +510,6 @@ fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
                     .expect("source cylinder"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         )
     })
@@ -559,7 +558,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid CylinderSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
@@ -575,7 +573,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid ConeSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#33".to_string()).expect("identity grammar"),
@@ -589,7 +586,6 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
                 .expect("valid SphereSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         },
     ]);
     let full_turn = PositiveAngle::new(std::f64::consts::TAU).expect("valid test fixture");
@@ -847,7 +843,6 @@ fn named_revolve_transfers_profile_axis() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -887,7 +882,6 @@ fn named_extrude_with_evaluated_body_is_new_body() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -921,7 +915,6 @@ fn schema_numbered_extrude_with_evaluated_body_is_new_body() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 

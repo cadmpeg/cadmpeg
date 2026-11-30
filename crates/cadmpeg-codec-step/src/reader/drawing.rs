@@ -92,14 +92,24 @@ struct Placement2 {
     x_axis: [f64; 2],
 }
 
+/// What later passes need of the drawings.
+#[derive(Default)]
+pub(super) struct Outcome {
+    /// Mapped items whose claim by the product stage is withdrawn, because no
+    /// drawing states where they are.
+    pub(super) released: BTreeSet<u64>,
+    /// The lower-left corner of each sheet in the coordinates of its items, in
+    /// millimetres, where it is read.
+    pub(super) corners: BTreeMap<u64, [f64; 2]>,
+}
+
 struct Reader<'a> {
     exchange: &'a Exchange,
     geometry: &'a GeometryData,
     products: &'a BTreeMap<u64, ProductDefinitionId>,
     ctx: &'a DecodeContext<'a>,
     claims: HashSet<u64>,
-    /// Mapped items that the product stage claims and no drawing states.
-    released: BTreeSet<u64>,
+    outcome: Outcome,
     losses: Vec<LossNote>,
     /// The products that each shape representation is the shape of.
     shapes: BTreeMap<u64, BTreeSet<ProductDefinitionId>>,
@@ -109,22 +119,21 @@ struct Reader<'a> {
     sizes: BTreeMap<u64, Vec<(u64, Option<u64>)>>,
 }
 
-/// Decode the drawing structure. The value is the mapped items whose claim by
-/// the product stage is withdrawn, because no drawing states where they are.
+/// Decode the drawing structure.
 pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
     products: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
-) -> Result<StageOutcome<BTreeSet<u64>>, CodecError> {
+) -> Result<StageOutcome<Outcome>, CodecError> {
     let mut reader = Reader {
         exchange,
         geometry,
         products,
         ctx,
         claims: HashSet::new(),
-        released: BTreeSet::new(),
+        outcome: Outcome::default(),
         losses: Vec::new(),
         shapes: BTreeMap::new(),
         hidden: BTreeSet::new(),
@@ -160,7 +169,7 @@ pub(super) fn decode(
         .drawings
         .extend(drawings.into_iter().map(|(_, drawing)| drawing));
     Ok(StageOutcome {
-        value: reader.released,
+        value: reader.outcome,
         claims: reader.claims,
         losses: reader.losses,
         notes: Vec::new(),
@@ -347,7 +356,7 @@ impl<'a> Reader<'a> {
                 strokes.push(item);
             } else {
                 if record.partial("MAPPED_ITEM").is_some() {
-                    self.released.insert(item);
+                    self.outcome.released.insert(item);
                 }
                 unstated.push(format!("item #{item}"));
             }
@@ -582,6 +591,9 @@ impl<'a> Reader<'a> {
             Some((_, corner)) => Some(corner),
             None => (!self.sizes.contains_key(&id)).then_some([0.0; 2]),
         };
+        self.outcome
+            .corners
+            .extend(corner.map(|corner| (id, corner)));
         let mut placed = Vec::new();
         for item in items.iter().filter_map(ValueExt::reference) {
             if let Some(view) = self.view_id(item) {
@@ -598,7 +610,7 @@ impl<'a> Reader<'a> {
             match self.placed_view(item, unit, corner)? {
                 Some(listed) => {
                     if listed.position.is_none() {
-                        self.released.insert(item);
+                        self.outcome.released.insert(item);
                         unstated.push(format!("position of item #{item}"));
                     } else {
                         self.claims.insert(item);
@@ -610,7 +622,7 @@ impl<'a> Reader<'a> {
                         .record(item)
                         .and_then(|item| item.partial("MAPPED_ITEM"));
                     if mapped.is_some() {
-                        self.released.insert(item);
+                        self.outcome.released.insert(item);
                     }
                     unstated.push(format!("item #{item}"));
                 }

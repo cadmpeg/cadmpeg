@@ -34,7 +34,6 @@ fn rectangle() -> CadIr {
         id,
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(basis)),
         source_object: None,
-        native_ref: None,
     });
     ir
 }
@@ -532,7 +531,6 @@ fn free_curve_duplicating_a_written_parameter_curve_has_an_export_loss() {
         ),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     });
     let topology_edge = ir.geometry.coedges[0].edge.clone();
     let mut duplicate = ir

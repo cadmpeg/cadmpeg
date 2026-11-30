@@ -117,9 +117,16 @@
       "step": {
         "unknowns": [
           {
-            "id": "step:data:draughting_model#10",
+            "id": "step:data:annotation_plane#9",
             "links": [
               "step:presentation:pmi#8"
+            ]
+          },
+          {
+            "id": "step:data:draughting_model#10",
+            "links": [
+              "step:presentation:pmi#8",
+              "step:data:annotation_plane#9"
             ]
           }
         ]
@@ -185,9 +192,9 @@
   },
   "report": {
     "coverage": {
-      "bytes_named_opaque": 52,
+      "bytes_named_opaque": 106,
       "bytes_structural": 288,
-      "bytes_typed": 474,
+      "bytes_typed": 420,
       "bytes_unclassified": 0,
       "data_sections": 1,
       "entity_instances": 10
@@ -231,6 +238,24 @@
           }
         },
         "count": 1,
+        "message": "preserved 1 ANNOTATION_PLANE instance(s) as named opaque STEP records",
+        "provenance": {
+          "format": "step",
+          "offset": 680,
+          "tag": "ANNOTATION_PLANE"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "decode.opaque-record-preserved",
+            "kind": "record_not_typed",
+            "namespace": "step"
+          }
+        },
+        "count": 1,
         "message": "preserved 1 DRAUGHTING_MODEL instance(s) as named opaque STEP records",
         "provenance": {
           "format": "step",
@@ -241,7 +266,7 @@
       }
     ],
     "notes": [
-      "byte accounting: 288 structural, 474 typed, 52 named opaque, 0 unclassified"
+      "byte accounting: 288 structural, 420 typed, 106 named opaque, 0 unclassified"
     ],
     "transfer": {
       "geometry_transferred": false,
@@ -261,6 +286,17 @@
     "decode_digest": "49213178822fd9269a633a6320446e1b933350f73f2bf5a8f7116f8648788a6a",
     "file_digests": {},
     "retained_records": {
+      "step:data:annotation_plane#9": {
+        "bytes": {
+          "data": "Izk9QU5OT1RBVElPTl9QTEFORSgnZnJvbnQgYW5ub3RhdGlvbiBwbGFuZScsIzYsKCM4KSk7",
+          "kind": "inline"
+        },
+        "offset": 680,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
       "step:data:draughting_model#10": {
         "bytes": {
           "data": "IzEwPURSQVVHSFRJTkdfTU9ERUwoJ1BNSSBwcmVzZW50YXRpb24nLCgjOCwjOSksIzIpOw==",

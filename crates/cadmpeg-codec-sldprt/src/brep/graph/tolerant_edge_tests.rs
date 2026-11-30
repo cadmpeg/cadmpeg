@@ -120,7 +120,6 @@ fn plane(id: &str) -> Surface {
             )
             .expect("a plane"),
         )),
-        native_ref: None,
     }
 }
 
@@ -316,7 +315,6 @@ fn cylinder(id: &str) -> Surface {
             )
             .expect("a cylinder"),
         )),
-        native_ref: None,
     }
 }
 
@@ -406,7 +404,6 @@ fn a_bounded_sp_curve_on_a_b_surface_resolves_its_knot_lines() {
         id: SurfaceId::mint("sldprt:brep:surf#100").expect("identity grammar"),
         source_object: None,
         geometry: crate::test_support::surfaces::ridged(),
-        native_ref: None,
     });
     let emitted = HashMap::from([(200, 100)]);
     attach(&mut out, &carrier, &emitted);

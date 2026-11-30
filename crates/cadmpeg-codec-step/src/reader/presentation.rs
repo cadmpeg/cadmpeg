@@ -35,6 +35,7 @@ use super::{decode_text, string_text};
 pub(super) fn decode(
     exchange: &Exchange,
     topology: &TopologyData,
+    callouts: &BTreeMap<u64, u64>,
     ir: &mut CadIr,
     product_definition_ids_by_source: &BTreeMap<u64, Vec<ProductDefinitionId>>,
     ctx: &DecodeContext<'_>,
@@ -99,6 +100,7 @@ pub(super) fn decode(
             .iter()
             .map(|item| item.id.as_str())
             .collect::<std::collections::BTreeSet<_>>(),
+        callouts,
     };
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
     let mut hidden_style_ids = BTreeSet::new();
@@ -407,7 +409,6 @@ pub(super) fn decode(
                 base_color: Some(color),
                 textures: Vec::new(),
                 properties: BTreeMap::new(),
-                native_ref: None,
             });
             appearance_ids.insert(appearance_key, id.clone());
             id
@@ -935,6 +936,8 @@ fn presentation_item_one(
         };
     };
     let has = |name: &str| record.partial(name).is_some();
+    let callout = entity_ids.callouts.get(&id).copied();
+    let annotation = ids::presentation(kind!("pmi"), callout.unwrap_or(id));
     if has("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
         && entity_ids
             .occurrences
@@ -948,13 +951,12 @@ fn presentation_item_one(
             || partial.name == "DATUM_SYSTEM"
             || partial.name.starts_with("DIMENSIONAL_")
             || partial.name.ends_with("_TOLERANCE")
-            || super::pmi::is_presentation_annotation(&partial.name))
-            && entity_ids
-                .pmi
-                .contains(ids::presentation(kind!("pmi"), id).as_str())
+            || super::pmi::is_presentation_annotation(&partial.name)
+            || super::pmi::is_callout_name(&partial.name))
+            && entity_ids.pmi.contains(annotation.as_str())
     }) {
         PresentationItem::Pmi {
-            annotation: PmiId::from(ids::presentation(kind!("pmi"), id)),
+            annotation: PmiId::from(annotation),
         }
     } else if (has("TRIANGULATED_FACE")
         || has("COMPLEX_TRIANGULATED_FACE")
@@ -983,6 +985,8 @@ struct EntityIds<'a> {
     products: &'a BTreeMap<u64, Vec<ProductDefinitionId>>,
     occurrences: BTreeSet<&'a str>,
     pmi: BTreeSet<&'a str>,
+    /// Each annotation occurrence and the callout it is part of.
+    callouts: &'a BTreeMap<u64, u64>,
     tessellations: BTreeSet<&'a str>,
 }
 

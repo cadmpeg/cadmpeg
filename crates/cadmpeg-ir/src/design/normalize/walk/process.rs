@@ -87,7 +87,10 @@ impl Walk for StockRule {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
         match self {
             Self::RelativeCylinder(offsets) => offsets.walk(into),
-            Self::Solid(selection) => selection.walk(into),
+            Self::Solid {
+                selection,
+                placement: _,
+            } => selection.walk(into),
             Self::Relative(_) | Self::Fixed { .. } | Self::PreviousSetup(_) | Self::Native(_) => {
                 Ok(())
             }

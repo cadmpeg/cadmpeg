@@ -70,7 +70,7 @@ use self::v11::sketches::{
 use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
 
-mod cell_content;
+pub(crate) mod cell_content;
 mod extrude;
 mod first_feature;
 mod offset_parameters;

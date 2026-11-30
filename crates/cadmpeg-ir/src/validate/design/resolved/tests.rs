@@ -76,26 +76,6 @@ fn a_resolved_state_is_closed_over_ids_in_no_topology() {
         &ir,
         "references test:design:point#ghost, which the state does not hold",
     );
-
-    let mut ir = document();
-    let mut vertex = ir.geometry.vertices[0].clone();
-    vertex.native_ref = Some("absent:vertex#0".to_owned());
-    let point = ir
-        .geometry
-        .points
-        .iter()
-        .find(|point| point.id == vertex.point)
-        .unwrap()
-        .clone();
-    let content = ir.design.evaluations[0].content.as_mut().unwrap();
-    content.base = StateBase::Empty;
-    content.delta.records.vertices.push(vertex);
-    content.delta.records.points.push(point);
-    let closure: Vec<_> = design_findings(&ir)
-        .into_iter()
-        .filter(|finding| finding.message.contains("which the state does not hold"))
-        .collect();
-    assert!(closure.is_empty(), "{closure:#?}");
 }
 
 /// The baseline with configuration `configuration` overriding feature

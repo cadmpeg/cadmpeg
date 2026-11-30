@@ -199,6 +199,8 @@ pub(crate) enum FreecadLossCode {
     /// A sketch relation states a curve for a point whose position the curve
     /// does not store.
     DesignSketchLocusUnplaced,
+    /// A manufacturing operand is stored and no process field states it.
+    ProcessOperandNotTransferred,
 }
 }
 
@@ -290,6 +292,7 @@ impl FreecadLossCode {
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
+            Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
 
@@ -369,7 +372,8 @@ impl FreecadLossCode {
             | Self::DesignSketchOffsetUnbound
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
-            | Self::DesignSketchLocusUnplaced => Severity::Warning,
+            | Self::DesignSketchLocusUnplaced
+            | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
 
@@ -446,6 +450,7 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced => LossTaxonomy::FeatureHistoryRetained,
+            Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::SourceGuiSchemaUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -571,6 +576,7 @@ mod tests {
                 "design.sketch-entity-native",
                 "design.sketch-relation-native",
                 "design.sketch-locus-unplaced",
+                "process.operand-not-transferred",
             ]
         );
     }

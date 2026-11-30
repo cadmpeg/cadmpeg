@@ -725,7 +725,7 @@ fn a_view_draws_ellipses_and_complete_nurbs_curves() {
 }
 
 #[test]
-fn a_draughting_model_and_its_callouts_stay_opaque() {
+fn a_draughting_model_and_its_callouts_are_no_drawings() {
     let result = decode_inline(
         "#1=REPRESENTATION_CONTEXT('','');
 #2=DRAUGHTING_MODEL('Model',(#3),#1);
@@ -735,11 +735,10 @@ fn a_draughting_model_and_its_callouts_stay_opaque() {
 #6=INVISIBILITY((#3));",
     );
     assert!(result.ir().model.drawings.is_empty());
+    assert_eq!(result.ir().model.pmi.len(), 1);
     for id in [
         "step:data:draughting_model#2",
-        "step:data:draughting_callout#3",
         "step:data:draughting_model_item_association#5",
-        "step:data:invisibility#6",
     ] {
         assert!(retained(&result, id), "{id}");
     }

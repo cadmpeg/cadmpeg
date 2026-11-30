@@ -409,7 +409,7 @@ impl Serialize for SurfaceWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Surface", 4)?;
+        let mut state = serializer.serialize_struct("Surface", 3)?;
         state.serialize_field("id", &self.0.id)?;
         match self.0.geometry.solved_cache() {
             Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
@@ -417,9 +417,6 @@ impl Serialize for SurfaceWire<'_> {
         }
         if let Some(source_object) = &self.0.source_object {
             state.serialize_field("source_object", source_object)?;
-        }
-        if let Some(native_ref) = &self.0.native_ref {
-            state.serialize_field("native_ref", native_ref)?;
         }
         state.end()
     }
@@ -432,7 +429,7 @@ impl Serialize for CurveWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Curve", 5)?;
+        let mut state = serializer.serialize_struct("Curve", 4)?;
         state.serialize_field("id", &self.0.id)?;
         match self.0.geometry.solved_cache() {
             Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
@@ -443,9 +440,6 @@ impl Serialize for CurveWire<'_> {
         }
         if let Some(source_object) = &self.0.source_object {
             state.serialize_field("source_object", source_object)?;
-        }
-        if let Some(native_ref) = &self.0.native_ref {
-            state.serialize_field("native_ref", native_ref)?;
         }
         state.end()
     }
@@ -2596,7 +2590,6 @@ impl Topology {
             color: None,
             visible: None,
             unstated: None,
-            native_ref: None,
         });
         &mut self.bodies[index]
     }

@@ -26,7 +26,6 @@ fn line_in_nurbs_carrier() -> (CadIr, CurveId) {
         id: curve_id.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
         source_object: None,
-        native_ref: None,
     });
     (ir, curve_id)
 }
@@ -112,7 +111,6 @@ fn extrusion_breaks_lie_at_the_directrix_knots_inside_the_domain_past_an_unknown
         id: directrix.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(square)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: surface.clone(),
@@ -121,7 +119,6 @@ fn extrusion_breaks_lie_at_the_directrix_knots_inside_the_domain_past_an_unknown
             cache: Some(SolvedSurfaceGeometry::Unknown { record: None }),
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,

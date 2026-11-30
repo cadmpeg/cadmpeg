@@ -1884,7 +1884,6 @@ fn append_legacy_brep(
                         .ok_or_else(|| CodecError::malformed("vertex tolerance must be finite"))
                 })
                 .transpose()?,
-            native_ref: None,
         });
         vertex_by_class.insert(class, vertex_id);
     }
@@ -1917,7 +1916,6 @@ fn append_legacy_brep(
                 id: id.clone(),
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                 source_object: None,
-                native_ref: None,
             });
             Some((id, domain))
         } else {
@@ -1950,7 +1948,6 @@ fn append_legacy_brep(
                         .ok_or_else(|| CodecError::malformed("edge tolerance must be finite"))
                 })
                 .transpose()?,
-            native_ref: None,
         });
         group_edges.insert(root, edge_id);
     }
@@ -1971,7 +1968,6 @@ fn append_legacy_brep(
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(face_record.surface)),
             source_object: None,
-            native_ref: None,
         });
         // Each V1 boundary record states its loop and its role together, so
         // the face's classification is folded from those rows and never
@@ -2055,7 +2051,6 @@ fn append_legacy_brep(
                             .transpose()
                             .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
-                    native_ref: None,
                 });
                 let coedge_id = cadmpeg_ir::ids::CoedgeId::compose(
                     &cadmpeg_ir::identity_namespace!("rhino", "object", "coedge"),
@@ -2093,7 +2088,6 @@ fn append_legacy_brep(
                         ),
                     }],
                     use_curve: None,
-                    native_ref: None,
                 });
                 global_trim += 1;
             }
@@ -2106,7 +2100,6 @@ fn append_legacy_brep(
                 id: loop_id.clone(),
                 face: face_id.clone(),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             match loop_record.role {
                 LoopBoundaryRole::Unspecified => {}
@@ -2149,7 +2142,6 @@ fn append_legacy_brep(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         shell_faces.push(face_id);
     }
@@ -2186,7 +2178,6 @@ fn append_legacy_brep(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     draft.commit_model(ir, ctx)?.map_err(CodecError::malformed)
@@ -2733,7 +2724,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                 id: vertex_id.clone(),
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.shells.push(Shell::with_free_vertex(
                 shell_id.clone(),
@@ -2752,7 +2742,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             });
             push_v1_record(
@@ -2884,7 +2873,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                             id: curve_id.clone(),
                             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(segment)),
                             source_object: None,
-                            native_ref: None,
                         });
                         let start = FinitePoint3::new(start)
                             .ok_or(Point::NON_FINITE_POSITION)
@@ -2901,13 +2889,11 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                                 id: start_vertex.clone(),
                                 point: start_point,
                                 tolerance: None,
-                                native_ref: None,
                             },
                             Vertex {
                                 id: end_vertex.clone(),
                                 point: end_point,
                                 tolerance: None,
-                                native_ref: None,
                             },
                         ]);
                         ir.geometry.edges.push(Edge {
@@ -2922,7 +2908,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                                 end_vertex,
                             )),
                             tolerance: None,
-                            native_ref: None,
                         });
                         ir.geometry.shells.push(Shell::with_wire_edge(
                             shell_id.clone(),
@@ -2941,7 +2926,6 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
                             name: None,
                             color: None,
                             visible: None,
-                            native_ref: None,
                             unstated: None,
                         });
                         decoded_curves += 1;

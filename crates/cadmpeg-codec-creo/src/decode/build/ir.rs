@@ -150,7 +150,6 @@ fn transfer_reference_lines(
                     object_id,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -229,7 +228,6 @@ fn transfer_reference_circles(
                     object_id,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -311,7 +309,6 @@ fn transfer_reference_ellipses(
                     object_id,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -494,7 +491,6 @@ fn transfer_datum_plane_surfaces(
                     object_id: source_object_id_checked(format_args!("ActDatums:{}", plane.id))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
@@ -613,7 +609,6 @@ fn transfer_placed_planes(
                     object_id: source_object_id_checked(format_args!("VisibGeom:{surface_id}"))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }

@@ -1571,6 +1571,65 @@ result, point, material, inspection, or toolpath value from these bytes. The exa
 property, XML value, and complete member remain authoritative, and the logical member span remains
 `named_opaque`.
 
+A CAM object is a `Path::` or `CAM::` object whose `Proxy` names a Python class. A design-depth
+decode of a document with one reads the manufacturing data into `CadIr.process` and holds
+`scope.process`. A `Path::Feature` with no proxy is a stored path and stays a native payload. An
+enumeration stores an index and, beside it, the list that the index selects from; the list differs
+by version and by operation, and the stored list names the item.
+
+A job is one setup and one program. The setup's coordinate system is the document's. The job's
+`Model` group holds clones; each is a workpiece that selects the cloned object under the clone's
+placement. Its `Operations` group holds the steps in order; a nested group is a folder. `Stop`,
+`Comment`, and `Fixture` objects are function steps. Of these only a `Fixture` stores `Active`,
+which an expression can drive. A `Fixture` code `G54` to `G59` is work offset 1 to 6, and `G59.1`
+to `G59.9` is 7 to 15. `JobType` `2D` states no motion: a new job stores it. `StockFromBase` is a
+box of the size of the models' box, extended by signed distances. Its placement is the low corner
+before them; it is set when the stock is made, and no edit of a model moves it. `StockCreateBox`
+and `StockCreateCylinder` are solids under the stored placement. A stock with none of these classes
+is a clone whose `PathResource` is `Stock`, and its placement places the cloned solid's result.
+
+A tool controller is a preset and its `Tool` a tool. A controller whose tool was deleted stores an
+empty `Tool` link, and its preset has no tool. `HorizFeed` and `VertFeed` are the cutting and
+plunge feeds in millimetres per second, and `SpindleSpeed` is a float in revolutions per minute.
+Before 1.1 the spindle turns as the controller's `SpindleDir`, whatever the tool stores. From 1.1 it
+turns as the tool's `SpindleDirection`, a probe does not turn, and `SpindleDir` has no effect.
+A tool stores `Diameter`, `CuttingEdgeHeight`, `Length`, `ShankDiameter`, and the dimensions of its
+shape as properties. Before 1.1 the shape is `ShapeName`, the tool's library entry is `File`, and
+`Flutes` is 0 where nothing states it. From 1.1 they are `ShapeType` with `ShapeID`, and
+`ToolBitID`.
+
+An operation stores `StartDepth`, `FinalDepth`, `ClearanceHeight`, `SafeHeight`, and, where it
+drills, `RetractHeight`, as absolute Z levels. `UseComp`, `Side`, and `Direction` of a profile place
+the tool left or right of the contour along the travel. A drilling cycle is `G85` with
+`feedRetractEnabled`, `G73` with `PeckEnabled` and `chipBreakEnabled`, `G83` with `PeckEnabled`,
+`G82` with `DwellEnabled`, and `G81` otherwise, in this precedence. `PeckDepth` and `DwellTime` (a
+float in seconds) apply where their flags are set; the application outputs no hole where a dwell is
+set with a peck or with `feedRetractEnabled`. `ExtraOffset` `Drill Tip` takes the cylinder to
+the final depth, and `2x Drill Tip` one tip length below that. `Disabled` names holes as
+`OBJECT.SUBELEMENT`, and `Locations` is a vector list. A `Custom` is an operation with a tool and a
+path whose `Gcode` is what it runs where `Source` is `Text`.
+
+An engraving cuts the whole objects of `BaseShapes` where `Base` is empty, and a V-carving cuts
+those and `Base`. A slot with an empty `Base` runs from `CustomPoint1` to `CustomPoint2`.
+`LayerMode` `Single-pass` cuts one level at the final depth, whatever `StepDown` is. A profile with
+a `Stepover` of 0 makes one pass, whatever `NumPasses` is. `OffsetExtra` of a profile or a helix is
+the radial stock left, and `DepthOffset` of a surface or a waterline moves the pass up. A profile on
+edges offsets a closed contour as it does a face's, and the model an open one lies on decides its
+side.
+
+A CAM object whose `Base` is a whole-object link takes the path of the operations it links. A ramp's
+`Angle` is measured from the tool axis. From 1.1 a lead stores a radius, an angle, and a style for
+each end; before 1.1 it stores a length and a style for each end, and an arc's sweep is 90°. A lead's
+extension lengthens its straight move. A tag dressup stores `Positions`, and `Disabled` lists the
+indices of the positions that make no tag. An array or a copy leaves its base in the operation list.
+
+A value with an expression is bound to the values the expression names. A value that an expression
+drives or names is a parameter, and so is each value that no field of its record states. An empty
+text, list, or link is no value. A field whose stored value the record cannot state marks the record
+unstated and charges a loss. A `Path::PropertyPath` is the content of the operation's toolpath; its
+G-code is not read into motions. The toolpath is stale where the object is stored as touched. A
+shallower decode reads none of this.
+
 `Mesh::PropertyMeshKernel` contains exactly one direct `Mesh` value root. A duplicate or missing
 root is malformed. That root has zero or one non-empty lowercase `file` attribute; a non-empty
 attribute identifies the property's only binary side entry. A non-empty file attribute on another
