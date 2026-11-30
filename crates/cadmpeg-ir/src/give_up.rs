@@ -983,15 +983,16 @@ impl Cascade {
     }
 }
 
-/// States `seed` in its stand-in and drops each carrier left with no user, or
-/// removes it as [`remove`] does where it has no stand-in.
+/// States `seed` in its stand-in, or removes it as [`remove`] does where it
+/// has none. Drops each carrier left with no user: a stand-in leaves one only
+/// where it is a carrier that nothing names, or one that named another.
 fn unstate(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     cascade: &mut Cascade,
     seed: &Seed,
 ) -> Result<Option<Released>, CodecError> {
-    let Some(left_out) = state_stand_in(ir, seed) else {
+    let Some((left_out, unnamed)) = state_stand_in(ir, seed) else {
         return remove(ctx, ir, cascade, seed);
     };
     let Cascade {
@@ -1002,17 +1003,33 @@ fn unstate(
     references.release(&seed.arena, &seed.id, left_out);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
     released.marked.insert(seed.id.clone());
-    drop_orphans(ctx, ir, references, lazy, unreached, &mut released)?;
+    let carrier = matches!(
+        seed.arena,
+        Arena::Home {
+            home: "geometry",
+            ..
+        }
+    );
+    let unused = || {
+        references
+            .naming(&BTreeSet::from([seed.id.clone()]))
+            .is_empty()
+    };
+    if carrier && (unused() || unnamed.iter().any(|id| references.holds(id))) {
+        drop_orphans(ctx, ir, references, lazy, unreached, &mut released)?;
+    }
     Ok(Some(released))
 }
 
 /// States one record in the stand-in of the copies of `seed`, and returns the
-/// number of copies it leaves out, or `None` where a copy has no stand-in, or
-/// is it, or where the copies have different ones.
-fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<usize> {
+/// number of copies it leaves out and each text they hold that it does not, or
+/// `None` where a copy has no stand-in, or is it, or where the copies have
+/// different ones.
+fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<(usize, BTreeSet<String>)> {
     let arena = seed.arena.to_string();
     let mut stated = None;
     let mut copies: usize = 0;
+    let (mut before, mut after) = (BTreeSet::new(), BTreeSet::new());
     let replaced = ir.rewrite_records(&seed.arena, &seed.id, &mut |record| {
         copies += 1;
         let Some(mut form) = stand_in::stand_in(&arena, &mut |path| {
@@ -1032,6 +1049,8 @@ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<usize> {
         if *record == form {
             return false;
         }
+        named(record, &mut before);
+        named(&form, &mut after);
         record.clone_from(&form);
         *stated.get_or_insert_with(|| form.clone()) == form
     });
@@ -1039,7 +1058,7 @@ fn state_stand_in(ir: &mut CadIr, seed: &Seed) -> Option<usize> {
     if left_out > 0 {
         ir.repeated_ids(crate::document::DifferingCopies::Keep);
     }
-    Some(left_out)
+    Some((left_out, before.difference(&after).cloned().collect()))
 }
 
 /// Removes every copy of `seed` and releases it, then drops each carrier
@@ -1101,8 +1120,9 @@ fn remove(
 /// carrier left with no user (§3.3). An id a record of `ir` holds names that
 /// record, so nothing needs the given-up one, and it releases nothing. Each
 /// id comes with the ids the given-up record named: a carrier, edge, or
-/// vertex among them goes where nothing else reaches it. `references`, empty,
-/// states which fields of a record name an id.
+/// vertex among them goes where nothing else reaches it, and only where one
+/// does, or the release drops a record, is `ir` walked for them again.
+/// `references`, empty, states which fields of a record name an id.
 ///
 /// Each release goes into `released` as it runs, so `released` holds what
 /// left `ir` also when a release stops on an error.
@@ -1129,12 +1149,11 @@ pub(crate) fn release_lost(
     for (id, named) in given_up {
         let held = references.holds(id);
         let gone = std::iter::once(id.clone()).filter(|_| !held).collect();
-        unreached.retain(|carrier| !named.contains(carrier));
+        let named = named.iter().filter(|id| unreached.remove(*id)).count();
         let mut release_of = Released::new(id.clone());
         let outcome = release(ctx, ir, references, lazy, gone, Vec::new(), &mut release_of)
             .and_then(|_| {
-                if release_of.dropped.is_empty() && release_of.states.is_empty() && named.is_empty()
-                {
+                if release_of.dropped.is_empty() && release_of.states.is_empty() && named == 0 {
                     return Ok(());
                 }
                 drop_orphans(ctx, ir, references, lazy, unreached, &mut release_of)
@@ -1286,7 +1305,7 @@ fn close_rings(ir: &mut CadIr, arena: &Arena, ids: &BTreeSet<String>) {
 /// does not hold. The coedges left form runs, each ending at a name no coedge
 /// holds: one run closes on itself, and two close on each other, the one cyclic
 /// order of either. The order of more was not read, so they stay open.
-pub(crate) fn close_open_rings(ir: &mut CadIr, lost: &BTreeSet<String>) {
+fn close_open_rings(ir: &mut CadIr, lost: &BTreeSet<String>) {
     let coedges = &ir.geometry.coedges;
     let next: BTreeMap<&str, &str> = coedges
         .iter()
@@ -1491,6 +1510,9 @@ fn release(
     mut carried: Vec<(Arena, String)>,
     released: &mut Released,
 ) -> Result<BTreeSet<String>, CodecError> {
+    if gone.is_empty() && carried.is_empty() {
+        return Ok(gone);
+    }
     let mut all_gone = gone.clone();
     loop {
         if gone.is_empty() && carried.is_empty() {

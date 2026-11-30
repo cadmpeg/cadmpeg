@@ -645,7 +645,7 @@ impl Reader<'_, '_> {
                 .marked
                 .extend(parents.into_iter().filter(|parent| !gone.contains(parent)));
             let id = lost.id.unwrap_or_default();
-            if self.stood_in.contains(&(lost.path, id.clone())) {
+            if self.stood_in.contains(&(lost.path, id.clone())) && !gone.contains(&id) {
                 release.marked.insert(id.clone());
             }
             if release.dropped.is_empty() && release.marked.is_empty() && release.states.is_empty()

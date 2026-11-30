@@ -720,13 +720,7 @@ fn the_ring_of_an_edge_closes_past_a_coedge_that_does_not_read() {
     let mut broken = input.clone();
     record(&mut broken, "geometry.coedges", key)["sense"] = json!([[7]]);
     let left = left(&input, &broken);
-    let loop_id = coedge["owner_loop"].as_str().unwrap();
-    let face = records(&input)
-        .remove(&("geometry.loops".to_owned(), loop_id.to_owned()))
-        .unwrap()["face"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let face = face_of(&input, key);
     let lost: BTreeSet<String> = boundary(&input, &face);
     let topology: BTreeSet<String> = left
         .lost
@@ -740,52 +734,136 @@ fn the_ring_of_an_edge_closes_past_a_coedge_that_does_not_read() {
     assert_eq!(left.findings, BTreeSet::new());
 }
 
-/// The coedges of an edge of four uses that loses two records of them form
-/// two runs, which have one cyclic order. The four uses that lose the records
-/// between them form three runs or more only with more uses, whose order was
-/// not read, so their loops go.
+/// The fixture with `cubes` more bodies, each a cube, that share one edge, and
+/// the coedges of the edge in ring order.
+fn cubes_on_one_edge(cubes: usize) -> (Value, Vec<String>) {
+    let cube = json::to_value(&crate::examples::unit_cube().unwrap().geometry).unwrap();
+    let edge = cube["edges"][0].clone();
+    let shared: Vec<String> = ["id", "ends.start", "ends.end", "carrier.curve"]
+        .iter()
+        .map(|path| {
+            let id = path.split('.').fold(&edge, |value, key| &value[key]);
+            id.as_str().unwrap().to_owned()
+        })
+        .collect();
+    let points: Vec<&str> = cube["vertices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|vertex| shared.iter().any(|id| vertex["id"] == json!(id)))
+        .map(|vertex| vertex["point"].as_str().unwrap())
+        .collect();
+    let mut ir: CadIr = json::from_value(fixture()).unwrap();
+    let mut ring = Vec::new();
+    for at in 0..cubes {
+        let mut copy = cube.clone();
+        if at > 0 {
+            for records in copy.as_object_mut().unwrap().values_mut() {
+                let Some(records) = records.as_array_mut() else {
+                    continue;
+                };
+                records.retain(|record| {
+                    let id = record["id"].as_str().unwrap();
+                    !shared.iter().any(|shared| shared == id) && !points.contains(&id)
+                });
+            }
+        }
+        let mut text = copy.to_string();
+        for id in &shared {
+            let first = id.replace(":cube:", ":fan-0:");
+            text = text.replace(&format!("\"{id}\""), &format!("\"{first}\""));
+        }
+        let text = text.replace(":cube:", &format!(":fan-{at}:"));
+        let geometry: crate::document::Topology = serde_json::from_str(&text).unwrap();
+        ring.extend(
+            geometry
+                .coedges
+                .iter()
+                .filter(|coedge| coedge.edge.as_str() == shared[0].replace(":cube:", ":fan-0:"))
+                .map(|coedge| coedge.id.as_str().to_owned()),
+        );
+        let root = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|definition| ProductDefinition::is_root(definition))
+            .unwrap();
+        root.bodies.push(geometry.bodies[0].id.clone());
+        ir.geometry.append(geometry);
+    }
+    ir.finalize();
+    let mut value = json::to_value(&ir).unwrap();
+    for (at, id) in ring.iter().enumerate() {
+        record(&mut value, "geometry.coedges", id)["radial_next"] =
+            json!(ring[(at + 1) % ring.len()]);
+    }
+    (value, ring)
+}
+
+/// An edge of four uses that loses the records of two of them keeps the others
+/// in their one cyclic order. Where three of six are lost between the others,
+/// the order of those was not read, so their loops go too.
 #[test]
 fn a_ring_that_is_left_in_runs_closes_where_the_runs_have_one_order() {
-    for (uses, lost, closed) in [
-        (4, vec![1], true),
-        (4, vec![0, 2], true),
-        (6, vec![0, 2, 4], false),
+    for (cubes, lost, closed) in [
+        (2, vec![1], true),
+        (2, vec![0, 2], true),
+        (3, vec![0, 2, 4], false),
     ] {
-        let mut ir = CadIr::empty();
-        let ring: Vec<String> = (0..uses)
-            .map(|at| format!("test:ring:coedge#{at}"))
-            .collect();
-        ir.geometry.coedges = (0..uses)
-            .filter(|at| !lost.contains(at))
-            .map(|at| {
-                json::from_value(json!({
-                    "id": ring[at], "owner_loop": "test:ring:loop#0", "edge": "test:ring:edge#0",
-                    "sense": "forward", "radial_next": ring[(at + 1) % uses], "pcurves": []
-                }))
-                .unwrap()
-            })
-            .collect();
-        let gone = lost.iter().map(|at| ring[*at].clone()).collect();
-        crate::give_up::close_open_rings(&mut ir, &gone);
-        let next: BTreeMap<&str, &str> = ir
-            .geometry
-            .coedges
-            .iter()
-            .map(|coedge| (coedge.id.as_str(), coedge.radial_next.as_str()))
-            .collect();
-        let mut kept: Vec<&str> = ring
-            .iter()
-            .map(String::as_str)
-            .filter(|id| next.contains_key(id))
-            .collect();
-        if closed {
-            kept.rotate_left(1);
-            let named: Vec<&str> = next.values().copied().collect();
-            assert_eq!(named, kept);
-        } else {
-            assert!(next.values().all(|next| gone.contains(*next)));
+        let (input, ring) = cubes_on_one_edge(cubes);
+        assert_eq!(ring.len(), 2 * cubes);
+        let mut broken = input.clone();
+        for at in &lost {
+            record(&mut broken, "geometry.coedges", &ring[*at])["sense"] = json!([[7]]);
         }
+        let left = left(&input, &broken);
+        let faces: BTreeSet<String> = ring
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !closed || lost.contains(at))
+            .map(|(_, coedge)| face_of(&input, coedge))
+            .collect();
+        let mut topology: BTreeSet<String> = faces
+            .iter()
+            .flat_map(|face| boundary(&input, face))
+            .collect();
+        if !closed {
+            let edge = records(&input)
+                .remove(&("geometry.coedges".to_owned(), ring[0].clone()))
+                .unwrap()["edge"]
+                .clone();
+            topology.insert(edge.as_str().unwrap().to_owned());
+        }
+        let kept: BTreeSet<String> = left
+            .lost
+            .iter()
+            .filter(|id| !id.contains("curve"))
+            .cloned()
+            .collect();
+        assert_eq!(kept, topology);
+        for face in &left.ir.geometry.faces {
+            let partial = faces.contains(face.id.as_str());
+            assert_eq!(face.loops.boundary().is_none(), partial, "{}", face.id);
+        }
+        assert_rings(&left.ir);
+        assert_eq!(left.findings, BTreeSet::new());
     }
+}
+
+/// The face of `coedge`.
+fn face_of(input: &Value, coedge: &str) -> String {
+    let records = records(input);
+    let of = |arena: &str, id: &str, member: &str| {
+        records[&(arena.to_owned(), id.to_owned())][member]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    of(
+        "geometry.loops",
+        &of("geometry.coedges", coedge, "owner_loop"),
+        "face",
+    )
 }
 
 /// An edge that does not read leaves both its faces without the loop on it.
