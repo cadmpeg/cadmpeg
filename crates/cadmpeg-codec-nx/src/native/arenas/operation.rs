@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The copy of an operation that the model arenas hold.
+//! The copies of the records of the feature history.
 
 use std::collections::BTreeMap;
 
@@ -35,16 +35,16 @@ use cadmpeg_ir::features::{
 };
 use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometry, SketchPlacement, SketchProfiles};
 
-use super::{
+use crate::native::features::FeatureBooleanKind;
+use crate::native::operation::{
     ArrangementRecord, Block, BodyOperand, DatumKind, Definition, Extrude, ExtrudeForm,
     FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead, HolePosition, Operation, ResultState,
     SketchRecord, ThickenSide,
 };
-use crate::native::features::FeatureBooleanKind;
 
 impl Operation {
     /// The definition of the model feature that copies the operation.
-    pub(in crate::native) fn arena(&self) -> Result<FeatureDefinition, CodecError> {
+    pub(crate) fn arena(&self) -> Result<FeatureDefinition, CodecError> {
         Ok(FeatureDefinition::Operation(
             self.definition.arena(&self.label)?,
         ))
@@ -389,10 +389,7 @@ impl Hole {
 }
 
 impl SketchRecord {
-    pub(in crate::native) fn arena(
-        &self,
-        label: &str,
-    ) -> Result<(Sketch, Vec<SketchEntity>), CodecError> {
+    pub(crate) fn arena(&self, label: &str) -> Result<(Sketch, Vec<SketchEntity>), CodecError> {
         let sketch = Sketch {
             id: self.id.clone(),
             name: Some(label.to_owned()),
@@ -421,7 +418,7 @@ impl SketchRecord {
 }
 
 impl ArrangementRecord {
-    pub(in crate::native) fn arena(&self, ordinal: u32) -> Result<DesignConfiguration, CodecError> {
+    pub(crate) fn arena(&self, ordinal: u32) -> Result<DesignConfiguration, CodecError> {
         Ok(DesignConfiguration {
             id: ConfigurationId::mint(self.id.as_str()).map_err(CodecError::malformed)?,
             ordinal,
