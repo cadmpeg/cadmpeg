@@ -272,7 +272,11 @@ impl Frame {
     pub(crate) fn placement(&self, at: Option<[f64; 2]>) -> Placement {
         let at = at.and_then(|at| self.point(at));
         match self {
-            Self::Plane(plane) => Placement::Plane { plane: *plane, at },
+            Self::Plane(plane) => Placement::Plane {
+                plane: *plane,
+                at,
+                rotation: None,
+            },
             Self::Sheet { on, rows, mirrored } => Placement::Drawing {
                 on: on.clone(),
                 at,

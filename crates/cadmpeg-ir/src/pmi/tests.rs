@@ -769,6 +769,12 @@ fn a_dimension_states_where_and_how_it_measures() {
     assert_eq!(wire["angle_selection"], "large");
     assert_eq!(wire["first_side"], 1);
     assert_eq!(round_trip(&MeasuredIn::Model), json!({"kind": "model"}));
+    assert_eq!(
+        round_trip(&MeasuredIn::Sheet(
+            crate::drawings::DrawingId::mint("test:model:drawing#sheet").expect("valid identity"),
+        )),
+        json!({"kind": "sheet", "value": "test:model:drawing#sheet"})
+    );
     assert!(json::from_value::<MeasuredIn>(json!({"kind": "model", "value": null})).is_err());
     assert_eq!(
         round_trip(&MeasuredAlong::SheetX),
@@ -790,6 +796,7 @@ fn placement_and_view_elements_round_trip() {
         Placement::Plane {
             plane: crate::transform::Transform::identity(),
             at: Some(point),
+            rotation: Some(rotation),
         },
         Placement::Drawing {
             on: drawing.clone(),

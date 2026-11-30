@@ -88,7 +88,7 @@ fn opaque(result: &DecodeResult, id: u64) -> bool {
 
 fn origin(placement: &Placement) -> ([f64; 3], Option<[f64; 2]>) {
     match placement {
-        Placement::Plane { plane, at } => (
+        Placement::Plane { plane, at, .. } => (
             plane.affine_rows().map(|row| row[3]),
             at.map(|at| *at.as_raw()),
         ),

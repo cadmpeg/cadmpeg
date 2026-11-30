@@ -110,6 +110,7 @@ pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement
     Some(Placement::Plane {
         plane: moved,
         at: Some(plane_coordinates(moved, point)?),
+        rotation: None,
     })
 }
 

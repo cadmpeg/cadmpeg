@@ -1176,6 +1176,7 @@ mod tests {
             .map(|plane| Placement::Plane {
                 plane,
                 at: FiniteVector::new([0.0, 0.0]),
+                rotation: None,
             })
         );
         assert!(!result.report().losses.iter().any(|loss| {

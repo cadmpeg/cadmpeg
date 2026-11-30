@@ -30566,6 +30566,24 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Lengths on this sheet.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sheet"
+            },
+            "value": {
+              "$ref": "#/$defs/DrawingId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -38332,6 +38350,10 @@
                 "at": {
                   "description": "A point in the plane.",
                   "$ref": "#/$defs/FiniteCoordinates2"
+                },
+                "rotation": {
+                  "description": "The rotation from the plane's x axis, counterclockwise about its z\naxis.",
+                  "$ref": "#/$defs/Angle"
                 }
               },
               "additionalProperties": false,
@@ -41160,7 +41182,7 @@
               }
             },
             "measured": {
-              "description": "The model or view in which the dimension measures.",
+              "description": "The model, view, or sheet in which the dimension measures.",
               "$ref": "#/$defs/MeasuredIn"
             },
             "along": {
