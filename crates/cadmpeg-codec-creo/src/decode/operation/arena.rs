@@ -255,6 +255,9 @@ impl Operation {
             Self::Sketch(sketch) => FeatureOperation::Sketch {
                 sketch: SketchFeatureBinding::Planar(sketch.clone()),
             },
+            Self::Section(sketch) => FeatureOperation::Sketch {
+                sketch: SketchFeatureBinding::Planar(Some(sketch.clone())),
+            },
             Self::DatumPlane(frame) => match frame.and_then(PlaneFrame::arena) {
                 Some(frame) => FeatureOperation::DatumPlane { frame },
                 None => FeatureOperation::Unresolved {
@@ -388,6 +391,7 @@ impl Operation {
                     direction,
                     radius,
                     pitch,
+                    ..
                 } => FeatureOperation::Helix {
                     axis_origin: *origin,
                     axis_direction: *direction,
@@ -416,6 +420,7 @@ impl Operation {
             Self::CurveEquation {
                 entity_id,
                 assignments,
+                ..
             } => FeatureOperation::Native {
                 kind: "CurveFromEquation".to_owned().into(),
                 parameters: cadmpeg_core::text::named_entries(

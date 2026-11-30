@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed design operations projected from decoded `FreeCAD` features.
 
+mod extrude;
 mod hole;
 mod pattern;
 
@@ -31,9 +32,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, RuleTerm, Selection,
     SelectionRule,
 };
-use cadmpeg_ir::features::extents::{
-    AngularTermination, ExtrudeExtent, ExtrudeStart, ExtrusionDirectionSource, LinearTermination,
-};
+use cadmpeg_ir::features::extents::{AngularTermination, LinearTermination};
 use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::features::revolve::{RevolveConstruction, RevolveExtent};
 use cadmpeg_ir::features::selections::{EdgeSelection, FaceSelection};
@@ -256,92 +255,16 @@ fn linear(
     })
 }
 
-fn direction(
-    value: &cadmpeg_ir::features::extents::ExtrudeDirection,
-    profile: &ProfileRef,
-    sketches: &[Sketch],
-    along_normal: Option<bool>,
-    anchor: &Anchor,
-    source_normal: Option<Vector3>,
-    dropped: &mut Vec<&'static str>,
-) -> Option<ExtrudeDirection> {
-    use cadmpeg_ir::features::extents::ExtrudeDirection as Old;
-    match value {
-        Old::Unresolved {} => None,
-        Old::ProfileNormal {} => Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(false)),
-        }),
-        Old::ReversedProfileNormal {} => Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(true)),
-        }),
-        Old::Explicit {
-            vector,
-            source: Some(ExtrusionDirectionSource::ProfileNormal {}),
-        } => {
-            let normal = match profile {
-                ProfileRef::Planar(PlanarProfileRef::Sketch(id)) => sketches
-                    .iter()
-                    .find(|s| s.id == *id)
-                    .and_then(|s| match &s.plane {
-                        SketchPlane::Placed(frame) => frame.resolved.as_ref().map(|f| f.z_axis),
-                        SketchPlane::Block => None,
-                    }),
-                _ => source_normal.and_then(UnitVector3::normalized),
-            };
-            let reverse = normal
-                .or_else(|| source_normal.and_then(UnitVector3::normalized))
-                .and_then(|normal| {
-                    let vector = UnitVector3::normalized_nonzero((*vector).into())?;
-                    let dot = Vector3::from(normal).dot(Vector3::from(vector));
-                    ((dot.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE)
-                        .then_some(Dimension::Literal(dot < 0.0))
-                });
-            if reverse.is_none() {
-                dropped.push("resolved extrusion direction");
-            }
-            Some(ExtrudeDirection::ProfileNormal { reversed: reverse })
-        }
-        Old::Explicit { vector, source } => {
-            let resolved = UnitVector3::normalized_nonzero((*vector).into());
-            let inputs = match source {
-                Some(ExtrusionDirectionSource::Edge {
-                    reference: cadmpeg_ir::features::profiles::PathRef::Native(name),
-                }) => vec![ConstructionInput {
-                    role: None,
-                    reference: Some(InputReference::Picks(unread(Some(name), anchor))),
-                    value: None,
-                    reversed: None,
-                }],
-                Some(ExtrusionDirectionSource::Edge { .. }) => {
-                    dropped.push("direction reference");
-                    Vec::new()
-                }
-                _ => Vec::new(),
-            };
-            resolved.map(|resolved| ExtrudeDirection::Along {
-                direction: Box::new(Construction::<kinds::Direction> {
-                    inputs,
-                    resolved: Some(resolved),
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved_in: BTreeMap::new(),
-                }),
-                lengths_along_normal: along_normal.map(Dimension::Literal),
-            })
-        }
-    }
-}
-
 pub(super) struct Context<'a> {
     pub(super) parameters: &'a [DesignParameter],
     pub(super) sketches: &'a [Sketch],
     pub(super) source: &'a super::Source<'a>,
-    pub(super) objects: &'a [crate::native::ObjectRecord],
     pub(super) model_features: &'a [Feature],
     pub(super) stated_features: &'a BTreeSet<cadmpeg_ir::features::FeatureId>,
     pub(super) part_edges:
         &'a BTreeMap<cadmpeg_ir::features::FeatureId, Option<Vec<crate::design::PartFilletEdge>>>,
+    pub(super) extrudes:
+        &'a BTreeMap<cadmpeg_ir::features::FeatureId, crate::design::extrude::ReadExtrude>,
 }
 
 pub(super) fn project(
@@ -349,15 +272,16 @@ pub(super) fn project(
     ordered: bool,
     context: &Context<'_>,
     losses: &mut Vec<LossNote>,
+    unstated: &mut bool,
 ) -> Option<FeatureOperation> {
     let Context {
         parameters,
         sketches,
         source,
-        objects,
         model_features,
         stated_features,
         part_edges,
+        extrudes,
     } = context;
     let value = match feature.evaluation.definition() {
         FeatureDefinition::Operation(value)
@@ -422,236 +346,11 @@ pub(super) fn project(
     ) {
         return None;
     }
-    let OldOperation::Extrude {
-        profile: old_profile,
-        direction: old_direction,
-        start,
-        extent,
-        op,
-        solid,
-        face_maker,
-        inner_wire_taper,
-        length_along_profile_normal,
-        allow_multi_profile_faces,
-    } = value
-    else {
-        return None;
-    };
-    let mut dropped = Vec::new();
-    let part_extrusion = feature.source_tag.as_deref() == Some("Part::Extrusion");
-    let (first_length, second_length) = if part_extrusion {
-        ("LengthFwd", "LengthRev")
-    } else {
-        ("Length", "Length2")
-    };
-    let anchor = if ordered {
-        Anchor::Input
-    } else {
-        Anchor::Current
-    };
-    let source_normal = feature.native_ref.as_deref().and_then(|owner| {
-        let properties = ["Profile", "Sketch", "Base", "Source"]
-            .iter()
-            .filter_map(|name| source.property(owner, name))
-            .collect::<Vec<_>>();
-        let (_, target) = crate::design::profile_target(&properties)?;
-        objects.iter().find(|object| object.id() == target)?;
-        let frame = ["Placement", "AttachmentOffset"]
-            .iter()
-            .filter_map(|name| source.property(target, name))
-            .collect::<Vec<_>>();
-        crate::design::sketch_frame(&frame).map(|frame| frame.normal)
-    });
-    let (profile, partial) = profile(old_profile, sketches, &anchor);
-    if partial {
-        dropped.push("profile");
-    }
-    let direction = direction(
-        old_direction,
-        old_profile,
-        sketches,
-        *length_along_profile_normal,
-        &anchor,
-        source_normal,
-        &mut dropped,
-    );
-    let origin = match start {
-        ExtrudeStart::ProfilePlane {} => Some(ExtrudeOrigin::ProfilePlane),
-        ExtrudeStart::Unresolved {} => None,
-        _ => {
-            dropped.push("extrusion origin");
-            None
-        }
-    };
-    let (span, first_draft, second_draft) = match extent {
-        ExtrudeExtent::OneSided { side } => (
-            linear(
-                &side.termination,
-                feature,
-                parameters,
-                first_length,
-                &anchor,
-                &mut dropped,
-            )
-            .map(|end| Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(end),
-            }),
-            side.draft,
-            None,
-        ),
-        ExtrudeExtent::TwoSided { first, second } => (
-            linear(
-                &first.termination,
-                feature,
-                parameters,
-                first_length,
-                &anchor,
-                &mut dropped,
-            )
-            .zip(linear(
-                &second.termination,
-                feature,
-                parameters,
-                second_length,
-                &anchor,
-                &mut dropped,
-            ))
-            .map(|(end, start)| Span::Between {
-                start: Box::new(start),
-                end: Box::new(end),
-            }),
-            first.draft,
-            second.draft,
-        ),
-        ExtrudeExtent::Symmetric { side } => (
-            match linear(
-                &side.termination,
-                feature,
-                parameters,
-                first_length,
-                &anchor,
-                &mut dropped,
-            ) {
-                Some(Limit::Amount(amount)) => Some(Span::Symmetric {
-                    amount: Some(amount),
-                    measure: Some(SymmetricMeasure::Total),
-                }),
-                Some(Limit::ThroughAll) => Some(Span::Between {
-                    start: Box::new(Limit::ThroughAll),
-                    end: Box::new(Limit::ThroughAll),
-                }),
-                Some(_) => {
-                    dropped.push("mirrored termination");
-                    None
-                }
-                None => None,
-            },
-            side.draft,
-            None,
-        ),
-    };
-    if span.is_none() && matches!(extent, ExtrudeExtent::TwoSided { .. }) {
-        dropped.push("two-sided extent");
-    }
-    let draft_angle = |angle: cadmpeg_ir::scalar::SlopeAngle, name| {
-        let value = Angle::from(angle).negated();
-        dimension(feature, parameters, name, value, value.get())
-    };
-    let mirrored_draft = matches!(extent, ExtrudeExtent::Symmetric { .. })
-        && matches!(span, Some(Span::Between { .. }));
-    let draft = (first_draft.is_some() || second_draft.is_some()).then(|| ExtrudeDraft {
-        end: first_draft.map(|a| draft_angle(a, "TaperAngle")),
-        start: if mirrored_draft {
-            first_draft.map(|a| draft_angle(a, "TaperAngle"))
-        } else {
-            second_draft.map(|a| {
-                draft_angle(
-                    a,
-                    if part_extrusion {
-                        "TaperAngleRev"
-                    } else {
-                        "TaperAngle2"
-                    },
-                )
-            })
-        },
-        neutral: None,
-        holes: if part_extrusion {
-            inner_wire_taper.map(|mode| match mode {
-                cadmpeg_ir::features::sweeps::InnerWireTaper::Inverted => HoleDraft::WithRegion,
-                cadmpeg_ir::features::sweeps::InnerWireTaper::SameAsOuter => HoleDraft::WithOuter,
-            })
-        } else {
-            Some(HoleDraft::WithOuter)
-        },
-    });
-    let mut native_options = BTreeMap::new();
-    if let Some(maker) = face_maker
-        .as_ref()
-        .filter(|maker| face_maker_loops(maker).is_none())
-    {
-        dropped.push("face maker");
-        if let Some(name) = cadmpeg_core::text::NonBlankString::new(maker.as_str().to_owned()) {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
-                NativeOption::Text(Dimension::Literal(name)),
-            );
-        }
-    }
-    if draft.is_none() {
-        if let Some(mode) = inner_wire_taper {
-            let value = match mode {
-                cadmpeg_ir::features::sweeps::InnerWireTaper::Inverted => 0,
-                cadmpeg_ir::features::sweeps::InnerWireTaper::SameAsOuter => 1,
-            };
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:InnerWireTaper"),
-                NativeOption::Integer(Dimension::Literal(value)),
-            );
-        }
-    }
-    let loops = face_maker.as_ref().and_then(face_maker_loops).or_else(|| {
-        if face_maker.is_some() {
-            None
-        } else if part_extrusion {
-            Some(LoopNesting::OneLevel)
-        } else {
-            allow_multi_profile_faces.map(|allow| {
-                if allow {
-                    LoopNesting::Alternate
-                } else {
-                    LoopNesting::OneLevel
-                }
-            })
-        }
-    });
-    let boolean = boolean(*op, &anchor);
-    for operand in dropped {
-        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-            "{}: {operand} has no complete design projection",
-            feature.id
-        )));
-    }
-    Some(FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
-        loops,
-        direction,
-        origin,
-        span,
-        draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: solid.map(|v| if v { BodyForm::Solid } else { BodyForm::Sheet }),
-            boolean,
-        },
-        native_options,
-        source_settings: BTreeMap::new(),
-    })))
+    let read = extrudes.get(&feature.id)?;
+    let (operation, mark) = extrude::state(read, feature, ordered, parameters, sketches, losses);
+    *unstated = mark;
+    Some(operation)
 }
-
 fn angular(
     value: &AngularTermination,
     feature: &Feature,
