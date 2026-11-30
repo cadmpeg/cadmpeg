@@ -881,6 +881,15 @@ impl<'p, 'a> Fields<'p, 'a> {
         self.note(detail);
     }
 
+    /// A member that its record needs: where it is not read, the record is
+    /// marked.
+    pub(super) fn needed<T>(&mut self, name: &str, member: Option<T>) -> Option<T> {
+        if member.is_none() {
+            self.charge(&format!("{name} is not a value that the record can state"));
+        }
+        member
+    }
+
     /// A loss that leaves the record stated.
     pub(super) fn note(&mut self, detail: &str) {
         let label = self.parameters.graph.label(self.object);

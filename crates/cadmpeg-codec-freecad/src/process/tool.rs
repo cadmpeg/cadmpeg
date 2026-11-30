@@ -10,12 +10,13 @@ use cadmpeg_ir::design::units::{AngularSpeed, Feed, Quantity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::process::technology::{FeedRate, FeedRole, Spindle, SpindleDirection, Technology};
 use cadmpeg_ir::process::tool::{Cutter, LibraryRef, NcNumbers, Preset, Tool, ToolClass, Uuid};
+use cadmpeg_ir::process::Choice;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::topology::Unstated;
 
 use super::parameter::{Fields, Parameters};
-use super::source::Class;
-use super::{blank_technology, native_name};
+use super::source::{Class, Graph};
+use super::{blank_technology, chosen, native_name};
 use crate::native::{id_key, ObjectRecord};
 
 pub(super) fn is_controller(class: &str) -> bool {
@@ -40,34 +41,10 @@ pub(super) fn read_controller<'a>(
     let bit = parameters.graph.link(controller, "Tool");
     let name = parameters.graph.label(controller).to_owned();
     let mut fields = Fields::new(parameters, controller);
-    let tool = match bit {
-        Some(bit) => {
-            fields.take("Tool");
-            tool_id(bit)?
-        }
-        None => {
-            fields.charge("the tool controller names no tool bit");
-            let id = tool_id(controller)?;
-            ir.process.tools.push(Tool {
-                id: id.clone(),
-                name: None,
-                class: ToolClass::Unclassified,
-                native_kind: native_name("ToolController")?,
-                library: None,
-                unit: None,
-                nc: blank_nc(),
-                cutter: blank_cutter(),
-                insert: None,
-                holder: None,
-                material: None,
-                chip_load: None,
-                catalog: None,
-                unstated: Some(Unstated::Members),
-                native_ref: Some(controller.id().clone()),
-            });
-            id
-        }
-    };
+    if bit.is_some() {
+        fields.take("Tool");
+    }
+    let tool = bit.map(tool_id).transpose()?;
     let mut feeds = BTreeMap::new();
     for (name, role) in [
         ("HorizFeed", FeedRole::Cutting),
@@ -84,12 +61,15 @@ pub(super) fn read_controller<'a>(
                 AngularSpeed::new(turns * std::f64::consts::PI / 30.0)
             })
             .map(Spindle::Rotation),
-        spindle_direction: fields.choice("SpindleDir", |option| match option {
-            "Forward" => Some(SpindleDirection::Clockwise),
-            "Reverse" => Some(SpindleDirection::CounterClockwise),
-            "None" => Some(SpindleDirection::Off),
-            _ => None,
-        }),
+        spindle_direction: match bit.filter(|bit| states_spindle(&fields.parameters.graph, bit)) {
+            Some(bit) => bit_direction(&mut fields, bit),
+            None => fields.choice("SpindleDir", |option| match option {
+                "Forward" => Some(SpindleDirection::Clockwise),
+                "Reverse" => Some(SpindleDirection::CounterClockwise),
+                "None" => Some(SpindleDirection::Off),
+                _ => None,
+            }),
+        },
         ..blank_technology()
     };
     let nc = NcNumbers {
@@ -108,6 +88,35 @@ pub(super) fn read_controller<'a>(
         native_ref: Some(controller.id().clone()),
     });
     Ok(())
+}
+
+/// Whether the bit is of 1.1, which outputs the bit's direction. Before 1.1 a
+/// bit can hold a direction, and the controller's is output.
+fn states_spindle(graph: &Graph<'_>, bit: &ObjectRecord) -> bool {
+    ["ShapeType", "ToolBitID"]
+        .iter()
+        .any(|name| graph.property(bit, name).is_some())
+}
+
+/// The direction in which a bit of 1.1 turns. A probe does not turn.
+fn bit_direction<'a>(
+    fields: &mut Fields<'_, 'a>,
+    bit: &'a ObjectRecord,
+) -> Option<Choice<SpindleDirection>> {
+    let mut held = Fields::new(fields.parameters, bit);
+    if class(held.option("ShapeType").unwrap_or_default()) == ToolClass::Probe {
+        return Some(chosen(SpindleDirection::Off));
+    }
+    let direction = held.choice("SpindleDirection", turning);
+    fields.needed("SpindleDirection of the tool", direction)
+}
+
+fn turning(option: &str) -> Option<SpindleDirection> {
+    match option.to_ascii_lowercase().as_str() {
+        "cw" | "forward" => Some(SpindleDirection::Clockwise),
+        "ccw" | "reverse" => Some(SpindleDirection::CounterClockwise),
+        _ => None,
+    }
 }
 
 /// The class of a tool's shape, which 1.1 names by its shape type and 1.0 by
@@ -158,6 +167,15 @@ pub(super) fn read_bit<'a>(
     let class = class(shape);
     let angled = matches!(class, ToolClass::ChamferMill)
         || shape.to_ascii_lowercase().replace(['-', '_'], "") == "vbit";
+    if states_spindle(&fields.parameters.graph, bit)
+        && !fields.driven("SpindleDirection")
+        && fields
+            .option("SpindleDirection")
+            .is_some_and(|option| turning(option).is_some())
+        && class != ToolClass::Probe
+    {
+        fields.take("SpindleDirection");
+    }
     if class != ToolClass::Unclassified {
         fields.take("ShapeType");
     }
@@ -271,21 +289,5 @@ fn blank_nc() -> NcNumbers {
         length_offset: None,
         diameter_offset: None,
         turret: None,
-    }
-}
-
-fn blank_cutter() -> Cutter {
-    Cutter {
-        diameter: None,
-        corner_radius: None,
-        flute_length: None,
-        overall_length: None,
-        shank_diameter: None,
-        tip_diameter: None,
-        thread_pitch: None,
-        tip_angle: None,
-        taper_angle: None,
-        flutes: None,
-        hand: None,
     }
 }

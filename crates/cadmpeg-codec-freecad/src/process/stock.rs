@@ -5,14 +5,12 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::selection::{NativeOwner, Picked};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::process::setup::WorkpieceSetup;
 use cadmpeg_ir::process::stock::{BoxAlignment, BoxOffsets, StockPlacement, StockRule, StockShape};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::SourceObjectAssociation;
 
 use super::parameter::{Fields, Parameters};
 use super::selection::{object_pick, set_selection};
@@ -50,7 +48,6 @@ const CLONE: [&str; 14] = [
 pub(super) struct Workpieces<'a> {
     pub(super) setups: Vec<WorkpieceSetup>,
     places: HashMap<&'a str, Place>,
-    clones: Vec<(&'a ObjectRecord, Option<Transform>)>,
 }
 
 /// The place of a model clone among the setup's workpieces, and the design
@@ -129,7 +126,6 @@ pub(super) fn workpieces<'a>(
                 pick,
             },
         );
-        workpieces.clones.push((clone, placement));
     }
     workpieces
 }
@@ -142,31 +138,25 @@ fn unscaled(fields: &Fields<'_, '_>) -> bool {
 }
 
 /// The stock a job links.
-pub(super) fn stock(
-    ir: &CadIr,
-    fields: &mut Fields<'_, '_>,
-    workpieces: &Workpieces<'_>,
-) -> Option<StockRule> {
+pub(super) fn stock(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
     let class = fields.parameters.graph.class(fields.object);
     match class.map_or("", |class| class.name) {
         "StockFromBase" => {
+            let corner = corner(fields);
             let mut side = |names: [&str; 3]| names.map(|name| fields.dimension(name, Length::new));
             let offsets = BoxOffsets {
+                corner,
                 low: side(["ExtXneg", "ExtYneg", "ExtZneg"]),
                 high: side(["ExtXpos", "ExtYpos", "ExtZpos"]),
             };
             fields.take("Base");
-            let placement = fields.placement();
-            if placement.is_some_and(|placement| moved(ir, workpieces, placement)) {
-                fields.charge(
-                    "the stock's placement moves it off the model's box, and the rule states no \
-                     placement",
-                );
-            }
             Some(StockRule::Relative(offsets))
         }
         "StockCreateBox" => {
-            let size = ["Length", "Width", "Height"].map(|name| fields.dimension(name, positive));
+            let size = ["Length", "Width", "Height"].map(|name| {
+                let side = fields.dimension(name, positive);
+                fields.needed(name, side)
+            });
             Some(StockRule::Fixed {
                 shape: StockShape::Box { size },
                 placement: fixed(fields),
@@ -180,7 +170,9 @@ pub(super) fn stock(
                 |values| 2.0 * values[0],
                 positive,
             );
+            let diameter = fields.needed("Radius", diameter);
             let length = fields.dimension("Height", positive);
+            let length = fields.needed("Height", length);
             Some(StockRule::Fixed {
                 shape: StockShape::Cylinder { diameter, length },
                 placement: fixed(fields),
@@ -205,17 +197,11 @@ fn fixed(fields: &mut Fields<'_, '_>) -> StockPlacement {
 /// A stock that clones a solid of the document.
 fn solid(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
     let graph = &fields.parameters.graph;
-    let targets = graph.links(fields.object, "Objects");
-    let picks = targets
+    let picks = graph
+        .links(fields.object, "Objects")
         .iter()
         .filter_map(|target| object_pick(graph, target))
         .collect::<Vec<_>>();
-    let at = |object: &ObjectRecord| {
-        graph
-            .property(object, "Placement")
-            .and_then(source::placement)
-    };
-    let follows = targets.iter().all(|target| at(target) == at(fields.object));
     let selection = (!picks.is_empty())
         .then(|| set_selection(picks))
         .flatten()
@@ -227,87 +213,26 @@ fn solid(fields: &mut Fields<'_, '_>) -> Option<StockRule> {
     for name in CLONE {
         fields.take(name);
     }
-    fields.placement();
-    if !follows || !unscaled(fields) {
-        fields.charge(
-            "the stock's clone moves or scales its solid, and the rule states no placement",
-        );
+    if !unscaled(fields) {
+        fields.charge("the stock's clone scales its solid, and the rule states no scale");
     }
-    Some(StockRule::Solid(selection))
+    Some(StockRule::Solid {
+        selection,
+        placement: fields.placement(),
+    })
 }
 
-/// Whether `placement` sets the corner of a box stock off the low corner of
-/// the models' bounds, or turns the box. Where the stored geometry does not
-/// decide, the stock is the models' box.
-fn moved(ir: &CadIr, workpieces: &Workpieces<'_>, placement: Transform) -> bool {
-    let rows = placement.affine_rows();
+/// The corner at which the placement sets a box. A placement that turns the
+/// box has none, and is not taken.
+fn corner(fields: &mut Fields<'_, '_>) -> Option<FinitePoint3> {
+    let rows = source::placement(fields.property("Placement")?)?.affine_rows();
     let identity = Transform::identity().affine_rows();
     let turned = (0..3).any(|row| {
         (0..3).any(|column| (rows[row][column] - identity[row][column]).abs() > ROTATION)
     });
     if turned {
-        return true;
+        return None;
     }
-    let Some((inner, outer)) = low_corner(ir, workpieces) else {
-        return false;
-    };
-    (0..3).any(|axis| {
-        let at = rows[axis][3];
-        at > inner[axis] + COORDINATE || at < outer[axis] - COORDINATE
-    })
-}
-
-/// The low corner of the models' bounds lies at or below the first corner on
-/// each axis, and at or above the second.
-fn low_corner(ir: &CadIr, workpieces: &Workpieces<'_>) -> Option<([f64; 3], [f64; 3])> {
-    let mut inner = [f64::INFINITY; 3];
-    let mut outer = [f64::INFINITY; 3];
-    for (clone, placement) in &workpieces.clones {
-        let of = |source: &Option<SourceObjectAssociation>| {
-            source
-                .as_ref()
-                .is_some_and(|source| source.object_id.as_str() == clone.id())
-        };
-        let place = |point: Point3| placement.unwrap_or_default().apply_point(point);
-        for point in &ir.geometry.points {
-            if of(&point.source_object) {
-                let point = place(*point.position())?;
-                for (axis, at) in [point.x, point.y, point.z].into_iter().enumerate() {
-                    inner[axis] = inner[axis].min(at);
-                    outer[axis] = outer[axis].min(at);
-                }
-            }
-        }
-        for curve in &ir.geometry.curves {
-            if of(&curve.source_object) {
-                match curve.geometry.solved() {
-                    Some(SolvedCurveGeometry::Line(_)) => {}
-                    Some(SolvedCurveGeometry::Circle(circle)) => {
-                        let center = place(*circle.center())?;
-                        for (axis, at) in [center.x, center.y, center.z].into_iter().enumerate() {
-                            outer[axis] = outer[axis].min(at - circle.radius().get());
-                        }
-                    }
-                    _ => outer = [f64::NEG_INFINITY; 3],
-                }
-            }
-        }
-        for surface in &ir.geometry.surfaces {
-            let flat = matches!(
-                surface.geometry.solved(),
-                Some(
-                    SolvedSurfaceGeometry::Plane(_)
-                        | SolvedSurfaceGeometry::Cylinder(_)
-                        | SolvedSurfaceGeometry::Cone(_)
-                )
-            );
-            if of(&surface.source_object) && !flat {
-                outer = [f64::NEG_INFINITY; 3];
-            }
-        }
-    }
-    inner
-        .iter()
-        .all(|at| at.is_finite())
-        .then_some((inner, outer))
+    fields.take("Placement");
+    FinitePoint3::new(Point3::new(rows[0][3], rows[1][3], rows[2][3]))
 }

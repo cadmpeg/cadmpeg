@@ -232,6 +232,7 @@ fn lead(fields: &mut Fields<'_, '_>, names: &Names) -> Lead {
             } else {
                 fields.dimension(name, degrees)
             };
+            let angle = fields.needed(name, angle);
             Some(LineTurn::Angle {
                 angle,
                 from: Some(chosen(LeadAngleFrom::Cut)),
@@ -333,7 +334,9 @@ fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         && !fields.driven("Radius");
     if square {
         let height = fields.dimension("Height", positive);
+        let height = fields.needed("Height", height);
         let width = fields.dimension("Width", positive);
+        let width = fields.needed("Width", width);
         fields.take("Angle");
         fields.take("Radius");
         operation.technology.tabs = Some(Tabs {
@@ -342,5 +345,7 @@ fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
             shape: chosen(TabShape::Rectangular),
             placement: TabPlacement::Native(role),
         });
+    } else {
+        fields.charge("a tab with sloped or rounded sides has no form in the record");
     }
 }

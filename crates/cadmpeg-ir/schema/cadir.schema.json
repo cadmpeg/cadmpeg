@@ -4750,6 +4750,10 @@
           },
           "minItems": 3,
           "maxItems": 3
+        },
+        "corner": {
+          "description": "The low corner, in setup space, of the box before the offsets. Without\none, the box is at the model's bounds.",
+          "$ref": "#/$defs/FinitePoint3"
         }
       },
       "additionalProperties": false,
@@ -20437,7 +20441,7 @@
         },
         "suppressed": {
           "description": "Whether the step is suppressed.",
-          "type": "boolean"
+          "$ref": "#/$defs/Dimension_Boolean_ParamRef"
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
@@ -42223,7 +42227,7 @@
           "$ref": "#/$defs/PresetId"
         },
         "tool": {
-          "description": "The tool the preset uses.",
+          "description": "The tool the preset uses. A preset that names no tool has none.",
           "$ref": "#/$defs/ToolId"
         },
         "name": {
@@ -42250,7 +42254,6 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "tool",
         "nc",
         "technology"
       ]
@@ -58709,7 +58712,7 @@
       "description": "The rule that states a setup's stock.",
       "oneOf": [
         {
-          "description": "A box around the model bounds, grown by six offsets.",
+          "description": "A box of the size of the model's bounds, at those bounds or at a\nstated corner, grown by six offsets.",
           "type": "object",
           "properties": {
             "kind": {
@@ -58786,7 +58789,21 @@
               "const": "solid"
             },
             "value": {
-              "$ref": "#/$defs/UnorderedSelection"
+              "type": "object",
+              "properties": {
+                "selection": {
+                  "description": "The design body or occurrences.",
+                  "$ref": "#/$defs/UnorderedSelection"
+                },
+                "placement": {
+                  "description": "The map from the selected body's local frame into setup space, in\nplace of the body's own transform. Without one, the body is read\nin the definition's frame.",
+                  "$ref": "#/$defs/Transform"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "selection"
+              ]
             }
           },
           "required": [

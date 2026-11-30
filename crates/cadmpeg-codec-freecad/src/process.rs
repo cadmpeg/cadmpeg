@@ -18,6 +18,7 @@ use std::num::NonZeroU32;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec_id;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ProgramId, SetupId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::document::CadIr;
@@ -29,7 +30,7 @@ use cadmpeg_ir::process::setup::{
 };
 use cadmpeg_ir::process::stock::{Wcs, WcsOrientation, WcsOrigin};
 use cadmpeg_ir::process::technology::Technology;
-use cadmpeg_ir::process::Choice;
+use cadmpeg_ir::process::{Choice, ProcessDimension};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
@@ -147,6 +148,10 @@ pub(crate) fn project(
     Ok(())
 }
 
+/// The most groups, or modifiers, that nest in one another. A group is three
+/// levels of the 128 that a document may nest.
+const DEPTH: usize = 32;
+
 /// A step of a job's operation list.
 enum StepRef<'a> {
     Operation(&'a ObjectRecord),
@@ -199,6 +204,9 @@ impl<'a> Steps<'a> {
         if is_job(class.name) || tool::is_controller(class.name) || is_function(class.name) {
             return Ok(false);
         }
+        if open.len() >= DEPTH {
+            return Ok(false);
+        }
         self.claimed.insert(object.id(), job.id());
         let owner = ProcessOwner::Operation(operation_id(object)?);
         parameters.own(
@@ -243,6 +251,7 @@ impl<'a> Steps<'a> {
         job: &mut Job<'a>,
         objects: Vec<&'a ObjectRecord>,
         folders: &mut Vec<&'a str>,
+        depth: usize,
     ) -> Result<Vec<StepRef<'a>>, CodecError> {
         let mut steps = Vec::new();
         for object in objects {
@@ -251,9 +260,13 @@ impl<'a> Steps<'a> {
                 if folders.contains(&object.id().as_str()) {
                     continue;
                 }
+                if depth >= DEPTH {
+                    job.refuse(parameters, object, "the group nests past the limit");
+                    continue;
+                }
                 folders.push(object.id());
                 let members = parameters.graph.links(object, "Group");
-                let members = self.list(parameters, job, members, folders)?;
+                let members = self.list(parameters, job, members, folders, depth + 1)?;
                 steps.push(StepRef::Folder(
                     parameters.graph.label(object).to_owned(),
                     members,
@@ -353,7 +366,7 @@ impl<'a> Job<'a> {
         }
         if let Some(group) = parameters.graph.link(object, "Operations") {
             let listed = parameters.graph.links(group, "Group");
-            job.steps = steps.list(parameters, &mut job, listed, &mut Vec::new())?;
+            job.steps = steps.list(parameters, &mut job, listed, &mut Vec::new(), 0)?;
         }
         Ok(job)
     }
@@ -396,7 +409,7 @@ impl<'a> Job<'a> {
         let stock = match parameters.graph.link(self.object, "Stock") {
             Some(stock) => {
                 let mut fields = Fields::new(parameters, stock);
-                let rule = stock::stock(ir, &mut fields, &workpieces);
+                let rule = stock::stock(&mut fields);
                 self.rest(&mut fields);
                 unstated |= fields.unstated;
                 rule
@@ -575,19 +588,27 @@ fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
             None => native(class.name),
         },
     };
-    let suppressed = fields.flag("Active").map(|active| !active);
+    let suppressed = suppressed(fields);
     if matches!(function, Some(NcFunction::Native(_))) {
         fields.charge("the function is none that the reader reads");
     } else {
         fields.take(class.name);
     }
-    fields.take("Active");
     fields.held(&["Label"]);
     fields.rest();
     Some(FunctionStep {
         function: function?,
         suppressed,
         native_ref: Some(fields.object.id().clone()),
+    })
+}
+
+/// The negation of `Active`.
+fn suppressed(fields: &mut Fields<'_, '_>) -> Option<ProcessDimension<bool>> {
+    fields.boolean("Active").map(|active| match active {
+        Dimension::Literal(active) => Dimension::Literal(!active),
+        Dimension::Parameter(active) => Dimension::Negated(active),
+        Dimension::Negated(inactive) => Dimension::Parameter(inactive),
     })
 }
 

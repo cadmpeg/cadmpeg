@@ -48,6 +48,23 @@ const STOCK: [(&str, &[u8]); 2] = [
     ),
 ];
 
+const LOOSE: [(&str, &[u8]); 2] = [
+    (
+        "1.0.2",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/freecad_fcstd/fixtures/cam/cam-loose-1.0.2.FCStd"
+        )),
+    ),
+    (
+        "1.1.4",
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/freecad_fcstd/fixtures/cam/cam-loose-1.1.4.FCStd"
+        )),
+    ),
+];
+
 fn decode(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
     FcstdCodec
         .decode(
@@ -164,6 +181,10 @@ fn cam() -> [Read; 2] {
 
 fn stock() -> [Read; 2] {
     STOCK.map(|(version, bytes)| Read::new(version, bytes))
+}
+
+fn loose() -> [Read; 2] {
+    LOOSE.map(|(version, bytes)| Read::new(version, bytes))
 }
 
 fn literal(value: impl Into<Value>) -> Value {
@@ -303,6 +324,10 @@ fn a_stock_extends_the_models_by_signed_offsets() {
             stock["value"]["high"],
             json!([cell("A6"), literal(1.0), literal(1.0)])
         );
+        assert_eq!(
+            stock["value"]["corner"],
+            json!({"x": -20.0, "y": 0.0, "z": 0.0})
+        );
         assert!(!read.charged("FCStd CAM object Stock:"));
     }
 }
@@ -343,8 +368,8 @@ fn the_steps_are_the_operation_list() {
                     json!({"kind": "message", "value": "check the clamps"}),
                     None
                 ),
-                (offset(2), Some(json!(false))),
-                (offset(9), Some(json!(true))),
+                (offset(2), Some(literal(false))),
+                (offset(9), Some(literal(true))),
             ]
         );
         assert_eq!(read.stored("Halt/Label"), "Halt");
@@ -395,7 +420,7 @@ fn a_tool_states_its_stored_shape() {
         } else {
             assert_eq!(
                 flat["library"],
-                json!({"kind": "guid", "value": "6015b633-8dd0-4e69-aa3c-de256083c6a6"})
+                json!({"kind": "guid", "value": "5c94e5f1-5129-4141-a3d1-be91b4f59e86"})
             );
             assert_eq!(flat["cutter"]["flutes"], literal(4));
         }
@@ -427,10 +452,15 @@ fn a_controller_is_a_preset() {
             8000.0 * std::f64::consts::PI / 30.0,
         );
         assert_eq!(technology["spindle_direction"]["value"], "clockwise");
-        assert_eq!(
-            read.record("presets", "TC_drill")["technology"]["spindle_direction"]["value"],
-            "counter_clockwise"
-        );
+        let direction =
+            |name: &str| &read.record("presets", name)["technology"]["spindle_direction"]["value"];
+        if read.version == "1.0.2" {
+            assert_eq!(direction("TC_drill"), "counter_clockwise");
+        } else {
+            assert_eq!(direction("TC_drill"), "clockwise");
+            assert_eq!(read.stored("TC_drill/SpindleDir"), "Reverse");
+            assert_eq!(direction("TC_v_bit"), "counter_clockwise");
+        }
         assert!(flat.get("unstated").is_none());
     }
 }
@@ -457,6 +487,64 @@ fn a_controller_binds_the_cells_that_drive_it() {
                 json!(7)
             )
         );
+    }
+}
+
+#[test]
+fn a_controller_whose_bit_was_removed_is_a_preset_with_no_tool() {
+    for read in loose() {
+        let preset = read.record("presets", "TC_endmill");
+        assert_eq!(preset["name"], "TC loose");
+        assert_eq!(preset["nc"]["number"], literal(6));
+        assert!(preset.get("tool").is_none());
+        assert!(preset.get("unstated").is_none());
+        assert!(!read.charged("TC loose"));
+        assert!(read.process["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .all(|tool| tool["native_kind"]["value"]["value"] != "ToolController"));
+        assert_eq!(
+            read.operation("Custom", "/tooling"),
+            json!({"kind": "preset", "value": "fcstd:process:preset#TC_endmill"})
+        );
+    }
+}
+
+#[test]
+fn a_function_step_binds_the_cell_that_drives_it() {
+    for read in loose() {
+        let steps = read.record("setups", "Job")["steps"]
+            .as_array()
+            .expect("steps");
+        for (index, name, address, active) in
+            [(1, "Fixture", "A1", true), (2, "FixtureIdle", "A2", false)]
+        {
+            let path = format!("{name}/Active");
+            let step = &steps[index]["value"];
+            assert_eq!(
+                step["suppressed"],
+                json!({"kind": "negated", "value": {
+                    "kind": "process",
+                    "value": format!("fcstd:process:parameter#{path}"),
+                }})
+            );
+            assert_eq!(
+                read.parameter(&path),
+                (
+                    json!("$0 != 0"),
+                    vec![format!("fcstd:design:parameter#Sheet:cell:{address}")],
+                    json!(active)
+                )
+            );
+            let parameter = read.record("parameters", &path);
+            assert_eq!(parameter["name"], format!("{name}.Active").as_str());
+            assert_eq!(
+                parameter["owner"],
+                json!({"kind": "setup", "value": "fcstd:process:setup#Job"})
+            );
+        }
+        assert!(!read.charged("CAM object Fixture"));
     }
 }
 
@@ -697,18 +785,91 @@ fn the_other_operations_state_what_their_class_stores() {
             thread("/technology/helix_rise/value"),
             json!({"kind": "pitch", "value": literal(1.0)})
         );
-        assert_eq!(read.operation("Slot", "/geometry/0/role/kind"), "start");
-        assert_eq!(
-            read.operation("Slot", "/geometry/0/source/value/0/construction/resolved"),
-            json!({"x": 101.0, "y": 7.0, "z": 12.0})
-        );
-        assert_eq!(read.stored("Slot/CustomPoint2.x"), 150.0);
+        for (index, role, slot, point) in [
+            (0, "machine", json!("CustomPoint1"), [102.0, 8.0, 10.0]),
+            (1, "machine", json!("CustomPoint2"), [150.0, 8.0, 10.0]),
+            (2, "start", Value::Null, [101.0, 7.0, 12.0]),
+        ] {
+            let geometry =
+                |rest: &str| read.operation("Slot", &format!("/geometry/{index}/{rest}"));
+            assert_eq!(geometry("role/kind"), role);
+            assert_eq!(geometry("slot"), slot);
+            assert_eq!(
+                geometry("source/value/0/construction/resolved"),
+                json!({"x": point[0], "y": point[1], "z": point[2]})
+            );
+        }
         assert_eq!(read.operation("Engrave", "/kind/class/kind"), "engraving");
         assert!(read.charged("Moved: Placement"));
         assert_eq!(read.operation("Moved", "/unstated"), "members");
         assert_eq!(read.stored("Moved/Placement.Base.z"), 3.0);
         assert_eq!(read.record("toolpaths", "Moved")["status"], "stale");
         assert_eq!(read.record("toolpaths", "Adaptive")["status"], "current");
+    }
+}
+
+#[test]
+fn an_engraving_cuts_the_whole_shapes_it_names() {
+    for read in cam() {
+        for name in ["EngraveText", "Vcarve"] {
+            let geometry = read.operation(name, "/geometry");
+            assert_eq!(geometry.as_array().map(Vec::len), Some(1));
+            assert_eq!(geometry[0]["role"]["kind"], "machine");
+            let selection = &geometry[0]["source"]["value"][0];
+            assert!(selection.get("workpiece").is_none_or(Value::is_null));
+            assert!(selection["selection"]["picks"]["value"]
+                .to_string()
+                .contains("ShapeString"));
+            assert!(!read.holds(&format!("{name}/BaseShapes")));
+            assert_eq!(read.operation(name, "/unstated"), Value::Null);
+        }
+    }
+}
+
+#[test]
+fn a_layer_mode_states_whether_the_step_places_levels() {
+    for read in cam() {
+        let technology =
+            |name: &str, field: &str| read.operation(name, &format!("/technology/{field}"));
+        for (name, multiple) in [
+            ("Surface", false),
+            ("Groove", false),
+            ("Waterline", true),
+            ("Slot", true),
+        ] {
+            assert_eq!(technology(name, "multiple_depths"), literal(multiple));
+            let rule = technology(name, "stepdown_rule/value");
+            assert_eq!(rule == Value::Null, !multiple, "{name}");
+            assert!(!read.holds(&format!("{name}/LayerMode")));
+        }
+        assert_eq!(technology("Surface", "axial_offset"), literal(0.25));
+        assert_eq!(technology("Waterline", "axial_offset"), literal(0.0));
+        assert_eq!(
+            technology("HelixAllowance", "stock_to_leave_radial"),
+            literal(0.375)
+        );
+    }
+}
+
+#[test]
+fn a_profile_on_edges_charges_the_side_it_does_not_state() {
+    for read in cam() {
+        assert_eq!(
+            read.operation("Edges", "/technology/compensation"),
+            Value::Null
+        );
+        assert_eq!(read.operation("Edges", "/unstated"), "members");
+        assert!(read.charged("Edges: the side of the profile"));
+        assert_eq!(read.stored("Edges/Side"), "Outside");
+        assert_eq!(read.stored("Edges/Direction"), "CW");
+        if read.version == "1.1.4" {
+            assert_eq!(
+                read.operation("Passes", "/technology/finishing_stepover"),
+                Value::Null
+            );
+            assert_eq!(read.stored("Passes/NumPasses"), 3);
+            assert_eq!(read.operation("Passes", "/unstated"), Value::Null);
+        }
     }
 }
 
@@ -834,6 +995,50 @@ fn tags_state_their_tabs_and_positions() {
 }
 
 #[test]
+fn a_tab_with_sloped_sides_is_charged() {
+    for read in cam() {
+        let operation = |pointer: &str| read.operation("DressupTag001", pointer);
+        assert_eq!(operation("/technology/tabs"), Value::Null);
+        assert_eq!(operation("/unstated"), "members");
+        assert!(read.charged("Default tags: a tab with sloped"));
+        near(&read.stored("DressupTag001/Angle"), 45.0_f64.to_radians());
+        assert_eq!(read.stored("DressupTag001/Height"), 0.5);
+    }
+}
+
+#[test]
+fn a_stock_stays_where_it_is_stored() {
+    for read in stock() {
+        let stock = |job: &str| read.record("setups", job)["stock"]["value"].clone();
+        let grown = stock("GrownJob");
+        assert_eq!(grown["kind"], "relative");
+        assert_eq!(
+            grown["value"]["corner"],
+            json!({"x": -5.0, "y": -5.0, "z": 0.0})
+        );
+        assert!(!read.charged("CAM object Stock:"));
+        let placed = stock("PlacedJob");
+        assert_eq!(placed["kind"], "solid");
+        assert_eq!(
+            placed["value"]["placement"],
+            json!([
+                [1.0, 0.0, 0.0, -5.0],
+                [0.0, 1.0, 0.0, -5.0],
+                [0.0, 0.0, 1.0, -12.0]
+            ])
+        );
+        assert_eq!(
+            read.record("setups", "PlacedJob")["workpieces"][0]["placement"][2],
+            json!([0.0, 0.0, 1.0, -10.0])
+        );
+        assert!(read.record("setups", "PlacedJob").get("unstated").is_none());
+        let moved = stock("MovedJob");
+        assert!(moved["value"].get("corner").is_none());
+        assert_eq!(read.record("setups", "MovedJob")["unstated"], "members");
+    }
+}
+
+#[test]
 fn each_stock_states_its_solid() {
     for read in stock() {
         let of = |job: &str| read.record("setups", job)["stock"]["value"].clone();
@@ -853,13 +1058,13 @@ fn each_stock_states_its_solid() {
         let solid = of("SolidJob");
         assert_eq!(solid["kind"], "solid");
         assert_eq!(
-            solid["value"]["picks"]["value"][0]["target"]["value"],
+            solid["value"]["selection"]["picks"]["value"][0]["target"]["value"],
             "fcstd:design:feature#Billet"
         );
         let moved = read.record("setups", "MovedJob");
         assert_eq!(moved["stock"]["value"]["kind"], "relative");
         assert_eq!(moved["unstated"], "members");
-        assert!(read.charged("the stock's placement moves it"));
+        assert!(read.charged("Placement moves the record, which has no field for it"));
     }
 }
 
@@ -979,15 +1184,17 @@ fn a_job_with_no_design_scope_is_not_a_setup() {
 }
 
 #[test]
-fn a_controller_without_a_bit_has_an_unstated_tool() {
-    let controller = proxy("Path.Tool.Controller", "ToolController");
+fn a_controller_whose_bit_is_not_in_the_document_is_marked() {
+    let controller = proxy("Path.Tool.Controller", "ToolController") + &link("Tool", "Elsewhere");
     let read = Read::new(
         "",
         &document(&[SOLID, ("Path::FeaturePython", "Controller", &controller)]),
     );
-    assert_eq!(read.record("tools", "Controller")["unstated"], "members");
-    assert_eq!(read.record("presets", "Controller")["unstated"], "members");
-    assert!(read.charged("names no tool bit"));
+    let preset = read.record("presets", "Controller");
+    assert!(preset.get("tool").is_none());
+    assert_eq!(preset["unstated"], "members");
+    assert_eq!(read.process["tools"], json!([]));
+    assert!(read.charged("Tool is not read"));
 }
 
 #[test]
@@ -1043,4 +1250,113 @@ fn modifiers_that_take_each_other_lose_one_input() {
         json!({"kind": "unclassified"})
     );
     assert_eq!(read.operation("Second", "/unstated"), "members");
+}
+
+#[test]
+fn nesting_past_the_limit_is_refused_by_the_object() {
+    let names = |prefix: &str| -> Vec<String> {
+        (0..300).map(|index| format!("{prefix}{index}")).collect()
+    };
+    let (groups, dressups) = (names("Group"), names("Dressup"));
+    let nested = |members: &[String], index: usize, last: &str| {
+        members
+            .get(index + 1)
+            .map_or(last, String::as_str)
+            .to_owned()
+    };
+    let group_bodies: Vec<String> = (0..groups.len())
+        .map(|index| group(&[&nested(&groups, index, "Slot")]))
+        .collect();
+    let dressup_bodies: Vec<String> = (0..dressups.len())
+        .map(|index| {
+            proxy("Path.Dressup.Gui.RampEntry", "ObjectDressup")
+                + &link("Base", &nested(&dressups, index, "Slot"))
+        })
+        .collect();
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
+    let list = group(&["Group0", "Dressup0"]);
+    let slot = proxy("Path.Op.Slot", "ObjectSlot");
+    let mut objects = vec![
+        SOLID,
+        ("Path::FeaturePython", "Job", job.as_str()),
+        ("App::DocumentObjectGroup", "Operations", list.as_str()),
+        ("Path::FeaturePython", "Slot", slot.as_str()),
+    ];
+    for (name, body) in groups.iter().zip(&group_bodies) {
+        objects.push(("App::DocumentObjectGroup", name, body));
+    }
+    for (name, body) in dressups.iter().zip(&dressup_bodies) {
+        objects.push(("Path::FeaturePython", name, body));
+    }
+    let read = Read::new("", &document(&objects));
+    let setup = read.record("setups", "Job");
+    assert_eq!(setup["unstated"], "members");
+    assert!(read.charged("Group32: the group nests"));
+    assert_eq!(read.operation("Dressup31", "/unstated"), "members");
+    assert!(read.charged("Dressup32: the step is in no job"));
+    assert_eq!(setup["steps"].as_array().map(Vec::len), Some(2));
+}
+
+/// Documents whose values `FreeCAD` would not set: each record that a check
+/// needs a member of is marked.
+#[test]
+fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
+    let length = |name: &str, value: &str| {
+        format!(
+            r#"<Property name="{name}" type="App::PropertyLength"><Float value="{value}"/></Property>"#
+        )
+    };
+    let job = proxy("Path.Main.Job", "ObjectJob")
+        + &link("Operations", "Operations")
+        + &link("Stock", "Stock");
+    let list = group(&["Deburr", "Tags", "Profile"]);
+    let stock = proxy("Path.Main.Stock", "StockCreateBox")
+        + &length("Length", "0")
+        + &length("Width", "2")
+        + &length("Height", "2");
+    let bit = r#"<Property name="CuttingEdgeAngle" type="App::PropertyAngle"><Float value="90"/></Property>"#;
+    let controller = proxy("Path.Tool.Controller", "ToolController") + &link("Tool", "Bit");
+    let deburr = proxy("Path.Op.Deburr", "ObjectDeburr")
+        + &link("ToolController", "Controller")
+        + &length("Width", "-1")
+        + &length("ExtraDepth", "0");
+    let tags = proxy("Path.Dressup.Tags", "ObjectTagDressup")
+        + &link("Base", "Deburr")
+        + r#"<Property name="Positions" type="App::PropertyVectorList"><VectorList file=""/></Property>"#
+        + r#"<Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property>"#
+        + &length("Radius", "0")
+        + &length("Height", "0")
+        + &length("Width", "2");
+    let profile = proxy("Path.Op.Profile", "ObjectProfile")
+        + r#"<Property name="NumPasses" type="App::PropertyInteger"><Integer value="3"/></Property>"#
+        + &length("Stepover", "-1");
+    let read = Read::new(
+        "",
+        &document(&[
+            SOLID,
+            ("Path::FeaturePython", "Job", &job),
+            ("App::DocumentObjectGroup", "Operations", &list),
+            ("Part::FeaturePython", "Stock", &stock),
+            ("Part::FeaturePython", "Bit", bit),
+            ("Path::FeaturePython", "Controller", &controller),
+            ("Path::FeaturePython", "Deburr", &deburr),
+            ("Path::FeaturePython", "Tags", &tags),
+            ("Path::FeaturePython", "Profile", &profile),
+        ]),
+    );
+    assert_eq!(read.record("setups", "Job")["unstated"], "members");
+    for (name, member) in [
+        ("Deburr", "Width"),
+        ("Tags", "Height"),
+        ("Profile", "Stepover"),
+        ("Stock", "Length"),
+    ] {
+        assert!(
+            read.charged(&format!("{name}: {member} is not a value")),
+            "{name}"
+        );
+    }
+    for name in ["Deburr", "Tags", "Profile"] {
+        assert_eq!(read.operation(name, "/unstated"), "members");
+    }
 }

@@ -1580,14 +1580,19 @@ by version and by operation, and the stored list names the item.
 A job is one setup and one program. The setup's coordinate system is the document's. The job's
 `Model` group holds clones; each is a workpiece that selects the cloned object under the clone's
 placement. Its `Operations` group holds the steps in order; a nested group is a folder. `Stop`,
-`Comment`, and `Fixture` objects are function steps. A `Fixture` code `G54` to `G59` is work offset
-1 to 6, and `G59.1` to `G59.9` is 7 to 15. `JobType` `2D` states no motion: a new job stores it.
-`StockFromBase` extends the models' box by signed distances, and `StockCreateBox` and
-`StockCreateCylinder` are solids under the stored placement. A stock with none of these classes is
-a clone whose `PathResource` is `Stock`.
+`Comment`, and `Fixture` objects are function steps. Of these only a `Fixture` stores `Active`,
+which an expression can drive. A `Fixture` code `G54` to `G59` is work offset 1 to 6, and `G59.1`
+to `G59.9` is 7 to 15. `JobType` `2D` states no motion: a new job stores it. `StockFromBase` is a
+box of the size of the models' box, extended by signed distances. Its placement is the low corner
+before them; it is set when the stock is made, and no edit of a model moves it. `StockCreateBox`
+and `StockCreateCylinder` are solids under the stored placement. A stock with none of these classes
+is a clone whose `PathResource` is `Stock`, and its placement places the cloned solid's result.
 
-A tool controller is a preset and its `Tool` a tool. `HorizFeed` and `VertFeed` are the cutting and
+A tool controller is a preset and its `Tool` a tool. A controller whose tool was deleted stores an
+empty `Tool` link, and its preset has no tool. `HorizFeed` and `VertFeed` are the cutting and
 plunge feeds in millimetres per second, and `SpindleSpeed` is a float in revolutions per minute.
+Before 1.1 the spindle turns as the controller's `SpindleDir`, whatever the tool stores. From 1.1 it
+turns as the tool's `SpindleDirection`, a probe does not turn, and `SpindleDir` has no effect.
 A tool stores `Diameter`, `CuttingEdgeHeight`, `Length`, `ShankDiameter`, and the dimensions of its
 shape as properties. Before 1.1 the shape is `ShapeName`, the tool's library entry is `File`, and
 `Flutes` is 0 where nothing states it. From 1.1 they are `ShapeType` with `ShapeID`, and
@@ -1603,6 +1608,14 @@ set with a peck or with `feedRetractEnabled`. `ExtraOffset` `Drill Tip` takes th
 the final depth, and `2x Drill Tip` one tip length below that. `Disabled` names holes as
 `OBJECT.SUBELEMENT`, and `Locations` is a vector list. A `Custom` is an operation with a tool and a
 path whose `Gcode` is what it runs where `Source` is `Text`.
+
+An engraving cuts the whole objects of `BaseShapes` where `Base` is empty, and a V-carving cuts
+those and `Base`. A slot with an empty `Base` runs from `CustomPoint1` to `CustomPoint2`.
+`LayerMode` `Single-pass` cuts one level at the final depth, whatever `StepDown` is. A profile with
+a `Stepover` of 0 makes one pass, whatever `NumPasses` is. `OffsetExtra` of a profile or a helix is
+the radial stock left, and `DepthOffset` of a surface or a waterline moves the pass up. A profile on
+edges offsets a closed contour as it does a face's, and the model an open one lies on decides its
+side.
 
 A CAM object whose `Base` is a whole-object link takes the path of the operations it links. A ramp's
 `Angle` is measured from the tool axis. From 1.1 a lead stores a radius, an angle, and a style for

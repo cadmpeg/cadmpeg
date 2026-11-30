@@ -7,17 +7,20 @@ may write:
 
     CADMPEG_FCSTD_OUTPUT=DIR freecadcmd author_cam_fixture.py
 
-It saves ``cam-VERSION.FCStd``, one milling job over two placed models, and
-``cam-stock-VERSION.FCStd``, one job of each other stock and job type. A 1.0
-producer stores the path of a tool's shape file, so run it from a directory
-that names nobody.
+It saves ``cam-VERSION.FCStd``, one milling job over two placed models;
+``cam-stock-VERSION.FCStd``, one job of each other stock and job type; and
+``cam-loose-VERSION.FCStd``, a tool controller whose tool is deleted and work
+offsets whose activity a spreadsheet cell drives. A 1.0 producer stores the
+path of a tool's shape file, so run it from a directory that names nobody.
 """
 
 import importlib
 import os
 from pathlib import Path
 
+import Draft
 import FreeCAD as App
+import matplotlib
 
 OUTPUT = Path(os.environ["CADMPEG_FCSTD_OUTPUT"]).resolve()
 VERSION = ".".join(App.Version()[:3])
@@ -133,6 +136,15 @@ def floor_face(clone, z):
     )
 
 
+def top_edges(clone):
+    top = clone.Shape.BoundBox.ZMax
+    return [
+        "Edge%d" % (index + 1)
+        for index, item in enumerate(clone.Shape.Edges)
+        if type(item.Curve).__name__ == "Line" and abs(item.BoundBox.ZMin - top) < 1e-6
+    ]
+
+
 def holes(clone):
     return [
         "Face%d" % (index + 1)
@@ -230,6 +242,8 @@ def author_mill():
     twist.SpindleDir = "Reverse"
     ball = controller(job, 4, "ballend")
     angled = controller(job, 5, "v-bit")
+    if NEW_TOOLS:
+        angled.Tool.SpindleDirection = "Reverse"
     document.recompute()
 
     sheet_of_job = job.SetupSheet
@@ -288,6 +302,16 @@ def author_mill():
     if hasattr(helix, "CutMode"):
         helix.CutMode = "Conventional"
 
+    allowance = operation(job, "Helix", "HelixAllowance", bound, Base=[(cut_clone, bored[:1])])
+    allowance.OffsetExtra = 0.375
+
+    edges = operation(job, "Profile", "Edges", mill, Base=[(cut_clone, top_edges(cut_clone))])
+    edges.Side, edges.Direction = "Outside", "CW"
+
+    if NEW_TOOLS:
+        single = operation(job, "Profile", "Passes", mill, Base=[(body_clone, [top])])
+        single.NumPasses = 3
+
     adaptive = operation(job, "Adaptive", "Adaptive", mill, Base=[(body_clone, [floor])])
     adaptive.HelixAngle = 4
     adaptive.StockToLeave = 0.3
@@ -301,12 +325,30 @@ def author_mill():
     engrave = operation(job, "Engrave", "Engrave", ball)
     engrave.Base = [(cut_clone, [top_face(cut_clone)])]
 
+    font = Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSans.ttf"
+    word = Draft.make_shapestring("L", str(font), 8)
+    word.Label = "Word"
+    word.Placement = placed(110, 8, 10)
+    document.recompute()
+    for module, name, control in (("Engrave", "EngraveText", ball), ("Vcarve", "Vcarve", angled)):
+        lettered = operation(job, module, name, control)
+        lettered.BaseShapes = [word]
+
+    scan = operation(job, "Surface", "Surface", ball)
+    scan.DepthOffset = 0.25
+    contour = operation(job, "Waterline", "Waterline", ball)
+    contour.LayerMode = "Multi-pass"
+
     thread = operation(job, "ThreadMilling", "Thread", bound, Base=[(cut_clone, bored[:1])])
     thread.MajorDiameter, thread.MinorDiameter, thread.Pitch = 7, 6, 1
 
     slot = operation(job, "Slot", "Slot", bound)
     slot.CustomPoint1, slot.CustomPoint2 = V(102, 8, 10), V(150, 8, 10)
     slot.UseStartPoint, slot.StartPoint = True, V(101, 7, 12)
+
+    groove = operation(job, "Slot", "Groove", bound)
+    groove.CustomPoint1, groove.CustomPoint2 = V(102, 20, 10), V(150, 20, 10)
+    groove.LayerMode = "Single-pass"
 
     inactive = operation(job, "MillFace", "Inactive", mill, Base=[(body_clone, [top])])
     inactive.Active = False
@@ -342,6 +384,9 @@ def author_mill():
     tags = importlib.import_module("Path.Dressup.Tags").Create(tagged)
     tags.Disabled = [1]
     tags.Width, tags.Height, tags.Angle, tags.Radius = 5, 2, 90, 0
+    sloped = operation(job, "Profile", "Sloped", mill, Base=[(body_clone, [top])])
+    document.recompute()
+    importlib.import_module("Path.Dressup.Tags").Create(sloped).Label = "Default tags"
     boned = operation(job, "PocketShape", "Boned", mill, Base=[(body_clone, [floor])])
     document.recompute()
     dressup(job, "Path.Dressup.DogboneII", "Proxy", "DressupDogbone", boned, setup=False)
@@ -398,6 +443,17 @@ def author_stock():
     solid_job = PathJob.Create("SolidJob", [box], None)
     solid_job.JobType = "Multiaxis"
     replace(solid_job, PathJob.createResourceClone(solid_job, solid, "Stock", "Stock"))
+    placed_job = PathJob.Create("PlacedJob", [box], None)
+    replace(placed_job, PathJob.createResourceClone(placed_job, solid, "Stock", "Stock"))
+    # As the job dialog sets an origin: it moves the model and the stock alike.
+    for item in placed_job.Model.Group + [placed_job.Stock]:
+        Draft.move(item, V(0, 0, -10))
+    grown = document.addObject("Part::Cylinder", "Grown")
+    grown.Radius, grown.Height = 5, 10
+    document.recompute()
+    PathJob.Create("GrownJob", [grown], None)
+    document.recompute()
+    grown.Radius = 9
     moved = PathJob.Create("MovedJob", [box], None)
     moved.Stock.Placement = placed(3, 0, 0, 30)
     shared = PathJob.Create("SharedJob", [box], None)
@@ -410,7 +466,30 @@ def author_stock():
     save(document, "cam-stock")
 
 
+def author_loose():
+    document = App.newDocument("CamLoose")
+    sheet = document.addObject("Spreadsheet::Sheet", "Sheet")
+    for row, (alias, value) in enumerate([("run", "=1"), ("skip", "=0")], 1):
+        sheet.set("A%d" % row, value)
+        sheet.setAlias("A%d" % row, alias)
+    box = document.addObject("Part::Box", "Part")
+    box.Length, box.Width, box.Height = 20, 20, 10
+    document.recompute()
+
+    job = PathJob.Create("Job", [box], None)
+    loose = controller(job, 6, "endmill")
+    loose.Label = "TC loose"
+    operation(job, "Custom", "Custom", loose).Gcode = ["G1 Z-1 F100"]
+    document.removeObject(loose.Tool.Name)
+    for name, code, cell in (("Fixture", "G55", "run"), ("FixtureIdle", "G56", "skip")):
+        step = plain(job, "Path.Main.Gui.Fixture", "Fixture", name)
+        step.Fixture = code
+        step.setExpression("Active", "Sheet." + cell)
+    save(document, "cam-loose")
+
+
 OUTPUT.mkdir(parents=True, exist_ok=True)
 preferences()
 author_mill()
 author_stock()
+author_loose()

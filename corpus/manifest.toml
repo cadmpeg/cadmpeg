@@ -621,7 +621,7 @@ authoring_app_version = "1.0.2"
 generator = "freecad_fcstd/author_cam_fixture.py"
 acquisition_date = "2026-11-30"
 license = "CC0-1.0"
-sha256 = "95b20b287f708b1df5ac5c960560d6552f6e695d5109b2c636d114a76259aa6d"
+sha256 = "57a7ec36542f90840eb2329cdba808679ddde868427d039429edebbf45aedb84"
 notes = "A milling job over two placed model clones: each operation, dressup, array, copy, and step the reader reads, with values bound to spreadsheet cells."
 
 [[file]]
@@ -634,7 +634,7 @@ authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_cam_fixture.py"
 acquisition_date = "2026-11-30"
 license = "CC0-1.0"
-sha256 = "035b7057a9ccc5e461be2b020ac3ba8dd6a541008ce349c9781a4ff7308865a2"
+sha256 = "7dd4edcb6fdc61e6ec9910f0ada578349c7083fe38b0346212bb6b29a58741c4"
 notes = "A milling job over two placed model clones: each operation, dressup, array, copy, and step the reader reads, with values bound to spreadsheet cells."
 
 [[file]]
@@ -647,8 +647,8 @@ authoring_app_version = "1.0.2"
 generator = "freecad_fcstd/author_cam_fixture.py"
 acquisition_date = "2026-11-30"
 license = "CC0-1.0"
-sha256 = "62823c2b4d822a7f8142ba4cb6be426b06bfbe1654df79975344d9eb2cb386d7"
-notes = "Jobs of each other stock and job type, and two jobs that share a setup sheet and a stock."
+sha256 = "56fc56ae0e35c67061da8aba6d326be0c1893b8e94e7fc38d8ce1b798b95cd05"
+notes = "Jobs of each other stock and job type, a stock moved with its model, a stock that its model has outgrown, and two jobs that share a setup sheet and a stock."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/cam/cam-stock-1.1.4.FCStd"
@@ -660,8 +660,34 @@ authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_cam_fixture.py"
 acquisition_date = "2026-11-30"
 license = "CC0-1.0"
-sha256 = "c205b1ee1299411b51f08e81e3e546afc9123c519ab317a9310da666a70a1034"
-notes = "Jobs of each other stock and job type, and two jobs that share a setup sheet and a stock."
+sha256 = "e08c9159e7c94d3161e433ed7b015a2edd5163af5751ae448891514c618c190a"
+notes = "Jobs of each other stock and job type, a stock moved with its model, a stock that its model has outgrown, and two jobs that share a setup sheet and a stock."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/cam/cam-loose-1.0.2.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+generator = "freecad_fcstd/author_cam_fixture.py"
+acquisition_date = "2026-11-30"
+license = "CC0-1.0"
+sha256 = "ecdc44256dfbcbabd161f967f60251689790ef78f14b5ecc346cc97189aa9f3b"
+notes = "A tool controller whose tool was removed, and fixture steps whose Active is bound to spreadsheet cells."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/cam/cam-loose-1.1.4.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_cam_fixture.py"
+acquisition_date = "2026-11-30"
+license = "CC0-1.0"
+sha256 = "2b6ab91daccb8cb96c50e0e4917fbc5ae30b93ad82531580ab4e07a401f0358e"
+notes = "A tool controller whose tool was removed, and fixture steps whose Active is bound to spreadsheet cells."
 
 # NIST MBE PMI specimens, authored by NIST and tagged
 # LicenseRef-NIST-PD. corpus/nist-pmi/README.md records the spreadsheets under

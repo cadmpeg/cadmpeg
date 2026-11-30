@@ -32,7 +32,7 @@ use super::parameter::{Fields, Parameters};
 use super::source::{self, Class};
 use super::stock::Workpieces;
 use super::tool::{degrees, is_controller, nonnegative, positive, preset_id};
-use super::{blank_technology, chosen, modifier, native_name, selection, Inputs};
+use super::{blank_technology, chosen, modifier, native_name, selection, suppressed, Inputs};
 use crate::native::{id_key, ObjectRecord};
 
 /// What an operation's class makes its properties mean.
@@ -46,6 +46,7 @@ enum Cut {
     Slot,
     Freeform,
     Engrave,
+    Vcarve,
     Deburr,
     Thread,
     Probe,
@@ -65,7 +66,8 @@ impl Cut {
             "PathAdaptive" | "ObjectAdaptive" => Self::Adaptive,
             "ObjectSlot" => Self::Slot,
             "ObjectSurface" | "ObjectWaterline" => Self::Freeform,
-            "ObjectEngrave" | "ObjectVcarve" => Self::Engrave,
+            "ObjectEngrave" => Self::Engrave,
+            "ObjectVcarve" => Self::Vcarve,
             "ObjectDeburr" => Self::Deburr,
             "ObjectThreadMilling" => Self::Thread,
             "ObjectProbing" => Self::Probe,
@@ -84,7 +86,7 @@ impl Cut {
             }
             Self::Face => OperationClass::Milling(MillingClass::Plane),
             Self::Freeform => OperationClass::Milling(MillingClass::Freeform),
-            Self::Engrave => OperationClass::Engraving,
+            Self::Engrave | Self::Vcarve => OperationClass::Engraving,
             Self::Deburr => OperationClass::Chamfering,
             Self::Thread => OperationClass::ThreadMilling,
             Self::Probe => OperationClass::Probing,
@@ -106,6 +108,7 @@ impl Cut {
                 | Self::Slot
                 | Self::Freeform
                 | Self::Engrave
+                | Self::Vcarve
         )
     }
 }
@@ -180,10 +183,17 @@ pub(super) fn read<'a>(
         }
         modifier::read(&mut fields, &mut operation);
     } else {
-        geometry(&mut fields, workpieces, &mut operation);
+        geometry(&mut fields, workpieces, cut, &mut operation);
         match cut {
             Cut::Profile => profile(&mut fields, &mut operation.technology),
             Cut::Pocket | Cut::Face => pocket(&mut fields, cut, &mut operation),
+            Cut::Helix => {
+                operation.technology.stock_to_leave_radial =
+                    fields.dimension("OffsetExtra", Length::new);
+            }
+            Cut::Freeform => {
+                operation.technology.axial_offset = fields.dimension("DepthOffset", Length::new);
+            }
             Cut::Adaptive => adaptive(&mut fields, &mut operation),
             Cut::Deburr => deburr(&mut fields, &mut operation.technology),
             Cut::Thread => thread(&mut fields, &mut operation.technology),
@@ -191,7 +201,8 @@ pub(super) fn read<'a>(
             Cut::Custom if fields.option("Source") == Some("File") => fields.take("Gcode"),
             _ => {}
         }
-        if cut.steps_down() && operation.technology.stepdown.is_some() {
+        let single = layers(&mut fields, &mut operation.technology);
+        if cut.steps_down() && !single && operation.technology.stepdown.is_some() {
             operation.technology.stepdown_rule = Some(chosen(StepRule::Fixed));
         }
     }
@@ -240,11 +251,7 @@ fn common(fields: &mut Fields<'_, '_>, operation: &mut Operation) -> Result<(), 
         operation.comment = fields.text("Comment").map(str::to_owned);
         fields.take("Comment");
     }
-    operation.suppressed = fields.boolean("Active").map(|active| match active {
-        Dimension::Literal(active) => Dimension::Literal(!active),
-        Dimension::Parameter(active) => Dimension::Negated(active),
-        Dimension::Negated(inactive) => Dimension::Parameter(inactive),
-    });
+    operation.suppressed = suppressed(fields);
     for (name, role) in [
         ("ClearanceHeight", HeightRole::Clearance),
         ("SafeHeight", HeightRole::Retract),
@@ -288,8 +295,30 @@ fn cut_mode(option: &str) -> Option<CutMode> {
     }
 }
 
+/// Whether the operation cuts one level. Its step then places no level.
+fn layers(fields: &mut Fields<'_, '_>, technology: &mut Technology) -> bool {
+    let multiple = match fields.option("LayerMode") {
+        Some("Single-pass") => false,
+        Some("Multi-pass") => true,
+        _ => return false,
+    };
+    if fields.driven("LayerMode") {
+        fields
+            .charge("LayerMode is driven, and the record states no option that drives its levels");
+        return true;
+    }
+    fields.take("LayerMode");
+    technology.multiple_depths = Some(Dimension::Literal(multiple));
+    !multiple
+}
+
 /// The picked geometry, the typed-in points, and the start point.
-fn geometry(fields: &mut Fields<'_, '_>, workpieces: &Workpieces<'_>, operation: &mut Operation) {
+fn geometry(
+    fields: &mut Fields<'_, '_>,
+    workpieces: &Workpieces<'_>,
+    cut: Cut,
+    operation: &mut Operation,
+) {
     let mut state = |role, source, slot: Option<&str>| {
         operation.geometry.push(ProcessGeometry {
             role,
@@ -335,6 +364,50 @@ fn geometry(fields: &mut Fields<'_, '_>, workpieces: &Workpieces<'_>, operation:
         }
         if lost {
             fields.charge("Base picks geometry that the reader does not read");
+        }
+    }
+    let picks = fields
+        .property("Base")
+        .is_some_and(|base| base.links().iter().flatten().next().is_some());
+    let shapes = matches!(cut, Cut::Vcarve) || (cut == Cut::Engrave && !picks);
+    if let Some(whole) = fields.property("BaseShapes").filter(|_| shapes) {
+        let graph = &fields.parameters.graph;
+        let links = graph.links(fields.object, "BaseShapes");
+        let lost = links.len() != whole.links().iter().flatten().count();
+        let entries = links
+            .into_iter()
+            .map(|object| selection::entry(graph, workpieces, object, ""))
+            .collect::<Option<Vec<_>>>();
+        let empty = entries.as_ref().is_some_and(Vec::is_empty);
+        let stated = entries.and_then(selection::source);
+        if lost || (stated.is_none() && !empty) {
+            fields.charge("BaseShapes names geometry that the document does not hold");
+        }
+        if let Some(source) = stated {
+            state(GeometryRole::Machine, source, None);
+        }
+        fields.take("BaseShapes");
+    }
+    if cut == Cut::Slot && !picks {
+        let names = ["CustomPoint1", "CustomPoint2"];
+        let driven = names.iter().any(|name| {
+            ["x", "y", "z"]
+                .iter()
+                .any(|axis| fields.driven(&format!("{name}.{axis}")))
+        });
+        let points = names
+            .iter()
+            .map(|name| fields.property(name).and_then(source::point))
+            .collect::<Option<Vec<_>>>()
+            .filter(|_| !driven);
+        if let Some(points) = points {
+            for (name, point) in names.into_iter().zip(points) {
+                let source = selection::points(vec![point]);
+                state(GeometryRole::Machine, source, Some(name));
+                fields.take(name);
+            }
+        } else {
+            fields.charge("the ends of the slot are not read");
         }
     }
     if let Some(disabled) = fields
@@ -410,7 +483,11 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
         (Some(false), _, _, Some(0.0)) => Some(Compensation::Center),
         _ => None,
     };
-    if let Some(side) = side.filter(|_| !open) {
+    let side = side.filter(|side| !open || matches!(side, Compensation::Center));
+    if offset.is_some() && side.is_none() {
+        fields.charge("the side of the profile is not read");
+    }
+    if let Some(side) = side {
         technology.compensation = Some(Choice {
             value: Some(side),
             parameters: fields.held(&["Direction", "Side", "UseComp"]),
@@ -419,15 +496,18 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
     if offset == Some(true) {
         technology.stock_to_leave_radial = fields.dimension("OffsetExtra", Length::new);
     }
-    if fields.driven("NumPasses")
+    let passes = fields.driven("NumPasses")
         || fields
             .property("NumPasses")
             .and_then(source::integer)
-            .is_some_and(|passes| passes > 1)
-    {
+            .is_some_and(|passes| passes > 1);
+    // The application makes one pass where the step is 0.
+    if passes && (fields.driven("Stepover") || fields.number("Stepover") != Some(0.0)) {
+        let count = fields.count("NumPasses", 1);
+        let step = fields.dimension("Stepover", positive);
         technology.finishing_stepover = Some(FinishingSteps {
-            count: fields.count("NumPasses", 1),
-            step: fields.dimension("Stepover", positive),
+            count: fields.needed("NumPasses", count),
+            step: fields.needed("Stepover", step),
         });
     }
 }
@@ -474,9 +554,11 @@ fn deburr(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
         .and_then(|bit| graph.property(bit, "CuttingEdgeAngle"))
         .and_then(source::number);
     if angle.is_some_and(|angle| angle > 0.0 && angle < 180.0) {
+        let width = fields.dimension("Width", nonnegative);
+        let tip_offset = fields.dimension("ExtraDepth", Length::new);
         technology.chamfer = Some(ChamferCut {
-            width: fields.dimension("Width", nonnegative),
-            tip_offset: fields.dimension("ExtraDepth", Length::new),
+            width: fields.needed("Width", width),
+            tip_offset: fields.needed("ExtraDepth", tip_offset),
         });
     }
 }
