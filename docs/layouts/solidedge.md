@@ -449,3 +449,21 @@ Parsed by:
 | 0 | 16 | `clsid` | `bytes[16]` | little | spec | \| 0 \| the file moniker CLSID `{00000303-0000-0000-C000-000000000046}` \| · value `[3, 3, 0, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 70]` |
 | 16 | 2 | `up_level` | `u16` | little | spec | \| 16 \| `u16` up-level count, `0` \| |
 | 18 | 4 | `path_len` | `u32` | little | spec | \| 18 \| `u32` byte count `n` \| |
+
+## `parts_lite_body_entry`
+
+Spec §12.2 · layout: byte offsets · size: 32 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `magic` | `bytes[4]` | little | spec | \| 0 \| ASCII `QQQQ` \| · value `"QQQQ"` |
+| 4 | 4 | `marker_word` | `u32` | little | spec | \| 4 \| `u32` `8` \| · value `8` |
+| 8 | 4 | `flags` | `u32` | little | spec | \| 8 \| `u32` flag word \| |
+| 12 | 4 | `word_a` | `u32` | little | spec | \| 12 \| `u32` \| |
+| 16 | 4 | `kind` | `u32` | little | spec | \| 16 \| `u32` entry kind: `1` design body, `2` construction body \| |
+| 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
+| 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
+| 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` name count `n` \| |

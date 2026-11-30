@@ -13,7 +13,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpRecord, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
-    assembly, brep, container, dialect, features, loss::SolidEdgeLossCode, partition, settings,
+    assembly, brep, container, dialect, features, loss::SolidEdgeLossCode, partition, parts_lite,
+    settings,
 };
 use cadmpeg_container::compound::CompoundEntry;
 use cadmpeg_parasolid::precision;
@@ -83,6 +84,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 &mut body.losses,
             )?;
         }
+        let displays = match snapshot.stream(parts_lite::STREAM) {
+            Some(entry) => match snapshot.open(ctx, entry) {
+                Ok(stream) => parts_lite::display_states(stream.window()),
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(_) => std::collections::BTreeMap::new(),
+            },
+            None => std::collections::BTreeMap::new(),
+        };
         let mut found = false;
         let mut kernels = Vec::new();
         let mut given_up = Vec::new();
@@ -151,8 +160,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     cause = Cause::Undecoded;
                     CodecError::Malformed("too many partition streams".into())
                 })?;
-                let (mut candidate, resolutions) =
-                    brep::project(ctx, &records, stream, &origin, &mut partition_losses)?;
+                let (mut candidate, resolutions) = brep::project(
+                    ctx,
+                    &records,
+                    stream,
+                    &origin,
+                    &displays,
+                    &mut partition_losses,
+                )?;
                 candidate.finalize();
                 // A partition is admitted as a document of its own; the decoded
                 // document states one root over the bodies of every partition.
@@ -239,8 +254,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }
         body.losses.push(
-            SolidEdgeLossCode::AttributesPending
-                .note("body names, colours, and visibility remain undecoded"),
+            SolidEdgeLossCode::AttributesPending.note("body names and colours remain undecoded"),
         );
     }
     let mut precisions = Vec::new();

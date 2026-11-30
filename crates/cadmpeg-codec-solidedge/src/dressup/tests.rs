@@ -591,6 +591,18 @@ fn two_distance_chamfer() {
 }
 
 #[test]
+fn two_distance_chamfer_keeps_slot_order_when_values_exchange() {
+    let result = chamfer_with(43.0, Slot::Dim(0.005), Slot::Dim(0.003));
+    match chamfer(&result).sets[0].size.as_ref().unwrap() {
+        ChamferSize::Distances { first, second } => {
+            assert!(near(length(first), 5.0));
+            assert!(near(length(second), 3.0));
+        }
+        other => panic!("expected two distances, found {other:?}"),
+    }
+}
+
+#[test]
 fn distance_and_angle_chamfer() {
     let result = chamfer_with(42.0, Slot::Dim(0.003), Slot::Dim(FRAC_PI_4));
     let set = &chamfer(&result).sets[0];

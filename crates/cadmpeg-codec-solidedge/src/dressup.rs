@@ -76,6 +76,7 @@ const SECTION_GAP: usize = 12;
 
 /// Bytes from the end of a function name to each chamfer slot (§7.4).
 const CHAMFER_TYPE_AFTER_NAME: usize = 68;
+/// The face on which the first setback lies (§7.4).
 const CHAMFER_REFERENCE_AFTER_NAME: usize = 96;
 const CHAMFER_EDGES_AFTER_NAME: usize = 128;
 const CHAMFER_FIRST_AFTER_NAME: usize = 156;
