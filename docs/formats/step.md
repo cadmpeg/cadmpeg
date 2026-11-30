@@ -2986,9 +2986,13 @@ remains a named opaque record and reports `pmi.presentation-element-omitted`. Pl
 differ state no placement and report
 `pmi.presentation-annotation-placement-ambiguous`. A two-dimensional text is
 placed on the one sheet or view that lists its presentation, from the corner of
-the `PRESENTATION_SIZE` box of a sheet or the origin of a view. With no such
-drawing, or no such origin, `pmi.drawing-frame-unstated` reports it. A text
-alignment other than baseline left, or a path other than `RIGHT`, reports
+the `PRESENTATION_SIZE` box of a sheet or the origin of a view. The point and the
+rotation in a view are along the axes of the sheet: the rotation of the view's
+mapping turns them. With no such drawing, no such origin, or mappings of the view
+at different rotations, `pmi.drawing-frame-unstated` reports it. A text
+alignment of the words `top`, `middle`, `baseline`, or `bottom` and `left`, `centre`
+or `center`, or `right` is the presentation's anchor, and an empty one states
+none. Another alignment, or a path other than `RIGHT`, reports
 `pmi.presentation-element-omitted`.
 
 The curves of a presentation are those that an `ANNOTATION_CURVE_OCCURRENCE`,

@@ -99,6 +99,7 @@ macro_rules! draft_core_rules {
             crate::rule_name!("drawings.template-field-name-repeats"),
             crate::rule_name!("drawings.template-geometry-invalid"),
             crate::rule_name!("drawings.template-names-no-template"),
+            crate::rule_name!("drawings.view-axes-parallel"),
             crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
             crate::rule_name!("evaluation_cycles.malformed-curve-surface-reference-cycle"),
             crate::rule_name!("geometry_consistency.charted-tolerant-intersection-does-not-evaluate"),

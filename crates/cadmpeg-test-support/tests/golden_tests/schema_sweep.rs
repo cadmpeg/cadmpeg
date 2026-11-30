@@ -323,6 +323,7 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                         "semantics": [],
                         "curves": [],
                         "assets": [],
+                        "anchor": {"horizontal": "left", "vertical": "baseline"},
                         "text_style": {"height": 2.5, "font_family": "iso"},
                         "form": {"kind": "dimension", "anchors": []},
                     },
