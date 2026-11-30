@@ -211,10 +211,17 @@ fn decreasing_tspline_ranges_keep_face_and_native_construction() {
                 ));
                 assert_eq!(out.stats.unknown_surface_faces(), 1);
             } else {
-                assert!(matches!(
-                    out.surfaces[0].geometry,
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-                ));
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(cache)) =
+                    &out.surfaces[0].geometry
+                else {
+                    panic!("an untyped spline keeps its NURBS cache");
+                };
+                assert_eq!(
+                    cache
+                        .cache_fit_tolerance()
+                        .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                    Some(0.125 * crate::nurbs::reader::LEN_TO_MM)
+                );
                 assert_eq!(out.procedural_surfaces.len(), 1);
                 assert_eq!(
                     out.stats
