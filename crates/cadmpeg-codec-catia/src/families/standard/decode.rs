@@ -2869,12 +2869,15 @@ fn try_decode_standard_population(
     };
     consolidated_curve_bindings.standard_face_surfaces +=
         match crate::families::freeform::standard_carriers::bind_journal_standard_surfaces(
+            ctx,
             &mut ir,
             &mut annotations,
-            &scan.data,
-            &sources,
-            &consolidated_records,
-            &a5_carriers,
+            crate::families::freeform::standard_carriers::JournalCarrierSource {
+                data: &scan.data,
+                sources: &sources,
+                records: &consolidated_records,
+                a5_carriers: &a5_carriers,
+            },
             refusal,
         ) {
             Ok(bound) => bound,

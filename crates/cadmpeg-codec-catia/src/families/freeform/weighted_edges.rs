@@ -143,20 +143,22 @@ fn endpoint_address(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<u64> {
-    let base = journal.address(origin)?;
-    let address = match encoding {
+    let record = match encoding {
         AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            base.checked_sub(u64::from(value))?
+            let base = journal.address(origin)?;
+            let address = base.checked_sub(u64::from(value))?;
+            journal.resolve_address(origin, address)?
         }
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
+        AllocationReferenceEncoding::OwnedChild => journal.resolve_owned_child(origin, value)?,
+        AllocationReferenceEncoding::TaggedU8
         | AllocationReferenceEncoding::TaggedU16
         | AllocationReferenceEncoding::TaggedU24 => {
-            base.checked_add(u64::from(value))?.checked_add(1)?
+            let base = journal.address(origin)?;
+            let address = base.checked_add(u64::from(value))?.checked_add(1)?;
+            journal.resolve_address(origin, address)?
         }
         AllocationReferenceEncoding::Selector2 => return None,
     };
-    let record = journal.resolve_address(origin, address)?;
     if record.family() != ConsolidatedFamily::B || record.class() != 0x5d {
         return None;
     }
@@ -182,8 +184,8 @@ fn curve_record<'a>(
             .resolve_record_distance(origin, value)
             .filter(|candidate| is_class25(candidate))
             .or_else(|| journal.resolve_weighted_distance(origin, value)),
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
+        AllocationReferenceEncoding::OwnedChild => journal.resolve_owned_child(origin, value),
+        AllocationReferenceEncoding::TaggedU8
         | AllocationReferenceEncoding::TaggedU16
         | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
             origin,
@@ -456,7 +458,8 @@ fn resolve_support_surface_and_chart<'a>(
                             matches!(face_surface, Some(SolvedSurfaceGeometry::Nurbs(_))),
                         ));
                     }
-                    if let Some(nurbs) = super::standard_carriers::decode_u32_nurbs_surface(
+                    if let Ok(Some(nurbs)) = super::standard_carriers::decode_u32_nurbs_surface(
+                        env.ctx,
                         env.data,
                         env.sources,
                         support_rec,
@@ -659,6 +662,8 @@ fn build_general_lifted_plan(
             .max(LIFTED_ENDPOINT_TOLERANCE_MM)
     });
 
+    let mut chosen: Option<Plan> = None;
+
     for &(rep, opt_range, opt_face_tag) in candidates {
         let Some(rep_index) = journal.index(rep.source_index(), rep.source_range().start) else {
             continue;
@@ -682,6 +687,18 @@ fn build_general_lifted_plan(
                 .collect();
             unique_matching_coedge(&matching)
         });
+        if chosen.is_some()
+            && coedge_index.is_none_or(|ci| {
+                !ir.geometry.coedges[ci].pcurves.is_empty()
+                    || chosen.as_ref().is_some_and(|plan| {
+                        plan.face_pcurves
+                            .iter()
+                            .any(|(existing, ..)| *existing == ci)
+                    })
+            })
+        {
+            continue;
+        }
         let face_surface = coedge_index
             .and_then(|ci| loop_faces.get(&ir.geometry.coedges[ci].owner_loop))
             .and_then(|f| faces.get(f))
@@ -793,29 +810,36 @@ fn build_general_lifted_plan(
             if matched_ends != 2 {
                 continue;
             }
-            let face_pcurves = if let Some(ci) = coedge_index {
-                if attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty() {
-                    vec![(ci, pcurve_out, curve_range, rep.byte_offset(), None)]
-                } else {
-                    Vec::new()
+            let attachable_pcurve = coedge_index
+                .filter(|&ci| attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty())
+                .map(|ci| (ci, pcurve_out, curve_range, rep.byte_offset(), None));
+            match &mut chosen {
+                None => {
+                    chosen = Some(Plan {
+                        edge: edge_index,
+                        curve: curve_index,
+                        procedure: procedure_index,
+                        face_pcurves: attachable_pcurve.into_iter().collect(),
+                        curve_cache: lifted,
+                        curve_range,
+                        plane_pcurve: None,
+                        plane_fit_tolerance: None,
+                        plane_projection_gap: None,
+                    });
+                    break;
                 }
-            } else {
-                Vec::new()
-            };
-            return Ok(Some(Plan {
-                edge: edge_index,
-                curve: curve_index,
-                procedure: procedure_index,
-                face_pcurves,
-                curve_cache: lifted,
-                curve_range,
-                plane_pcurve: None,
-                plane_fit_tolerance: None,
-                plane_projection_gap: None,
-            }));
+                Some(plan) => {
+                    if let Some(entry) = attachable_pcurve {
+                        if !plan.face_pcurves.iter().any(|(ci, ..)| *ci == entry.0) {
+                            plan.face_pcurves.push(entry);
+                        }
+                    }
+                    break;
+                }
+            }
         }
     }
-    Ok(None)
+    Ok(chosen)
 }
 
 fn line_curve(
@@ -1952,5 +1976,25 @@ mod tests {
         )
         .expect("class 0x25 map record should resolve");
         assert_eq!(rec25.class(), 0x25);
+    }
+
+    #[test]
+    fn curve_record_owned_child_resolves_ordinal_when_header_token_is_not_0x05() {
+        // Record 0 (B_5e) has address 1. Record 1 (B_25) has header_token 0x09 (increment 2 -> address 3).
+        // Under address arithmetic (address(0) + 0 + 1 = 2), OwnedChild(0) would miss address 3.
+        let bytes = [
+            0xb2, 0x03, 0x5e, 0x01, 0x05, 0x00, // Record 0: addr 1
+            0xb2, 0x03, 0x25, 0x02, 0x09, 0x82, 0x00, // Record 1: addr 3 (ordinal 1)
+        ];
+        let records = consolidated_records(&bytes);
+        assert_eq!(records.len(), 2);
+        let journal = AllocationJournal::new(&records);
+        assert_eq!(journal.address(0), Some(1));
+        assert_eq!(journal.address(1), Some(3));
+
+        let resolved = curve_record(&journal, 0, 0, AllocationReferenceEncoding::OwnedChild)
+            .expect("OwnedChild(0) resolves to child ordinal 1 even when header_token != 0x05");
+        assert_eq!(resolved.class(), 0x25);
+        assert_eq!(resolved.byte_offset(), 6);
     }
 }
