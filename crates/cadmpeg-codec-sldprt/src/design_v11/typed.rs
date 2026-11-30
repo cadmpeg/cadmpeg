@@ -143,12 +143,13 @@ pub(super) fn project<'a>(
     let operations = ops::project(&mut timeline.features, &context);
     let mut named = context.named.take();
     let mut configured = Vec::new();
+    let mut configured_kinds = Vec::new();
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
     for (configuration, read) in scope.configured {
         context.read = read;
         let mut features = untyped.clone();
-        ops::project(&mut features, &context);
+        configured_kinds.extend(ops::project(&mut features, &context).bound);
         configured.push((configuration.clone(), features));
     }
     named.extend(
@@ -177,6 +178,9 @@ pub(super) fn project<'a>(
                 }
             })
             .or_insert(Some(kind));
+    }
+    for (parameter, kind) in configured_kinds {
+        bound.entry(parameter).or_insert(Some(kind));
     }
     let loss = loss(&sketches.unprojected);
     let state_construction = state_construction(&sketches.outside_profile);

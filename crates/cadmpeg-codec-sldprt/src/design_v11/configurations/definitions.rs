@@ -3,11 +3,14 @@
 //!
 //! The readers read the operations once more from the lane of each
 //! configuration, the active one's included. The geometry of a datum is the
-//! value of its construction in that configuration. A feature whose lane
-//! states it otherwise than the active configuration's is named in a loss.
+//! value of its construction in that configuration. An extrude or a revolve
+//! whose lane chooses another end or operation than the active
+//! configuration's has a definition of its own there. Any other feature whose
+//! lane states it otherwise is named in a loss.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::datum::DatumElement;
@@ -15,18 +18,22 @@ use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 
+use super::super::read::objects::Objects;
+use super::alternatives::{self, Held};
 use super::Configurations;
 use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::loss::{NamedCount, SldprtLossCode};
 
 /// States in the datums of `features` what `stated`, the features as each
-/// configuration's lane states them, hold, and returns the note of the
-/// features whose own definition is not stated.
+/// configuration's lane states them, hold, and in `configurations` the
+/// definitions that they hold of features. Returns the note of the features
+/// whose own definition is not stated.
 pub(in crate::design_v11) fn project(
-    configurations: &Configurations,
+    configurations: &mut Configurations,
     features: &mut [Feature],
     stated: &[(ConfigurationId, Vec<Feature>)],
+    objects: &Objects<'_>,
     read: &DesignRead,
 ) -> Option<LossNote> {
     let of = |id: &ConfigurationId| stated.iter().find(|(stated, _)| stated == id);
@@ -39,7 +46,7 @@ pub(in crate::design_v11) fn project(
         .map(|node| (&node.id, sketches(node)))
         .collect::<HashMap<_, _>>();
     let mut unstated = NamedCount::default();
-    for record in &configurations.records {
+    for record in &mut configurations.records {
         if active == Some(&record.id) {
             continue;
         }
@@ -52,10 +59,26 @@ pub(in crate::design_v11) fn project(
         let own = of(&record.id).map_or(&[][..], |(_, features)| features);
         for (at, own) in own.iter().enumerate() {
             let feature = &mut features[at];
-            if !resolve_in(&record.id, feature, own)
-                && !same(own, base.map_or(&*feature, |base| &base[at]))
-            {
-                differs(&own.id);
+            if resolve_in(&record.id, feature, own) {
+                continue;
+            }
+            let base = base.map_or(&*feature, |base| &base[at]);
+            if same(own, base) {
+                continue;
+            }
+            let held = Held::of(objects, feature);
+            let (base, own) = (&base.definition, &own.definition);
+            if !alternatives::same(&alternatives::restate(base, own, held), own) {
+                differs(&feature.id);
+            }
+            let definition = alternatives::restate(&feature.definition, own, held);
+            if definition != feature.definition {
+                let state = FeatureStateOverride {
+                    suppressed: None,
+                    definition: Some(definition),
+                };
+                let features = &mut record.overrides.features;
+                features.insert(feature.id.clone(), state);
             }
         }
         let own = read.configuration_nodes.get(&record.id);
@@ -68,9 +91,10 @@ pub(in crate::design_v11) fn project(
     }
     (!unstated.is_empty()).then(|| {
         SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
-            "{} features of a configuration that is not active state no definition of their own \
-             where its lane states another than the active configuration's: no reading separates \
-             a structural difference from a dimension's or a selection's: {unstated}",
+            "{} features of a configuration that is not active do not state all that its lane \
+             states otherwise than the active configuration's: an extrude or a revolve states its \
+             own kind of end and operation alone, and no reading separates a structural \
+             difference of another feature from a dimension's or a selection's: {unstated}",
             unstated.count()
         ))
     })

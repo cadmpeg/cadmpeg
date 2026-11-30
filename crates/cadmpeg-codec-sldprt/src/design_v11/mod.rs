@@ -412,9 +412,10 @@ pub(crate) fn project(
         &timeline.features,
     ));
     losses.extend(configurations::definitions::project(
-        &configurations,
+        &mut configurations,
         &mut timeline.features,
         &typed.configured,
+        &operands.objects,
         read,
     ));
     let (mut containers, current, unproduced, table, states, between) = if listed {

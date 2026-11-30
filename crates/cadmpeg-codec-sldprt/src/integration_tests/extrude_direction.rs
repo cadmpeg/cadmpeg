@@ -709,7 +709,7 @@ fn default_direction(ir: &cadmpeg_ir::CadIr) -> ExtrudeDirection {
 /// state of the active configuration itself. Where the solid contradicts
 /// it, the state falls back, and the inactive state of the same extrusion
 /// follows it. Where the solid holds it, both states keep it. The design
-/// states the model's travel, so no reversal is named.
+/// states what the active lane does, so the contradiction names the extrusion.
 #[test]
 fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
     for side in [1.0, -1.0] {
@@ -729,12 +729,9 @@ fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
         assert_eq!(default_direction(decoded.ir()), expected, "side={side}");
         assert_eq!(alternate_direction(decoded.ir()), expected, "side={side}");
         let losses = losses(&decoded);
-        for code in [
-            SldprtLossCode::FeatureExtrudeReversalContradicted,
-            SldprtLossCode::FeatureExtrudeReversalAssumed,
-        ] {
-            assert!(!has(&losses, code), "side={side}: {losses:?}");
-        }
+        let contradicted = messages(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted);
+        assert_eq!(contradicted.len(), usize::from(side > 0.0), "{losses:?}");
+        assert!(!has(&losses, SldprtLossCode::FeatureExtrudeReversalAssumed));
     }
 }
 

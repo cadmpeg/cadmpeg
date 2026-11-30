@@ -10,8 +10,11 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::features::parameters::DesignConfiguration as ModelConfiguration;
 use cadmpeg_ir::scalar::Length;
@@ -43,9 +46,14 @@ fn without_features(active: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossN
         &[],
     );
     source.extend(active_configuration(active));
+    decoded(&source)
+}
+
+/// The document of the part `source`, and its losses.
+fn decoded(source: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let result = SldprtCodec
         .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
+            &mut Cursor::new(native_envelope_fixture(source)),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -485,25 +493,24 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
 }
 
 /// A part whose configurations `Default` and `Long`, of which `active` is the
-/// active one, each end the extrude `Boss` in their own lane: the first 10 mm
-/// from its profile, the second through all.
-fn with_configured_end(active: &str) -> CadIr {
-    let mut source = with_history(
-        sldprt_with_body(&triangle_body()),
+/// active one, each end the extrude `Boss` in their own lane: the first at its
+/// depth, the second through all.
+fn with_configured_end(active: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
         br#"<Keywords Name="Bracket">
             <Configuration Name="Default" SourceIndex="0"/>
             <Configuration Name="Long" SourceIndex="1"/>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7">
+                <Dimension Name="Depth">10mm</Dimension>
+            </Extrusion>
         </Keywords>"#,
-        &[],
-    );
+    ));
     for (lane, code) in [0, 1].into_iter().enumerate() {
         let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 7)]);
         payload.extend_from_slice(&end_spec(code));
-        payload.extend_from_slice(b"\x04\x80\xff\xfe\xff\x02D\x001\x00");
-        payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40, 0xff, 0xff, 0xff, 0xff, 0, 0]);
-        payload.extend_from_slice(&0.010_f64.to_le_bytes());
-        payload.extend_from_slice(&[0, 0, 0, 9]);
         payload.resize(payload.len() + 200, 0);
         source.extend(make_block(
             0x45,
@@ -512,7 +519,7 @@ fn with_configured_end(active: &str) -> CadIr {
         ));
     }
     source.extend(active_configuration(active));
-    decode(&source)
+    decoded(&source)
 }
 
 /// The end spec of an extrude in one direction, which ends as `code` states.
@@ -543,14 +550,132 @@ fn end(definition: &FeatureDefinition) -> &Limit<Length> {
 }
 
 /// Where the lanes of the configurations end an extrude otherwise, its base
-/// definition ends as the lane of the active configuration states.
+/// definition ends as the lane of the active configuration states, and the
+/// other configuration ends it as its own lane states.
 #[test]
-fn an_extrude_ends_as_the_lane_of_the_active_configuration_states() {
-    let depth = Limit::Amount(Dimension::Literal(Length::new(10.0).unwrap()));
-    for (active, limit) in [("Default", depth), ("Long", Limit::ThroughAll)] {
-        let ir = with_configured_end(active);
-        assert_eq!(end(&feature_named(&ir, "Boss").definition), &limit);
+fn an_extrude_ends_as_the_lane_of_each_configuration_states() {
+    for (active, other) in [("Default", "Long"), ("Long", "Default")] {
+        let (ir, losses) = with_configured_end(active);
+        let boss = feature_named(&ir, "Boss");
+        let depth = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.name.as_ref().is_some_and(|name| *name == "Depth"));
+        let limit = |name: &str| match name {
+            "Default" => Limit::Amount(Dimension::Parameter(depth.unwrap().id.clone())),
+            _ => Limit::ThroughAll,
+        };
+        assert_eq!(end(&boss.definition), &limit(active));
+        assert!(named(&ir, active).overrides.features.is_empty());
+        let own = &named(&ir, other).overrides.features[&boss.id];
+        assert_eq!(own.suppressed, None);
+        assert_eq!(end(own.definition.as_ref().unwrap()), &limit(other));
+        let unstated = SldprtLossCode::DesignConfigurationDefinitionUnstated;
+        assert!(noted(&losses, unstated).is_none(), "{losses:#?}");
         assert_no_design_findings(&ir);
+    }
+}
+
+/// The end and the operation of an extrude are stated for a configuration. A
+/// dimension or a pick is neither stated nor named, and a difference that
+/// `design` does not state is named: an end at a face, for which the base has
+/// no pick, and a reversal.
+#[test]
+fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
+    let (ir, _) = with_configured_end("Default");
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lanes = &native.feature_input_lanes[..1];
+    let objects = objects(&native.feature_histories, lanes);
+    let boss = feature_named(&ir, "Boss");
+    let edited = |edit: &dyn Fn(&mut Extrude)| {
+        let mut feature = boss.clone();
+        let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
+            panic!("an extrude: {feature:#?}");
+        };
+        extrude.output.boolean = Some(applied(BooleanOp::Join));
+        edit(extrude);
+        feature
+    };
+    let ended = |limit: Limit<Length>| {
+        move |extrude: &mut Extrude| {
+            extrude.span = Some(Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(limit.clone()),
+            });
+        }
+    };
+    let depth = |millimetres| {
+        let length = Length::new(millimetres).unwrap();
+        Limit::Amount(Dimension::Literal(length))
+    };
+    let base = edited(&ended(depth(10.0)));
+    let unread = Selection {
+        at: Anchor::Input,
+        picks: Picks::Unread,
+        native: None,
+    };
+    let face = Limit::ToGeometry {
+        target: unread,
+        offset: None,
+        extend: None,
+        far: None,
+    };
+    let reversed = |extrude: &mut Extrude| {
+        extrude.direction = Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        });
+    };
+    let cut = |extrude: &mut Extrude| {
+        ended(depth(10.0))(extrude);
+        extrude.output.boolean = Some(applied(BooleanOp::Cut));
+    };
+    let both = |extrude: &mut Extrude| {
+        ended(Limit::ThroughAll)(extrude);
+        reversed(extrude);
+    };
+    let through = edited(&ended(Limit::ThroughAll));
+    for (own, stated, named_in_loss) in [
+        (edited(&ended(depth(20.0))), None, false),
+        (through.clone(), Some(&through), false),
+        (edited(&cut), Some(&edited(&cut)), false),
+        (edited(&ended(face)), None, true),
+        (edited(&ended(Limit::Unread)), None, true),
+        (edited(&both), Some(&through), true),
+    ] {
+        let mut configurations = crate::design_v11::configurations::Configurations {
+            records: ir.design.configurations.clone(),
+            active: Some(named(&ir, "Default").id.clone()),
+        };
+        for record in &mut configurations.records {
+            record.overrides.features.clear();
+        }
+        let stated_by = [("Default", &base), ("Long", &own)]
+            .map(|(name, feature)| (named(&ir, name).id.clone(), vec![feature.clone()]));
+        let note = crate::design_v11::configurations::definitions::project(
+            &mut configurations,
+            &mut [base.clone()],
+            &stated_by,
+            &objects,
+            &crate::design_read::DesignRead::default(),
+        );
+        assert_eq!(note.is_some(), named_in_loss, "{own:#?}");
+        let overrides = configurations
+            .records
+            .iter()
+            .flat_map(|record| record.overrides.features.values())
+            .map(|state| state.definition.as_ref().unwrap())
+            .collect::<Vec<_>>();
+        let stated = stated.map(|feature| &feature.definition);
+        assert_eq!(overrides, stated.into_iter().collect::<Vec<_>>());
+    }
+}
+
+/// The combination of a result with bodies that are not read.
+fn applied(op: BooleanOp) -> Boolean {
+    Boolean::Apply {
+        op,
+        targets: Some(Targets::unread(Anchor::Input)),
     }
 }
 
@@ -627,14 +752,15 @@ fn definitions(
     stated: &[(cadmpeg_ir::features::ConfigurationId, Vec<Feature>)],
     read: &crate::design_read::DesignRead,
 ) -> Option<String> {
-    let configurations = crate::design_v11::configurations::Configurations {
+    let mut configurations = crate::design_v11::configurations::Configurations {
         records: ir.design.configurations.clone(),
         active: Some(named(ir, "Default").id.clone()),
     };
     crate::design_v11::configurations::definitions::project(
-        &configurations,
+        &mut configurations,
         &mut [feature_named(ir, "Round1").clone()],
         stated,
+        &objects(&[], &[]),
         read,
     )
     .map(|note| note.message)

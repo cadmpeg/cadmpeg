@@ -149,14 +149,15 @@ fn stated_otherwise(
         native_ref: None,
         unstated: None,
     };
-    let configurations = Configurations {
+    let mut configurations = Configurations {
         records: vec![record("Active"), record("Other")],
         active: Some(configuration_id("Active")),
     };
     let note = super::super::configurations::definitions::project(
-        &configurations,
+        &mut configurations,
         &mut timeline.features,
         &typed.configured,
+        &super::objects(&[], &[]),
         &super::read_of(&part.ir),
     );
     (timeline.features, note)
