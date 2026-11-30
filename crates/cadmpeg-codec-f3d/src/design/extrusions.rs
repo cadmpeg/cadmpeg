@@ -12,6 +12,7 @@ use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperati
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
 use crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream;
+use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::DesignParameterScope;
@@ -51,23 +52,22 @@ pub(crate) fn read<'a>(
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
     let authored = authored_scope_ordinals_per_stream(scopes, sources.timelines)?;
-    let parameters = sources
-        .parameters
-        .iter()
-        .map(|parameter| {
-            (
-                (native_stream(&parameter.id), parameter.record_index),
-                parameter,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let parameters = unique(sources.parameters.iter().map(|parameter| {
+        let key = (native_stream(&parameter.id), parameter.record_index);
+        (key, parameter)
+    }));
     let mut owned = HashMap::<_, Vec<_>>::new();
     for owner in sources.owners {
         let stream = native_stream(owner.id());
         owned
             .entry((stream, owner.scope_record_index()))
             .or_default()
-            .extend(parameters.get(&(stream, owner.parameter_record_index())));
+            .extend(
+                parameters
+                    .get(&(stream, owner.parameter_record_index()))
+                    .copied()
+                    .flatten(),
+            );
     }
     let mut extrusions = Vec::new();
     for scope in scopes {

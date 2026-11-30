@@ -31,6 +31,7 @@ use super::joint::Places;
 use super::records::Records;
 use super::{selections, sketch};
 use crate::design::decode::meta::{sole_origin, OriginEntity};
+use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
@@ -112,19 +113,6 @@ pub(super) struct Scope<'a> {
     /// The definition of the scope that holds each document.
     pub(super) definitions: &'a BTreeMap<String, ProductDefinitionId>,
     pub(super) places: &'a Places<'a>,
-}
-
-/// The one value of each key of `items`.
-fn unique<K: Eq + std::hash::Hash, V>(
-    items: impl Iterator<Item = (K, V)>,
-) -> HashMap<K, Option<V>> {
-    let mut map = HashMap::new();
-    for (key, value) in items {
-        map.entry(key)
-            .and_modify(|held| *held = None)
-            .or_insert(Some(value));
-    }
-    map
 }
 
 impl<'a> Read<'a> {
@@ -228,26 +216,21 @@ impl<'a> Read<'a> {
         for bodies in meshes.values_mut() {
             bodies.sort_by_key(|body| body.scope_body_ordinal);
         }
-        let mut edges = HashMap::new();
-        for group in &records.design_construction_operand_groups {
-            let Some(stream) = native_stream(&group.id) else {
-                continue;
-            };
-            let Some(selected) = group
-                .selected
-                .as_ref()
-                .filter(|selected| selected.entity == DesignGroupEntity::Edge)
-            else {
-                continue;
-            };
-            for (member, slot) in group.members().iter().zip(&selected.member_slots) {
-                if let Some(slot) = slot {
-                    edges
-                        .entry((stream, group.scope_record_index, member.value))
-                        .or_insert(Some((Some(selected.state_id), *slot)));
-                }
-            }
-        }
+        let grouped = records
+            .design_construction_operand_groups
+            .iter()
+            .filter_map(|group| {
+                let selected = group.selected.as_ref()?;
+                let stream = native_stream(&group.id)?;
+                (selected.entity == DesignGroupEntity::Edge).then_some((stream, group, selected))
+            });
+        let mut edges = unique(grouped.flat_map(|(stream, group, selected)| {
+            let members = group.members().iter().zip(&selected.member_slots);
+            members.filter_map(move |(member, slot)| {
+                let key = (stream, group.scope_record_index, member.value);
+                Some((key, (Some(selected.state_id), (*slot)?)))
+            })
+        }));
         for (key, edge) in unique(
             records
                 .design_edge_identity_operands
@@ -1104,9 +1087,7 @@ impl<'a> Read<'a> {
                 .map(|profile| self.pick(scope, profile.record_index))
                 .collect(),
             None if groups.is_empty() => {
-                // A sheet can sweep edges instead of a profile.
-                let edges = self.group(scope, DesignOperandRole::ROLE_0X43)?;
-                return self.group_selection(scope, edges);
+                return self.group_selection(scope, self.swept_edges(scope)?);
             }
             None => groups
                 .iter()
@@ -1120,6 +1101,19 @@ impl<'a> Read<'a> {
                 .collect(),
         };
         selections::selection(picks).ok()
+    }
+
+    /// The group of the edges that a sheet sweeps in place of a profile.
+    pub(super) fn swept_edges(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignConstructionOperandGroup> {
+        let profiled = scope.extrude_profile().is_some()
+            || scope.extrude_native_profiles().is_some()
+            || self.groups(scope).iter().any(|group| {
+                group.role() == DesignOperandRole::PROFILE && !group.members().is_empty()
+            });
+        (!profiled).then(|| self.group(scope, DesignOperandRole::ROLE_0X43))?
     }
 
     fn selected_profile(&self, profile: &DesignSelectedProfile) -> Option<OrderedSelection> {

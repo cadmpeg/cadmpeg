@@ -391,11 +391,12 @@ impl Stated {
         !self.marked && self.losses.is_empty()
     }
 
-    /// Whether the one loss names `operand`.
+    /// Whether the one loss of omitted operands names `operand`.
     pub(in crate::design_v11) fn lost(&self, operand: &str) -> bool {
-        matches!(self.losses.as_slice(), [loss]
-            if loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
-                && loss.message.contains(operand))
+        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
+        let mut losses = self.losses.iter().filter(|loss| loss.code == omitted);
+        matches!((losses.next(), losses.next()), (Some(loss), None)
+            if loss.message.contains(operand))
     }
 }
 

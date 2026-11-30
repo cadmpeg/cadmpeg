@@ -155,7 +155,6 @@ fn assert_start_binder_binds_face(nested: bool) {
             &mut features,
             std::slice::from_ref(&sketch),
             &mut resolution,
-            &mut std::collections::BTreeSet::new(),
         );
         features
     };
@@ -201,12 +200,10 @@ fn extrude_start_offset_runs_along_the_travel_by_the_start_face_sense() {
             linear_tolerance: EPS_FACE_TEST_TARGET_LINEAR_E9,
             angular_tolerance: EPS_FACE_TEST_TARGET_ANGULAR_E9,
         };
-        let mut oriented = std::collections::BTreeSet::new();
         crate::design::face_resolve::bind_extrude_start_planes(
             &mut features,
             std::slice::from_ref(&sketch),
             &mut resolution,
-            &mut oriented,
         );
         let FeatureDefinition::Operation(FeatureOperation::Extrude {
             start:
@@ -220,7 +217,6 @@ fn extrude_start_offset_runs_along_the_travel_by_the_start_face_sense() {
             panic!("the start stays a selected-face start with its offset");
         };
         assert_eq!(offset.get(), expected, "{sense:?}");
-        assert!(oriented.contains(features[0].id.as_str()));
     }
 }
 

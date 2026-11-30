@@ -221,3 +221,16 @@ pub(crate) const fn construction_recipe_family_name_len(kind: ConstructionRecipe
 }
 
 mod json_value;
+
+/// The one value of each key of `items`.
+pub(crate) fn unique<K: Eq + std::hash::Hash, V>(
+    items: impl Iterator<Item = (K, V)>,
+) -> std::collections::HashMap<K, Option<V>> {
+    let mut map = std::collections::HashMap::new();
+    for (key, value) in items {
+        map.entry(key)
+            .and_modify(|held| *held = None)
+            .or_insert(Some(value));
+    }
+    map
+}

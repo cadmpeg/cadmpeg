@@ -2106,20 +2106,16 @@ pub(crate) struct ExtrudeFaceResolution<'a> {
 }
 
 /// Resolve native selected-face Extrude starts by sketch-plane coincidence.
-/// Each resolved start whose offset this rewrites along the travel direction
-/// joins `oriented`.
 pub(crate) fn bind_extrude_start_planes(
     features: &mut [cadmpeg_ir::features::Feature],
     sketches: &[cadmpeg_ir::sketches::Sketch],
     resolution: &mut ExtrudeFaceResolution<'_>,
-    oriented: &mut std::collections::BTreeSet<String>,
 ) {
     use cadmpeg_ir::features::extents::ExtrudeStart;
     use cadmpeg_ir::features::selections::FaceSelection;
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     for feature in features {
-        let mut rewritten = false;
         feature.evaluation.edit(|definition, _| 'feature_edit: {
             let FeatureDefinition::Operation(FeatureOperation::Extrude {
                 profile,
@@ -2214,20 +2210,16 @@ pub(crate) fn bind_extrude_start_planes(
                             resolution.angular_tolerance,
                         )
                     });
-                    rewritten = along.is_some_and(|along| along.settled);
                     *start = ExtrudeStart::FromFace {
                         face: FaceSelection::Resolved {
                             faces: vec![selected],
                             native,
                         },
-                        offset: along.map(|along| along.offset).or(retained_offset),
+                        offset: along.or(retained_offset),
                     };
                 }
             }
         });
-        if rewritten {
-            oriented.insert(feature.id.as_str().to_owned());
-        }
     }
 }
 
