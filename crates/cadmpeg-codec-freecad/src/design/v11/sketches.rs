@@ -14,8 +14,8 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, FrameAxis, InputReference, InputRole, PostStep,
-    Relation, ScalarDimension, SourceMode, Subject,
+    kinds, Construction, ConstructionInput, ConstructionKind, FrameAxis, InputReference, InputRole,
+    PostStep, Relation, ScalarDimension, SourceMode, Subject,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -45,6 +45,7 @@ use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SketchL
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
+use crate::design::sketch_curve::ReadEntity;
 use crate::design::stored::StoredParameter;
 
 use super::Source;
@@ -79,26 +80,9 @@ pub(crate) struct StoredSketch {
     pub(crate) frame: Option<FrameValue>,
     /// The geometry elements, in stored order, including the axes and the
     /// origin the decoder adds.
-    pub(crate) entities: Vec<StoredEntity>,
+    pub(crate) entities: Vec<ReadEntity>,
     /// The constraints, in stored order.
     pub(crate) constraints: Vec<StoredConstraint>,
-}
-
-/// One geometry element.
-#[derive(Debug)]
-pub(crate) struct StoredEntity {
-    /// The entity's id.
-    pub(crate) id: SketchEntityId,
-    /// The curve the element stores, where it is a point, a line, a circle,
-    /// an arc, a conic, or a NURBS curve whose directions have a length.
-    pub(crate) curve: Option<PlanarCurve>,
-    /// The element's class, named `fcstd:<class>`, for an element with no
-    /// curve.
-    pub(crate) native_kind: NonBlankString,
-    /// Whether the element is construction geometry.
-    pub(crate) construction: bool,
-    /// The property that stores the element.
-    pub(crate) native_ref: Option<String>,
 }
 
 /// A constraint as the sketch stores it.
@@ -512,14 +496,20 @@ fn sketch(
     }
     let object = record.native_ref.as_deref();
     let mut source_settings = NativeOptions::new();
-    let mut placed = plane(
+    let mut placed = attachment(
         scope,
         targets,
-        &feature.id,
-        record,
+        &Attached {
+            feature: &feature.id,
+            object,
+            label: format!("sketch {}", record.id),
+            sketch: true,
+            frame: record.frame.clone(),
+        },
         &mut source_settings,
         losses,
     );
+    leading_offset(&mut placed, targets);
     if placed.inputs.is_empty() && placed.after.is_empty() && placed.resolved.is_none() {
         placed.inputs.push(ConstructionInput {
             role: None,
@@ -657,14 +647,14 @@ fn alignment_relation(alignment: &StoredAlignment, native_options: &mut NativeOp
 
 /// The end points of the line whose length or coordinate extent `stored`
 /// measures: `FreeCAD` measures between them (`Sketch.cpp`).
-fn ends_measured(stored: &StoredConstraint, entities: &[&StoredEntity]) -> Vec<SketchLocus> {
+fn ends_measured(stored: &StoredConstraint, entities: &[&ReadEntity]) -> Vec<SketchLocus> {
     let [operand] = stored.operands.as_slice() else {
         return Vec::new();
     };
     match (&stored.code, &operand.target) {
         (Some(6..=8), OperandTarget::Locus(SketchLocus::Entity(id)))
             if entities.iter().any(|entity| {
-                &entity.id == id && matches!(entity.curve, Some(PlanarCurve::Line { .. }))
+                &entity.id == id && matches!(entity.planar, Some(PlanarCurve::Line { .. }))
             }) =>
         {
             vec![SketchLocus::Start(id.clone()), SketchLocus::End(id.clone())]
@@ -675,7 +665,7 @@ fn ends_measured(stored: &StoredConstraint, entities: &[&StoredEntity]) -> Vec<S
 
 /// The entities of one sketch and the points its constraints name.
 struct View<'a> {
-    entities: BTreeMap<&'a SketchEntityId, &'a StoredEntity>,
+    entities: BTreeMap<&'a SketchEntityId, &'a ReadEntity>,
     minted: BTreeSet<SketchEntityId>,
     points: &'a CurvePoints,
     roles: &'a BTreeMap<SketchEntityId, Vec<EntityRole<Planar>>>,
@@ -685,7 +675,7 @@ impl View<'_> {
     fn curve(&self, id: &SketchEntityId) -> Option<&PlanarCurve> {
         self.entities
             .get(id)
-            .and_then(|entity| entity.curve.as_ref())
+            .and_then(|entity| entity.planar.as_ref())
     }
 
     fn is_line(&self, id: &SketchEntityId) -> bool {
@@ -1080,12 +1070,12 @@ fn directed(reversed: bool) -> AngleSector {
 /// The definition and construction flag of the decoded entity `entity`.
 fn definition(
     scope: &Scope<'_>,
-    entity: &StoredEntity,
+    entity: &ReadEntity,
     anchor: &Anchor,
     sources: &BTreeMap<&SketchEntityId, (OrderedSelection, Option<u32>)>,
     losses: &mut Vec<LossNote>,
 ) -> (EntityDefinition<Planar>, Option<bool>) {
-    let curve = entity.curve.clone();
+    let curve = entity.planar.clone();
     if let Some(stored) = scope.stored.externals.get(&entity.id) {
         if stored.link.is_none() {
             losses.push(FreecadLossCode::DesignSketchSourceUnread.note(format!(
@@ -1122,7 +1112,7 @@ fn definition(
             )));
             return (
                 EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(entity.native_kind.clone())),
+                    form: Box::new(EntityForm::Native(entity.kind())),
                     solved: None,
                 },
                 Some(construction),
@@ -1148,7 +1138,7 @@ fn definition(
                 entity.id
             )));
             EntityDefinition::Defined {
-                form: Box::new(EntityForm::Native(entity.native_kind.clone())),
+                form: Box::new(EntityForm::Native(entity.kind())),
                 solved: None,
             }
         },
@@ -1164,7 +1154,7 @@ fn sources<'e>(
     scope: &Scope<'_>,
     targets: &Targets,
     holder: &FeatureId,
-    entities: &[&'e StoredEntity],
+    entities: &[&'e ReadEntity],
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<&'e SketchEntityId, (OrderedSelection, Option<u32>)> {
     let mut by_link = BTreeMap::<&(String, Vec<String>), Vec<&SketchEntityId>>::new();
@@ -1378,7 +1368,7 @@ fn selection(at: &Anchor, picked: Vec<Picked>) -> Option<OrderedSelection> {
     })
 }
 
-fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
+pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
     Picked {
         target,
         context: None,
@@ -1530,6 +1520,31 @@ pub(super) fn anchor(
     holds.then(|| Anchor::Pinned(Position::After(Member::Feature((*latest).clone()))))
 }
 
+/// Whether no current state holds what a selection of `holder` picks where it
+/// picks `feature`. `current` holds the features whose own result is in the
+/// current state, which holds each feature that one of them depends on.
+pub(super) fn is_outside_current(
+    targets: &Targets,
+    current: &BTreeSet<FeatureId>,
+    holder: &FeatureId,
+    feature: &FeatureId,
+) -> bool {
+    let holds = |feature: &FeatureId| {
+        current.contains(feature)
+            || (targets.order.contains_key(feature) && !targets.unbuilt.contains(feature))
+    };
+    !current.is_empty() && !holds(holder) && !holds(feature) && !targets.stateless.contains(feature)
+}
+
+/// The own result of `feature`, where it is a member of the root `Group` that
+/// has one.
+pub(super) fn own_result(targets: &Targets, feature: &FeatureId) -> Option<Anchor> {
+    (targets.grouped.contains(feature)
+        && !targets.placing.contains(feature)
+        && !targets.stateless.contains(feature))
+    .then(|| Anchor::Pinned(Position::After(Member::Feature(feature.clone()))))
+}
+
 /// The anchor of a selection of the sketch `holder` that picks no feature:
 /// the current geometry for a member of the root `Group`, else the state
 /// entering it.
@@ -1541,7 +1556,7 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
     }
 }
 
-/// The links of the support of the sketch `object`, one per subelement, as
+/// The links of the support of `object`, one per subelement, as
 /// `FreeCAD` reads each subelement of a link as one reference.
 fn support_links(scope: &Scope<'_>, object: &str) -> Vec<(String, Vec<String>)> {
     let property = |name| scope.source.property(object, name);
@@ -1572,17 +1587,84 @@ fn support_links(scope: &Scope<'_>, object: &str) -> Vec<(String, Vec<String>)> 
         .unwrap_or_default()
 }
 
-/// The plane of the sketch `record` of `feature` (§6.1 Placement): no input
-/// where its attachment is off, else the inputs of its support in the
+impl Targets {
+    /// Whether `target` is a plane: of an origin, of the frame of a sketch, or
+    /// a datum plane.
+    fn is_plane(&self, target: &PickTarget) -> bool {
+        match target {
+            PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
+                matches!(
+                    entity,
+                    PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
+                )
+            }
+            PickTarget::Datum {
+                feature,
+                part: None,
+            } => self.planes.iter().any(|object| {
+                self.features
+                    .get(object)
+                    .is_some_and(|(plane, _)| plane == feature)
+            }),
+            _ => false,
+        }
+    }
+}
+
+/// An object that its attachment places.
+pub(super) struct Attached<'a> {
+    pub(super) feature: &'a FeatureId,
+    pub(super) object: Option<&'a str>,
+    /// What a loss calls the object.
+    pub(super) label: String,
+    pub(super) sketch: bool,
+    /// The frame the object stores.
+    pub(super) frame: Option<FrameValue>,
+}
+
+impl Attached<'_> {
+    /// The code of a loss that a sketch charges as `sketch`.
+    fn code(&self, sketch: FreecadLossCode) -> FreecadLossCode {
+        if self.sketch {
+            sketch
+        } else {
+            FreecadLossCode::FeatureOperandNotTransferred
+        }
+    }
+
+    /// The word a loss uses for the object.
+    fn noun(&self) -> &'static str {
+        if self.sketch {
+            "sketch"
+        } else {
+            "feature"
+        }
+    }
+}
+
+/// Whether an attachment mode and a support place `object`.
+pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
+    attachment_mode(scope, object).is_some() && !support_links(scope, object).is_empty()
+}
+
+fn attachment_mode<'a>(scope: &Scope<'a>, object: &str) -> Option<&'a str> {
+    scope
+        .source
+        .property(object, "MapMode")
+        .and_then(crate::attachment::map_mode_name)
+        .filter(|mode| *mode != "Deactivated")
+}
+
+/// The frame of an attached object (§6.1 Placement): no input where its
+/// attachment is off, else the inputs of its support in the
 /// attachment mode (`support`), then `MapReversed` and the
 /// `AttachmentOffset` steps (§5.9). An attachment mode with no support is
-/// the sketch's source setting `fcstd:MapMode`, as `FreeCAD` places the
-/// sketch by its placement whatever the mode.
-fn plane(
+/// the source setting `fcstd:MapMode`, as `FreeCAD` places the
+/// object by its placement whatever the mode.
+pub(super) fn attachment(
     scope: &Scope<'_>,
     targets: &Targets,
-    feature: &FeatureId,
-    record: &StoredSketch,
+    attached: &Attached<'_>,
     settings: &mut NativeOptions,
     losses: &mut Vec<LossNote>,
 ) -> Construction<kinds::Frame> {
@@ -1591,16 +1673,15 @@ fn plane(
         after: Vec::new(),
         solution: None,
         mode: None,
-        resolved: record.frame.clone(),
+        resolved: attached.frame.clone(),
         resolved_in: BTreeMap::new(),
     };
-    let Some(object) = record.native_ref.as_deref() else {
+    let Some(object) = attached.object else {
         return construction;
     };
     let property = |name| scope.source.property(object, name);
     let links = support_links(scope, object);
-    let mode = property("MapMode").and_then(crate::attachment::map_mode_name);
-    let Some(mode) = mode.filter(|mode| *mode != "Deactivated") else {
+    let Some(mode) = attachment_mode(scope, object) else {
         return construction;
     };
     if links.is_empty() {
@@ -1613,7 +1694,7 @@ fn plane(
         }
         return construction;
     }
-    construction.inputs = support(scope, targets, feature, &links, mode, &record.id, losses);
+    construction.inputs = support(scope, targets, attached, &links, mode, losses);
     let reversed = property("MapReversed").and_then(stored_bool);
     let mut source_settings = NativeOptions::new();
     match (mode, reversed) {
@@ -1632,21 +1713,21 @@ fn plane(
     match offset.map(crate::placement::placement_matrix_unreported) {
         Some(Some(matrix)) if mode == "Translate" => {
             if matrix.transform() != Transform::identity() {
-                losses.push(FreecadLossCode::DesignSketchOffsetUnstated.note(format!(
-                    "sketch {} offsets its Translate attachment along axes the decoder does not state; its resolved frame holds the offset",
-                    record.id
+                losses.push(attached.code(FreecadLossCode::DesignSketchOffsetUnstated).note(format!(
+                    "{} offsets its Translate attachment along axes the decoder does not state; its resolved frame holds the offset",
+                    attached.label
                 )));
             }
         }
         Some(Some(matrix)) => {
-            let bindings = offset_bindings(scope, feature, object, offset, &record.id, losses);
+            let bindings = offset_bindings(scope, attached, object, offset, losses);
             construction
                 .after
                 .extend(offset_steps(matrix.rows(), &bindings));
         }
-        Some(None) => losses.push(FreecadLossCode::DesignSketchOffsetUnstated.note(format!(
-            "sketch {} stores an AttachmentOffset the decoder cannot read; its resolved frame holds the offset",
-            record.id
+        Some(None) => losses.push(attached.code(FreecadLossCode::DesignSketchOffsetUnstated).note(format!(
+            "{} stores an AttachmentOffset the decoder cannot read; its resolved frame holds the offset",
+            attached.label
         ))),
         None => {}
     }
@@ -1659,7 +1740,52 @@ fn plane(
     construction
 }
 
-/// The inputs that attach a sketch to the references `links` in the
+/// States a leading translation along Z as an `Offset` from the one plane
+/// that the whole is `Coincident` with: §5.9 gives the two one spelling. The
+/// decode records a digest of the design it states, so it states that spelling.
+pub(super) fn leading_offset<K: ConstructionKind>(
+    construction: &mut Construction<K>,
+    targets: &Targets,
+) {
+    let Some(PostStep::Translate {
+        axis: FrameAxis::Z,
+        distance,
+    }) = construction.after.first()
+    else {
+        return;
+    };
+    let distance = distance.clone();
+    let mut coincident = construction.inputs.iter_mut().filter(|input| {
+        matches!(
+            input.role,
+            Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            })
+        )
+    });
+    let (Some(input), None) = (coincident.next(), coincident.next()) else {
+        return;
+    };
+    let planar = matches!(
+        &input.reference,
+        Some(InputReference::Picks(Selection {
+            picks: Picks::Named(picks),
+            ..
+        })) if matches!(picks.as_slice(), [one] if targets.is_plane(&one.target))
+    );
+    if !planar {
+        return;
+    }
+    input.role = Some(InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Offset,
+    });
+    input.value = Some(ScalarDimension::Length(distance));
+    construction.after.remove(0);
+}
+
+/// The inputs that attach an object to the references `links` in the
 /// attachment mode `mode` (§6.1 Placement; `Part/App/Attacher.cpp`):
 /// - `ObjectXY`, `ObjectXZ`, `ObjectYZ`: a `Whole` `Coincident` input that
 ///   picks that plane of the reference's placement;
@@ -1680,12 +1806,12 @@ fn plane(
 fn support(
     scope: &Scope<'_>,
     targets: &Targets,
-    feature: &FeatureId,
+    attached: &Attached<'_>,
     links: &[(String, Vec<String>)],
     mode: &str,
-    sketch: &SketchId,
     losses: &mut Vec<LossNote>,
 ) -> Vec<ConstructionInput> {
+    let feature = attached.feature;
     let read = |link: &(String, Vec<String>), reading| {
         picks(targets, feature, std::slice::from_ref(link), reading)
     };
@@ -1708,15 +1834,20 @@ fn support(
     // support the native pick of each reference.
     let native = |losses: &mut Vec<LossNote>| {
         let native = native_source(scope, links, &unlinked(targets, feature));
-        losses.push(FreecadLossCode::DesignSketchSupportUnread.note(format!(
-            "sketch {} is attached to an object that no design pick restates in a state the sketch reads; {}",
-            sketch,
+        losses.push(
+            attached
+                .code(FreecadLossCode::DesignSketchSupportUnread)
+                .note(format!(
+            "{} is attached to an object that no design pick restates in a state the {} reads; {}",
+            attached.label,
+            attached.noun(),
             if native.is_some() {
                 "its support is the native pick of each reference"
             } else {
                 "its support is unread"
             }
-        )));
+        )),
+        );
         vec![input(
             None,
             native.unwrap_or_else(|| Selection {
@@ -1769,8 +1900,9 @@ fn support(
     let Some(selection) = picks(targets, feature, links, Reading::Shape) else {
         return native(losses);
     };
-    losses.push(FreecadLossCode::DesignSketchSupportUnread.note(format!(
-        "sketch {sketch} is attached in mode {mode}, which no input role of its references states; its support input has no role"
+    losses.push(attached.code(FreecadLossCode::DesignSketchSupportUnread).note(format!(
+        "{} is attached in mode {mode}, which no input role of its references states; its support input has no role",
+        attached.label
     )));
     vec![input(None, selection)]
 }
@@ -1789,17 +1921,16 @@ struct OffsetBindings {
 }
 
 /// The parameter that binds each component of the `AttachmentOffset`
-/// `offset` of the sketch object `object` of `feature`: `Base.x`, `.y`, and
+/// `offset` of the attached object `object`: `Base.x`, `.y`, and
 /// `.z` bind the translations, `Rotation.Yaw`, `.Pitch`, and `.Roll` the
 /// rotations, and `Rotation.Angle` the rotation about the axis the property
 /// stores where that axis is X, Y, or Z and no other rotation component is
 /// bound. Every other bound component stays a literal, charged.
 fn offset_bindings(
     scope: &Scope<'_>,
-    feature: &FeatureId,
+    attached: &Attached<'_>,
     object: &str,
     offset: Option<&PropertyRecord>,
-    sketch: &SketchId,
     losses: &mut Vec<LossNote>,
 ) -> OffsetBindings {
     let paths = scope
@@ -1829,7 +1960,9 @@ fn offset_bindings(
         scope
             .parameters
             .iter()
-            .find(|parameter| parameter.owner.as_ref() == Some(feature) && parameter.name == name)
+            .find(|parameter| {
+                parameter.owner.as_ref() == Some(attached.feature) && parameter.name == name
+            })
             .map(|parameter| parameter.id.clone())
     };
     let mut bindings = OffsetBindings::default();
@@ -1880,9 +2013,9 @@ fn offset_bindings(
     }
     bindings.about_axis = axis.is_some() && bindings.rotation.iter().any(Option::is_some);
     if !unbound.is_empty() {
-        losses.push(FreecadLossCode::DesignSketchOffsetUnbound.note(format!(
-            "sketch {} binds AttachmentOffset {} by an expression that no offset step states; each step holds its stored value",
-            sketch,
+        losses.push(attached.code(FreecadLossCode::DesignSketchOffsetUnbound).note(format!(
+            "{} binds AttachmentOffset {} by an expression that no offset step states; each step holds its stored value",
+            attached.label,
             unbound.join(", ")
         )));
     }
@@ -2009,7 +2142,7 @@ impl CurvePoints {
     fn of(
         ctx: &DecodeContext<'_>,
         loci: &[SketchLocus],
-        entities: &[&StoredEntity],
+        entities: &[&ReadEntity],
     ) -> Result<Self, ResourceLimit> {
         let mut points = Vec::<HeldPoint>::new();
         for locus in loci {
@@ -2087,13 +2220,13 @@ fn hold(
     ctx: &DecodeContext<'_>,
     locus: &SketchLocus,
     role: DefiningRole,
-    entities: &[&StoredEntity],
+    entities: &[&ReadEntity],
 ) -> Result<Option<HeldPoint>, ResourceLimit> {
     let curve_id = locus_curve(locus);
     let Some(curve_entity) = entities.iter().find(|entity| &entity.id == curve_id) else {
         return Ok(None);
     };
-    if let Some(PlanarCurve::Point(position)) = curve_entity.curve.as_ref() {
+    if let Some(PlanarCurve::Point(position)) = curve_entity.planar.as_ref() {
         return Ok(Some(HeldPoint {
             locus: locus.clone(),
             entity: curve_id.clone(),
@@ -2102,7 +2235,7 @@ fn hold(
             role,
         }));
     }
-    let Some(position) = point_on(ctx, curve_entity.curve.as_ref(), locus)? else {
+    let Some(position) = point_on(ctx, curve_entity.planar.as_ref(), locus)? else {
         return Ok(None);
     };
     let name = match role {

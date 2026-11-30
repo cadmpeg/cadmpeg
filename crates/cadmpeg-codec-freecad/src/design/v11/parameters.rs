@@ -72,9 +72,9 @@ pub(super) fn project(
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Vec<DesignParameter> {
-    let revolutions = objects
+    let real_angles = objects
         .iter()
-        .filter(|object| object.type_name == "Part::Revolution")
+        .filter(|object| crate::design::has_real_angle(&object.type_name))
         .map(|object| object.id().as_str())
         .collect::<HashSet<_>>();
     let carriers = properties
@@ -82,7 +82,7 @@ pub(super) fn project(
         .map(|property| {
             (
                 property.id.as_str(),
-                if property.name == "Angle" && revolutions.contains(property.owner.as_str()) {
+                if property.name == "Angle" && real_angles.contains(property.owner.as_str()) {
                     "App::PropertyAngle"
                 } else {
                     property.type_name.as_str()

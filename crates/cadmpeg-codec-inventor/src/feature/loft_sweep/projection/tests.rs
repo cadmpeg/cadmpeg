@@ -136,26 +136,6 @@ mod surface {
     };
     use crate::loss::InventorLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{LoftSection, PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::LoftGuidance;
-
-    fn operation() -> FeatureOperation {
-        let native = |id: &str| {
-            LoftSection::Profile(ProfileRef::Planar(PlanarProfileRef::native(id.to_owned())))
-        };
-        FeatureOperation::Loft {
-            sections: vec![native("loop"), native("sketch")],
-            guidance: LoftGuidance::default(),
-            op: BooleanOp::NewBody,
-            closed: false,
-            solid: false,
-            ruled: false,
-            linearize: false,
-            max_degree: None,
-            allow_multi_profile_faces: None,
-        }
-    }
 
     /// A surface loft at record 20 whose slot 6 names the wrapper record 5.
     fn loft() -> (PmDcFeature, PmDcFeatureLabel, Vec<PmDcFeatureProperty>) {
@@ -181,27 +161,21 @@ mod surface {
 
     #[test]
     fn a_surface_loft_with_an_unshared_wrapper_is_typed_with_both_notes() {
-        let (source, label, properties) = loft();
+        let (source, _, properties) = loft();
         let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
         let mut losses = Vec::new();
-        let (feature, _) = typed(
+        result(
             &ctx,
             &source,
-            &label,
             &index,
             FeatureFamily::SurfaceLoft,
-            operation(),
             &mut losses,
         )
         .expect("typed")
         .expect("projection");
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Loft { solid: false, .. })
-        ));
         let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
         assert_eq!(
             codes,

@@ -23,12 +23,14 @@ use crate::ids::{
 };
 use crate::references::InstanceTarget;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
-use crate::semantic_annotations::{LineDirections, NumberFormat};
+use crate::tessellation::TessellationId;
 use crate::transform::Transform;
-use crate::units::FiniteVector;
+use crate::units::{FiniteVector, NonzeroVector};
 
+pub mod display;
 pub mod zones;
 
+use display::{LineDirections, NumberFormat};
 use zones::ToleranceZone;
 
 /// A model object qualified by an annotation.
@@ -86,6 +88,16 @@ pub enum PmiTarget {
     Subd {
         /// Qualified subdivision surface.
         subd: SubdId,
+    },
+    /// A mesh.
+    Tessellation {
+        /// Qualified mesh.
+        tessellation: TessellationId,
+    },
+    /// A dimension, which states no path and no state.
+    Annotation {
+        /// Qualified dimension.
+        annotation: PmiId,
     },
     /// A feature. Absent when `design` is out of scope.
     Feature {
@@ -343,7 +355,7 @@ pub enum MeasuredAlong {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     SheetY,
     /// A direction in model coordinates.
-    Direction(crate::units::NonzeroVector<3>),
+    Direction(NonzeroVector<3>),
 }
 
 /// The selected angle between the operands.
@@ -463,19 +475,38 @@ pub enum DimensionModifier {
     /// A radius with no flats or reversals within its tolerance zone.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     ControlledRadius,
+    /// The size of the feature also limits its form: no part of it lies
+    /// outside the envelope of perfect form at maximum material size (ISO 8015).
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Envelope,
+    /// The size of the feature does not limit its form (ISO 8015).
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Independency,
     /// The source's text of another modifier.
     Other(cadmpeg_core::text::NonBlankString),
 }
 
 impl DimensionModifier {
+    /// The modifier that `text` names, compared without regard to ASCII case.
+    /// STEP names `Reference` `auxiliary` and `Envelope` `envelope requirement`.
+    #[must_use]
+    pub fn named(text: &str) -> Option<Self> {
+        Some(match text.to_ascii_lowercase().as_str() {
+            "reference" | "auxiliary" => Self::Reference,
+            "statistical" => Self::Statistical,
+            "controlled radius" => Self::ControlledRadius,
+            "envelope" | "envelope requirement" => Self::Envelope,
+            "independency" => Self::Independency,
+            _ => return None,
+        })
+    }
+
     /// Whether an `Other` text names one of the typed modifiers, compared
     /// without regard to ASCII case (part 10).
     #[must_use]
     pub fn other_names_a_typed_modifier(&self) -> bool {
         match self {
-            Self::Other(text) => ["reference", "auxiliary", "statistical", "controlled radius"]
-                .iter()
-                .any(|name| text.as_str().eq_ignore_ascii_case(name)),
+            Self::Other(text) => Self::named(text.as_str()).is_some(),
             _ => false,
         }
     }
@@ -493,6 +524,10 @@ enum DimensionModifierRead {
     Statistical,
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     ControlledRadius,
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Envelope,
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Independency,
     Other(String),
 }
 
@@ -510,6 +545,8 @@ fn deserialize_modifiers<'de, D: serde::Deserializer<'de>>(
             DimensionModifierRead::Reference => Some(DimensionModifier::Reference),
             DimensionModifierRead::Statistical => Some(DimensionModifier::Statistical),
             DimensionModifierRead::ControlledRadius => Some(DimensionModifier::ControlledRadius),
+            DimensionModifierRead::Envelope => Some(DimensionModifier::Envelope),
+            DimensionModifierRead::Independency => Some(DimensionModifier::Independency),
             DimensionModifierRead::Other(text) => {
                 cadmpeg_core::text::NonBlankString::new(text).map(DimensionModifier::Other)
             }
@@ -517,8 +554,9 @@ fn deserialize_modifiers<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-/// Geometric form of a datum target feature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+/// Geometric form of a datum target feature, with its size. The placement of
+/// the target gives its center and axes.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -527,17 +565,52 @@ pub enum DatumTargetForm {
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Point,
     /// Line target.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Line,
+    Line {
+        /// Its length along the x axis of the placement.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_length"
+        )]
+        length: Option<PositiveLength>,
+    },
     /// Rectangular target.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Rectangle,
-    /// Circular target.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Circle,
-    /// Circular-curve target.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    CircularCurve,
+    Rectangle {
+        /// Its length along the x axis of the placement.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_length"
+        )]
+        length: Option<PositiveLength>,
+        /// Its width along the y axis of the placement.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_width"
+        )]
+        width: Option<PositiveLength>,
+    },
+    /// Circular target, the area in a circle.
+    Circle {
+        /// The diameter of the circle.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_diameter"
+        )]
+        diameter: Option<PositiveLength>,
+    },
+    /// Circular-curve target, the circle without its area.
+    CircularCurve {
+        /// The diameter of the circle.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_diameter"
+        )]
+        diameter: Option<PositiveLength>,
+    },
     /// A region given explicitly by the faces `basis` names.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Area,
@@ -546,6 +619,21 @@ pub enum DatumTargetForm {
     Curve,
     /// Source-defined target form.
     Other(cadmpeg_core::text::NonBlankString),
+}
+
+/// A datum target that moves.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Movable {
+    /// The direction in which it moves, in the coordinates of the context
+    /// definition of the datum target. Absent where the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_movement"
+    )]
+    pub direction: Option<NonzeroVector<3>>,
 }
 
 /// Semantic geometric-tolerance characteristic.
@@ -791,7 +879,8 @@ pub struct PmiDimension {
         deserialize_with = "deserialize_angle_selection"
     )]
     pub angle_selection: Option<AngleSelection>,
-    /// The number of initial targets on the first side.
+    /// The number of initial targets on the first side, where the side of each
+    /// target is stated.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1155,6 +1244,31 @@ pub enum PmiDefinition {
             deserialize_with = "deserialize_identification"
         )]
         identification: Option<cadmpeg_core::text::NonBlankString>,
+        /// The datum that the target establishes, with other targets or alone.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_datum"
+        )]
+        datum: Option<PmiId>,
+        /// The center of the target and its axes, in the coordinates of the
+        /// context definition: a proper rigid transform. The z axis is normal
+        /// to the surface. The axes of a point carry no meaning. The context
+        /// definition is the one that the targets name, or the only one of the
+        /// document.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_placement"
+        )]
+        placement: Option<Transform>,
+        /// That the target moves. Absent where the source does not state it.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_target_movable"
+        )]
+        movable: Option<Movable>,
         /// The faces, edges, curves, or points that give the region of the
         /// target. The annotation's targets are the feature on which it lies.
         basis: Vec<InstanceTarget<PmiTarget>>,
@@ -1321,6 +1435,13 @@ cadmpeg_core::named_optional_field!(
     "identification"
 );
 cadmpeg_core::named_optional_field!(deserialize_target_form, DatumTargetForm, "form");
+cadmpeg_core::named_optional_field!(deserialize_target_length, PositiveLength, "length");
+cadmpeg_core::named_optional_field!(deserialize_target_width, PositiveLength, "width");
+cadmpeg_core::named_optional_field!(deserialize_target_diameter, PositiveLength, "diameter");
+cadmpeg_core::named_optional_field!(deserialize_target_datum, PmiId, "datum");
+cadmpeg_core::named_optional_field!(deserialize_target_placement, Transform, "placement");
+cadmpeg_core::named_optional_field!(deserialize_target_movable, Movable, "movable");
+cadmpeg_core::named_optional_field!(deserialize_movement, NonzeroVector<3>, "direction");
 cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_measured, MeasuredIn, "measured");
 cadmpeg_core::named_optional_field!(deserialize_along, MeasuredAlong, "along");

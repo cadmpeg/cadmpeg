@@ -113,7 +113,7 @@ pub(in crate::reader) fn attach(
                 placement: swept_placement(item),
                 component: None,
                 driven_by: None,
-                native_ref: Some(format!("#{member}")),
+                native_ref: None,
             });
             container_members.insert(Member::Feature(feature.clone()));
             if let Some(body) = csg.bodies.get(&member) {
@@ -150,6 +150,8 @@ pub(in crate::reader) fn attach(
                         bodies: Some(others.clone()),
                         tessellations: Vec::new(),
                         origin: StoredOrigin::Base {},
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
                     },
                     assembly: None,
                     refine: None,

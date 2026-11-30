@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
-use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{LimitSide, Tolerance};
@@ -13,6 +13,8 @@ use cadmpeg_ir::pmi::{
     AngleSelection, DimensionModifier, MeasuredAlong, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiTarget, PresentationForm,
 };
+use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::topology::Unstated;
 
 /// Four aspects #11 to #14, each with one point, and a nominal of 5 mm.
 const ASPECTS: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
@@ -105,10 +107,13 @@ fn a_location_lists_its_relating_targets_before_its_related_targets() {
     assert_eq!(targets(&result, 60), [24, 22, 21]);
     assert_eq!(dimension(&result, 60).first_side, NonZeroU32::new(2));
     assert_eq!(targets(&result, 61), [23, 21]);
-    assert_eq!(dimension(&result, 61).first_side, None);
+    assert_eq!(dimension(&result, 61).first_side, NonZeroU32::new(1));
     assert_eq!(targets(&result, 62), [21, 24, 22]);
     assert_eq!(dimension(&result, 62).first_side, NonZeroU32::new(1));
     assert_eq!(targets(&result, 63), [21]);
+    assert_eq!(dimension(&result, 63).first_side, None);
+    assert_eq!(annotation(&result, 63).unstated, None);
+    assert_eq!(annotation(&result, 62).unstated, None);
 }
 
 #[test]
@@ -128,17 +133,28 @@ fn a_complex_location_does_not_join_the_targets_of_its_aspects() {
 }
 
 #[test]
-fn a_directed_location_with_one_side_takes_the_name_of_its_entity() {
-    let result = decode("#60=DIRECTED_DIMENSIONAL_LOCATION('','',#11,#11);");
-    assert!(matches!(
-        &dimension(&result, 60).dimension,
-        PmiDimensionKind::Other(name) if name.as_str() == "directed_dimensional_location"
-    ));
-    assert!(charged(
-        &result,
-        StepLossCode::PmiLocationSidesUnstated,
-        "#60"
-    ));
+fn only_a_location_with_an_aspect_that_is_not_read_is_marked() {
+    let result = decode(
+        "#60=DIRECTED_DIMENSIONAL_LOCATION('','',#11,#11);
+#61=DIMENSIONAL_LOCATION('','',#11,#41);",
+    );
+    assert_eq!(
+        dimension(&result, 60).dimension,
+        PmiDimensionKind::DirectedLocation
+    );
+    assert_eq!(dimension(&result, 60).first_side, None);
+    assert_eq!(annotation(&result, 60).unstated, None);
+    assert_eq!(annotation(&result, 61).unstated, Some(Unstated::Members));
+    for dimension in ["#60", "#61"] {
+        assert!(charged(
+            &result,
+            StepLossCode::PmiLocationSidesUnstated,
+            dimension
+        ));
+    }
+    let (text, report) = written(&result);
+    assert!(!text.contains("DIMENSIONAL_LOCATION("), "{text}");
+    assert!(unwritten(&report), "{:#?}", report.losses);
 }
 
 #[test]
@@ -228,10 +244,11 @@ fn qualifiers_state_the_limit_the_places_and_the_principle() {
     assert!(!opaque(&result, 52));
     let diameter = dimension(&result, 61);
     assert_eq!(diameter.tolerance, None);
-    let notes = ["average", "independency"].map(|note| {
-        DimensionModifier::Other(cadmpeg_core::text::NonBlankString::new(note).expect("note"))
-    });
-    assert_eq!(diameter.modifiers, notes.into());
+    let average = DimensionModifier::Other(cadmpeg_core::nonblank_literal!("average"));
+    assert_eq!(
+        diameter.modifiers,
+        [DimensionModifier::Independency, average].into()
+    );
     for (id, format) in [(60, "NR2 1.3"), (61, "NR2 2.2")] {
         let setting = annotation(&result, id)
             .source_settings
@@ -263,7 +280,8 @@ fn a_value_format_is_that_of_the_one_presentation_of_the_dimension() {
         panic!("{:?}", shown.form)
     };
     let format = display.number_format.as_ref().expect("number format");
-    assert_eq!((format.decimals, format.trim_zeros), (Some(3), true));
+    assert_eq!((format.decimals, format.trim_zeros), (Some(3), Some(true)));
+    assert_eq!((&format.prefix, &format.suffix), (&None, &None));
     assert!(annotation(&result, 60).source_settings.is_empty());
     // The format also states two digits before the decimal mark.
     assert!(opaque(&result, 52));
@@ -299,7 +317,7 @@ fn a_composite_tolerance_names_its_upper_segment() {
 }
 
 #[test]
-fn a_tolerance_targets_the_product_or_the_targets_of_its_dimension() {
+fn a_tolerance_targets_the_product_or_its_dimension() {
     let result = decode(
         "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.5),#1);
 #60=SURFACE_PROFILE_TOLERANCE('','',#50,#3);
@@ -312,12 +330,11 @@ fn a_tolerance_targets_the_product_or_the_targets_of_its_dimension() {
         StepLossCode::PmiProductTargetUnresolved,
         "#60"
     ));
-    assert_eq!(targets(&result, 62), [23, 21]);
-    assert!(charged(
-        &result,
-        StepLossCode::PmiToleranceOnDimension,
-        "#62"
-    ));
+    let dimension = PmiTarget::Annotation {
+        annotation: annotation(&result, 61).id.clone(),
+    };
+    assert_eq!(annotation(&result, 62).targets, [dimension.into()]);
+    assert_eq!(count(&result, StepLossCode::PmiToleranceOnDimension), 0);
 }
 
 #[test]
@@ -517,7 +534,7 @@ fn a_usage_of_no_decoded_item_is_charged_once() {
 }
 
 #[test]
-fn a_projection_end_with_several_items_is_charged() {
+fn a_projection_end_is_every_item_of_its_aspect() {
     let result = decode(
         "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
 #70=COMPOSITE_SHAPE_ASPECT('','',#3,.T.);
@@ -528,7 +545,19 @@ fn a_projection_end_with_several_items_is_charged() {
 #75=TOLERANCE_ZONE('','',#3,.F.,(#73),#74);
 #76=PROJECTED_ZONE_DEFINITION(#75,(#14),#70,#50);",
     );
-    assert!(charged(&result, StepLossCode::PmiZoneUnresolved, "#70"));
+    let PmiDefinition::GeometricTolerance { zones, .. } = &annotation(&result, 73).definition
+    else {
+        panic!("tolerance");
+    };
+    let end = &zones[0].projections[0].end;
+    let ends = end.iter().map(|target| match &target.entity {
+        PmiTarget::Point { point } => point.as_str(),
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(
+        ends.collect::<Vec<_>>(),
+        ["step:data:point#21", "step:data:point#22"]
+    );
 }
 
 #[test]
@@ -613,4 +642,144 @@ fn a_tolerance_of_a_dimension_that_is_the_feature_loses_nothing() {
     );
     assert_eq!(targets(&result, 74), [21]);
     assert_eq!(count(&result, StepLossCode::PmiToleranceOnDimension), 0);
+}
+
+#[test]
+fn a_datum_target_takes_the_datum_that_relates_to_it_the_other_way() {
+    let result = decode(
+        "#60=DATUM('','',#3,.F.,'A');
+#61=DATUM_TARGET('','area',#3,.T.,'1');
+#62=SHAPE_ASPECT_RELATIONSHIP('','',#60,#61);
+#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);",
+    );
+    assert!(matches!(
+        &annotation(&result, 61).definition,
+        PmiDefinition::DatumTarget { datum: Some(datum), .. }
+            if *datum == annotation(&result, 60).id
+    ));
+    assert!(annotation(&result, 60).targets.is_empty());
+    assert_eq!(annotation(&result, 60).unstated, None);
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
+    assert!(charged(
+        &result,
+        StepLossCode::PmiAspectDirectionAssumed,
+        "#61"
+    ));
+}
+
+#[test]
+fn an_aspect_identifies_a_mesh() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#70=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
+#71=TRIANGULATED_FACE('',#70,3,((0.,0.,1.)),$,(),((1,2,3)));
+#72=TESSELLATED_SHAPE_REPRESENTATION('',(#73),#2);
+#73=TESSELLATED_SHELL('',(#71),$);
+#74=SHAPE_ASPECT('','',#3,.T.);
+#75=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#74,#72,#71);
+#76=FLATNESS_TOLERANCE('','',#50,#74);",
+    );
+    assert!(matches!(
+        &annotation(&result, 76).targets[..],
+        [target] if matches!(&target.entity, PmiTarget::Tessellation { tessellation } if tessellation.as_str().ends_with("mesh#71"))
+    ));
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
+}
+
+/// Datum A, #60, that a placed target establishes, and no geometry.
+const PLACED_DATUM: &str = "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=DATUM('','',#3,.F.,'A');
+#61=PLACED_DATUM_TARGET_FEATURE('','point',#3,.T.,'1');
+#62=SHAPE_ASPECT_RELATIONSHIP('','',#61,#60);
+";
+
+#[test]
+fn a_datum_without_targets_stays_a_side_and_an_end() {
+    let result = decode(&format!(
+        "{PLACED_DATUM}#70=DIMENSIONAL_LOCATION('','',#60,#12);
+#71=(GEOMETRIC_TOLERANCE('','',#50,#11) POSITION_TOLERANCE());
+#72=TOLERANCE_ZONE('','',#3,.F.,(#71),#73);
+#73=TOLERANCE_ZONE_FORM('cylindrical or circular');
+#74=PROJECTED_ZONE_DEFINITION(#72,(),#60,#50);"
+    ));
+    assert_eq!(targets(&result, 70), [61, 22]);
+    assert_eq!(dimension(&result, 70).first_side, NonZeroU32::new(1));
+}
+
+#[test]
+fn a_common_datum_of_placed_datums_has_no_targets() {
+    let result = decode(&format!(
+        "{PLACED_DATUM}#63=DATUM('','',#3,.F.,'B');
+#64=PLACED_DATUM_TARGET_FEATURE('','point',#3,.T.,'1');
+#65=SHAPE_ASPECT_RELATIONSHIP('','',#64,#63);
+#66=(COMMON_DATUM() COMPOSITE_SHAPE_ASPECT() DATUM('A-B') SHAPE_ASPECT('','',#3,.F.));
+#67=SHAPE_ASPECT_RELATIONSHIP('','',#66,#60);
+#68=SHAPE_ASPECT_RELATIONSHIP('','',#66,#63);"
+    ));
+    for datum in [60, 63, 66] {
+        assert!(annotation(&result, datum).targets.is_empty());
+        assert_eq!(annotation(&result, datum).unstated, None);
+    }
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
+}
+
+fn written(result: &DecodeResult) -> (String, ExportReport) {
+    let mut output = Vec::new();
+    let options = crate::StepWriteOptions::default();
+    let schema = crate::StepSchema::Ap242Edition3;
+    let report = crate::export::write_step(result.ir(), &mut output, schema, &options);
+    let text = String::from_utf8(output).expect("utf8");
+    (text, report.expect("write"))
+}
+
+fn unwritten(report: &ExportReport) -> bool {
+    let code = StepLossCode::PmiAnnotationNotWritten.kind();
+    report.losses.iter().any(|loss| loss.code == code)
+}
+
+#[test]
+fn a_tolerance_is_written_on_its_dimension_and_a_location_between_its_sides() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#61=DIMENSIONAL_LOCATION('','',#13,#11);
+#62=STRAIGHTNESS_TOLERANCE('','',#50,#61);
+#63=COMPOSITE_SHAPE_ASPECT('','',#3,.T.);
+#64=SHAPE_ASPECT_RELATIONSHIP('','',#63,#12);
+#65=SHAPE_ASPECT_RELATIONSHIP('','',#63,#14);
+#66=POSITION_TOLERANCE('','',#50,#11);
+#67=TOLERANCE_ZONE('','',#3,.F.,(#66),#68);
+#68=TOLERANCE_ZONE_FORM('cylindrical or circular');
+#69=PROJECTED_ZONE_DEFINITION(#67,(#13),#63,#50);",
+    );
+    let (text, report) = written(&result);
+    assert!(!unwritten(&report), "{:#?}", report.losses);
+    let read = crate::StepCodec::default()
+        .decode(&mut std::io::Cursor::new(text), &DecodeOptions::default())
+        .expect("decode");
+    let definitions = |result: &DecodeResult| {
+        let mut annotations = result.ir().model.pmi.iter();
+        let dimension = annotations
+            .find_map(|annotation| match &annotation.definition {
+                PmiDefinition::Dimension(dimension) => {
+                    Some((annotation.id.clone(), dimension.first_side))
+                }
+                _ => None,
+            })
+            .expect("dimension");
+        let mut on_dimension = false;
+        let mut ends = Vec::new();
+        for annotation in &result.ir().model.pmi {
+            if let PmiDefinition::GeometricTolerance { zones, .. } = &annotation.definition {
+                let target = PmiTarget::Annotation {
+                    annotation: dimension.0.clone(),
+                };
+                on_dimension |= annotation.targets == [target.into()];
+                let projections = zones.iter().flat_map(|zone| &zone.projections);
+                ends.extend(projections.map(|projection| projection.end.len()));
+            }
+        }
+        (dimension.1, on_dimension, ends)
+    };
+    assert_eq!(definitions(&read), definitions(&result));
+    assert_eq!(definitions(&read), (NonZeroU32::new(1), true, vec![2]));
 }

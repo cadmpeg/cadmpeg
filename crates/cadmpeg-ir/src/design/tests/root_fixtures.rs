@@ -385,11 +385,15 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
             bodies: Some(vec![id("body", 1)]),
             tessellations: vec![id("tessellation", 1)],
             origin: StoredOrigin::Linked(Box::new(links().remove(0))),
+            native_options: native_options(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Imported {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         },
         FeatureOperation::Unresolved {
             family: OperationFamily::Fillet,

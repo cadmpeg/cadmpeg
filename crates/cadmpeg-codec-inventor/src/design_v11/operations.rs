@@ -33,12 +33,6 @@ pub(super) fn project(
     }
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
-    let entities = reads
-        .sketches
-        .entities
-        .iter()
-        .filter_map(crate::sketch::read::arena_entity)
-        .collect::<Vec<_>>();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
     let parameters = cadmpeg_core::decode::unique_index(parameters.iter().map(|p| {
         (
@@ -66,7 +60,7 @@ pub(super) fn project(
             recorded,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
-                entities: &entities,
+                entities: &reads.sketches.entities,
                 arrangements: Some(&arrangements),
             },
             reads.nodes,

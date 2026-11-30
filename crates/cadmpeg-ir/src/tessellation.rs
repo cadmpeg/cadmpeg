@@ -291,6 +291,7 @@ fn strip_triangles<V>(strips: &Strips<V>) -> Vec<[u32; 3]> {
 
 /// A source's tessellation lanes do not pair.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum TessellationLaneError {
     /// A stated per-vertex normal lane does not cover the vertex lane.
     #[error("{vertices} vertex/vertices against {normals} vertex normal(s)")]

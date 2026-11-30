@@ -3,7 +3,7 @@
 
 mod context;
 
-pub use context::general_tolerance_contexts;
+pub use context::{datum_target_contexts, general_tolerance_contexts};
 mod nominals;
 mod tolerances;
 
@@ -12,15 +12,15 @@ mod tests;
 
 use super::record_finding;
 use crate::document::CadIr;
-use crate::drawings::DrawingKind;
 use crate::index::identities::BorrowedIdentities;
 use crate::pmi::{
-    DimensionModifier, MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind,
-    PmiTarget, PresentationForm, ViewElementRef,
+    DimensionModifier, MeasuredAlong, MeasuredIn, Movable, Placement, PmiDefinition,
+    PmiDimensionKind, PmiTarget, PresentationForm, ViewElementRef,
 };
 use crate::report::check::Ruled;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
+use crate::transform::Transform;
 use nominals::BoundParameters;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,6 +63,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
     let occurrences = typed_identities!(model, occurrences);
     let surfaces = typed_identities!(geometry, surfaces);
     let subds = typed_identities!(geometry, subds);
+    let tessellations = typed_identities!(model, tessellations);
     let features = BorrowedIdentities::build(|add| {
         for feature in &ir.design.features {
             add(feature.id.as_str(), ());
@@ -98,15 +99,15 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
         .model
         .pmi
         .iter()
-        .any(|annotation| {
-            matches!(
-                &annotation.definition,
-                PmiDefinition::Dimension(dimension)
-                    if matches!(
-                        dimension.tolerance,
-                        Some(crate::design::parameter::Tolerance::General)
-                    )
-            )
+        .any(|annotation| match &annotation.definition {
+            PmiDefinition::Dimension(dimension) => matches!(
+                dimension.tolerance,
+                Some(crate::design::parameter::Tolerance::General)
+            ),
+            PmiDefinition::DatumTarget {
+                placement, movable, ..
+            } => states_coordinates(placement.as_ref(), movable.as_ref()),
+            _ => false,
         })
         .then(|| context::Context::new(ir));
     for annotation in &ir.model.pmi {
@@ -141,12 +142,36 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
             },
             _ => &[],
         };
-        for target in annotation
-            .targets
+        let region = match &annotation.definition {
+            PmiDefinition::DatumTarget { basis, .. } => basis.as_slice(),
+            _ => &[],
+        };
+        let further = || {
+            zone_targets
+                .iter()
+                .copied()
+                .chain(path_targets)
+                .chain(region)
+        };
+        let untoleranced: &[_] = match &annotation.definition {
+            PmiDefinition::GeometricTolerance { .. } => &[],
+            _ => &annotation.targets,
+        };
+        if untoleranced
             .iter()
-            .chain(zone_targets)
-            .chain(path_targets)
+            .chain(further())
+            .any(|target| matches!(target.entity, PmiTarget::Annotation { .. }))
         {
+            error(
+                findings,
+                annotation.id.as_str(),
+                crate::rule!(
+                    "pmi.annotation-target-misplaced",
+                    "annotation target is not a target of a geometric tolerance"
+                ),
+            );
+        }
+        for target in annotation.targets.iter().chain(further()) {
             let resolved = match &target.entity {
                 PmiTarget::Body { body } => bodies.contains(body.as_str()),
                 PmiTarget::Face { face } => faces.contains(face.as_str()),
@@ -158,6 +183,13 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 PmiTarget::Occurrence { occurrence } => occurrences.contains(occurrence.as_str()),
                 PmiTarget::Surface { surface } => surfaces.contains(surface.as_str()),
                 PmiTarget::Subd { subd } => subds.contains(subd.as_str()),
+                PmiTarget::Tessellation { tessellation } => {
+                    tessellations.contains(tessellation.as_str())
+                }
+                PmiTarget::Annotation { annotation } => matches!(
+                    definitions.get(annotation.as_str()).copied(),
+                    Some(PmiDefinition::Dimension(_))
+                ),
                 PmiTarget::Feature { feature } => features.contains(feature.as_str()),
                 PmiTarget::ViewElement { .. }
                 | PmiTarget::External { .. }
@@ -172,6 +204,18 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     crate::rule!("pmi.unresolved-pmi-target", "{}", "unresolved PMI target"),
                 );
             }
+            if matches!(target.entity, PmiTarget::Annotation { .. })
+                && (target.path.is_some() || target.state.is_some())
+            {
+                error(
+                    findings,
+                    annotation.id.as_str(),
+                    crate::rule!(
+                        "pmi.annotation-target-states-instance",
+                        "annotation target states a path or a state"
+                    ),
+                );
+            }
             if let PmiTarget::ViewElement { view, element } = &target.entity {
                 if target.path.is_some() || target.state.is_some() {
                     error(
@@ -184,11 +228,9 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     );
                 }
                 match drawings.get(view.as_str()).copied() {
-                    Some(drawing) if is_view(&drawing.kind) => {
+                    Some(drawing) if drawing.accepts_view() => {
                         if let Some(ViewElementRef::Curve(index)) = element {
-                            if usize::try_from(*index)
-                                .map_or(true, |index| index >= drawing.curves.len())
-                            {
+                            if !drawing.accepts_curve(*index) {
                                 error(
                                     findings,
                                     annotation.id.as_str(),
@@ -303,6 +345,14 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         ),
                     );
                 }
+                let mut projections = zones.iter().flat_map(|zone| &zone.projections);
+                if stated && projections.any(|projection| projection.end.is_empty()) {
+                    error(
+                        findings,
+                        annotation.id.as_str(),
+                        crate::rule!("pmi.projection-without-end", "projected zone states no end"),
+                    );
+                }
                 if let Some(id) = datum_system {
                     if !matches!(
                         definitions.get(id.as_str()).copied(),
@@ -381,7 +431,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     if !drawings
                         .get(view.as_str())
                         .copied()
-                        .is_some_and(|drawing| is_view(&drawing.kind))
+                        .is_some_and(crate::drawings::Drawing::accepts_view)
                     {
                         error(
                             findings,
@@ -418,46 +468,21 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                         );
                     }
                 }
-                if stated {
-                    if matches!(
+                if stated
+                    && matches!(
                         dimension.along,
                         Some(MeasuredAlong::SheetX | MeasuredAlong::SheetY)
-                    ) && !matches!(dimension.measured, Some(MeasuredIn::View(_)))
-                    {
-                        error(
-                            findings,
-                            id,
-                            crate::rule!(
-                                "pmi.sheet-axis-without-view",
-                                "sheet axis is stated and the dimension measures no view"
-                            ),
-                        );
-                    }
-                    if dimension.dimension.admits_first_side()
-                        && dimension.first_side.is_some_and(|side| side.get() == 1)
-                        && annotation.targets.len() == 2
-                    {
-                        error(
-                            findings,
-                            id,
-                            crate::rule!(
-                                "pmi.first-side-restates-absence",
-                                "first side of one on two targets restates its absence"
-                            ),
-                        );
-                    }
-                    if dimension.dimension == PmiDimensionKind::DirectedLocation
-                        && !two_sides(annotation.targets.len(), dimension.first_side)
-                    {
-                        error(
-                            findings,
-                            id,
-                            crate::rule!(
-                                "pmi.directed-location-without-two-sides",
-                                "directed location dimension has no two sides"
-                            ),
-                        );
-                    }
+                    )
+                    && !matches!(dimension.measured, Some(MeasuredIn::View(_)))
+                {
+                    error(
+                        findings,
+                        id,
+                        crate::rule!(
+                            "pmi.sheet-axis-without-view",
+                            "sheet axis is stated and the dimension measures no view"
+                        ),
+                    );
                 }
             }
             PmiDefinition::Presentation(presentation) => {
@@ -542,28 +567,64 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
             }
             PmiDefinition::Datum { .. } => {}
-            PmiDefinition::DatumTarget { .. } => {}
+            PmiDefinition::DatumTarget {
+                datum,
+                placement,
+                movable,
+                ..
+            } => {
+                let definition = context
+                    .as_ref()
+                    .and_then(|context| context.of_datum_target(annotation));
+                if stated
+                    && states_coordinates(placement.as_ref(), movable.as_ref())
+                    && definition.is_none()
+                {
+                    error(
+                        findings,
+                        annotation.id.as_str(),
+                        crate::rule!(
+                            "pmi.datum-target-coordinates-without-context",
+                            "datum target states coordinates and no one definition gives their frame"
+                        ),
+                    );
+                }
+                let is_datum = |id: &crate::ids::PmiId| {
+                    matches!(
+                        definitions.get(id.as_str()).copied(),
+                        Some(PmiDefinition::Datum { .. })
+                    )
+                };
+                if datum.as_ref().is_some_and(|id| !is_datum(id)) {
+                    error(
+                        findings,
+                        annotation.id.as_str(),
+                        crate::rule!(
+                            "pmi.datum-target-names-no-datum",
+                            "datum target names no datum"
+                        ),
+                    );
+                }
+                if placement
+                    .as_ref()
+                    .is_some_and(|placement| !placement.is_proper_rigid())
+                {
+                    error(
+                        findings,
+                        annotation.id.as_str(),
+                        crate::rule!(
+                            "pmi.datum-target-placement-not-rigid",
+                            "datum target placement is not a proper rigid transform"
+                        ),
+                    );
+                }
+            }
         }
     }
 }
 
-fn is_view(kind: &DrawingKind) -> bool {
-    matches!(
-        kind,
-        DrawingKind::View | DrawingKind::Projection | DrawingKind::Section | DrawingKind::Detail
-    )
-}
-
-/// A sheet or a view. A group and a clip are not kinds yet.
-fn is_drawing_frame(kind: &DrawingKind) -> bool {
-    matches!(kind, DrawingKind::Page) || is_view(kind)
-}
-
-fn two_sides(count: usize, first_side: Option<std::num::NonZeroU32>) -> bool {
-    match first_side {
-        None => count == 2,
-        Some(side) => usize::try_from(side.get()).is_ok_and(|side| count > side),
-    }
+fn states_coordinates(placement: Option<&Transform>, movable: Option<&Movable>) -> bool {
+    placement.is_some() || movable.is_some_and(|movable| movable.direction.is_some())
 }
 
 fn states_two_dimensional(presentation: &crate::pmi::Presentation) -> bool {
@@ -621,14 +682,14 @@ fn check_placement(
             let framed = drawings
                 .get(on.as_str())
                 .copied()
-                .is_some_and(|drawing| is_drawing_frame(&drawing.kind));
+                .is_some_and(crate::drawings::Drawing::accepts_placement);
             if !framed {
                 error(
                     findings,
                     owner,
                     crate::rule!(
                         "pmi.placement-drawing-names-no-drawing",
-                        "placement names no sheet or view"
+                        "placement names no sheet, view, group, or clip"
                     ),
                 );
             }
@@ -700,7 +761,7 @@ fn referent_gives_frame(
         Some(Placement::Drawing { on, .. }) => drawings
             .get(on.as_str())
             .copied()
-            .is_some_and(|drawing| is_drawing_frame(&drawing.kind)),
+            .is_some_and(crate::drawings::Drawing::accepts_placement),
         Some(Placement::Annotation { on, .. }) => {
             return referent_gives_frame(
                 owner,

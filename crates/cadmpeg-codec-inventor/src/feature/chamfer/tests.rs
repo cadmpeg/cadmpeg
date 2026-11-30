@@ -3,8 +3,6 @@
 use super::*;
 use crate::feature::tests::{reference_list, test_feature, test_property};
 use crate::pmdc::PmDcU32List;
-use cadmpeg_ir::features::edge_treatments::ChamferGroup;
-use cadmpeg_ir::features::selections::EdgeSelection;
 
 pub(crate) fn fixture(form: u16) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     (
@@ -87,23 +85,12 @@ fn read<'a>(
 }
 
 #[test]
-fn chamfer_validator_checks_each_existing_form_and_direction() {
+fn chamfer_operands_read_each_form_and_direction() {
     for (form, first, second) in [(0, 2.0, 3.0), (1, 2.0, 3.0), (2, 2.0, 3.0), (2, 2.0, 2.0)] {
         let (source, properties) = fixture(form);
         let expected = read(&source, &properties, first, second, 0.5).expect("operands");
-        let mut groups = vec![ChamferGroup {
-            edges: EdgeSelection::Native(if form == 0 {
-                properties[0].id()
-            } else {
-                source.id()
-            }),
-            spec: expected.size.arena(),
-        }];
-        assert!(matches(&expected, &source, &groups, true));
-        assert!(!matches(&expected, &source, &groups, false));
-        groups[0].edges = EdgeSelection::Native(properties[1].id());
-        assert!(!matches(&expected, &source, &groups, true));
-        assert!(!matches(&expected, &source, &[], true));
+        assert_eq!(expected.direct, form == 0);
+        assert!(expected.flip_direction);
     }
 }
 

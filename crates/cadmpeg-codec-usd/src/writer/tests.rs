@@ -239,6 +239,19 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
 }
 
 #[test]
+fn an_unnamed_joint_takes_no_name_from_its_native_record() {
+    let source = decode("#usda 1.0\ndef Xform \"Body\" {}\ndef PhysicsFixedJoint \"Ground\" {\n    rel physics:body1 = </Body>\n}\n");
+    let mut ir = source.ir().clone();
+    let [feature] = ir.design.features.as_mut_slice() else {
+        panic!("one joint feature");
+    };
+    feature.name = None;
+    feature.native_ref = Some("other:stream/part.dat:scope#12".to_owned());
+    let (text, _) = encode(&ir);
+    assert!(text.contains("def PhysicsFixedJoint \"Joint\""), "{text}");
+}
+
+#[test]
 fn authored_world_frame_survives_a_nested_transform_override() {
     let source = decode(&format!("#usda 1.0\ndef Xform \"Parent\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"));
     let mut ir = source.ir().clone();

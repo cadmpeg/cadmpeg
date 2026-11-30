@@ -1,11 +1,297 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The operations of fillets, chamfers, shells, drafts, domes and wraps.
+//! Fillets, chamfers, shells, drafts, domes and wraps.
+//!
+//! The dimensions of the record are the sizes: the radius of a fillet, and
+//! the setbacks or the setback and the angle of a chamfer, told apart by
+//! their text. The edges and the faces are the vectors its lane stores.
 
+use std::collections::BTreeMap;
+
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::dressup::{
+    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, Dome, Draft, DraftAngle, DraftSet,
+    Emboss, EmbossEffect, EmbossMapping, Fillet, FilletSection, FilletSet, FilletSize, RoundSide,
+    ShellFeature, StationAt, Stations, ValueStation,
+};
+use cadmpeg_ir::design::options::Thickness;
+use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
+use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
 
-use super::super::read::Read;
-use crate::records::Feature;
+use super::super::read::selections::{Stored, StoredEdges};
+use super::sizes::{ANGLE, LENGTH};
+use super::{picks, Reader};
+use crate::history::project::modify::variable_fillet;
+use crate::resolved_features::drafts::DraftAnchor;
+use crate::resolved_features::projections::RadiusStation;
 
-pub(super) fn read(_record: &Feature, _read: &Read<'_>) -> Option<FeatureOperation> {
-    None
+fn controls() -> BlendControls {
+    BlendControls {
+        corner_style: None,
+        corners: Vec::new(),
+        limits: Vec::new(),
+        keep: None,
+        transitions: Vec::new(),
+        overflow: None,
+        keep_features: None,
+        round_corners: None,
+    }
+}
+
+pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    let stored = context.read.edges(reader.record);
+    let faces = context.read.faces(reader.record);
+    let sets = match (&stored, &faces[..]) {
+        (None, [center, first, second]) if reader.record.parameters.is_empty() => {
+            vec![FilletSet::FullRound {
+                center: round(&mut reader, center),
+                first: RoundSide::Faces(round(&mut reader, first)),
+                second: RoundSide::Faces(round(&mut reader, second)),
+            }]
+        }
+        (Some(stored), _) if !stored.radii.is_empty() => variable_sets(&mut reader, stored),
+        (stored, _) => {
+            let edges = edges(&mut reader, stored.as_ref());
+            let size = radius(&mut reader);
+            vec![edge_set(edges, size)]
+        }
+    };
+    FeatureOperation::Fillet(Box::new(Fillet {
+        sets,
+        controls: controls(),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+/// The face `stored` of a full round.
+fn round(reader: &mut Reader<'_>, stored: &Stored<'_>) -> SetSelection {
+    reader
+        .faces([stored])
+        .unwrap_or_else(|| reader.unread_picks("a face of a full round"))
+}
+
+fn edges<O: MemberOrder>(
+    reader: &mut Reader<'_>,
+    stored: Option<&StoredEdges<'_>>,
+) -> Selection<O> {
+    stored
+        .and_then(|stored| reader.edges(&stored.edges, &stored.native))
+        .unwrap_or_else(|| reader.unread_picks("the edges"))
+}
+
+fn edge_set(edges: OrderedSelection, size: Option<FilletSize>) -> FilletSet {
+    FilletSet::Edges {
+        edges,
+        section: FilletSection {
+            size,
+            profile: None,
+            weight: None,
+        },
+        spine: None,
+        hold: [None, None],
+    }
+}
+
+/// The radius of a fillet of one radius: its one dimension, or the first of
+/// several, of which the others are unread.
+fn radius(reader: &mut Reader<'_>) -> Option<FilletSize> {
+    let dimensions = reader.dimensions();
+    let name = match dimensions[..] {
+        [name] => Some(name),
+        _ if variable_fillet(reader.record) => None,
+        _ => dimensions.iter().copied().find(|name| *name == "D1"),
+    };
+    let radius = name
+        .and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new))
+        .map(FilletSize::Radius);
+    if radius.is_none() {
+        reader.unread("the radius of a fillet");
+    }
+    radius
+}
+
+/// The sets of a variable fillet, one for each group of edges that share
+/// their radii.
+fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<FilletSet> {
+    let sets = stored.radii.iter().map(|(group, radii)| {
+        let edges = group.iter().map(|&edge| &stored.edges[edge]);
+        let edges = reader
+            .edges(edges, &stored.native)
+            .unwrap_or_else(|| reader.unread_picks("the edges"));
+        let points = radii
+            .iter()
+            .map(|station| value_station(reader, station))
+            .collect::<Option<Vec<_>>>();
+        if points.is_none() {
+            reader.unread("the radius of a fillet");
+        }
+        let size = points.map(|points| {
+            FilletSize::Variable(Stations {
+                points,
+                law: None,
+                chain_start: None,
+            })
+        });
+        edge_set(edges, size)
+    });
+    sets.collect()
+}
+
+fn value_station(
+    reader: &mut Reader<'_>,
+    station: &RadiusStation,
+) -> Option<ValueStation<NonNegativeLength>> {
+    let radius = NonNegativeLength::from(station.radius);
+    Some(ValueStation {
+        at: StationAt::Parameter {
+            along: Along::Chain {},
+            fraction: Some(Dimension::Literal(Fraction::new(station.position)?)),
+        },
+        value: reader.bind(&station.dimension, &LENGTH, Some(radius)),
+    })
+}
+
+pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the side of a shell");
+    FeatureOperation::Shell(Box::new(ShellFeature {
+        bodies: None,
+        removed: reader.stored_faces("the faces a shell removes"),
+        thickness: Some(Thickness::OneSide {
+            value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a shell"),
+            side: None,
+        }),
+        faces: Vec::new(),
+        join: None,
+        face_meeting: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+/// A draft: its angle, and the drafted faces, the neutral plane or the
+/// parting element and the pull direction that its lane stores.
+pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    let stored = context.read.objects.drafts.get(&reader.record.id);
+    let faces = stored
+        .and_then(|stored| reader.faces(&context.read.paths(&stored.faces)))
+        .unwrap_or_else(|| reader.unread_picks("the faces of a draft"));
+    let mut neutral = None;
+    let mut parting = None;
+    match stored.map(|stored| &stored.anchor) {
+        Some(DraftAnchor::NeutralPlane(path)) => {
+            let plane = reader.faces(&context.read.paths(std::slice::from_ref(path)));
+            neutral = plane.map(picks::coincident);
+        }
+        Some(DraftAnchor::PartingTool(paths)) => {
+            parting = reader.faces(&context.read.paths(paths));
+        }
+        None => {}
+    }
+    if neutral.is_none() && parting.is_none() {
+        reader.unread("the neutral plane or the parting element of a draft");
+    }
+    let pull = stored.map(|stored| {
+        let mut pull = reader.unread_construction("the pull reference of a draft");
+        pull.resolved = Some(stored.pull_direction);
+        pull
+    });
+    let angle = reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft");
+    FeatureOperation::Draft(Box::new(Draft {
+        sets: vec![DraftSet {
+            faces: Some(faces),
+            fixed: None,
+            angle: angle.map(DraftAngle::One),
+        }],
+        pull,
+        neutral,
+        parting,
+        steps: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+pub(super) fn dome(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the side and the form of a dome");
+    FeatureOperation::Dome(Box::new(Dome {
+        faces: reader.stored_faces("the faces of a dome"),
+        height: reader.size(&LENGTH, NonNegativeLength::new, "the height of a dome"),
+        concave: None,
+        shape: None,
+        direction: None,
+        points: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the effect and the depth of a wrap");
+    FeatureOperation::Emboss(Box::new(Emboss {
+        profile: reader.unread_picks("the sketch of a wrap"),
+        effect: EmbossEffect::Native(cadmpeg_core::nonblank_literal!("sldprt:wrap")),
+        face: Some(reader.stored_faces("the face of a wrap")),
+        mapping: Some(EmbossMapping::Wrap),
+        direction: None,
+        targets: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
+    let stored = reader.context.read.edges(reader.record);
+    let edges = edges(&mut reader, stored.as_ref());
+    let size = chamfer_size(&mut reader);
+    FeatureOperation::Chamfer(Box::new(Chamfer {
+        sets: vec![ChamferSet {
+            edges,
+            size,
+            reference: None,
+            flip: None,
+            measure: None,
+        }],
+        controls: controls(),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+fn chamfer_size(reader: &mut Reader<'_>) -> Option<ChamferSize> {
+    let dimensions = reader.dimensions();
+    let held = |kind| {
+        let names = dimensions.iter().copied();
+        names
+            .filter(|name| reader.holds(name, kind))
+            .collect::<Vec<_>>()
+    };
+    let (angles, lengths) = (held(&ANGLE), held(&LENGTH));
+    let size = match (&dimensions[..], &angles[..], &lengths[..]) {
+        ([name], [], _) => reader
+            .named_size(name, &LENGTH, PositiveLength::new)
+            .map(ChamferSize::Distance),
+        ([first, second], [angle], _) => {
+            let distance = if first == angle { second } else { first };
+            let distance = reader.named_size(distance, &LENGTH, PositiveLength::new);
+            let angle = reader.named_size(angle, &ANGLE, InteriorAngle::new);
+            (distance.is_some() && angle.is_some())
+                .then_some(ChamferSize::DistanceAngle { distance, angle })
+        }
+        ([_, _], [], [first, second]) => {
+            let [first, second] =
+                [first, second].map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+            (first.is_some() && second.is_some())
+                .then_some(ChamferSize::Distances { first, second })
+        }
+        _ => None,
+    };
+    reader.unread(match &size {
+        None => "the size of a chamfer",
+        Some(ChamferSize::Distance(_)) => return size,
+        Some(_) => "the reference face and the flip of a chamfer",
+    });
+    size
 }

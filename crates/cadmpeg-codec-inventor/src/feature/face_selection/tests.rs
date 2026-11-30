@@ -4,6 +4,10 @@ use crate::feature::tests::{test_feature, test_property};
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
+use cadmpeg_ir::features::evaluation::FeatureInputTopology;
+use cadmpeg_ir::features::selections::FaceSelection;
+use cadmpeg_ir::features::Feature;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 fn thicken_losses(feature: &Feature) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     crate::feature::thicken_operand_losses(crate::test_support::records::read(
@@ -18,7 +22,9 @@ fn project(
     inventory: &crate::feature::FeatureInventory,
 ) -> Result<Vec<FeatureInputTopology>, CodecError> {
     let mut operations = crate::test_support::records::records(features);
-    super::project(ctx, features, &mut operations, inventory)
+    crate::feature::tests::copies::join_inputs(features, &mut operations, |nodes, operations| {
+        super::project(ctx, nodes, operations, inventory)
+    })
 }
 
 fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -574,7 +580,8 @@ fn fixture(
         face_item(22, sources[1]),
     ];
     let mut feature =
-        crate::feature::native_feature(ctx, &source.identity, None, source.id()).expect("feature");
+        crate::feature::tests::copies::native_feature(ctx, &source.identity, None, source.id())
+            .expect("feature");
     feature.source_tag = Some("move_face".into());
     feature.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
         FeatureOperation::MoveFace {
@@ -624,36 +631,16 @@ fn selected_face(owner: i64, item: u32, surface: Surface) -> SelectedFace {
 }
 
 fn faces(feature: &Feature) -> &FaceSelection {
-    selection(feature).expect("face-selecting feature").1
-}
-
-fn check(
-    inventory: &crate::feature::FeatureInventory,
-    feature: &Feature,
-    states: &[FeatureInputTopology],
-) -> bool {
-    check_with_schema(inventory, feature, states, 42)
-}
-
-fn check_with_schema(
-    inventory: &crate::feature::FeatureInventory,
-    feature: &Feature,
-    states: &[FeatureInputTopology],
-    schema: u32,
-) -> bool {
-    valid(
-        feature,
-        &inventory.features[0],
-        states,
-        &crate::feature::edge_selection::historical::tests::carrier(schema),
-        |id| inventory.properties.iter().find(|p| p.id() == id),
-        |r| {
-            inventory
-                .properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        },
-    )
+    match feature.evaluation.definition().operation() {
+        FeatureOperation::MoveFace { faces, .. }
+        | FeatureOperation::Thicken { faces, .. }
+        | FeatureOperation::CosmeticThread { face: faces, .. }
+        | FeatureOperation::Shell {
+            removed_faces: faces,
+            ..
+        } => faces,
+        other => panic!("not a face-selecting feature: {other:?}"),
+    }
 }
 
 #[test]
@@ -685,7 +672,6 @@ fn every_joined_face_operand_replaces_the_native_collection_in_one_input_state()
             format!("inventor:input-face#{TOKEN}-43")
         ]
     );
-    assert!(check(&inventory, &feature, &states));
     assert!(native_losses(std::slice::from_ref(&feature)).is_empty());
 }
 
@@ -746,7 +732,6 @@ fn a_partly_joined_collection_keeps_its_unresolved_items_native() {
         assert_eq!(selected.len(), 1);
         let item = if missing == 41 { 1 } else { 2 };
         assert_eq!(unresolved.as_slice(), [inventory.properties[item].id()]);
-        assert!(check(&inventory, &feature, &states));
         assert_eq!(native_losses(std::slice::from_ref(&feature)).len(), 1);
     }
 }
@@ -800,65 +785,6 @@ fn a_repeated_selector_source_in_a_collection_stays_native() {
 }
 
 #[test]
-fn a_stored_face_selection_must_re_derive_from_its_collection_and_state() {
-    let ctx = context();
-    {
-        let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-        let states =
-            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-        assert!(check(&inventory, &feature, &states));
-    }
-    for change in 0..6 {
-        let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-        let mut states =
-            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-        match change {
-            0 => states.clear(),
-            1 => states[0].native_ref = Some("other".into()),
-            2 => {
-                states[0].faces = vec![states[0].faces.iter().next().expect("face").clone()]
-                    .try_into()
-                    .expect("one face");
-            }
-            3 => {
-                let mut row = states[0].clone();
-                row.id = FeatureInputTopologyId::compose(
-                    &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-input"),
-                    inventory.features[0].identity.key().expect("key"),
-                );
-                states.push(row);
-            }
-            4 => {
-                inventory.properties[1] = face_item(21, &[44]);
-            }
-            _ => {
-                feature.evaluation = FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::MoveFace {
-                        faces: FaceSelection::historical(
-                            states[0].id.clone(),
-                            vec![
-                                face_id(TOKEN, 43).expect("id"),
-                                face_id(TOKEN, 41).expect("id"),
-                            ],
-                            inventory.properties[0].id(),
-                        )
-                        .expect("selection"),
-                        motion: FaceMotion::Translate {
-                            direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                                cadmpeg_ir::units::UnitVector3::X_AXIS,
-                            ),
-                            distance: cadmpeg_ir::scalar::Length::new(2.0).expect("length"),
-                        },
-                    }),
-                );
-            }
-        }
-        // A duplicated row is rejected; a missing or edited one fails.
-        assert!(!check(&inventory, &feature, &states), "change {change}");
-    }
-}
-
-#[test]
 fn an_empty_face_item_selects_no_face_and_an_all_empty_collection_stays_native() {
     let ctx = context();
     // An empty item beside a joined item leaves the joined face as the selection.
@@ -872,7 +798,6 @@ fn an_empty_face_item_selects_no_face_and_an_all_empty_collection_stays_native()
         panic!("historical faces")
     };
     assert_eq!(selected.as_slice().len(), 1);
-    assert!(check(&inventory, &feature, &states));
     // A collection of empty items selects no face.
     let (inventory, mut feature) = fixture(&ctx, [&[], &[]]);
     assert!(
@@ -886,16 +811,16 @@ fn an_empty_face_item_selects_no_face_and_an_all_empty_collection_stays_native()
 #[test]
 fn a_feature_without_a_record_takes_no_face_join() {
     let ctx = context();
-    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let (inventory, feature) = fixture(&ctx, [&[41], &[43]]);
     let mut operations = Operations::new();
-    assert!(super::project(
+    super::project(
         &ctx,
-        std::slice::from_mut(&mut feature),
+        &crate::test_support::records::nodes(&[feature]),
         &mut operations,
-        &inventory
+        &inventory,
     )
-    .expect("project")
-    .is_empty());
+    .expect("project");
+    assert!(operations.is_empty());
     assert!(super::native_losses(&operations).is_empty());
 }
 
@@ -931,7 +856,6 @@ fn shell_removed_faces_join_like_a_face_collection_and_keep_no_partial_selection
         faces(&feature),
         FaceSelection::Historical { native, .. } if native.as_str() == inventory.properties[0].id()
     ));
-    assert!(check(&inventory, &feature, &states));
     // One unresolved removed face leaves the whole selection native.
     let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
     retarget(&mut feature, "shell", shell(inventory.properties[0].id()));
@@ -1078,9 +1002,6 @@ fn a_thread_joins_one_cylinder_or_cone_of_the_stated_size() {
             matches!(faces(&feature), FaceSelection::Historical { .. }),
             joins
         );
-        if joins {
-            assert!(check(&inventory, &feature, &states));
-        }
     }
 }
 
@@ -1110,36 +1031,6 @@ fn a_thread_selects_exactly_one_face() {
             .is_empty()
     );
     assert!(matches!(faces(&feature), FaceSelection::Native(_)));
-    // A stored two-face thread selection does not validate.
-    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-    let mut motion = fixture(&ctx, [&[41], &[43]]).1;
-    let states = project(&ctx, std::slice::from_mut(&mut motion), &inventory).expect("project");
-    let FaceSelection::Historical {
-        state,
-        faces,
-        native,
-    } = faces(&motion).clone()
-    else {
-        panic!("historical faces")
-    };
-    retarget(
-        &mut feature,
-        "thread",
-        FeatureOperation::CosmeticThread {
-            face: FaceSelection::Historical {
-                state,
-                faces,
-                native,
-            },
-            standard: None,
-            designation: None,
-            diameter: None,
-            pitch: None,
-            modeled: None,
-            extent: None,
-        },
-    );
-    assert!(!check(&inventory, &feature, &states));
 }
 
 /// A Thicken feature whose selection list holds two wrappers. Each wrapper
@@ -1186,7 +1077,8 @@ fn thicken_fixture(ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventory
         face_item(37, &[43]),
     ];
     let mut feature =
-        crate::feature::native_feature(ctx, &source.identity, None, source.id()).expect("feature");
+        crate::feature::tests::copies::native_feature(ctx, &source.identity, None, source.id())
+            .expect("feature");
     retarget(
         &mut feature,
         "thicken",
@@ -1236,7 +1128,6 @@ fn a_thicken_selection_list_joins_the_faces_of_every_wrapper() {
             format!("inventor:input-face#{TOKEN}-43")
         ]
     );
-    assert!(check(&inventory, &feature, &states));
     // A wrapper that does not name a face collection leaves the list native.
     let (mut inventory, mut feature) = thicken_fixture(&ctx);
     inventory.properties[1] = test_property(
@@ -1305,11 +1196,6 @@ fn a_thicken_face_offset_joins_the_faces_of_every_wrapper_and_keeps_no_partial_s
             format!("inventor:input-face#{TOKEN}-43")
         ]
     );
-    assert!(matches!(
-        selection(&feature),
-        Some((Kind::ThickenOffset, _))
-    ));
-    assert!(check(&inventory, &feature, &states));
     // The joined selection no longer counts as a native Thicken operand, and
     // it states the input-revision assumption like every joined face.
     assert!(thicken_losses(&feature).is_empty());
@@ -1880,7 +1766,6 @@ fn modified_move_face_and_offset_operands_require_the_selecting_feature_tag() {
             assert_eq!(states.len(), usize::from(admitted));
             if admitted {
                 assert_eq!(states[0].faces.len(), 2);
-                assert!(check(&inventory, &feature, &states));
             } else {
                 assert!(matches!(faces(&feature), FaceSelection::Native(_)));
             }
@@ -1918,7 +1803,6 @@ fn modified_untagged_operands_keep_move_face_partial_and_offset_native() {
                 faces(&feature),
                 FaceSelection::HistoricalPartial { .. }
             ));
-            assert!(check(&inventory, &feature, &states));
         }
     }
 }
@@ -1942,14 +1826,9 @@ fn a_modified_schema_43_move_face_requires_its_input_revision_rule() {
 }
 
 #[test]
-fn reader_and_validator_admit_the_same_face_carrier_schemas() {
-    let ctx = context();
-    let (inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
-    let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
+fn face_selectors_join_in_the_supported_carrier_schemas() {
     for schema in [38, 40, 42, 43, 44] {
         assert!(run(&archive(schema), schema).is_some());
-        assert!(check_with_schema(&inventory, &feature, &states, schema));
     }
     assert!(run(&archive(45), 45).is_none());
-    assert!(!check_with_schema(&inventory, &feature, &states, 45));
 }

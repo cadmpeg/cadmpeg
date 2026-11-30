@@ -11,14 +11,16 @@ use crate::design::parameter::{
 };
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
-use crate::drawings::{Drawing, DrawingId, DrawingKind};
+use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
 use crate::features::ParameterId;
 use crate::ids::{CurveId, Identity};
 use crate::ids::{PmiId, ProductDefinitionId};
+use crate::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use crate::pmi::{
-    AngleSelection, DimensionDisplay, FitZone, LimitsAndFits, MeasuredAlong, MeasuredIn, Placement,
-    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
-    Presentation, PresentationForm, ViewElementRef,
+    AngleSelection, DimensionDisplay, FitZone, GeometricToleranceKind, LimitsAndFits,
+    MeasuredAlong, MeasuredIn, Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
+    PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue, Presentation,
+    PresentationForm, ViewElementRef,
 };
 use crate::references::InstanceTarget;
 use crate::report::check::{Check, Finding};
@@ -676,26 +678,6 @@ fn a_bound_dimension_restating_its_parameters_tolerance_is_a_warning() {
     assert!(found[0].message.contains("(D61)"));
 }
 
-#[test]
-fn a_directed_location_has_two_targets() {
-    let shape = |key: &str| {
-        crate::references::InstanceTarget::new(crate::pmi::PmiTarget::Product {
-            product: ProductDefinitionId::mint(format!("test:model:definition#{key}"))
-                .expect("valid identity"),
-        })
-    };
-    let mut ir = document([PmiDimension::new(PmiDimensionKind::DirectedLocation)]);
-    assert_errors(&mut ir, "directed location dimension has no two sides", 1);
-    ir.model.pmi[0].targets = vec![shape("origin"), shape("target")];
-    let findings = pmi_errors(&mut ir);
-    assert!(
-        findings
-            .iter()
-            .all(|finding| !finding.message.contains("directed location")),
-        "{findings:#?}"
-    );
-}
-
 /// Under `Negated` the tolerance compares in the dimension's sign: the
 /// parameter's mirrored, its lower and upper exchanged and negated (D61).
 #[test]
@@ -723,13 +705,10 @@ fn pmi_id(key: &str) -> PmiId {
     PmiId::mint(format!("test:model:pmi#{key}")).expect("valid identity")
 }
 
-fn drawing(key: &str, kind: DrawingKind) -> Drawing {
+fn drawing(key: &str, definition: DrawingDefinition) -> Drawing {
     Drawing::new(
         DrawingId::mint(format!("test:model:drawing#{key}")).expect("valid identity"),
-        Identity::new(format!("test:model:object#{key}")).expect("valid identity"),
-        kind,
-        None,
-        None,
+        definition,
     )
 }
 
@@ -776,8 +755,8 @@ fn with_dimension(dimension: PmiDimension) -> CadIr {
 
 #[test]
 fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
-    let view = drawing("front", DrawingKind::View);
-    let page = drawing("sheet", DrawingKind::Page);
+    let view = drawing("front", DrawingDefinition::View(Box::default()));
+    let page = drawing("sheet", DrawingDefinition::Sheet(Sheet::default()));
     let view_id = view.id.clone();
     let page_id = page.id.clone();
     let mut located = PmiDimension::new(PmiDimensionKind::DirectedLocation);
@@ -849,7 +828,7 @@ fn an_admitted_frame_view_and_dimension_has_no_pmi_error() {
 
 #[test]
 fn a_view_element_names_a_view_and_states_no_instance() {
-    let view = drawing("front", DrawingKind::View);
+    let view = drawing("front", DrawingDefinition::View(Box::default()));
     let view_id = view.id.clone();
     let target = |path| InstanceTarget {
         entity: PmiTarget::ViewElement {
@@ -873,7 +852,7 @@ fn a_view_element_names_a_view_and_states_no_instance() {
     assert_errors(&mut ir, "states a path or a state", 1);
 
     let mut ir = CadIr::empty();
-    let mut view = drawing("front", DrawingKind::View);
+    let mut view = drawing("front", DrawingDefinition::View(Box::default()));
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("datum"),
         vec![InstanceTarget::new(PmiTarget::ViewElement {
@@ -886,14 +865,17 @@ fn a_view_element_names_a_view_and_states_no_instance() {
     ));
     ir.model.drawings.push(view.clone());
     assert_errors(&mut ir, "outside the view's curves", 1);
-    view.curves.push(crate::drawings::DrawingCurve {
+    let DrawingDefinition::View(curves) = &mut view.definition else {
+        panic!("view");
+    };
+    curves.curves.push(crate::drawings::DrawingCurve {
         geometry: crate::drawings::DrawingCurveGeometry::Line {
             start: point(0.0, 0.0),
             end: point(1.0, 0.0),
         },
-        visibility: crate::drawings::CurveVisibility::Visible,
+        visibility: Some(crate::drawings::CurveVisibility::Visible),
         displayed: None,
-        source: crate::drawings::CurveSource::Cosmetic,
+        source: Some(crate::drawings::CurveSource::Cosmetic),
     });
     ir.model.drawings[0] = view;
     assert_errors(&mut ir, "unused", 0);
@@ -961,10 +943,11 @@ fn first_side_divides_only_a_kind_that_has_sides_and_stays_in_range() {
     location.first_side = NonZeroU32::new(1);
     let mut ir = with_dimension(location);
     ir.model.pmi[0].targets = vec![unresolved("a"), unresolved("b")];
-    assert_errors(&mut ir, "restates its absence", 1);
+    assert_errors(&mut ir, "side", 0);
 
-    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_errors(&mut ir, "unused", 0);
+    let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Location));
+    ir.model.pmi[0].targets = vec![unresolved("a"), unresolved("b")];
+    assert_errors(&mut ir, "side", 0);
 }
 
 #[test]
@@ -1049,7 +1032,7 @@ fn negated_or_line_directions_are_refused_on_an_angular_dimension() {
     presentation.form = Some(PresentationForm::Dimension(DimensionDisplay {
         number_format: None,
         negated: None,
-        line_directions: Some(crate::semantic_annotations::LineDirections {
+        line_directions: Some(crate::pmi::display::LineDirections {
             dimension_line: crate::scalar::Angle::new(0.0).expect("finite angle"),
             extension_lines: crate::scalar::Angle::new(1.0).expect("finite angle"),
         }),
@@ -1093,10 +1076,10 @@ fn a_placement_states_one_frame() {
         }),
         None,
     ));
-    assert_errors(&mut ir, "no sheet or view", 1);
+    assert_errors(&mut ir, "no sheet, view, group, or clip", 1);
 
     let mut ir = CadIr::empty();
-    let template = drawing("border", DrawingKind::Template);
+    let template = drawing("border", DrawingDefinition::Template(Template::default()));
     let on = template.id.clone();
     ir.model.drawings.push(template);
     ir.model.pmi.push(shown(
@@ -1108,7 +1091,7 @@ fn a_placement_states_one_frame() {
         }),
         None,
     ));
-    assert_errors(&mut ir, "no sheet or view", 1);
+    assert_errors(&mut ir, "no sheet, view, group, or clip", 1);
 
     let mut ir = CadIr::empty();
     ir.model.pmi.push(shown(
@@ -1193,4 +1176,166 @@ fn one_key_is_not_both_a_native_option_and_a_source_setting() {
     annotation.source_settings.insert(key, value);
     ir.model.pmi.push(annotation);
     assert_errors(&mut ir, "both native_options and source_settings", 1);
+}
+
+#[test]
+fn an_annotation_target_is_a_dimension_that_a_geometric_tolerance_tolerances() {
+    let on = |key: &str| -> InstanceTarget<PmiTarget> {
+        PmiTarget::Annotation {
+            annotation: pmi_id(key),
+        }
+        .into()
+    };
+    let dimension = |key: &str, kind, targets| {
+        let dimension = PmiDimension::new(kind);
+        PmiAnnotation::new(pmi_id(key), targets, PmiDefinition::Dimension(dimension))
+    };
+    let datum = |targets| {
+        let definition = PmiDefinition::Datum {
+            identification: None,
+        };
+        PmiAnnotation::new(pmi_id("datum"), targets, definition)
+    };
+    let mut note = shown("note", None, None);
+    note.targets = vec![on("size")];
+    let misplaced = "is not a target of a geometric tolerance";
+    let path = PmiDimensionKind::CurveLength {
+        path: vec![on("size")],
+    };
+    for (annotation, fragment, count) in [
+        (tolerance("on", vec![on("size")], Vec::new()), "", 0),
+        (
+            tolerance("on", vec![on("absent")], Vec::new()),
+            "unresolved PMI target",
+            1,
+        ),
+        (
+            tolerance("on", vec![on("on")], Vec::new()),
+            "unresolved PMI target",
+            1,
+        ),
+        (datum(vec![on("size")]), misplaced, 1),
+        (
+            dimension("other", PmiDimensionKind::Size, vec![on("size")]),
+            misplaced,
+            1,
+        ),
+        (dimension("path", path, Vec::new()), misplaced, 1),
+        (note, misplaced, 1),
+        (
+            tolerance("on", Vec::new(), vec![projection(vec![on("size")])]),
+            misplaced,
+            1,
+        ),
+    ] {
+        let mut ir = CadIr::empty();
+        let size = dimension("size", PmiDimensionKind::Size, Vec::new());
+        ir.model.pmi = vec![size, annotation];
+        assert_errors(&mut ir, fragment, count);
+    }
+}
+
+fn projection(end: Vec<InstanceTarget<PmiTarget>>) -> ToleranceProjection {
+    ToleranceProjection {
+        boundaries: Vec::new(),
+        end,
+        length: crate::scalar::PositiveLength::new(1.0).expect("positive"),
+        offset: None,
+    }
+}
+
+fn tolerance(
+    key: &str,
+    targets: Vec<InstanceTarget<PmiTarget>>,
+    projections: Vec<ToleranceProjection>,
+) -> PmiAnnotation {
+    let magnitude = PmiValue::new(0.1, PmiQuantity::Length).expect("finite");
+    let definition = PmiDefinition::GeometricTolerance {
+        tolerance: GeometricToleranceKind::Position,
+        magnitude: PmiMagnitude::new(magnitude).expect("not negative"),
+        defined_unit: None,
+        defined_area_unit: None,
+        defined_area_second_unit: None,
+        datum_system: None,
+        modifiers: Vec::new(),
+        displacement: None,
+        maximum_upper: None,
+        composite_of: None,
+        zones: vec![ToleranceZone {
+            form: ToleranceZoneForm::Spherical,
+            projections,
+        }],
+    };
+    PmiAnnotation::new(pmi_id(key), targets, definition)
+}
+
+#[test]
+fn a_projected_zone_states_its_end_or_is_marked() {
+    let mut ir = CadIr::empty();
+    ir.model.pmi = vec![tolerance("t", Vec::new(), vec![projection(Vec::new())])];
+    assert_errors(&mut ir, "projected zone states no end", 1);
+    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_errors(&mut ir, "", 0);
+}
+
+#[test]
+fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
+    let target = |datum: Option<&str>, placement, movable, on_product: bool, parts: usize| {
+        let mut ir = crate::examples::unit_cube().expect("unit cube");
+        crate::examples::add_document_root(&mut ir);
+        for part in 1..parts {
+            let id = format!("test:model:product-definition#part{part}");
+            let definition = crate::products::ProductDefinition::new(
+                ProductDefinitionId::mint(id).expect("valid identity"),
+                crate::products::Storage::Embedded,
+            );
+            ir.model.product_definitions.push(definition);
+        }
+        let product = ir.model.product_definitions[0].id.clone();
+        let targets = on_product.then(|| PmiTarget::Product { product }.into());
+        ir.model.pmi = vec![
+            PmiAnnotation::new(
+                pmi_id("datum"),
+                Vec::new(),
+                PmiDefinition::Datum {
+                    identification: None,
+                },
+            ),
+            PmiAnnotation::new(
+                pmi_id("target"),
+                targets.into_iter().collect(),
+                PmiDefinition::DatumTarget {
+                    form: None,
+                    identification: None,
+                    datum: datum.map(pmi_id),
+                    placement,
+                    movable,
+                    basis: Vec::new(),
+                },
+            ),
+        ];
+        ir
+    };
+    let mut scaled = crate::transform::Transform::identity().affine_rows();
+    scaled[0][0] = 2.0;
+    let scaled = crate::transform::Transform::affine(scaled);
+    let rigid = Some(crate::transform::Transform::identity());
+    let moves = |direction| Some(Movable { direction });
+    let up = crate::units::NonzeroVector::new([0.0, 0.0, 1.0]);
+    assert_errors(&mut target(Some("datum"), rigid, moves(up), true, 2), "", 0);
+    assert_errors(&mut target(None, rigid, moves(up), false, 1), "", 0);
+    assert_errors(&mut target(None, None, moves(None), false, 2), "", 0);
+    let mut not_datum = target(Some("target"), None, None, true, 1);
+    assert_errors(&mut not_datum, "names no datum", 1);
+    let mut not_rigid = target(None, scaled, None, true, 1);
+    assert_errors(&mut not_rigid, "not a proper rigid transform", 1);
+    let no_frame = "no one definition gives their frame";
+    for mut ir in [
+        target(None, rigid, None, false, 2),
+        target(None, None, moves(up), false, 2),
+    ] {
+        assert_errors(&mut ir, no_frame, 1);
+        ir.model.pmi[1].unstated = Some(crate::topology::Unstated::Members);
+        assert_errors(&mut ir, "", 0);
+    }
 }

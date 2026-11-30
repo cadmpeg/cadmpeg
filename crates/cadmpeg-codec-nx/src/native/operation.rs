@@ -115,6 +115,11 @@ pub(crate) enum Definition {
         parameters: BTreeMap<NonBlankString, String>,
     },
     IntersectionCurve,
+    /// The outlines of a text.
+    TextCurve {
+        content: NonBlankString,
+        font: Option<NonBlankString>,
+    },
     Loft,
     CurveMesh,
     FreeformSurface,
