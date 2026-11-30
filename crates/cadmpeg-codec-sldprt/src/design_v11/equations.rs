@@ -398,7 +398,7 @@ pub(super) fn results(
                 &names,
                 &translate::Typing {
                     parameters,
-                    target: &length,
+                    target: Some(&length),
                     length_unit: linking.length_unit,
                 },
             )?;
@@ -620,7 +620,7 @@ fn bare_tree(
         names,
         &translate::Typing {
             parameters,
-            target: &parameters[target].kind,
+            target: parameters[target].kind.as_ref(),
             length_unit,
         },
     )
@@ -655,7 +655,7 @@ fn bare_tree(
 pub(super) fn source_tree(
     tokens: &[ExpressionToken<ParameterRef>],
     parameters: &[DesignParameter],
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
     length_unit: Option<UnitSymbol>,
     by_id: &HashMap<&ParameterId, usize>,
 ) -> Option<Node<ParameterRef>> {
@@ -754,7 +754,7 @@ fn mint(
             owner: None,
             position: None,
             name: Some(name),
-            kind,
+            kind: Some(kind),
             unit: None,
             definition: ParameterDefinition::Expression(expression),
             value,
@@ -882,7 +882,7 @@ fn expression(
         names,
         &translate::Typing {
             parameters,
-            target: &parameters[target].kind,
+            target: parameters[target].kind.as_ref(),
             length_unit: linking.length_unit,
         },
     );
@@ -1049,7 +1049,7 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
 
 /// A parameter's cache as an expression value of its kind.
 fn cached(parameter: &DesignParameter) -> Option<Value> {
-    match (&parameter.kind, parameter.value.as_ref()?) {
+    match (parameter.kind.as_ref()?, parameter.value.as_ref()?) {
         (ValueKind::Quantity(quantity), ParameterValue::Number(value)) => Some(Value::Number {
             value: value.get(),
             quantity: *quantity,

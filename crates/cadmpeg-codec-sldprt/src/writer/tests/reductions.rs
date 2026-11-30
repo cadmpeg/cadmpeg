@@ -250,7 +250,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         owner: None,
         position: None,
         name: None,
-        kind: cadmpeg_ir::design::units::ValueKind::Boolean,
+        kind: Some(cadmpeg_ir::design::units::ValueKind::Boolean),
         unit: None,
         definition: ParameterDefinition::Unset,
         value: Some(ParameterValue::Boolean(true)),

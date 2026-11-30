@@ -29,7 +29,7 @@ fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Optio
     own.value.clone().or_else(|| match &own.expression {
         Some(Expression::Neutral(Neutral(node))) => {
             let value = evaluate(node, &mut |_| None).ok()?;
-            kind_value(&parameter.kind, value).ok()
+            kind_value(parameter.kind.as_ref()?, value).ok()
         }
         _ => None,
     })
@@ -211,8 +211,8 @@ impl Patcher<'_> {
         let (lane, scalar) = self
             .configuration_scalar(&configuration.id, &parameter.id)
             .ok_or("no stored scalar of the configuration states the parameter")?;
-        let value =
-            history_value(&parameter.kind, value).ok_or("the decoder reads no such value")?;
+        let value = history_value(parameter.kind.as_ref(), value)
+            .ok_or("the decoder reads no such value")?;
         let number = scalar_number(&value).ok_or("a stored scalar holds a number")?;
         write_scalar(&mut self.native, lane, scalar, number)?;
         self.source

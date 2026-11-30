@@ -88,7 +88,6 @@ fn machining_features_resolve_and_contain_no_cycle() {
         },
         native_kind: native("slot"),
         geometry: Vec::new(),
-        native_ref: None,
     });
     assert_error(&ir, "contains itself through `Replicate` and `Compound`");
 }
@@ -99,7 +98,6 @@ fn group(key: &str, kind: GroupKind) -> ProcessGroup {
         kind,
         name: None,
         parent: None,
-        native_ref: None,
     }
 }
 

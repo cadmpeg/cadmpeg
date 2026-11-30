@@ -33,13 +33,6 @@ pub struct MachiningFeature {
     pub native_kind: NativeName,
     /// The feature's geometry, by role.
     pub geometry: Vec<ProcessGeometry>,
-    /// The source's own reference to its record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The class of a machining feature.
@@ -92,4 +85,3 @@ pub enum MachiningFeatureClass {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");

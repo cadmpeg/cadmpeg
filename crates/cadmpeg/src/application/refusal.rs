@@ -12,7 +12,7 @@ use std::path::Path;
 use cadmpeg_core::decode::{DecodeDepth, ResourceDimension, ResourceFailure, ResourceLimit};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::target::TargetRefusal;
-use cadmpeg_ir::codec::write::StrictWriteRejection;
+use cadmpeg_ir::codec::write::{StrictWriteRejection, WriterFailure};
 use cadmpeg_ir::codec::DecodeFailure;
 use cadmpeg_ir::report::strictness::code_name;
 use cadmpeg_ir::report::{
@@ -248,6 +248,8 @@ pub(crate) enum RefusalCode {
     InsufficientDepth,
     /// The selected format has no encoder in this build.
     UnsupportedOutputFormat,
+    /// The writer failed while it planned the output.
+    EncodeFailed,
     /// Binary container would stream to stdout without `--binary-stdout`.
     BinaryStdoutRejected,
 }
@@ -264,7 +266,7 @@ impl RefusalCode {
             Self::UnsupportedTarget | Self::InsufficientDepth | Self::UnsupportedOutputFormat => {
                 (RefusalStage::Plan, 1)
             }
-            Self::BinaryStdoutRejected => (RefusalStage::Plan, 2),
+            Self::EncodeFailed | Self::BinaryStdoutRejected => (RefusalStage::Plan, 2),
         };
         RefusalDisposition { stage, exit_code }
     }
@@ -283,6 +285,7 @@ impl fmt::Display for RefusalCode {
             Self::UnsupportedTarget => "unsupported_target",
             Self::InsufficientDepth => "insufficient_depth",
             Self::UnsupportedOutputFormat => "unsupported_output_format",
+            Self::EncodeFailed => "encode_failed",
             Self::BinaryStdoutRejected => "binary_stdout_rejected",
         })
     }
@@ -400,6 +403,15 @@ pub(crate) enum ConversionRefusal {
     UnsupportedTarget {
         /// Typed request state and the encoder's structured catalog.
         refusal: Box<TargetRefusal>,
+        /// Decode report available for an optional `--report`.
+        decode_report: Option<DecodeReport>,
+        /// Validation report of a check that ran to its end.
+        validation: Option<ValidationReport>,
+    },
+    /// The writer failed while it planned the output.
+    EncodeFailed {
+        /// The writer's failure.
+        failure: WriterFailure,
         /// Decode report available for an optional `--report`.
         decode_report: Option<DecodeReport>,
         /// Validation report of a check that ran to its end.
@@ -658,6 +670,20 @@ impl ConversionRefusal {
                 code: RefusalCode::UnsupportedTarget,
                 message: Cow::Owned(refusal.to_string()),
                 detail: Some(RefusalDetail::Target(refusal)),
+                reports: RefusalReports {
+                    decode: decode_report.as_ref(),
+                    check: validation.as_ref(),
+                    export: None,
+                },
+            },
+            Self::EncodeFailed {
+                failure,
+                decode_report,
+                validation,
+            } => RefusalEvidence {
+                code: RefusalCode::EncodeFailed,
+                message: Cow::Owned(format!("encode failed: {failure}")),
+                detail: None,
                 reports: RefusalReports {
                     decode: decode_report.as_ref(),
                     check: validation.as_ref(),

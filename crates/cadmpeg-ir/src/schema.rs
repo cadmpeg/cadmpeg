@@ -75,8 +75,6 @@ pub enum EntityKind {
     AssemblyJoint,
     /// Drawing.
     Drawing,
-    /// Semantic annotation.
-    SemanticAnnotation,
     /// Tessellation.
     Tessellation,
     /// Appearance asset.
@@ -203,56 +201,55 @@ impl EntityKind {
             Self::Occurrence => 29,
             Self::AssemblyJoint => 30,
             Self::Drawing => 31,
-            Self::SemanticAnnotation => 32,
-            Self::Tessellation => 33,
-            Self::Appearance => 34,
-            Self::AppearanceBinding => 35,
-            Self::SourceAttribute => 36,
-            Self::PmiAnnotation => 37,
-            Self::PresentationLayer => 38,
-            Self::PhysicalMaterial => 39,
-            Self::MassProperties => 40,
-            Self::RigidBody => 41,
-            Self::Collider => 42,
-            Self::Articulation => 43,
-            Self::PhysicsScene => 44,
-            Self::SolverSettings => 45,
-            Self::DeclaredMeasure => 46,
-            Self::PointCloud => 47,
-            Self::HistoryBody => 48,
-            Self::DesignScope => 49,
-            Self::DesignContainer => 50,
-            Self::DesignFeature => 51,
-            Self::DesignSketch => 52,
-            Self::DesignSketchEntity => 53,
-            Self::DesignSketchConstraint => 54,
-            Self::DesignSpatialSketch => 55,
-            Self::DesignSpatialSketchEntity => 56,
-            Self::DesignSpatialSketchConstraint => 57,
-            Self::DesignParameter => 58,
-            Self::DesignSpreadsheet => 59,
-            Self::DesignSheetMetalRule => 60,
-            Self::DesignProgram => 61,
-            Self::DesignConfiguration => 62,
-            Self::DesignArrangement => 63,
-            Self::DesignPublication => 64,
-            Self::DesignEvaluation => 65,
-            Self::ProcessSetup => 66,
-            Self::ProcessOperation => 67,
-            Self::ProcessFeature => 68,
-            Self::ProcessGroup => 69,
-            Self::ProcessTool => 70,
-            Self::ProcessPreset => 71,
-            Self::ProcessMachine => 72,
-            Self::ProcessProgram => 73,
-            Self::ProcessParameter => 74,
-            Self::ProcessToolpath => 75,
-            Self::ProcessState => 76,
+            Self::Tessellation => 32,
+            Self::Appearance => 33,
+            Self::AppearanceBinding => 34,
+            Self::SourceAttribute => 35,
+            Self::PmiAnnotation => 36,
+            Self::PresentationLayer => 37,
+            Self::PhysicalMaterial => 38,
+            Self::MassProperties => 39,
+            Self::RigidBody => 40,
+            Self::Collider => 41,
+            Self::Articulation => 42,
+            Self::PhysicsScene => 43,
+            Self::SolverSettings => 44,
+            Self::DeclaredMeasure => 45,
+            Self::PointCloud => 46,
+            Self::HistoryBody => 47,
+            Self::DesignScope => 48,
+            Self::DesignContainer => 49,
+            Self::DesignFeature => 50,
+            Self::DesignSketch => 51,
+            Self::DesignSketchEntity => 52,
+            Self::DesignSketchConstraint => 53,
+            Self::DesignSpatialSketch => 54,
+            Self::DesignSpatialSketchEntity => 55,
+            Self::DesignSpatialSketchConstraint => 56,
+            Self::DesignParameter => 57,
+            Self::DesignSpreadsheet => 58,
+            Self::DesignSheetMetalRule => 59,
+            Self::DesignProgram => 60,
+            Self::DesignConfiguration => 61,
+            Self::DesignArrangement => 62,
+            Self::DesignPublication => 63,
+            Self::DesignEvaluation => 64,
+            Self::ProcessSetup => 65,
+            Self::ProcessOperation => 66,
+            Self::ProcessFeature => 67,
+            Self::ProcessGroup => 68,
+            Self::ProcessTool => 69,
+            Self::ProcessPreset => 70,
+            Self::ProcessMachine => 71,
+            Self::ProcessProgram => 72,
+            Self::ProcessParameter => 73,
+            Self::ProcessToolpath => 74,
+            Self::ProcessState => 75,
         }
     }
 
     /// Every registered entity kind in canonical arena order.
-    pub const ALL: [Self; 77] = [
+    pub const ALL: [Self; 76] = [
         Self::Body,
         Self::Region,
         Self::Shell,
@@ -285,7 +282,6 @@ impl EntityKind {
         Self::Occurrence,
         Self::AssemblyJoint,
         Self::Drawing,
-        Self::SemanticAnnotation,
         Self::Tessellation,
         Self::Appearance,
         Self::AppearanceBinding,
@@ -580,14 +576,6 @@ impl EntitySchema for crate::products::AssemblyJoint {
     }
 }
 impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, name, visible, definition, assets, native_ref, unstated, native_options, source_settings);
-impl_entity_schema!(
-    crate::semantic_annotations::SemanticAnnotation,
-    SemanticAnnotation,
-    id;
-    id, object, kind, runtime_type, text, references, value, format, number_format, position,
-    reference_anchors, text_style, dimension_kind, text_override, upper_tolerance, lower_tolerance,
-    measured_on, basic, reflex, negated, line_directions, parameters, assets, native_ref
-);
 impl EntitySchema for crate::tessellation::Tessellation {
     const KIND: EntityKind = EntityKind::Tessellation;
 
@@ -605,16 +593,16 @@ impl_entity_schema!(
     id;
     id, name, parent, description, visible, items, native_ref
 );
-impl_entity_schema!(crate::physics::PhysicalMaterial, PhysicalMaterial, id; id, name, density, static_friction, dynamic_friction, restitution, native_ref);
-impl_entity_schema!(crate::physics::MassProperties, MassProperties, id; id, target, mass, density, center_of_mass, inertia, material, native_ref);
-impl_entity_schema!(crate::physics::RigidBody, RigidBody, id; id, target, kinematic, enabled, linear_velocity, angular_velocity, starts_asleep, native_ref);
-impl_entity_schema!(crate::physics::Articulation, Articulation, id; id, root, native_ref);
-impl_entity_schema!(crate::physics::PhysicsScene, PhysicsScene, id; id, name, gravity_direction, gravity_magnitude, native_ref);
-impl_entity_schema!(crate::physics::solver::SolverSettings, SolverSettings, id; id, solver, schema, target, values, native_ref);
+impl_entity_schema!(crate::physics::PhysicalMaterial, PhysicalMaterial, id; id, name, density, static_friction, dynamic_friction, restitution);
+impl_entity_schema!(crate::physics::MassProperties, MassProperties, id; id, target, mass, density, center_of_mass, inertia, material);
+impl_entity_schema!(crate::physics::RigidBody, RigidBody, id; id, target, kinematic, enabled, linear_velocity, angular_velocity, starts_asleep);
+impl_entity_schema!(crate::physics::Articulation, Articulation, id; id, root);
+impl_entity_schema!(crate::physics::PhysicsScene, PhysicsScene, id; id, name, gravity_direction, gravity_magnitude);
+impl_entity_schema!(crate::physics::solver::SolverSettings, SolverSettings, id; id, solver, schema, target, values);
 impl_entity_schema!(crate::declared_measures::DeclaredMeasure, DeclaredMeasure, id; id, target, quantity, label, basis, precision, native_ref);
 impl_entity_schema!(crate::point_cloud::PointCloud, PointCloud, id; id, definition, name, color, visible, positions, normals, colors, channels, native_ref);
 impl_entity_schema!(crate::history_body::HistoryBody, HistoryBody, id; id, produced_by, consumed_by, state_of, state, topology);
-impl_entity_schema!(crate::physics::Collider, Collider, id; id, target, shape, enabled, material, native_ref);
+impl_entity_schema!(crate::physics::Collider, Collider, id; id, target, shape, enabled, material);
 
 #[cfg(test)]
 mod tests;

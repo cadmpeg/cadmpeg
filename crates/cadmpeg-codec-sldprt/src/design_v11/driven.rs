@@ -37,7 +37,7 @@ pub(super) fn parameter(
         owner: Some(ParameterOwner::Feature(owner.clone())),
         position: None,
         name,
-        kind: ValueKind::Quantity(quantity),
+        kind: Some(ValueKind::Quantity(quantity)),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: number.map(ParameterValue::Number),

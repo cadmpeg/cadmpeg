@@ -125,7 +125,6 @@ fn a_process_expression_references_the_design_through_a_design_parameter() {
             parse("$0 / 2", &[depth], &[]).unwrap(),
         ))),
         value: None,
-        native_ref: None,
     });
     ir.set_scope(ContentScope::geometry().with(ArenaClass::Process, true));
     assert_eq!(
@@ -155,7 +154,6 @@ fn an_arena_of_an_excluded_class_is_reported_once() {
         }
         .into(),
         values: BTreeMap::new(),
-        native_ref: None,
     });
     ir.set_scope(ContentScope::container());
     assert_eq!(

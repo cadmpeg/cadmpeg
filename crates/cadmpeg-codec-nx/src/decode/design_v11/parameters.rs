@@ -145,7 +145,7 @@ pub(super) fn state(
             owner,
             position: places.get(&native_ref).copied(),
             name: Some(name),
-            kind: declared.kind,
+            kind: Some(declared.kind),
             unit: declared.unit,
             definition: ParameterDefinition::Expression(definition_expression),
             value,

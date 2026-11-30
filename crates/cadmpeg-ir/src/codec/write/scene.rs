@@ -3,7 +3,8 @@
 
 use crate::up_axis::UpAxis;
 
-/// Scene settings for an encoder of a scene format. An encoder whose format
+/// Scene settings for an encoder of a scene format. Build them with
+/// `..SceneOptions::DEFAULT`: a release can add a field. An encoder whose format
 /// has no such setting does not read them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SceneOptions {

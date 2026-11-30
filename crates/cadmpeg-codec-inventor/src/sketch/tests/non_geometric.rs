@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{
-    curve, SketchProjection, BLOCK_GROUP_TYPE, BLOCK_MEMBER_TYPE, POLYGON_CONTROL_TYPE,
-    POLYGON_RELATION_TYPE, POLYGON_TYPE,
+    curve, BLOCK_GROUP_TYPE, BLOCK_MEMBER_TYPE, POLYGON_CONTROL_TYPE, POLYGON_RELATION_TYPE,
+    POLYGON_TYPE,
 };
+
 use super::*;
+use crate::test_support::sketches::Projected;
 use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
 fn located<T>(value: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
@@ -16,7 +18,7 @@ fn located<T>(value: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
     )
 }
 
-fn projection(inventory: &SketchInventory) -> SketchProjection {
+fn projection(inventory: &SketchInventory) -> Projected {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");

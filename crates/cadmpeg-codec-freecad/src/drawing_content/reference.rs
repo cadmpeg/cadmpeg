@@ -182,6 +182,14 @@ impl<'a> Sources<'a> {
     }
 }
 
+/// The distance within which `FreeCAD` takes two points for one
+/// (`Precision::Confusion`).
+const POINT_TOLERANCE: f64 = 1.0e-7;
+
+fn near(first: [f64; 2], second: [f64; 2]) -> bool {
+    (first[0] - second[0]).hypot(first[1] - second[1]) <= POINT_TOLERANCE
+}
+
 enum Primitive {
     Line([[f64; 2]; 2]),
     Circle { center: [f64; 2], radius: f64 },
@@ -210,11 +218,11 @@ impl Projection {
                         origin.y + direction.y * parameter.get(),
                     ]
                 });
-                self.primitives.iter().any(|primitive| matches!(primitive, Primitive::Line(candidate) if *candidate == points || *candidate == [points[1],points[0]]))
+                self.primitives.iter().any(|primitive| matches!(primitive, Primitive::Line([first, second]) if near(*first, points[0]) && near(*second, points[1]) || near(*first, points[1]) && near(*second, points[0])))
             }
             TextCurve::Circle { center, radius, .. } => {
                 let center = center.get();
-                center.z == 0.0 && self.primitives.iter().any(|primitive| matches!(primitive, Primitive::Circle { center: candidate, radius: candidate_radius } if *candidate == [center.x,center.y] && *candidate_radius == radius.get()))
+                center.z == 0.0 && self.primitives.iter().any(|primitive| matches!(primitive, Primitive::Circle { center: candidate, radius: candidate_radius } if near(*candidate, [center.x, center.y]) && (candidate_radius - radius.get()).abs() <= POINT_TOLERANCE))
             }
             _ => false,
         }
