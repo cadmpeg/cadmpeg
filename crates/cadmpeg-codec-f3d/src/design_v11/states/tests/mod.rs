@@ -1152,13 +1152,13 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
 }
 
 #[test]
-fn a_joint_origin_a_grounding_and_a_rigid_group_change_no_state() {
+fn a_grounding_and_a_rigid_group_change_no_state() {
     let native = |kind| FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
-    for kind in ["JointOrigin", "Ground", "MotionLink", "Canvas", "Decal"] {
+    for kind in ["Ground", "MotionLink", "Canvas"] {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);

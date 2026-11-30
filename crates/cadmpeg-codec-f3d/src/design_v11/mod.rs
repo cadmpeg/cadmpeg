@@ -92,6 +92,7 @@ use crate::container::ContainerScan;
 use crate::design::features;
 use crate::loss::F3dLossCode;
 use crate::records::feature::owner::DesignScopeOwner;
+use crate::records::feature::scope::DesignParameterScope;
 
 /// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
@@ -322,15 +323,7 @@ pub(crate) fn project(
     let owners = stored
         .iter()
         .filter_map(|feature| {
-            let owner = match feature.scope.product_owner.as_ref()? {
-                DesignScopeOwner::Component(definition) => definition.clone(),
-                DesignScopeOwner::Document => {
-                    let stream = crate::ids::native_stream(&feature.scope.id)?;
-                    let prefix = crate::ids::document_prefix(stream);
-                    (!prefix.is_empty())
-                        .then(|| scope_definition(&ir.model.product_definitions, prefix))??
-                }
-            };
+            let owner = owning_definition(&ir.model.product_definitions, feature.scope)?;
             Some((&feature.id, owner))
         })
         .collect::<HashMap<_, _>>();
@@ -778,6 +771,25 @@ impl Placers {
 /// else the root scope.
 fn host<T>(scopes: &BTreeMap<String, T>, placers: &Placers, prefix: &str) -> String {
     placers.nearest(prefix, scopes).unwrap_or_default()
+}
+
+/// The definition of `definitions` that the feature of `scope` belongs to. The
+/// definition of a document holds what its root component holds where the two
+/// are one definition.
+fn owning_definition(
+    definitions: &[ProductDefinition],
+    scope: &DesignParameterScope,
+) -> Option<ProductDefinitionId> {
+    let prefix = crate::ids::document_prefix(crate::ids::native_stream(&scope.id)?);
+    match scope.product_owner.as_ref()? {
+        DesignScopeOwner::Component(id) => definitions
+            .iter()
+            .any(|definition| definition.id == *id)
+            .then(|| id.clone())
+            .or_else(|| scope_definition(definitions, prefix)),
+        DesignScopeOwner::Document if prefix.is_empty() => None,
+        DesignScopeOwner::Document => scope_definition(definitions, prefix),
+    }
 }
 
 /// The definition whose design the document at `prefix` holds: the root
