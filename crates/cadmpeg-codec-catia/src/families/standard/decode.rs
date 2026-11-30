@@ -101,6 +101,7 @@ const ANALYTIC_CURVE_ENDPOINT_TOLERANCE: f64 = 2e-3;
 const SUPPORT_AGREEMENT_TOLERANCE: f64 = EPS_STANDARD_DECODE_COARSE_GEOMETRY;
 const STANDARD_FACE_BOUNDS_TOLERANCE: f64 = 2e-3;
 const RELAXED_STANDARD_SURFACE_POINT_TOLERANCE: f64 = 1.5e-2;
+const PLANE_AXIS_PARALLEL_MIN_COSINE: f64 = 0.999;
 const NURBS_SURFACE_MEMBERSHIP_TOLERANCE: f64 = 2e-3;
 const NURBS_SHARED_BOUNDARY_TOLERANCE: f64 = EPS_STANDARD_DECODE_GEOMETRY;
 const NURBS_SURFACE_SEEDS_PER_SPAN: usize = 3;
@@ -2342,44 +2343,7 @@ fn try_decode_standard_population(
             let approx_plane = planes
                 .get(&prefix.target)
                 .and_then(crate::families::standard::records::decode_plane);
-            if let Some(jp) = journal_planes.get(&prefix.target) {
-                let aligned = if let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    ref approx,
-                ))) = approx_plane
-                {
-                    let jp_axis = *jp.frame().axis().as_raw();
-                    let approx_axis = *approx.frame().axis().as_raw();
-                    if jp_axis.dot(approx_axis) < 0.0 {
-                        let u = *jp.frame().reference().as_raw();
-                        let v = jp_axis.cross(u);
-                        let neg_v = cadmpeg_ir::units::UnitVector3::new(Vector3::new(
-                            -v.x, -v.y, -v.z,
-                        ));
-                        neg_v
-                            .and_then(|nv| {
-                                cadmpeg_ir::units::OrthonormalFrame3::completing(
-                                    *jp.frame().reference(),
-                                    nv,
-                                )
-                            })
-                            .map_or(*jp, |frame| {
-                                cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-                                    jp.origin(),
-                                    frame,
-                                )
-                            })
-                    } else {
-                        *jp
-                    }
-                } else {
-                    *jp
-                };
-                Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    aligned,
-                )))
-            } else {
-                approx_plane
-            }
+            select_journal_or_trim_plane(approx_plane, journal_planes.get(&prefix.target))
         } else {
             curved_surfaces[i].clone()
         };
@@ -4794,6 +4758,237 @@ struct AttachStandardTopologyInputs<
     admission: &'input19 mut FamilyEntityAdmission<'input17, 'input18>,
 }
 
+fn select_journal_or_trim_plane(
+    approx_plane: Option<SurfaceGeometry>,
+    journal_plane: Option<&cadmpeg_ir::geometry::analytic::PlaneSurface>,
+) -> Option<SurfaceGeometry> {
+    let Some(jp) = journal_plane else {
+        return approx_plane;
+    };
+    let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(ref approx))) = approx_plane
+    else {
+        return Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(*jp)));
+    };
+    let jp_axis = *jp.frame().axis().as_raw();
+    let approx_axis = *approx.frame().axis().as_raw();
+    let axis_dot = jp_axis.dot(approx_axis);
+    if axis_dot.abs() < PLANE_AXIS_PARALLEL_MIN_COSINE {
+        return approx_plane;
+    }
+    let aligned = if axis_dot < 0.0 {
+        let u = *jp.frame().reference().as_raw();
+        let v = jp_axis.cross(u);
+        let neg_v = cadmpeg_ir::units::UnitVector3::new(Vector3::new(-v.x, -v.y, -v.z));
+        neg_v
+            .and_then(|nv| {
+                cadmpeg_ir::units::OrthonormalFrame3::completing(*jp.frame().reference(), nv)
+            })
+            .map_or(*jp, |frame| {
+                cadmpeg_ir::geometry::analytic::PlaneSurface::new(jp.origin(), frame)
+            })
+    } else {
+        *jp
+    };
+    Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        aligned,
+    )))
+}
+
+fn admit_relaxed_surface_edge_endpoints<'a>(
+    ctx: &DecodeContext<'_>,
+    points: &[Point],
+    supports: &[crate::families::standard::records::StandardCurveSupport],
+    face_bounds: Option<&[Option<crate::families::standard::records::StandardFaceBounds>]>,
+    face_geometry: impl Fn(usize) -> Option<&'a SurfaceGeometry>,
+    (point_faces, endpoint_candidates, relaxed_surface_edges): (
+        &mut [Vec<usize>],
+        &mut [Vec<usize>],
+        &mut [bool],
+    ),
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<(), StandardTopologyError> {
+    let Some(bounds_table) = face_bounds else {
+        return Ok(());
+    };
+    let mut newly_admitted_memberships = Vec::<(usize, usize)>::new();
+    for (edge, support) in supports.iter().enumerate() {
+        if endpoint_candidates[edge].len() >= 2 {
+            continue;
+        }
+        let Some(b0) = bounds_table[support.faces[0]] else {
+            continue;
+        };
+        let Some(b1) = bounds_table[support.faces[1]] else {
+            continue;
+        };
+        let Some(surface0) = face_geometry(support.faces[0]) else {
+            continue;
+        };
+        let Some(surface1) = face_geometry(support.faces[1]) else {
+            continue;
+        };
+        let relaxed = match &support.geometry {
+            crate::families::standard::records::StandardCurveGeometry::Circle {
+                center,
+                radius,
+            } => standard_circle_endpoint_candidates_within_tolerance(
+                ctx,
+                points,
+                center.get(),
+                radius.get(),
+                Some([(surface0, Some(b0)), (surface1, Some(b1))]),
+                RELAXED_STANDARD_SURFACE_POINT_TOLERANCE,
+            )
+            .map_err(StandardTopologyError::Codec)?,
+            crate::families::standard::records::StandardCurveGeometry::Line
+            | crate::families::standard::records::StandardCurveGeometry::Bspline => {
+                let mut pts = Vec::new();
+                for (pi, point) in points.iter().enumerate() {
+                    let pos = point.position().get();
+                    if point_on_standard_face_within_tolerance(
+                        ctx,
+                        pos,
+                        surface0,
+                        Some(b0),
+                        RELAXED_STANDARD_SURFACE_POINT_TOLERANCE,
+                    )
+                    .map_err(CodecError::from)
+                    .map_err(StandardTopologyError::Codec)?
+                        && point_on_standard_face_within_tolerance(
+                            ctx,
+                            pos,
+                            surface1,
+                            Some(b1),
+                            RELAXED_STANDARD_SURFACE_POINT_TOLERANCE,
+                        )
+                        .map_err(CodecError::from)
+                        .map_err(StandardTopologyError::Codec)?
+                    {
+                        pts.push(pi);
+                    }
+                }
+                pts
+            }
+        };
+        if relaxed.len() >= 2 {
+            for &pi in &relaxed {
+                for &face in &support.faces {
+                    if let Some(faces) = point_faces.get_mut(pi) {
+                        if let Err(pos) = faces.binary_search(&face) {
+                            faces.insert(pos, face);
+                            newly_admitted_memberships.push((face, pi));
+                        }
+                    }
+                }
+            }
+            endpoint_candidates[edge] = relaxed;
+            relaxed_surface_edges[edge] = true;
+        }
+    }
+    for (face, pi) in newly_admitted_memberships {
+        let Some(pos) = points.get(pi).map(|point| point.position().get()) else {
+            continue;
+        };
+        for (edge, support) in supports.iter().enumerate() {
+            if !support.faces.contains(&face) || endpoint_candidates[edge].contains(&pi) {
+                continue;
+            }
+            let other_face = if support.faces[0] == face {
+                support.faces[1]
+            } else {
+                support.faces[0]
+            };
+            let on_other = point_faces
+                .get(pi)
+                .is_some_and(|faces| faces.binary_search(&other_face).is_ok());
+            if !on_other {
+                continue;
+            }
+            let on_curve = match &support.geometry {
+                crate::families::standard::records::StandardCurveGeometry::Circle {
+                    center,
+                    radius,
+                } => {
+                    (pos.distance_squared(center.get()).sqrt() - radius.get()).abs()
+                        <= RELAXED_STANDARD_SURFACE_POINT_TOLERANCE
+                }
+                crate::families::standard::records::StandardCurveGeometry::Line
+                | crate::families::standard::records::StandardCurveGeometry::Bspline => true,
+            };
+            if on_curve {
+                endpoint_candidates[edge].push(pi);
+                endpoint_candidates[edge].sort_unstable();
+                relaxed_surface_edges[edge] = true;
+            }
+        }
+    }
+    let relaxed_edge_count = relaxed_surface_edges.iter().filter(|&&r| r).count();
+    if relaxed_edge_count > 0 {
+        refusal.push_surface_membership_tolerance_relaxed(
+            relaxed_edge_count,
+            RELAXED_STANDARD_SURFACE_POINT_TOLERANCE,
+        );
+    }
+    Ok(())
+}
+
+fn filter_options_on_incident_faces_preserving_native<E>(
+    options: &mut [Vec<[usize; 2]>],
+    endpoint_candidates: &mut [Vec<usize>],
+    supports: &[crate::families::standard::records::StandardCurveSupport],
+    directed_native_edge_tags: &HashSet<u32>,
+    native_endpoint_evidence: Option<&[Option<[usize; 2]>]>,
+    mut endpoint_pair_on_incident_faces: impl FnMut(usize, [usize; 2]) -> Result<bool, E>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<(), StandardTopologyError>
+where
+    CodecError: From<E>,
+{
+    let mut native_on_face_unverified = 0usize;
+    for (edge, pairs) in options.iter_mut().enumerate() {
+        let mut filter_err = None;
+        pairs.retain(|pair| {
+            if filter_err.is_some() {
+                return true;
+            }
+            match endpoint_pair_on_incident_faces(edge, *pair) {
+                Ok(on_faces) => on_faces,
+                Err(limit) => {
+                    filter_err = Some(limit);
+                    false
+                }
+            }
+        });
+        if let Some(limit) = filter_err {
+            return Err(StandardTopologyError::Codec(CodecError::from(limit)));
+        }
+        if pairs.is_empty() {
+            if let Some(mut native_pair) =
+                native_endpoint_evidence.and_then(|evidence| evidence.get(edge).copied().flatten())
+            {
+                if !directed_native_edge_tags.contains(&supports[edge].tag) {
+                    native_pair.sort_unstable();
+                }
+                pairs.push(native_pair);
+                native_on_face_unverified += 1;
+            }
+        }
+        pairs.sort_unstable_by(Ord::cmp);
+        pairs.dedup();
+    }
+    if native_on_face_unverified > 0 {
+        refusal.push_native_endpoint_pair_on_face_unverified(native_on_face_unverified);
+    }
+    for (candidates, options) in endpoint_candidates.iter_mut().zip(&mut *options) {
+        for point in options.iter().flatten() {
+            if !candidates.contains(point) {
+                candidates.push(*point);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn attach_standard_topology(
     ctx: &DecodeContext<'_>,
     inputs: AttachStandardTopologyInputs<
@@ -5081,135 +5276,19 @@ fn attach_standard_topology_inner(
         let mut relaxed_surface_edges = ctx
             .alloc_filled(supports.len(), false, "catia_relaxed_surface_edges")
             .map_err(StandardTopologyError::Codec)?;
-        if let Some(bounds_table) = face_bounds {
-            let mut newly_admitted_memberships = Vec::<(usize, usize)>::new();
-            for (edge, support) in supports.iter().enumerate() {
-                if endpoint_candidates[edge].len() >= 2 {
-                    continue;
-                }
-                let Some(b0) = bounds_table[support.faces[0]] else {
-                    continue;
-                };
-                let Some(b1) = bounds_table[support.faces[1]] else {
-                    continue;
-                };
-                let Some(surface0) = face_surface(ir, bindings, &surface_indices, support.faces[0])
-                else {
-                    continue;
-                };
-                let Some(surface1) = face_surface(ir, bindings, &surface_indices, support.faces[1])
-                else {
-                    continue;
-                };
-                let relaxed = match &support.geometry {
-                    crate::families::standard::records::StandardCurveGeometry::Circle {
-                        center,
-                        radius,
-                    } => standard_circle_endpoint_candidates_within_tolerance(
-                        ctx,
-                        &ir.geometry.points,
-                        center.get(),
-                        radius.get(),
-                        Some([
-                            (&surface0.geometry, Some(b0)),
-                            (&surface1.geometry, Some(b1)),
-                        ]),
-                        RELAXED_STANDARD_SURFACE_POINT_TOLERANCE,
-                    )
-                    .map_err(StandardTopologyError::Codec)?,
-                    crate::families::standard::records::StandardCurveGeometry::Line
-                    | crate::families::standard::records::StandardCurveGeometry::Bspline => {
-                        let mut pts = Vec::new();
-                        for (pi, point) in ir.geometry.points.iter().enumerate() {
-                            let pos = point.position().get();
-                            if point_on_standard_face_within_tolerance(
-                                ctx,
-                                pos,
-                                &surface0.geometry,
-                                Some(b0),
-                                RELAXED_STANDARD_SURFACE_POINT_TOLERANCE,
-                            )
-                            .map_err(CodecError::from)
-                            .map_err(StandardTopologyError::Codec)?
-                                && point_on_standard_face_within_tolerance(
-                                    ctx,
-                                    pos,
-                                    &surface1.geometry,
-                                    Some(b1),
-                                    RELAXED_STANDARD_SURFACE_POINT_TOLERANCE,
-                                )
-                                .map_err(CodecError::from)
-                                .map_err(StandardTopologyError::Codec)?
-                            {
-                                pts.push(pi);
-                            }
-                        }
-                        pts
-                    }
-                };
-                if relaxed.len() >= 2 {
-                    for &pi in &relaxed {
-                        for &face in &support.faces {
-                            if let Some(faces) = point_faces.get_mut(pi) {
-                                if let Err(pos) = faces.binary_search(&face) {
-                                    faces.insert(pos, face);
-                                    newly_admitted_memberships.push((face, pi));
-                                }
-                            }
-                        }
-                    }
-                    endpoint_candidates[edge] = relaxed;
-                    relaxed_surface_edges[edge] = true;
-                }
-            }
-            if !newly_admitted_memberships.is_empty() {
-                for (face, pi) in newly_admitted_memberships {
-                    let Some(pos) = ir
-                        .geometry
-                        .points
-                        .get(pi)
-                        .map(|point| point.position().get())
-                    else {
-                        continue;
-                    };
-                    for (edge, support) in supports.iter().enumerate() {
-                        if !support.faces.contains(&face) || endpoint_candidates[edge].contains(&pi)
-                        {
-                            continue;
-                        }
-                        let other_face = if support.faces[0] == face {
-                            support.faces[1]
-                        } else {
-                            support.faces[0]
-                        };
-                        let on_other = point_faces
-                            .get(pi)
-                            .is_some_and(|faces| faces.binary_search(&other_face).is_ok());
-                        if !on_other {
-                            continue;
-                        }
-                        let on_curve = match &support.geometry {
-                            crate::families::standard::records::StandardCurveGeometry::Circle {
-                                center,
-                                radius,
-                            } => {
-                                (pos.distance_squared(center.get()).sqrt() - radius.get()).abs()
-                                    <= RELAXED_STANDARD_SURFACE_POINT_TOLERANCE
-                            }
-                            crate::families::standard::records::StandardCurveGeometry::Line
-                            | crate::families::standard::records::StandardCurveGeometry::Bspline => {
-                                true
-                            }
-                        };
-                        if on_curve {
-                            endpoint_candidates[edge].push(pi);
-                            endpoint_candidates[edge].sort_unstable();
-                            relaxed_surface_edges[edge] = true;
-                        }
-                    }
-                }
-            }
-        }
+        admit_relaxed_surface_edge_endpoints(
+            ctx,
+            &ir.geometry.points,
+            &supports,
+            face_bounds,
+            |face| face_surface(ir, bindings, &surface_indices, face).map(|s| &s.geometry),
+            (
+                &mut point_faces,
+                &mut endpoint_candidates,
+                &mut relaxed_surface_edges,
+            ),
+            refusal,
+        )?;
         let point_on_face = |face: usize, point: usize| {
             point_faces
                 .get(point)
@@ -5879,42 +5958,15 @@ fn attach_standard_topology_inner(
                     break;
                 }
             }
-            for (edge, pairs) in options.iter_mut().enumerate() {
-                let unfiltered = pairs.clone();
-                let mut refusal = None;
-                pairs.retain(|pair| {
-                    if refusal.is_some() {
-                        return true;
-                    }
-                    match endpoint_pair_on_incident_faces(edge, *pair) {
-                        Ok(on_faces) => on_faces,
-                        Err(limit) => {
-                            refusal = Some(limit);
-                            false
-                        }
-                    }
-                });
-                if let Some(limit) = refusal {
-                    return Err(StandardTopologyError::Codec(CodecError::from(limit)));
-                }
-                if pairs.is_empty()
-                    && native_endpoint_evidence
-                        .as_ref()
-                        .and_then(|evidence| evidence.get(edge).copied().flatten())
-                        .is_some()
-                {
-                    *pairs = unfiltered;
-                }
-                pairs.sort_unstable_by(Ord::cmp);
-                pairs.dedup();
-            }
-            for (candidates, options) in endpoint_candidates.iter_mut().zip(&mut *options) {
-                for point in options.iter().flatten() {
-                    if !candidates.contains(point) {
-                        candidates.push(*point);
-                    }
-                }
-            }
+            filter_options_on_incident_faces_preserving_native(
+                options,
+                &mut endpoint_candidates,
+                &supports,
+                &directed_native_edge_tags,
+                native_endpoint_evidence.as_deref(),
+                &endpoint_pair_on_incident_faces,
+                refusal,
+            )?;
         }
         let graph_propagated_pairs = graph_propagated_endpoint_pairs
             .as_ref()
@@ -10100,6 +10152,144 @@ mod circle_axis_tests {
             super::rescope_standard_id("catia:consolidated:weighted-pcurve#372", "population-1"),
             "catia:consolidated:population-1/weighted-pcurve#372"
         );
+    }
+
+    #[test]
+    fn select_journal_or_trim_plane_mirrors_opposing_parallel_and_skips_skew_alias() {
+        let trim = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), z(), x())
+                .expect("valid trim plane"),
+        ));
+        let opposing_jp = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            origin(),
+            Vector3::new(0.0, 0.0, -1.0),
+            x(),
+        )
+        .expect("valid opposing journal plane");
+        let chosen = super::select_journal_or_trim_plane(Some(trim.clone()), Some(&opposing_jp));
+        let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(chosen_plane))) = chosen
+        else {
+            panic!("expected plane");
+        };
+        assert_eq!(*chosen_plane.frame().axis().as_raw(), z());
+
+        let skew_jp = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), x(), y())
+            .expect("valid orthogonal journal plane");
+        let kept = super::select_journal_or_trim_plane(Some(trim.clone()), Some(&skew_jp));
+        assert_eq!(kept, Some(trim));
+
+        let fallback = super::select_journal_or_trim_plane(None, Some(&opposing_jp));
+        assert_eq!(
+            fallback,
+            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                opposing_jp
+            )))
+        );
+    }
+
+    #[test]
+    fn admit_relaxed_surface_edge_endpoints_charges_widened_tolerance_note() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let p_xy = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), z(), x())
+                .expect("xy plane"),
+        ));
+        let p_xz = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin(), y(), x())
+                .expect("xz plane"),
+        ));
+        let bounds = crate::families::standard::records::StandardFaceBounds {
+            aabb_center: [
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
+            ],
+            aabb_half_extents: [
+                cadmpeg_ir::scalar::NonNegativeLength::new(10.0).expect("non-negative"),
+                cadmpeg_ir::scalar::NonNegativeLength::new(10.0).expect("non-negative"),
+                cadmpeg_ir::scalar::NonNegativeLength::new(10.0).expect("non-negative"),
+            ],
+            sphere_center: [
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
+                cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
+            ],
+            sphere_radius: cadmpeg_ir::scalar::NonNegativeLength::new(20.0).expect("non-negative"),
+        };
+        let points = vec![
+            super::Point::new(
+                super::PointId::mint("catia:test:pt#0").expect("id"),
+                super::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("p0"),
+                None,
+            ),
+            super::Point::new(
+                super::PointId::mint("catia:test:pt#1").expect("id"),
+                super::FinitePoint3::new(Point3::new(5.0, 0.0, 0.009)).expect("p1"),
+                None,
+            ),
+        ];
+        let supports = vec![crate::families::standard::records::StandardCurveSupport {
+            pos: 0,
+            tag: 1,
+            faces: [0, 1],
+            geometry: crate::families::standard::records::StandardCurveGeometry::Line,
+        }];
+        let face_bounds = [Some(bounds), Some(bounds)];
+        let surfaces = [&p_xy, &p_xz];
+        let mut point_faces = vec![vec![0, 1], vec![1]];
+        let mut endpoint_candidates = vec![vec![0]];
+        let mut relaxed = vec![false];
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(super::admit_relaxed_surface_edge_endpoints(
+            &ctx,
+            &points,
+            &supports,
+            Some(&face_bounds),
+            |face| surfaces.get(face).copied(),
+            (&mut point_faces, &mut endpoint_candidates, &mut relaxed,),
+            &mut refusal,
+        )
+        .is_ok());
+        assert!(relaxed[0]);
+        assert_eq!(endpoint_candidates[0], vec![0, 1]);
+        let notes = refusal.take_notes();
+        assert!(notes.iter().any(|n| n.code
+            == crate::loss::CatiaLossCode::TopologySurfaceMembershipToleranceRelaxed
+                .note("")
+                .code
+            && n.message.contains("0.015")
+            && n.message.contains("1 standard edge")));
+    }
+
+    #[test]
+    fn filter_options_on_incident_faces_restores_only_native_pair_with_loss() {
+        let supports = vec![crate::families::standard::records::StandardCurveSupport {
+            pos: 0,
+            tag: 10,
+            faces: [0, 1],
+            geometry: crate::families::standard::records::StandardCurveGeometry::Line,
+        }];
+        let directed = super::HashSet::new();
+        let native_evidence = vec![Some([3, 1])];
+        let mut options = vec![vec![[0, 2], [1, 3]]];
+        let mut endpoint_candidates = vec![Vec::new()];
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(super::filter_options_on_incident_faces_preserving_native(
+            &mut options,
+            &mut endpoint_candidates,
+            &supports,
+            &directed,
+            Some(&native_evidence),
+            |_edge, _pair| Ok::<bool, super::CodecError>(false),
+            &mut refusal,
+        )
+        .is_ok());
+        // Restores only the single native pair ([1, 3]), never the other unfiltered candidate [0, 2].
+        assert_eq!(options[0], vec![[1, 3]]);
+        assert!(refusal.take_notes().iter().any(|n| n.code
+            == crate::loss::CatiaLossCode::TopologyNativeEndpointPairOnFaceUnverified
+                .note("")
+                .code));
     }
 }
 

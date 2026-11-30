@@ -395,6 +395,26 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_surface_membership_tolerance_relaxed(
+        &mut self,
+        relaxed_edges: usize,
+        tolerance_mm: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologySurfaceMembershipToleranceRelaxed.note(format!(
+                "Admitted endpoint surface memberships and edge checks within the widened {tolerance_mm} mm tolerance on {relaxed_edges} standard edge(s)."
+            )),
+        );
+    }
+
+    pub(crate) fn push_native_endpoint_pair_on_face_unverified(&mut self, edges: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyNativeEndpointPairOnFaceUnverified.note(format!(
+                "Retained the native B:5e endpoint pair on {edges} standard edge(s) whose candidate pairs failed the incident-face on-surface check."
+            )),
+        );
+    }
+
     pub(crate) fn push_sheet_boundary_recovery(
         &mut self,
         code: crate::loss::CatiaLossCode,

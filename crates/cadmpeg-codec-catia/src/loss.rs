@@ -168,6 +168,10 @@ pub(crate) enum CatiaLossCode {
     TopologyZeroEntityFaceUnresolved,
     /// A face on a plane, cylinder, or cone states no loop, so it is stated partial.
     TopologyFaceBoundaryUnstated,
+    /// Endpoint surface membership used the widened 1.5e-2 mm face-bounds tolerance.
+    TopologySurfaceMembershipToleranceRelaxed,
+    /// Native endpoint pair was retained after incident-face checks rejected all pairs.
+    TopologyNativeEndpointPairOnFaceUnverified,
     /// Outer declarations do not select one physically contained object graph.
     HistoryModelingScopeUnresolved,
     /// Modeling-scope object-graph field records remain unresolved.
@@ -314,6 +318,12 @@ impl CatiaLossCode {
             Self::TopologyZeroEntityNotTransferred => "topology.zero-entity-not-transferred",
             Self::TopologyZeroEntityFaceUnresolved => "topology.zero-entity-face-unresolved",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologySurfaceMembershipToleranceRelaxed => {
+                "topology.surface-membership-tolerance-relaxed"
+            }
+            Self::TopologyNativeEndpointPairOnFaceUnverified => {
+                "topology.native-endpoint-pair-on-face-unverified"
+            }
             Self::HistoryModelingScopeUnresolved => "history.modeling-scope-unresolved",
             Self::HistoryObjectRecordsUnresolved => "history.object-records-unresolved",
             Self::HistoryLegacyRunsUnresolved => "history.legacy-runs-unresolved",
@@ -438,7 +448,11 @@ impl CatiaLossCode {
             | Self::TopologyOwnedPatchSenseInferred
             | Self::TopologyEndpointStationReadingInferred
             | Self::TopologySharedBoundaryReconciled
-            | Self::TopologyTwoEdgeBindingInferred => LossTaxonomy::TopologyGaugeSubstituted,
+            | Self::TopologyTwoEdgeBindingInferred
+            | Self::TopologySurfaceMembershipToleranceRelaxed
+            | Self::TopologyNativeEndpointPairOnFaceUnverified => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::AttributesMaterialsMetadataNotTransferred
             | Self::AttributesDimensionQuantityUnresolved
             | Self::AttributesPmiToleranceUntransferred
@@ -566,6 +580,8 @@ mod tests {
                 "topology.zero-entity-not-transferred",
                 "topology.zero-entity-face-unresolved",
                 "topology.face-boundary-unstated",
+                "topology.surface-membership-tolerance-relaxed",
+                "topology.native-endpoint-pair-on-face-unverified",
                 "history.modeling-scope-unresolved",
                 "history.object-records-unresolved",
                 "history.legacy-runs-unresolved",
