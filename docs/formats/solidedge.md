@@ -753,9 +753,8 @@ two outer surfaces. The flat length `L` along the bend direction is
 | Method | `B` |
 | ---: | --- |
 | 0 | `theta * (r + K * t)`, with `K` the neutral factor |
+| 1 | `2 * (r + t) - D`, with `D` the bend deduction |
 | 2 | the bend allowance |
-
-Under method `1`, `B` does not depend on the flange angle.
 
 ### 10.2 Base tab
 
