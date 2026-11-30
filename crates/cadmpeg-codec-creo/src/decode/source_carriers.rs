@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use cadmpeg_ir::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface,
     SurfaceGeometry,
@@ -18,6 +17,8 @@ use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 
+use super::feature_record::FeatureRecord;
+use super::operation::Operation;
 use super::parameter::Parameter;
 use super::section::Section;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
@@ -33,6 +34,7 @@ pub(super) struct SourceUnitCarriers {
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
+    features: Vec<FeatureRecord>,
 }
 
 impl SourceUnitCarriers {
@@ -46,6 +48,7 @@ impl SourceUnitCarriers {
             edge_parameter_ranges: BTreeMap::new(),
             sections: Vec::new(),
             parameters: Vec::new(),
+            features: Vec::new(),
         }
     }
 
@@ -81,36 +84,30 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    pub(super) fn admit_feature(
-        &self,
-        ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
-        mut feature: Feature,
-    ) -> Result<(), CodecError> {
-        if let Some(scale) = self.length_scale_mm {
-            let mut result = Ok(());
-            feature.evaluation.edit(|definition, _| {
-                result =
-                    crate::decode::build::units::scale_feature_definition(ctx, definition, scale);
-            });
-            result.map_err(Self::unrepresentable_length)?;
-        }
-        ir.model.features.push(feature);
+    /// Adds the next feature of the file, whose operation is in the unit of
+    /// the file.
+    pub(super) fn admit_feature(&mut self, mut feature: FeatureRecord) -> Result<(), CodecError> {
+        feature.operation = Operation::read(feature.operation, self.length_scale_mm)
+            .map_err(Self::unrepresentable_length)?;
+        self.features.push(feature);
         Ok(())
     }
 
-    pub(super) fn replace_feature_definition(
-        &self,
-        ctx: &DecodeContext<'_>,
-        feature: &mut Feature,
-        mut definition: FeatureDefinition,
-    ) -> Result<(), CodecError> {
-        if let Some(scale) = self.length_scale_mm {
-            crate::decode::build::units::scale_feature_definition(ctx, &mut definition, scale)
-                .map_err(Self::unrepresentable_length)?;
+    /// Copies to the feature arena the features it does not hold.
+    pub(super) fn fill_feature_arena(&self, ir: &mut CadIr) -> Result<(), CodecError> {
+        for feature in &self.features[ir.model.features.len()..] {
+            ir.model.features.push(feature.arena()?);
         }
-        feature.evaluation.set_definition(definition);
         Ok(())
+    }
+
+    /// The features of the file, in their order.
+    pub(super) fn features(&self) -> &[FeatureRecord] {
+        &self.features
+    }
+
+    pub(super) fn features_mut(&mut self) -> &mut [FeatureRecord] {
+        &mut self.features
     }
 
     pub(super) fn admit_parameter(
@@ -560,13 +557,12 @@ impl SourceUnitCarriers {
 #[cfg(test)]
 mod tests {
     use super::SourceUnitCarriers;
+    use crate::decode::feature_record::FeatureRecord;
+    use crate::decode::operation::Operation;
     use crate::decode::parameter::test_support::dimension;
     use crate::feature::definitions::DimensionValue;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::operation_settings::FuzzyTolerance;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -577,7 +573,7 @@ mod tests {
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::products::Occurrence;
-    use cadmpeg_ir::scalar::PositiveReal;
+    use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength, PositiveReal};
     use cadmpeg_ir::topology::{
         Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops,
         ParameterInterval, Point, Sense, Vertex,
@@ -780,98 +776,164 @@ mod tests {
         }
     }
 
-    fn source_feature(definition: FeatureDefinition) -> Feature {
-        Feature {
-            product_definition: None,
-            id: cadmpeg_ir::features::FeatureId::mint("creo:test:feature#1")
+    fn record(id: &str, operation: Operation) -> FeatureRecord {
+        FeatureRecord::new(
+            cadmpeg_ir::features::FeatureId::mint(format!("creo:test:feature#{id}"))
                 .expect("identity grammar"),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(definition),
-            native_ref: None,
-        }
+            operation,
+        )
     }
 
-    #[test]
-    fn datum_offset_distance_is_in_millimeters_at_feature_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_feature(
-                ctx,
-                &mut ir,
-                source_feature(FeatureDefinition::Operation(
-                    FeatureOperation::DatumOffsetPlane {
-                        reference: None,
-                        distance: cadmpeg_ir::scalar::Length::new(2.0).expect("finite distance"),
-                    },
-                )),
-            )
-        })
-        .expect("feature admission");
-        let FeatureDefinition::Operation(FeatureOperation::DatumOffsetPlane { distance, .. }) =
-            ir.model.features[0].evaluation.definition()
-        else {
-            panic!("datum offset feature changed family");
+    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::features::geometry::FinitePoint3 {
+        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
+    }
+
+    fn along_z() -> cadmpeg_ir::features::geometry::FeatureDirection3 {
+        cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0))
+            .expect("direction")
+    }
+
+    fn depth(value: f64) -> NonZeroLength {
+        NonZeroLength::new(value).expect("nonzero length")
+    }
+
+    fn length(value: f64) -> PositiveLength {
+        PositiveLength::new(value).expect("positive length")
+    }
+
+    /// One operation of every family that states a length, each a multiple of
+    /// `unit`.
+    fn operations(unit: f64) -> Vec<Operation> {
+        use crate::decode::operation::{
+            Chamfer, CoordinateFrame, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis,
+            Hole, HoleForm, HolePlacement, PlaneFrame, Profile, RevolutionAxis, Revolve, Round,
+            Thicken, ThickenSide, Travel,
         };
-        assert_eq!(distance.get(), 50.8);
-    }
-
-    #[test]
-    fn post_process_fuzzy_tolerance_is_in_millimeters_at_feature_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        crate::decode::with_service_context(|ctx| {
-            carriers.admit_feature(
-                ctx,
-                &mut ir,
-                source_feature(FeatureDefinition::PostProcess {
-                    operation: FeatureOperation::StoredGeometry {},
-                    refine: false,
-                    fuzzy_tolerance: FuzzyTolerance::Explicit(
-                        cadmpeg_ir::scalar::PositiveLength::new(0.5)
-                            .expect("positive source tolerance"),
-                    ),
+        let turn = cadmpeg_ir::scalar::PositiveAngle::FULL_TURN;
+        let extrude = |extent| {
+            Operation::Extrude(Extrude {
+                profile: Profile::Unread,
+                travel: Travel::Vector(along_z()),
+                extent: Some(extent),
+                effect: Effect::NewBody,
+                solid: Some(true),
+            })
+        };
+        let hole = |placement, form| {
+            Operation::Hole(Hole {
+                entry: None,
+                placements: vec![placement],
+                form,
+                diameter: Some(length(unit)),
+                depth: Some(depth(unit)),
+                flat_bottom: true,
+            })
+        };
+        let helix = |axis| {
+            Operation::Helix(Helix {
+                axis,
+                revolutions: PositiveReal::new(3.0).expect("positive"),
+                start_angle: cadmpeg_ir::scalar::Angle::new(1.0).expect("finite"),
+                clockwise: false,
+            })
+        };
+        let x = Vector3::new(1.0, 0.0, 0.0);
+        let y = Vector3::new(0.0, 1.0, 0.0);
+        let z = Vector3::new(0.0, 0.0, 1.0);
+        vec![
+            Operation::DatumPlane(PlaneFrame::new(at(unit, 0.0, 0.0).get(), z, x)),
+            Operation::CoordinateSystem(CoordinateFrame::new(at(unit, 0.0, 0.0).get(), x, y, z)),
+            extrude(ExtrudeExtent::OneSided(depth(unit))),
+            extrude(ExtrudeExtent::Symmetric(depth(unit))),
+            extrude(ExtrudeExtent::TwoSided {
+                first: depth(unit),
+                second: depth(unit),
+            }),
+            Operation::Revolve(Revolve {
+                profile: Profile::Unread,
+                axis: Some(RevolutionAxis {
+                    origin: at(unit, 0.0, 0.0),
+                    direction: along_z(),
                 }),
-            )
-        })
-        .expect("feature admission");
-        let FeatureDefinition::PostProcess {
-            fuzzy_tolerance: FuzzyTolerance::Explicit(tolerance),
-            ..
-        } = ir.model.features[0].evaluation.definition()
-        else {
-            panic!("post process feature changed family");
-        };
-        assert_eq!(tolerance.get(), 12.7);
+                angle: Some(turn),
+                effect: Effect::Cut,
+                solid: None,
+            }),
+            hole(
+                HolePlacement::Directed {
+                    position: at(0.0, unit, 0.0),
+                    direction: along_z(),
+                },
+                HoleForm::Counterbore {
+                    diameter: Some(length(2.0 * unit)),
+                    depth: Some(length(unit)),
+                },
+            ),
+            hole(
+                HolePlacement::Axis {
+                    origin: at(0.0, 0.0, unit),
+                    axis: along_z(),
+                },
+                HoleForm::Simple,
+            ),
+            Operation::Round(Round {
+                edges: crate::decode::operation::Edges::Unread,
+                radius: Some(length(unit)),
+            }),
+            Operation::Chamfer(Chamfer {
+                edges: crate::decode::operation::Edges::Unread,
+                distance: Some(length(unit)),
+            }),
+            Operation::Thicken(Thicken {
+                faces: Faces::Unread,
+                offset: Some((length(unit), ThickenSide::Forward)),
+            }),
+            helix(HelixAxis::Placed {
+                origin: at(unit, 0.0, 0.0),
+                direction: along_z(),
+                radius: length(unit),
+                pitch: depth(unit),
+            }),
+            helix(HelixAxis::Native {
+                record: cadmpeg_core::text::NonBlankString::new("creo:test:axis#1")
+                    .expect("record"),
+                radius: length(unit),
+                rise: cadmpeg_ir::scalar::Length::new(unit).expect("finite"),
+                pitch: cadmpeg_ir::scalar::Length::new(unit).expect("finite"),
+            }),
+        ]
+    }
+
+    #[test]
+    fn every_operation_length_is_in_millimeters_at_feature_admission() {
+        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        for (index, operation) in operations(2.0).into_iter().enumerate() {
+            carriers
+                .admit_feature(record(&index.to_string(), operation))
+                .expect("feature admission");
+        }
+        let admitted = carriers
+            .features()
+            .iter()
+            .map(|feature| feature.operation.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(admitted, operations(50.8));
     }
 
     #[test]
     fn feature_length_overflow_refuses_before_admission() {
-        let mut ir = CadIr::empty();
-        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = crate::decode::with_service_context(|ctx| {
-            carriers.admit_feature(
-                ctx,
-                &mut ir,
-                source_feature(FeatureDefinition::Operation(
-                    FeatureOperation::DatumOffsetPlane {
-                        reference: None,
-                        distance: cadmpeg_ir::scalar::Length::new(f64::MAX)
-                            .expect("finite source distance"),
-                    },
-                )),
-            )
-        })
-        .expect_err("millimeter distance cannot be represented");
+        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        let error = carriers
+            .admit_feature(record(
+                "1",
+                Operation::Round(crate::decode::operation::Round {
+                    edges: crate::decode::operation::Edges::Unread,
+                    radius: Some(length(f64::MAX)),
+                }),
+            ))
+            .expect_err("millimeter radius cannot be represented");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(ir.model.features.is_empty());
+        assert!(carriers.features().is_empty());
     }
 
     #[test]

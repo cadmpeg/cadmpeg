@@ -6,16 +6,16 @@ use super::super::uniqueness::{
     exactly_one, unique_feature_definition_for_transform, unique_feature_section_transform,
 };
 use crate::container::ContainerScan;
+use crate::decode::feature_record::FeatureRecord;
 use crate::decode::section::{SectionGeometry, SectionUse};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn link_feature_sketch_history(
     scan: &ContainerScan,
-    ir: &mut CadIr,
+    features: &mut [FeatureRecord],
 ) -> Result<(), CodecError> {
     for transform in &scan.features.section_transforms {
         if unique_feature_section_transform(
@@ -47,8 +47,7 @@ pub(in super::super) fn link_feature_sketch_history(
             continue;
         };
         if exactly_one(
-            ir.model
-                .features
+            features
                 .iter()
                 .filter(|feature| feature.id == sketch_feature),
         )
@@ -56,15 +55,13 @@ pub(in super::super) fn link_feature_sketch_history(
         {
             continue;
         }
-        let Some(feature) = exactly_one(
-            ir.model
-                .features
-                .iter_mut()
-                .filter(|feature| feature.id == owner),
-        ) else {
+        let Some(feature) = exactly_one(features.iter_mut().filter(|feature| feature.id == owner))
+        else {
             continue;
         };
-        feature.dependencies.insert(sketch_feature);
+        if !feature.dependencies.contains(&sketch_feature) {
+            feature.dependencies.push(sketch_feature);
+        }
     }
     Ok(())
 }
