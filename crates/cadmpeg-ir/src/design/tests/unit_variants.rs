@@ -45,10 +45,11 @@ pub(in crate::design) fn reads<T: Serialize + DeserializeOwned>(
 }
 
 #[test]
-fn removed_general_tolerance_is_not_an_arm() {
-    assert!(reads::<Tolerance>(&json!({"kind": "general"})).is_err());
-    let basic = json!({"kind": "basic"});
-    assert_eq!(reads::<Tolerance>(&basic).unwrap(), basic);
+fn general_and_basic_read_back() {
+    for kind in ["general", "basic"] {
+        let value = json!({"kind": kind});
+        assert_eq!(reads::<Tolerance>(&value).unwrap(), value);
+    }
 }
 
 /// The reader of each adjacently tagged design enum with a unit variant, by

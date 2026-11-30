@@ -107,6 +107,7 @@ fn blank_parameter(key: u32) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

@@ -16,6 +16,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::Check;
 
+use super::read::selections::EdgeHops;
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
@@ -51,6 +52,13 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
         &resolved_feature_classes_with_ids(classes),
     ));
     source
+}
+
+fn no_ids() -> super::Persistent<'static> {
+    super::Persistent {
+        faces: &[],
+        bodies: &[],
+    }
 }
 
 fn body_ids(ir: &CadIr) -> Vec<String> {
@@ -935,6 +943,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            EdgeHops::default(),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -946,6 +955,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
@@ -1110,6 +1120,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            EdgeHops::default(),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -1121,6 +1132,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     let center = typed
@@ -1147,8 +1159,23 @@ fn typed_timeline<'a>(
 ) -> (
     super::tree::Timeline,
     super::parameters::Entries<'a>,
-    super::typed::Typed,
+    super::typed::Typed<'static>,
 ) {
+    typed_timeline_of(ir, native, None)
+}
+
+/// [`typed_timeline`] of a part whose active configuration has the slot
+/// `active`.
+fn typed_timeline_of<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
+    let lanes = native.feature_input_lanes.as_slice();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let entries = super::parameters::Entries::new(
         &native.feature_histories,
@@ -1160,9 +1187,10 @@ fn typed_timeline<'a>(
         &ir.model,
         &super::read::Read::new(
             &native.feature_histories,
-            &[],
+            lanes,
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            EdgeHops::read(lanes, None, no_ids(), active),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -1174,6 +1202,7 @@ fn typed_timeline<'a>(
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     (timeline, entries, typed)
@@ -1450,7 +1479,7 @@ fn assert_sketch_stated(
     change: impl FnOnce(&mut CadIr),
     code: SldprtLossCode,
     named: &str,
-) -> super::typed::Typed {
+) -> super::typed::Typed<'static> {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
     use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 
@@ -1660,6 +1689,7 @@ fn members_follow_the_features_they_depend_on() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            EdgeHops::default(),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -1671,6 +1701,7 @@ fn members_follow_the_features_they_depend_on() {
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     assert!(typed.loss.is_none(), "{:?}", typed.loss);

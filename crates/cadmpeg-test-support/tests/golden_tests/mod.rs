@@ -214,6 +214,7 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        general_tolerance: None,
         unstated: None,
     });
 

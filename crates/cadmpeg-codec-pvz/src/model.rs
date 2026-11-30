@@ -133,6 +133,7 @@ pub(crate) fn definitions(
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            general_tolerance: None,
             unstated: None,
         });
         ctx.admit_entities(

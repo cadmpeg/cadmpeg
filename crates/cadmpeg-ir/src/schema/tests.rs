@@ -28,6 +28,7 @@ fn typed_reference_walk_ignores_id_shaped_plain_strings() {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        general_tolerance: None,
         unstated: None,
     });
 
@@ -233,6 +234,7 @@ fn borrowed_reference_walk_refuses_at_the_depth_limit() {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         units: None,
+        general_tolerance: None,
         unstated: None,
     };
     let arena = DecodeArena::new();
