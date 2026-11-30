@@ -547,6 +547,7 @@ impl WireWalk for DesignParameter {
             value: _,
             unit: _,
             tolerance: _,
+            decimals: _,
             source_settings,
             scope: _,
             owner: _,
@@ -635,6 +636,7 @@ impl WireWalk for Feature {
             id,
             definition,
             component: _,
+            driven_by: _,
             unstated: _,
         } = self;
         let owner = id.as_str();

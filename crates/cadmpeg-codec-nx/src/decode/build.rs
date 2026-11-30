@@ -1910,7 +1910,7 @@ pub(super) fn try_decode_geometry(
         },
         &ir,
         &model,
-    )?;
+    );
     let stated_faces: BTreeSet<&str> = ir
         .geometry
         .faces

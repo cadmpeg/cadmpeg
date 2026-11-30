@@ -18,6 +18,7 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex}
 use cadmpeg_ir::transform::Transform;
 
 use super::feature_record::FeatureRecord;
+use super::feature_result::FeatureResult;
 use super::operation::Operation;
 use super::parameter::Parameter;
 use super::section::Section;
@@ -35,6 +36,7 @@ pub(super) struct SourceUnitCarriers {
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
+    results: Vec<FeatureResult>,
 }
 
 impl SourceUnitCarriers {
@@ -49,6 +51,7 @@ impl SourceUnitCarriers {
             sections: Vec::new(),
             parameters: Vec::new(),
             features: Vec::new(),
+            results: Vec::new(),
         }
     }
 
@@ -108,6 +111,21 @@ impl SourceUnitCarriers {
 
     pub(super) fn features_mut(&mut self) -> &mut [FeatureRecord] {
         &mut self.features
+    }
+
+    pub(super) fn admit_result(
+        &mut self,
+        ir: &mut CadIr,
+        result: FeatureResult,
+    ) -> Result<(), CodecError> {
+        ir.model.feature_result_topologies.push(result.arena()?);
+        self.results.push(result);
+        Ok(())
+    }
+
+    /// The results of the features, in the order of the features.
+    pub(super) fn results(&self) -> &[FeatureResult] {
+        &self.results
     }
 
     pub(super) fn admit_parameter(
@@ -970,6 +988,7 @@ mod tests {
             transform: Some(transform),
             suppressed: None,
             visible: None,
+            representation: None,
             overrides: Vec::new(),
             name: None,
             native_ref: None,

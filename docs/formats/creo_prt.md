@@ -6938,7 +6938,12 @@ A version 11 timeline lists the stored operations in their order. A feature
 that has `AllFeatur` rows and no stored operation follows the last operation
 whose row precedes its first row. A datum plane or geometry generator with
 neither a row nor an operation precedes them, and a curve relation, which
-names no feature, follows them.
+names no feature, follows them. The order of a timeline that lists a feature
+without a stored operation beside another feature is inferred.
+
+A recipe states that a sweep adds or removes material. That an adding sweep
+starts a body or joins one follows from the features before it (§6), so the
+Boolean `NewBody` or `Join` of a sweep is inferred.
 
 A class-926 feature owns the section its row holds. A section no class-926 row
 holds belongs to the one feature whose operation names it as its profile. Else

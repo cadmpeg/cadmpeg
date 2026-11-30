@@ -13,7 +13,7 @@
 //! statements that no rule about their operands checks.
 
 mod caches;
-mod configurations;
+pub(in crate::validate) mod configurations;
 mod constructions;
 mod containers;
 mod dimensions;
@@ -45,7 +45,7 @@ pub(super) mod selections;
 mod sheets;
 pub(super) mod states;
 mod target_states;
-mod tolerances;
+pub(in crate::validate) mod tolerances;
 mod walk;
 
 #[cfg(test)]

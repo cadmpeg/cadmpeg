@@ -2,8 +2,8 @@
 //! Placement selected by the first exact sketch-roster incidence.
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::SketchPlacement;
 
+use super::record::SketchFrame;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::{CatiaDesignObject, CatiaObjectRecord, CatiaObjectRecordReferenceSource};
 use crate::unique_index::UniqueIndex;
@@ -13,7 +13,7 @@ use crate::value_block::ValueField;
 pub(crate) fn transfer(
     ir: &mut cadmpeg_ir::document::CadIr,
     native: &crate::native::CatiaNative,
-    feature_transfer: &crate::design_feature::DesignFeatureTransfer,
+    feature_transfer: &mut crate::design_feature::DesignFeatureTransfer,
     graph_scope: &crate::decode::ModelingGraphScope,
 ) {
     let records = super::unique_object_records(native);
@@ -45,7 +45,17 @@ pub(crate) fn transfer(
         {
             continue;
         }
-        if let Some(placement) = placement(owner, &records, &entities, &objects) {
+        if let Some(frame) = placement(owner, &records, &entities, &objects) {
+            let Some(placement) = frame.arena() else {
+                continue;
+            };
+            if let Some(record) = feature_transfer
+                .sketches
+                .iter_mut()
+                .find(|record| record.id == sketch.id)
+            {
+                record.frame = Some(frame);
+            }
             sketch.placement = placement;
         }
     }
@@ -156,7 +166,7 @@ fn placement(
     records: &UniqueIndex<&str, &CatiaObjectRecord>,
     entities: &UniqueIndex<&str, &CatiaEntityRecord>,
     objects: &UniqueIndex<&str, &CatiaDesignObject>,
-) -> Option<SketchPlacement> {
+) -> Option<SketchFrame> {
     let mut first_items = declaration.references.iter().filter(|reference| {
         matches!(
             reference.source(),
@@ -223,12 +233,11 @@ fn placement(
     if normal.dot(normal) != 1.0 {
         return None;
     }
-    SketchPlacement::try_resolved(
-        Point3::new(values[6], values[7], values[8]),
+    Some(SketchFrame {
+        origin: Point3::new(values[6], values[7], values[8]),
         normal,
-        horizontal,
-    )
-    .ok()
+        u_axis: horizontal,
+    })
 }
 
 #[cfg(test)]

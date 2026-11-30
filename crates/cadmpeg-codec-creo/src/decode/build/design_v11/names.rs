@@ -21,11 +21,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::FeatureId;
 
 use crate::container::ContainerScan;
+use crate::decode::feature_result::FeatureResult;
 
 pub(super) const FACE: &str = "creo:visibgeom:face#";
 pub(super) const SURFACE: &str = "creo:visibgeom:surface#";
 pub(super) const EDGE: &str = "creo:visibgeom:edge#";
-const FEATURE: &str = "creo:model:feature#";
+pub(super) const FEATURE: &str = "creo:model:feature#";
 
 pub(super) fn native(id: u32) -> NativeName {
     NativeName {
@@ -184,12 +185,12 @@ impl Names {
         Ok(NameTable::from(entries))
     }
 
-    /// States that the name table restates each result topology of the
-    /// model that names a current face or edge, where the table names every
-    /// face and edge member with the producing feature (§5.7). A result
-    /// topology with a member the table does not name so is restated without
-    /// its members: a member a later feature consumed is no current entity.
-    pub(super) fn restate_results(&self, ir: &mut CadIr) {
+    /// Accounts for the arena copies of `results`: the name table restates
+    /// the copy of each result that names a current face or edge, where the
+    /// table names every member with the producing feature (§5.7). A copy with
+    /// a member the table does not name so is restated without its members: a
+    /// member a later feature consumed is no current entity.
+    pub(super) fn restate_results(&self, results: &[FeatureResult], ir: &mut CadIr) {
         let numbered = |id: &str, prefix: &str| crate::identity::numbered_identity(id, prefix);
         let surfaces = ir
             .geometry
@@ -209,44 +210,27 @@ impl Names {
             .iter()
             .filter_map(|edge| numbered(edge.id.as_str(), EDGE))
             .collect::<BTreeSet<_>>();
-        let named = |kind: NameKind,
-                     member: &str,
-                     prefix: &str,
-                     current: &BTreeSet<u32>,
-                     feature: &FeatureId| {
-            numbered(member, prefix)
-                .filter(|id| current.contains(id))
-                .is_some_and(|id| self.producer(kind, id).as_ref() == Some(feature))
+        let named = |kind: NameKind, id: &u32, current: &BTreeSet<u32>, feature: &FeatureId| {
+            current.contains(id) && self.producer(kind, *id).as_ref() == Some(feature)
         };
-        let mut restated = Vec::new();
-        for result in &ir.model.feature_result_topologies {
-            let feature = &result.output_of;
-            let members =
-                result
-                    .faces()
-                    .iter()
-                    .map(|face| {
-                        named(
-                            NameKind::Face,
-                            face.as_str(),
-                            "surface#",
-                            &surfaces,
-                            feature,
-                        )
-                    })
-                    .chain(result.edges().iter().map(|edge| {
-                        named(NameKind::Edge, edge.as_str(), "curve#", &edges, feature)
-                    }))
-                    .collect::<Vec<_>>();
+        for result in results {
+            let members = result
+                .surfaces
+                .iter()
+                .map(|id| named(NameKind::Face, id, &surfaces, &result.feature))
+                .chain(
+                    result
+                        .curves
+                        .iter()
+                        .map(|id| named(NameKind::Edge, id, &edges, &result.feature)),
+                )
+                .collect::<Vec<_>>();
             if members.contains(&true) {
-                let cut = (members.contains(&false)).then_some("members");
-                restated.push((result.id.as_str().to_owned(), cut));
+                let cut = members.contains(&false).then_some("members");
+                ir.model
+                    .restated_mut()
+                    .record(result.copy.as_str(), Restater::Names, cut);
             }
-        }
-        for (result, cut) in restated {
-            ir.model
-                .restated_mut()
-                .record(&result, Restater::Names, cut);
         }
     }
 }
