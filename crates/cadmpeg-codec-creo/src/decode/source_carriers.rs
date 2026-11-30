@@ -891,6 +891,10 @@ mod tests {
             helix(HelixAxis::Placed {
                 origin: at(unit, 0.0, 0.0),
                 direction: along_z(),
+                reference: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
+                    1.0, 0.0, 0.0,
+                ))
+                .expect("direction"),
                 radius: length(unit),
                 pitch: depth(unit),
             }),
