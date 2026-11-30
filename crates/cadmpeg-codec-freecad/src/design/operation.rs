@@ -119,7 +119,7 @@ impl ReadOperation {
             Self::Compound(read) => FeatureOperation::Compound {
                 members: selected(read),
             },
-            Self::Binder(read) => read.arena(),
+            Self::Binder(read) => return read.arena(),
             Self::Pattern(read) => return read.arena(),
             Self::Mirror(read) => read.arena(),
             Self::Scale(read) => read.arena(),

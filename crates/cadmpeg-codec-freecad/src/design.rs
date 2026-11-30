@@ -650,7 +650,10 @@ fn read_operation(
         kind if is_helical_sweep(kind) => {
             helical_sweep::read(ctx, kind, id, owned, links, references)?.map(Read::HelicalSweep)
         }
-        kind if is_binder(kind) => binder::read(ctx, kind, owned, links)?.map(Read::Binder),
+        kind if is_binder(kind) => {
+            let grouped = parent_map.coordinate(id).is_some();
+            binder::read(ctx, kind, owned, links, grouped)?.map(Read::Binder)
+        }
         kind if is_pattern(kind) => {
             pattern::read(ctx, kind, id, owned, pattern)?.map(Read::Pattern)
         }

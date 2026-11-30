@@ -16,7 +16,6 @@ use cadmpeg_ir::features::binders::{
 use cadmpeg_ir::features::{FeatureId, FeatureOperation};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength};
 
-use super::dressup::ReadOffsetJoin;
 use super::operand::Links;
 use super::PropertyRecord;
 use crate::native::LinkTarget;
@@ -56,11 +55,22 @@ pub(super) struct ReadBinderSource {
     pub(super) subelements: Vec<NonBlankString>,
 }
 
-/// The offset of a sub-shape binder.
+/// The object that a sub-shape binder is placed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ReadBinderContext {
+    pub(super) target: ReadBinderTarget,
+    pub(super) object: NonBlankString,
+    /// The path from the object to the binder, which ends in a point.
+    pub(super) path: Option<NonBlankString>,
+}
+
+/// The offset of a sub-shape binder and its controls. A distance of nothing is
+/// no offset.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadBinderOffset {
-    pub(super) distance: NonZeroLength,
-    pub(super) join: ReadOffsetJoin,
+    pub(super) distance: FiniteReal,
+    /// The index of `OffsetJoinType`, at most 2 where there is an offset.
+    pub(super) join: u64,
     pub(super) fill: bool,
     pub(super) open_result: bool,
     pub(super) intersection: bool,
@@ -90,12 +100,16 @@ pub(super) struct ReadBinderResult {
     pub(super) refine: bool,
 }
 
-/// What the `Placement` of a sub-shape binder does. From `_Version` 1 it moves
-/// the copy, and before it follows the support.
+/// What the `Placement` of a sub-shape binder does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadBinderPlacement {
-    Follows,
+    /// It moves the copy.
     Moves,
+    /// The binder computes it: below `_Version` 1, in a group.
+    Follows,
+    /// It takes the place of the location of the one shape that a binder that
+    /// is not relative copies.
+    Replaces,
 }
 
 /// What a sub-shape binder states beside its sources.
@@ -109,8 +123,8 @@ pub(super) struct ReadSubShape {
     pub(super) claim_children: bool,
     pub(super) partial_load: bool,
     pub(super) result: ReadBinderResult,
-    pub(super) offset: Option<ReadBinderOffset>,
-    pub(super) context: Option<ReadBinderTarget>,
+    pub(super) offset: ReadBinderOffset,
+    pub(super) context: Option<ReadBinderContext>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,9 +141,10 @@ pub(crate) struct ReadBinder {
 }
 
 impl ReadBinder {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        FeatureOperation::Binder {
+    /// The feature-arena copy. `None` where the arena refuses the context,
+    /// which has a path.
+    pub(super) fn arena(&self) -> Option<FeatureOperation> {
+        Some(FeatureOperation::Binder {
             sources: self
                 .sources
                 .iter()
@@ -142,15 +157,19 @@ impl ReadBinder {
                 ReadBinderForm::Shape { trace_support } => BinderConstruction::Shape {
                     trace_support: *trace_support,
                 },
-                ReadBinderForm::SubShape(read) => read.arena(),
+                ReadBinderForm::SubShape(read) => read.arena()?,
             },
-        }
+        })
     }
 }
 
 impl ReadSubShape {
-    fn arena(&self) -> BinderConstruction {
-        BinderConstruction::SubShape {
+    fn arena(&self) -> Option<BinderConstruction> {
+        let context = self.context.as_ref();
+        if context.is_some_and(|context| context.path.is_some()) {
+            return None;
+        }
+        Some(BinderConstruction::SubShape {
             lifecycle: match self.mode {
                 ReadBindMode::Synchronized => BinderLifecycle::Synchronized,
                 ReadBindMode::Frozen => BinderLifecycle::Frozen,
@@ -171,19 +190,21 @@ impl ReadSubShape {
             make_face: self.result.make_face,
             partial_load: self.partial_load,
             refine: self.result.refine,
-            offset: self.offset.as_ref().map(|offset| BinderOffset {
-                distance: offset.distance,
-                join: match offset.join {
-                    ReadOffsetJoin::Arc => BinderOffsetJoin::Arcs,
-                    ReadOffsetJoin::Tangent => BinderOffsetJoin::Tangent,
-                    ReadOffsetJoin::Intersection => BinderOffsetJoin::Intersection,
-                },
-                fill: offset.fill,
-                open_result: offset.open_result,
-                intersection: offset.intersection,
+            offset: NonZeroLength::from_assigned_real(self.offset.distance).map(|distance| {
+                BinderOffset {
+                    distance,
+                    join: match self.offset.join {
+                        0 => BinderOffsetJoin::Arcs,
+                        1 => BinderOffsetJoin::Tangent,
+                        _ => BinderOffsetJoin::Intersection,
+                    },
+                    fill: self.offset.fill,
+                    open_result: self.offset.open_result,
+                    intersection: self.offset.intersection,
+                }
             }),
-            context: self.context.as_ref().map(ReadBinderTarget::arena),
-        }
+            context: context.map(|context| context.target.arena()),
+        })
     }
 }
 
@@ -192,6 +213,7 @@ pub(super) fn read(
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
+    grouped: bool,
 ) -> Result<Option<ReadBinder>, CodecError> {
     let support = required!(super::property(properties, "Support"));
     let mut sources = Vec::new();
@@ -217,17 +239,24 @@ pub(super) fn read(
             trace_support: required!(flag("TraceSupport", false)?),
         }
     } else {
-        ReadBinderForm::SubShape(Box::new(required!(read_sub_shape(ctx, properties, links)?)))
+        let shapes = sources.iter().map(|source| source.subelements.len().max(1));
+        let read = read_sub_shape(ctx, properties, links, shapes.sum(), grouped)?;
+        ReadBinderForm::SubShape(Box::new(required!(read)))
     };
     Ok(Some(ReadBinder { sources, form }))
 }
 
+/// The controls of a sub-shape binder that copies `shapes` shapes. `grouped`
+/// tells whether a group holds the binder.
 fn read_sub_shape(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
+    shapes: usize,
+    grouped: bool,
 ) -> Result<Option<ReadSubShape>, CodecError> {
     let flag = |name: &str, absent: bool| super::bool_selector(ctx, properties, name, absent);
+    let relative = required!(flag("Relative", true)?);
     let selector = |name: &str| super::enumeration_selector(ctx, properties, name, 0);
     let distance = required!(super::finite_float_selector(
         ctx,
@@ -240,21 +269,16 @@ fn read_sub_shape(
     let fill = required!(flag("OffsetFill", false)?);
     let open_result = required!(flag("OffsetOpenResult", false)?);
     let intersection = required!(flag("OffsetIntersection", false)?);
-    let offset = if distance.get() == 0.0 {
-        None
-    } else {
-        Some(ReadBinderOffset {
-            distance: required!(NonZeroLength::from_assigned_real(distance)),
-            join: match join {
-                0 => ReadOffsetJoin::Arc,
-                1 => ReadOffsetJoin::Tangent,
-                2 => ReadOffsetJoin::Intersection,
-                _ => return Ok(None),
-            },
-            fill,
-            open_result,
-            intersection,
-        })
+    if distance.get() != 0.0 && (join > 2 || NonZeroLength::from_assigned_real(distance).is_none())
+    {
+        return Ok(None);
+    }
+    let offset = ReadBinderOffset {
+        distance,
+        join,
+        fill,
+        open_result,
+        intersection,
     };
     let mut contexts = properties
         .iter()
@@ -264,17 +288,23 @@ fn read_sub_shape(
             let [link] = property.links() else {
                 return Ok(None);
             };
-            if contexts.next().is_some()
-                || property.type_name != "App::PropertyXLink"
-                || !link
-                    .as_ref()
-                    .is_none_or(|link| link.subelements().is_empty())
-            {
+            if contexts.next().is_some() || property.type_name != "App::PropertyXLink" {
                 return Ok(None);
             }
+            let path = match link.as_ref().map(LinkTarget::subelements) {
+                None | Some([]) => None,
+                Some([path]) if path.ends_with('.') => NonBlankString::new(path.clone()),
+                Some(_) => return Ok(None),
+            };
             link.as_ref()
                 .filter(|link| link.object().is_some_and(|object| !object.is_empty()))
-                .and_then(|link| target(link, links.feature_ids))
+                .and_then(|link| {
+                    Some(ReadBinderContext {
+                        target: target(link, links.feature_ids)?,
+                        object: NonBlankString::new(link.object()?.to_owned())?,
+                        path,
+                    })
+                })
         }
         None => None,
     };
@@ -285,11 +315,18 @@ fn read_sub_shape(
             2 => ReadBindMode::Detached,
             _ => return Ok(None),
         },
-        placement: match super::integer_property(ctx, properties, "_Version")? {
-            Some(1..) => ReadBinderPlacement::Moves,
-            _ => ReadBinderPlacement::Follows,
+        placement: if relative {
+            match super::integer_property(ctx, properties, "_Version")? {
+                Some(1..) => ReadBinderPlacement::Moves,
+                _ if grouped => ReadBinderPlacement::Follows,
+                _ => ReadBinderPlacement::Moves,
+            }
+        } else if shapes == 1 {
+            ReadBinderPlacement::Replaces
+        } else {
+            ReadBinderPlacement::Moves
         },
-        relative: required!(flag("Relative", true)?),
+        relative,
         copy_on_change: match required!(selector("BindCopyOnChange")?) {
             0 => ReadCopyOnChange::Disabled,
             1 => ReadCopyOnChange::Enabled,

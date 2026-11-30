@@ -3,15 +3,19 @@
 //! their properties stored. A copy holds its source's result where the source
 //! is placed.
 
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Link, StoredOrigin};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::Extract;
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::scalar::Length;
 
 use crate::design::binder::{
-    ReadBindMode, ReadBinder, ReadBinderForm, ReadBinderPlacement, ReadBinderTarget,
-    ReadCopyOnChange,
+    ReadBindMode, ReadBinder, ReadBinderContext, ReadBinderForm, ReadBinderPlacement,
+    ReadBinderTarget, ReadCopyOnChange,
 };
+use crate::design::body::{ReadImport, ReadImportFormat};
 
 use super::super::sketches;
 use super::{
@@ -117,46 +121,74 @@ fn selection(picks: Vec<Picked>, at: Anchor) -> Option<SetSelection> {
     })
 }
 
-/// The design import of the shape of `feature`. The link to the file is not in
-/// it.
-pub(super) fn import(
-    feature: &ReadFeature,
-    stating: &Stating<'_>,
-    losses: &mut Vec<LossNote>,
-) -> (FeatureOperation, bool) {
-    omit(&["FileName"], stating, losses);
-    (stored(feature, StoredOrigin::Imported {}), false)
+/// The design import of the shape of `feature`.
+pub(super) fn import(read: &ReadImport, feature: &ReadFeature) -> (FeatureOperation, bool) {
+    let format = match read.format {
+        ReadImportFormat::Step => "step",
+        ReadImportFormat::Iges => "iges",
+        ReadImportFormat::Brep => "brep",
+    };
+    let mut native_options = NativeOptions::new();
+    for (key, value) in [
+        (
+            cadmpeg_ir::codec_name!("fcstd:FileName"),
+            read.path.as_str(),
+        ),
+        (cadmpeg_ir::codec_name!("fcstd:format"), format),
+    ] {
+        let value = match NonBlankString::new(value.to_owned()) {
+            Some(value) => Some(NativeOption::Text(Dimension::Literal(value))),
+            None => BlankText::new(value.to_owned()).map(NativeOption::Blank),
+        };
+        native_options.extend(value.map(|value| (key, value)));
+    }
+    let operation = stored(
+        feature,
+        StoredOrigin::Imported {},
+        native_options,
+        NativeOptions::new(),
+    );
+    (operation, false)
 }
 
 /// The design link that `read` holds, and whether a stored operand that shapes
-/// the copy is not in it. A link has no place for what a binder does to the
-/// shapes it copies.
+/// the copy is not in it. What a binder does to the shapes it copies is an
+/// option of the stored form.
 pub(super) fn binder(
     read: &ReadBinder,
     feature: &ReadFeature,
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
-    let mode = match &read.form {
-        ReadBinderForm::Shape { .. } => None,
-        ReadBinderForm::SubShape(read) => Some(read.mode),
-    };
-    let (shaping, others) = unlinked(read, stating);
+    let controls = controls(read, stating);
+    let mut native_options = controls.native_options;
+    let mut omitted = controls.omitted;
     let linked = binder_sources(read, stating);
-    let mut omitted = shaping;
     if !read.sources.is_empty() && !matches!(linked, Some((_, true))) {
         omitted.push("binder support");
     }
-    let moved = match &read.form {
-        ReadBinderForm::SubShape(form) => form.placement == ReadBinderPlacement::Moves,
-        ReadBinderForm::Shape { .. } => false,
+    let (mode, placement) = match &read.form {
+        ReadBinderForm::Shape { .. } => (None, ReadBinderPlacement::Follows),
+        ReadBinderForm::SubShape(form) => (Some(form.mode), form.placement),
     };
-    let placement = stating.placement().filter(|_| moved);
-    if moved && placement.is_none() {
+    let follows = placement == ReadBinderPlacement::Follows;
+    let frame = stating.placement().filter(|_| !follows);
+    if !follows && frame.is_none() {
         omitted.push("Placement");
     }
-    let unstated = !omitted.is_empty();
-    omitted.extend(others);
+    let transform = if placement == ReadBinderPlacement::Replaces {
+        let frame = stating.context.source.placement(stating.object);
+        if let Some(frame) = frame.and_then(|frame| frame.resolved) {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("fcstd:Placement"),
+                NativeOption::Frame(frame),
+            );
+        }
+        None
+    } else {
+        frame.filter(|frame| *frame != Transform::identity())
+    };
+    let unstated = controls.shaping || !omitted.is_empty();
     let origin = if read.sources.is_empty() && mode == Some(ReadBindMode::Detached) {
         StoredOrigin::Snapshot {}
     } else {
@@ -164,7 +196,7 @@ pub(super) fn binder(
         StoredOrigin::Linked(Box::new(Link {
             source: linked.map(|(source, _)| source),
             document: None,
-            transform: placement.filter(|frame| *frame != Transform::identity()),
+            transform,
             scale: None,
             associative: mode
                 .filter(|_| stored.is_some())
@@ -176,26 +208,115 @@ pub(super) fn binder(
     if !omitted.is_empty() {
         omit(&omitted, stating, losses);
     }
-    (stored(feature, origin), unstated)
+    let operation = stored(feature, origin, native_options, controls.source_settings);
+    (operation, unstated)
 }
 
-/// The properties of a binder that a link has no place for and that are not
-/// off: those that shape the copy, and the others.
-fn unlinked(read: &ReadBinder, stating: &Stating<'_>) -> (Vec<&'static str>, Vec<&'static str>) {
-    let set = |values: &[(bool, &'static str)]| {
-        let set = values.iter().filter(|(set, _)| *set);
-        set.map(|(_, name)| *name).collect::<Vec<_>>()
+/// The name of the property that `key` keeps.
+fn property_name(key: &CodecName) -> &str {
+    key.as_str().trim_start_matches("fcstd:")
+}
+
+/// What a binder does to the shapes it copies.
+#[derive(Default)]
+struct Controls {
+    native_options: NativeOptions,
+    source_settings: NativeOptions,
+    /// A control gives the copy another shape than its sources have.
+    shaping: bool,
+    /// The controls that are no option.
+    omitted: Vec<&'static str>,
+}
+
+/// The controls of `read`. One that the file does not store is not stated.
+fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
+    let source = stating.context.source;
+    let stored = |name: &str| source.property(stating.object, name).is_some();
+    let flags = |values: &[(CodecName, bool)]| {
+        let values = values.iter().filter(|(key, _)| stored(property_name(key)));
+        values
+            .map(|(key, value)| {
+                let value = NativeOption::Bool(stating.flag(property_name(key), *value));
+                (key.clone(), value)
+            })
+            .collect::<NativeOptions>()
     };
     let form = match &read.form {
         ReadBinderForm::Shape { trace_support } => {
-            return (set(&[(*trace_support, "TraceSupport")]), Vec::new());
+            return Controls {
+                native_options: flags(&[(
+                    cadmpeg_ir::codec_name!("fcstd:TraceSupport"),
+                    *trace_support,
+                )]),
+                shaping: *trace_support,
+                ..Controls::default()
+            };
         }
         ReadBinderForm::SubShape(form) => form,
     };
-    let source = stating.context.source;
-    let stored = |name| source.property(stating.object, name).is_some();
+    let mut native_options = flags(&[
+        (cadmpeg_ir::codec_name!("fcstd:Relative"), form.relative),
+        (cadmpeg_ir::codec_name!("fcstd:Fuse"), form.result.fuse),
+        (
+            cadmpeg_ir::codec_name!("fcstd:MakeFace"),
+            form.result.make_face,
+        ),
+        (
+            cadmpeg_ir::codec_name!("fcstd:OffsetFill"),
+            form.offset.fill,
+        ),
+        (
+            cadmpeg_ir::codec_name!("fcstd:OffsetOpenResult"),
+            form.offset.open_result,
+        ),
+        (
+            cadmpeg_ir::codec_name!("fcstd:OffsetIntersection"),
+            form.offset.intersection,
+        ),
+    ]);
+    let copy_on_change = match form.copy_on_change {
+        ReadCopyOnChange::Disabled => 0,
+        ReadCopyOnChange::Enabled => 1,
+        ReadCopyOnChange::Mutated => 2,
+    };
+    let join = i64::try_from(form.offset.join).ok();
+    // A detached binder with no source is a snapshot. The link tells the other
+    // modes apart.
+    let detached = (form.mode == ReadBindMode::Detached && !read.sources.is_empty()).then_some(2);
+    for (key, value) in [
+        (
+            cadmpeg_ir::codec_name!("fcstd:BindCopyOnChange"),
+            Some(copy_on_change),
+        ),
+        (cadmpeg_ir::codec_name!("fcstd:OffsetJoinType"), join),
+        (cadmpeg_ir::codec_name!("fcstd:BindMode"), detached),
+    ] {
+        if let Some(value) = value.filter(|_| stored(property_name(&key))) {
+            native_options.insert(key, NativeOption::Integer(Dimension::Literal(value)));
+        }
+    }
+    let distance = Length::from_assigned_real(form.offset.distance);
+    if stored("Offset") {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:Offset"),
+            NativeOption::Length(stating.dimension("Offset", distance, distance.get())),
+        );
+    }
+    let mut omitted = Vec::new();
+    if let Some(context) = &form.context {
+        match binder_context(context) {
+            Some(context) => {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("fcstd:Context"),
+                    NativeOption::Selection(context),
+                );
+            }
+            None => omitted.push("binder context"),
+        }
+    }
     // Only a shape with no face of its own gets one.
     let makes_face = form.result.make_face
+        && stored("MakeFace")
         && !read.sources.iter().all(|source| {
             !source.subelements.is_empty()
                 && source
@@ -203,26 +324,36 @@ fn unlinked(read: &ReadBinder, stating: &Stating<'_>) -> (Vec<&'static str>, Vec
                     .iter()
                     .all(|name| name.as_str().contains("Face"))
         });
-    let make_face = form.result.make_face && stored("MakeFace");
-    (
-        set(&[
-            (form.result.fuse, "Fuse"),
-            (make_face && makes_face, "MakeFace"),
-            (form.offset.is_some(), "Offset"),
-            (form.context.is_some(), "binder context"),
-        ]),
-        set(&[
-            (form.mode == ReadBindMode::Detached, "BindMode"),
-            (make_face && !makes_face, "MakeFace"),
-            (form.relative && stored("Relative"), "Relative"),
+    Controls {
+        native_options,
+        source_settings: flags(&[
             (
-                form.copy_on_change != ReadCopyOnChange::Disabled,
-                "BindCopyOnChange",
+                cadmpeg_ir::codec_name!("fcstd:ClaimChildren"),
+                form.claim_children,
             ),
-            (form.claim_children, "ClaimChildren"),
-            (form.partial_load, "PartialLoad"),
+            (
+                cadmpeg_ir::codec_name!("fcstd:PartialLoad"),
+                form.partial_load,
+            ),
         ]),
-    )
+        shaping: form.result.fuse
+            || makes_face
+            || distance != Length::ZERO
+            || form.context.is_some()
+            || !form.relative,
+        omitted,
+    }
+}
+
+/// The object that a binder is placed in and the path to the binder, by name.
+/// It is not an operand: the binder is in it.
+fn binder_context(context: &ReadBinderContext) -> Option<SetSelection> {
+    if matches!(context.target, ReadBinderTarget::External { .. }) {
+        return None;
+    }
+    let path = context.path.as_ref().map(NonBlankString::as_str);
+    let named = name_pick(context.object.as_str(), path)?;
+    selection(vec![named], Anchor::Current)
 }
 
 /// The linked entities of `read`, and whether the design holds each of them.
@@ -284,13 +415,18 @@ fn unheld(
         .collect()
 }
 
-fn stored(feature: &ReadFeature, origin: StoredOrigin) -> FeatureOperation {
+fn stored(
+    feature: &ReadFeature,
+    origin: StoredOrigin,
+    native_options: NativeOptions,
+    source_settings: NativeOptions,
+) -> FeatureOperation {
     FeatureOperation::Stored {
         bodies: Some(feature.outputs.clone()),
         tessellations: Vec::new(),
         origin,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        native_options,
+        source_settings,
     }
 }
 

@@ -2050,10 +2050,18 @@ values, a zero binormal, or a missing auxiliary path leave the operation attribu
 
 PartDesign ShapeBinder and SubShapeBinder operations retain their ordered support links and
 subelement selectors. A SubShapeBinder `Context` property is optional and, when present, is one
-`App::PropertyXLink` carrier with at most one link target. A duplicate `Context` carrier, another
-runtime type, multiple link targets, or a subelement selector is malformed for this operation. An
-admissible carrier with an unresolved target leaves the binder attributable and native; the
-decoder does not select a target by source order.
+`App::PropertyXLink` carrier with at most one link target, and an optional path from the target to
+the binder. The path names objects and ends in a point (`Binder.`). A duplicate `Context` carrier,
+another runtime type, multiple link targets, or a subelement selector that is no such path is
+malformed for this operation. An admissible carrier with an unresolved target leaves the binder
+attributable and native; the decoder does not select a target by source order. The feature arena
+keeps a binder whose context has a path native.
+
+`Placement` moves the copy of a SubShapeBinder, and the design link states it in `transform`. In
+two cases it does not move the copy. Below `_Version` 1, a relative binder that a group holds
+computes it, and the design does not state it. Where `Relative` is false and the binder copies one
+shape, it takes the place of that shape's own location, and the design states it as a native
+option. An absent `_Version` is 0.
 
 ShapeBinder `TraceSupport` is an exact `App::PropertyBool` carrier with absent value `false`.
 SubShapeBinder `Fuse`, `MakeFace`, `OffsetFill`, `OffsetOpenResult`, `OffsetIntersection`,
@@ -2077,6 +2085,9 @@ place for the stored value.
 
 | Operation | Keys in `native_options` | Keys in `source_settings`, case (b) |
 | --- | --- | --- |
+| Import | `FileName` (a), `format` (a): the format of its class, `step`, `iges`, or `brep` | |
+| Shape binder | `TraceSupport` (a) | |
+| Sub-shape binder | `Relative`, `Fuse`, `MakeFace`, `Offset`, `OffsetJoinType`, `OffsetFill`, `OffsetOpenResult`, `OffsetIntersection`, `BindCopyOnChange` (a), `Context` (a), a selection that names the object and the path, `BindMode` (a) where it is detached and has a support, and `Placement` (a) where it takes the place of a location | `ClaimChildren`, `PartialLoad` |
 | Extrusion | `FaceMakerClass` (field `loops`), `InnerWireTaper` (field `draft`) | |
 | Revolution, groove | `FaceMakerClass` (field `loops`), `FuseOrder` (a) | |
 | Loft | `AllowMultiFace` (a) | `Linearize` |

@@ -1704,29 +1704,159 @@ fn the_skew_of_a_cylinder_and_a_prism_is_stated() {
     }
 }
 
+const BOX_SUPPORT: &str = "<Property name=\"Support\" type=\"App::PropertyXLinkSubList\">\
+    <XLinkSubList count=\"1\"><XLink name=\"Box\" sub=\"\"/></XLinkSubList></Property>";
+
 #[test]
 fn the_placement_of_a_sub_shape_binder_moves_its_copy() {
-    let transform = |version: &str| {
-        let stored = [
-            property(
-                "Support",
-                "XLinkSubList",
-                "<XLinkSubList count=\"1\"><XLink name=\"Box\" sub=\"\"/></XLinkSubList>",
-            ),
-            placed("Placement", [5.0, 0.0, 0.0]),
-            version.to_owned(),
-        ]
-        .concat();
+    let binder = |controls: &str, members: &[&str]| {
+        let placement = placed("Placement", [5.0, 0.0, 0.0]);
+        let stored = [BOX_SUPPORT, &placement, controls].concat();
         let ir = document(&[
             ("Box", "Part::Box", &box_sizes()),
             ("Binder", "PartDesign::SubShapeBinder", &stored),
+            ("Body", "PartDesign::Body", &linked_list("Group", members)),
         ]);
-        operation(&ir, "Binder")["value"]["origin"]["transform"].clone()
+        operation(&ir, "Binder")["value"].clone()
     };
-    assert!(transform(&integer("_Version", "Integer", 3))
-        .to_string()
-        .contains("5.0"));
-    assert!(transform("").is_null());
+    let version = |version| integer("_Version", "Integer", version);
+    for (controls, members) in [
+        (version(3), &["Binder"][..]),
+        (version(3), &[][..]),
+        (String::new(), &[][..]),
+    ] {
+        let value = binder(&controls, members);
+        let transform = value["origin"]["transform"].to_string();
+        assert!(transform.contains("5.0"), "{controls} {members:?}");
+    }
+    for controls in [String::new(), version(0)] {
+        let value = binder(&controls, &["Binder"]);
+        assert!(value["origin"]["transform"].is_null(), "{controls}");
+        assert!(value["native_options"]["fcstd:Placement"].is_null());
+    }
+    let replaced = binder(&[version(3), boolean("Relative", false)].concat(), &[]);
+    assert!(replaced["origin"]["transform"].is_null());
+    assert_eq!(
+        replaced["native_options"]["fcstd:Placement"]["value"]["origin"]["x"],
+        json!(5.0)
+    );
+}
+
+#[test]
+fn a_sub_shape_binder_states_its_controls() {
+    let context = property("Context", "XLink", "<XLink name=\"Body\" sub=\"Binder.\"/>");
+    let stored = |offset: f64, on: bool| {
+        [
+            BOX_SUPPORT.to_owned(),
+            context.clone(),
+            float("Offset", "Float", offset),
+            integer("OffsetJoinType", "Enumeration", 2),
+            integer("BindMode", "Enumeration", 2),
+            integer("BindCopyOnChange", "Enumeration", 1),
+        ]
+        .into_iter()
+        .chain(
+            [
+                "Fuse",
+                "MakeFace",
+                "Relative",
+                "OffsetFill",
+                "OffsetOpenResult",
+                "OffsetIntersection",
+                "ClaimChildren",
+                "PartialLoad",
+            ]
+            .map(|name| boolean(name, on)),
+        )
+        .collect::<String>()
+    };
+    for (offset, on) in [(-2.5, true), (0.0, false)] {
+        let ir = document(&[
+            ("Box", "Part::Box", &box_sizes()),
+            ("Binder", "PartDesign::SubShapeBinder", &stored(offset, on)),
+            (
+                "Body",
+                "PartDesign::Body",
+                &linked_list("Group", &["Binder"]),
+            ),
+        ]);
+        let value = operation(&ir, "Binder")["value"].clone();
+        let options = &value["native_options"];
+        for name in [
+            "Fuse",
+            "MakeFace",
+            "Relative",
+            "OffsetFill",
+            "OffsetOpenResult",
+            "OffsetIntersection",
+        ] {
+            let option = &options[format!("fcstd:{name}")];
+            assert_eq!(option["kind"], json!("bool"), "{name}");
+            assert_eq!(option["value"]["value"], json!(on), "{name}");
+        }
+        for (name, number) in [
+            ("OffsetJoinType", 2),
+            ("BindMode", 2),
+            ("BindCopyOnChange", 1),
+        ] {
+            let option = &options[format!("fcstd:{name}")];
+            assert_eq!(option["value"]["value"], json!(number), "{name}");
+        }
+        assert_eq!(options["fcstd:Offset"]["kind"], json!("length"));
+        let context = &options["fcstd:Context"]["value"]["picks"]["value"][0];
+        assert_eq!(
+            context["native"]["value"]["value"],
+            json!("fcstd:native:object#Body.Binder.")
+        );
+        let settings = value["source_settings"].as_object().unwrap();
+        assert_eq!(
+            settings.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["fcstd:ClaimChildren", "fcstd:PartialLoad"]
+        );
+        assert!(feature(&ir, "Binder").unstated.is_some());
+    }
+}
+
+#[test]
+fn a_binder_states_no_control_the_file_does_not_store() {
+    let ir = document(&[
+        ("Box", "Part::Box", &box_sizes()),
+        ("Binder", "PartDesign::SubShapeBinder", BOX_SUPPORT),
+        (
+            "Shape",
+            "PartDesign::ShapeBinder",
+            &[
+                property(
+                    "Support",
+                    "LinkSubList",
+                    "<LinkSubList count=\"1\"><Link obj=\"Box\" sub=\"\"/></LinkSubList>",
+                ),
+                boolean("TraceSupport", false),
+            ]
+            .concat(),
+        ),
+        (
+            "Import",
+            "Part::ImportStep",
+            &property("FileName", "String", "<String value=\"a.step\"/>"),
+        ),
+    ]);
+    let value = |name| operation(&ir, name)["value"].clone();
+    assert_eq!(value("Binder")["native_options"], json!({}));
+    assert_eq!(value("Binder")["source_settings"], json!({}));
+    assert!(feature(&ir, "Binder").unstated.is_none());
+    assert_eq!(
+        value("Shape")["native_options"]["fcstd:TraceSupport"]["value"]["value"],
+        json!(false)
+    );
+    assert!(feature(&ir, "Shape").unstated.is_none());
+    let import = value("Import");
+    for (name, text) in [("FileName", "a.step"), ("format", "step")] {
+        assert_eq!(
+            import["native_options"][format!("fcstd:{name}")]["value"]["value"],
+            json!(text)
+        );
+    }
 }
 
 #[test]

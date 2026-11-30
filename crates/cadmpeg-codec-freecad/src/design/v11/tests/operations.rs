@@ -8,9 +8,10 @@ use super::{cadir_round_trip, decode, CORE_OPERATIONS, DESIGN_HISTORY};
 use crate::test_support::test_archive::{archive, archive_entries};
 
 #[test]
-fn native_features_keep_scalar_values_and_charge_what_a_link_has_no_place_for() {
+fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::StoredOrigin;
+    use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::design::options::{BlankText, NativeOption};
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
@@ -108,15 +109,25 @@ fn native_features_keep_scalar_values_and_charge_what_a_link_has_no_place_for() 
             ..
         }
     ));
+    for (name, keys) in [
+        (
+            "#Bind",
+            &["fcstd:Fuse", "fcstd:MakeFace", "fcstd:Offset"][..],
+        ),
+        ("#External", &[]),
+        ("#Import", &["fcstd:FileName", "fcstd:format"]),
+    ] {
+        let FeatureOperation::Stored { native_options, .. } = &feature(name).definition.operation
+        else {
+            panic!("stored {name}")
+        };
+        let stated = native_options.keys().map(CodecName::as_str);
+        assert_eq!(stated.collect::<Vec<_>>(), keys, "{name}");
+    }
     let omitted_code = crate::loss::FreecadLossCode::FeatureNativeValueOmitted
         .note("")
         .code;
-    for (name, missing) in [
-        ("#Base", "Unsupported"),
-        ("#Bind", "Fuse, Offset"),
-        ("#External", "binder support"),
-        ("#Import", "FileName"),
-    ] {
+    for (name, missing) in [("#Base", "Unsupported"), ("#External", "binder support")] {
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == omitted_code
                 && loss.message.contains(feature(name).id.as_str())

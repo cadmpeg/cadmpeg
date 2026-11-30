@@ -233,7 +233,7 @@ pub(super) fn project(
         | ReadOperation::Body(_)
         | ReadOperation::Stored => return None,
         ReadOperation::FeatureBase(source) => copy::base(source, stating, losses),
-        ReadOperation::Import(_) => copy::import(feature, stating, losses),
+        ReadOperation::Import(read) => copy::import(read, feature),
         ReadOperation::Refine(source) => copy::refine(source, stating, losses),
         ReadOperation::Reverse(source) => copy::reverse(source, stating, losses),
         ReadOperation::Binder(read) => copy::binder(read, feature, stating, losses),
