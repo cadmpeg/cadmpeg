@@ -72,12 +72,14 @@ fn offset_distance_mutation_preserves_the_previous_value_on_rejection() {
     let mut payload = OffsetSurfaceConstruction::try_new(
         support(),
         -2.0,
-        None,
-        None,
-        false,
-        OffsetExtension::Legacy {
-            flags: LegacyExtensionFlags::Absent {},
-            cache: None,
+        crate::geometry::surface_payloads::OffsetAsm {
+            u_sense: None,
+            v_sense: None,
+            linear_support_extension: Some(false),
+            extension: OffsetExtension::Legacy {
+                flags: LegacyExtensionFlags::Absent {},
+                cache: None,
+            },
         },
     )
     .unwrap();
@@ -89,10 +91,7 @@ fn offset_distance_mutation_preserves_the_previous_value_on_rejection() {
                 crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     previous.support().clone(),
                     replacement,
-                    *previous.u_sense(),
-                    *previous.v_sense(),
-                    previous.linear_support_extension(),
-                    previous.extension().to_raw(),
+                    previous.asm().expect("stated ASM form").to_raw(),
                 )
             })
         }
@@ -105,10 +104,7 @@ fn offset_distance_mutation_preserves_the_previous_value_on_rejection() {
             crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                 previous.support().clone(),
                 replacement,
-                *previous.u_sense(),
-                *previous.v_sense(),
-                previous.linear_support_extension(),
-                previous.extension().to_raw(),
+                previous.asm().expect("stated ASM form").to_raw(),
             )
         })
     }
@@ -134,8 +130,20 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         trailing_flags: Vec::new(),
     };
     let offset = |extension| {
-        OffsetSurfaceConstruction::try_new(support(), 1.0, None, None, false, extension).unwrap()
+        OffsetSurfaceConstruction::try_new(
+            support(),
+            1.0,
+            crate::geometry::surface_payloads::OffsetAsm {
+                u_sense: None,
+                v_sense: None,
+                linear_support_extension: None,
+                extension,
+            },
+        )
+        .unwrap()
     };
+    let neutral =
+        OffsetSurfaceConstruction::neutral(support(), crate::scalar::FiniteReal::new(1.0).unwrap());
     let legacy = offset(OffsetExtension::Legacy {
         flags: LegacyExtensionFlags::Enabled {
             secondary: true,
@@ -147,19 +155,37 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
         form: Box::new(form.clone()),
     });
 
+    let neutral_wire = json::to_value(&neutral).unwrap();
+    assert!(neutral_wire.get("asm").is_none());
+    assert!(neutral_wire.get("u_sense").is_none());
+    assert!(neutral_wire.get("linear_support_extension").is_none());
+    assert!(neutral_wire.get("extension").is_none());
     let legacy_wire = json::to_value(&legacy).unwrap();
+    assert!(legacy_wire["asm"].get("linear_support_extension").is_none());
     assert_eq!(
-        legacy_wire["extension"]["kind"],
+        legacy_wire["asm"]["extension"]["kind"],
         cadmpeg_core::json!("legacy")
     );
     assert_eq!(
-        legacy_wire["extension"]["flags"],
+        legacy_wire["asm"]["extension"]["flags"],
         cadmpeg_core::json!({"kind": "enabled", "secondary": true})
     );
     assert!(legacy_wire.get("extension_flags").is_none());
+    let mut null_asm = neutral_wire;
+    null_asm["asm"] = cadmpeg_core::json!(null);
+    let error = json::from_value::<OffsetSurfaceConstruction>(null_asm)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("asm"), "{error}");
+    let mut both_homes = legacy_wire.clone();
+    both_homes["cache"] = cadmpeg_core::json!({"fit_tolerance": 1.0e-5});
+    let error = json::from_value::<OffsetSurfaceConstruction>(both_homes)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("fit tolerance"), "{error}");
     let revision_wire = json::to_value(&revision).unwrap();
     assert_eq!(
-        revision_wire["extension"]["kind"],
+        revision_wire["asm"]["extension"]["kind"],
         cadmpeg_core::json!("revision")
     );
     assert!(revision_wire.get("extension_flags").is_none());
@@ -174,8 +200,8 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
     );
 
     let mut legacy_with_form = legacy_wire;
-    legacy_with_form["extension"]["flags"] = cadmpeg_core::json!({"kind": "absent"});
-    legacy_with_form["extension"]["form"] = json::to_value(&form).unwrap();
+    legacy_with_form["asm"]["extension"]["flags"] = cadmpeg_core::json!({"kind": "absent"});
+    legacy_with_form["asm"]["extension"]["form"] = json::to_value(&form).unwrap();
     let error = json::from_value::<OffsetSurfaceConstruction>(legacy_with_form)
         .unwrap_err()
         .to_string();
@@ -199,7 +225,7 @@ fn an_offset_extension_layout_carries_only_the_keys_its_own_arm_owns() {
     }
 
     let mut short_run = revision_wire;
-    short_run["extension"]["form"]["flags"] = cadmpeg_core::json!([true, true, true]);
+    short_run["asm"]["extension"]["form"]["flags"] = cadmpeg_core::json!([true, true, true]);
     let error = json::from_value::<OffsetSurfaceConstruction>(short_run)
         .unwrap_err()
         .to_string();
@@ -1017,11 +1043,13 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
         OffsetSurfaceConstruction::try_new(
             support(),
             1.0,
-            None,
-            None,
-            false,
-            OffsetExtension::Revision {
-                form: Box::new(offset_form(fields)),
+            crate::geometry::surface_payloads::OffsetAsm {
+                u_sense: None,
+                v_sense: None,
+                linear_support_extension: None,
+                extension: OffsetExtension::Revision {
+                    form: Box::new(offset_form(fields)),
+                },
             },
         )
     };
@@ -1689,9 +1717,10 @@ fn revolution_refusals_name_the_cache_form_first_then_each_interval() {
 fn a_legacy_offset_from_admitted_parts_matches_its_raw_admission() {
     use crate::scalar::FiniteReal;
 
-    for (distance, u_sense, v_sense, linear) in
-        [(-2.0, None, None, false), (0.0, Some(1), Some(-1), true)]
-    {
+    for (distance, u_sense, v_sense, linear) in [
+        (-2.0, None, None, Some(false)),
+        (0.0, Some(1), Some(-1), Some(true)),
+    ] {
         let flags = LegacyExtensionFlags::Enabled {
             secondary: true,
             tertiary: None,
@@ -1709,10 +1738,12 @@ fn a_legacy_offset_from_admitted_parts_matches_its_raw_admission() {
             OffsetSurfaceConstruction::try_new(
                 support(),
                 distance,
-                u_sense,
-                v_sense,
-                linear,
-                OffsetExtension::Legacy { flags, cache: None },
+                crate::geometry::surface_payloads::OffsetAsm {
+                    u_sense,
+                    v_sense,
+                    linear_support_extension: linear,
+                    extension: OffsetExtension::Legacy { flags, cache: None },
+                },
             ),
             Ok(built)
         );

@@ -2313,14 +2313,9 @@ pub(super) fn append_freeform_surface_pools(
             ProceduralSurface::new(
                 procedural_id,
                 ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                         carrier_ids[carrier].clone(),
                         offset.distance,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        None,
                     ),
                 ),
                 Some(RecordBounds::from_corners(offset.u_range, offset.v_range)),
@@ -2834,14 +2829,9 @@ fn append_resolved_consolidated_surface_curves(
                         let _attached = ir.geometry.add_procedural_surface(&procedural_owner_id, ProceduralSurface::new(
                                 procedural_id,
                                 ProceduralSurfaceDefinition::Offset(
-                                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                                         support,
                                         *offset,
-                                        None,
-                                        None,
-                                        false,
-                                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                                        None,
                                     ),
                                 ),
                                 None,

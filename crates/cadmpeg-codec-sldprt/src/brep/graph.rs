@@ -1075,14 +1075,9 @@ fn emit_offset_surface(
         u64_from_index(offset.offset),
         Some("00_3c"),
     );
-    let payload = cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+    let payload = cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
         support,
         offset.distance,
-        None,
-        None,
-        false,
-        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-        None,
     );
     let procedural = ProceduralSurface::new(
         construction.clone(),

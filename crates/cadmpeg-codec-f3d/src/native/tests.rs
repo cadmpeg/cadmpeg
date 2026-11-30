@@ -1109,8 +1109,8 @@ fn generated_revision_offset_surface_round_trips() {
     let u_sense = definition_payload.u_sense();
     let v_sense = definition_payload.v_sense();
     let extension = definition_payload.extension();
-    assert_eq!((*u_sense, *v_sense), (None, None));
-    let cadmpeg_ir::geometry::OffsetExtension::Revision { form } = extension else {
+    assert_eq!((u_sense, v_sense), (None, None));
+    let Some(cadmpeg_ir::geometry::OffsetExtension::Revision { form }) = extension else {
         panic!("expected revision offset extension")
     };
     assert_eq!(form.flags, [false, true, false, false]);
@@ -1151,8 +1151,11 @@ fn generated_parameterized_revision_offset_surface_round_trips() {
     else {
         panic!("expected offset surface construction")
     };
-    let extension = &definition_payload.extension().to_raw();
-    let cadmpeg_ir::geometry::OffsetExtension::Revision { form } = extension else {
+    let extension = definition_payload
+        .extension()
+        .expect("stated ASM form")
+        .to_raw();
+    let cadmpeg_ir::geometry::OffsetExtension::Revision { form } = &extension else {
         panic!("expected revision form")
     };
     assert!(form.cache.parameterization().is_some());

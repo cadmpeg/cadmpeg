@@ -617,11 +617,10 @@ fn generated_offset_spline_surfaces_decode_and_write_source_less() {
         let distance = definition_payload.distance();
         let u_sense = definition_payload.u_sense();
         let v_sense = definition_payload.v_sense();
-        let _ = definition_payload.linear_support_extension();
         let extension = definition_payload.extension();
         assert_eq!(distance.get(), -12.5);
-        assert_eq!((*u_sense, *v_sense), (Some(3), Some(-4)));
-        let cadmpeg_ir::geometry::OffsetExtension::Legacy { flags, .. } = extension else {
+        assert_eq!((u_sense, v_sense), (Some(3), Some(-4)));
+        let Some(cadmpeg_ir::geometry::OffsetExtension::Legacy { flags, .. }) = extension else {
             panic!("expected legacy offset extension")
         };
         assert_eq!(*flags, expected_flags);
@@ -659,10 +658,10 @@ fn generated_offset_spline_surfaces_decode_and_write_source_less() {
         let v_sense = definition_payload.v_sense();
         let extension = definition_payload.extension();
         assert_eq!(
-            (distance.get(), *u_sense, *v_sense),
+            (distance.get(), u_sense, v_sense),
             (-12.5, Some(3), Some(-4))
         );
-        let cadmpeg_ir::geometry::OffsetExtension::Legacy { flags, .. } = extension else {
+        let Some(cadmpeg_ir::geometry::OffsetExtension::Legacy { flags, .. }) = extension else {
             panic!("expected legacy offset extension")
         };
         assert_eq!(*flags, expected_flags);

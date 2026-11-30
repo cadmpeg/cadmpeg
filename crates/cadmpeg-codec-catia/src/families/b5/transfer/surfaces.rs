@@ -792,14 +792,9 @@ pub(super) fn emit_surfaces(
             ProceduralSurface::new(
                 procedural_id,
                 ProceduralSurfaceDefinition::Offset(
-                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                    cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                         support.clone(),
                         offset.distance,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        None,
                     ),
                 ),
                 Some(record_bounds),

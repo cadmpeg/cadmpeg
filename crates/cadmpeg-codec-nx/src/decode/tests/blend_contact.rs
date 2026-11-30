@@ -608,12 +608,14 @@ fn periodic_surface_lookup_rejects_a_cyclic_offset_graph() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surfaces[1 - side].clone(),
                     1.0,
-                    Some(0),
-                    Some(0),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
+                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                        u_sense: Some(0),
+                        v_sense: Some(0),
+                        linear_support_extension: Some(false),
+                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
+                        },
                     },
                 )
                 .unwrap(),
@@ -1227,12 +1229,14 @@ fn reverse_blend_contact_transfers_a_boundary_sample_to_its_support() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         support.clone(),
                         1.0,
-                        None,
-                        None,
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
+                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                            u_sense: None,
+                            v_sense: None,
+                            linear_support_extension: Some(false),
+                            extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                                cache: None,
+                            },
                         },
                     )
                     .unwrap(),

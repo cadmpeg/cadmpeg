@@ -1474,12 +1474,14 @@ mod route_tests {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surface_id,
                     2.0,
-                    Some(1),
-                    Some(1),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
+                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                        u_sense: Some(1),
+                        v_sense: Some(1),
+                        linear_support_extension: Some(false),
+                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
+                        },
                     },
                 )
                 .map(|admitted_payload| {
@@ -1543,12 +1545,14 @@ mod route_tests {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         surface_id(index + 1),
                         2.0,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            cache: None,
+                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                            u_sense: Some(1),
+                            v_sense: Some(1),
+                            linear_support_extension: Some(false),
+                            extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                                flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                                cache: None,
+                            },
                         },
                     )
                     .expect("valid offset fixture");

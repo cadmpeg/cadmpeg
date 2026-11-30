@@ -554,7 +554,14 @@ fn emit_carrier_surface(
                 };
                 ProceduralSurfaceDefinition::Offset(
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                        support_id, distance, u_sense, v_sense, false, extension,
+                        support_id,
+                        distance,
+                        cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                            u_sense,
+                            v_sense,
+                            linear_support_extension: None,
+                            extension,
+                        },
                     )
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 )

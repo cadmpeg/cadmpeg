@@ -6318,14 +6318,8 @@ fn append_text_surface(
                 transfer,
             )?;
             let admitted_payload =
-                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
-                    basis_id,
-                    *distance,
-                    None,
-                    None,
-                    false,
-                    cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    None,
+                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
+                    basis_id, *distance,
                 );
             let procedural_id: SurfaceId = id.clone();
             let construction_id: ProceduralSurfaceId =

@@ -635,7 +635,63 @@ impl TryFrom<RevolutionSurfaceConstructionWire> for RevolutionSurfaceConstructio
     }
 }
 
+/// ASM offset record: senses, the linear-strip flag, and the extension.
+///
+/// A reader of an ASM offset record is what fills this. `None` on a flag
+/// means that record did not state it. A stated false stays false.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+pub struct OffsetAsm<R = f64> {
+    /// Native U parameter-direction sense enum, when the record carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub u_sense: Option<i64>,
+    /// Native V parameter-direction sense enum, when the record carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v_sense: Option<i64>,
+    /// Whether the support continues as ruled linear strips outside its
+    /// active NURBS rectangle, when the record states that fact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linear_support_extension: Option<bool>,
+    /// Legacy conditional extension flags or the revision-gated form.
+    pub extension: OffsetExtension<R>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct OffsetAsmWire {
+    /// Native U parameter-direction sense enum, when the record carries it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_u_sense"
+    )]
+    u_sense: Option<i64>,
+    /// Native V parameter-direction sense enum, when the record carries it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_v_sense"
+    )]
+    v_sense: Option<i64>,
+    /// Whether the support continues as ruled linear strips outside its
+    /// active NURBS rectangle, when the record states that fact.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_linear_support_extension"
+    )]
+    linear_support_extension: Option<bool>,
+    /// Legacy conditional extension flags or the revision-gated form.
+    extension: OffsetExtension,
+}
+
 /// Admitted offset surface parameters.
+///
+/// `asm` is present only when a reader took an ASM offset record. A fit
+/// tolerance stated without that record is `cache`. Stating both is refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "OffsetSurfaceConstructionWire"))]
@@ -645,25 +701,20 @@ pub struct OffsetSurfaceConstruction {
     support: SurfaceId,
     /// Signed offset distance, in document length units.
     distance: FiniteReal,
-    /// Native U parameter-direction sense enum, when carried.
+    /// Solved-cache fit contract stated apart from an ASM offset record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_u_sense"
+        deserialize_with = "deserialize_cache"
     )]
-    u_sense: Option<i64>,
-    /// Native V parameter-direction sense enum, when carried.
+    cache: Option<LegacyCache>,
+    /// ASM offset record, when a reader took one.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_v_sense"
+        deserialize_with = "deserialize_offset_asm"
     )]
-    v_sense: Option<i64>,
-    /// Whether the support continues as ruled linear strips outside its
-    /// active NURBS rectangle.
-    linear_support_extension: bool,
-    /// Legacy conditional extension flags or the revision-gated form.
-    extension: OffsetExtension<FiniteReal>,
+    asm: Option<OffsetAsm<FiniteReal>>,
 }
 
 #[derive(Deserialize)]
@@ -674,25 +725,20 @@ struct OffsetSurfaceConstructionWire {
     support: SurfaceId,
     /// Signed offset distance, in document length units.
     distance: f64,
-    /// Native U parameter-direction sense enum, when carried.
+    /// Solved-cache fit contract stated apart from an ASM offset record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_u_sense"
+        deserialize_with = "deserialize_cache"
     )]
-    u_sense: Option<i64>,
-    /// Native V parameter-direction sense enum, when carried.
+    cache: Option<LegacyCache>,
+    /// ASM offset record, when a reader took one.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_v_sense"
+        deserialize_with = "deserialize_offset_asm"
     )]
-    v_sense: Option<i64>,
-    /// Whether the support continues as ruled linear strips outside its
-    /// active NURBS rectangle.
-    linear_support_extension: bool,
-    /// Legacy conditional extension flags or the revision-gated form.
-    extension: OffsetExtension,
+    asm: Option<OffsetAsmWire>,
 }
 
 impl OffsetSurfaceConstruction {
@@ -705,57 +751,71 @@ impl OffsetSurfaceConstruction {
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
         super::legacy_cache::write_revision_form_tolerance(
-            match &mut self.extension {
-                OffsetExtension::Revision { form } => Some(&mut form.cache),
-                OffsetExtension::Legacy { .. } => None,
+            match &mut self.asm {
+                Some(OffsetAsm {
+                    extension: OffsetExtension::Revision { form },
+                    ..
+                }) => Some(&mut form.cache),
+                _ => None,
             },
             write,
         )
     }
 
-    /// Admit the construction parameters.
+    /// Admit an offset that states an ASM record.
     pub fn try_new(
         support: SurfaceId,
         distance: f64,
-        u_sense: Option<i64>,
-        v_sense: Option<i64>,
-        linear_support_extension: bool,
-        extension: OffsetExtension,
+        asm: OffsetAsm,
     ) -> Result<Self, ProceduralGeometryError> {
-        let extension = extension.admit().ok_or(ProceduralGeometryError::Payload(
-            "Offset.extension is invalid",
-        ))?;
+        let asm = asm
+            .admit()
+            .ok_or(ProceduralGeometryError::Payload("Offset.asm is invalid"))?;
         Ok(Self {
             support,
             distance: FiniteReal::new(distance).ok_or(ProceduralGeometryError::Payload(
                 "Offset.distance is not finite",
             ))?,
-            u_sense,
-            v_sense,
-            linear_support_extension,
-            extension,
+            cache: None,
+            asm: Some(asm),
         })
     }
-    /// Build an offset with a legacy extension from admitted parts. The
-    /// distance type states finiteness, and a legacy extension has no
-    /// condition of its own, so nothing is checked.
+
+    /// An offset whose source stated no ASM record and no fit tolerance.
+    #[must_use]
+    pub const fn neutral(support: SurfaceId, distance: FiniteReal) -> Self {
+        Self {
+            support,
+            distance,
+            cache: None,
+            asm: None,
+        }
+    }
+
+    /// Build an offset that states a legacy ASM extension. The distance type
+    /// states finiteness, and a legacy extension has no condition of its own,
+    /// so nothing is checked. The fit tolerance on that extension is the
+    /// record's own cache, not the construction cache.
     #[must_use]
     pub const fn legacy(
         support: SurfaceId,
         distance: FiniteReal,
         u_sense: Option<i64>,
         v_sense: Option<i64>,
-        linear_support_extension: bool,
+        linear_support_extension: Option<bool>,
         flags: super::LegacyExtensionFlags,
         cache: Option<LegacyCache>,
     ) -> Self {
         Self {
             support,
             distance,
-            u_sense,
-            v_sense,
-            linear_support_extension,
-            extension: OffsetExtension::Legacy { flags, cache },
+            cache: None,
+            asm: Some(OffsetAsm {
+                u_sense,
+                v_sense,
+                linear_support_extension,
+                extension: OffsetExtension::Legacy { flags, cache },
+            }),
         }
     }
     /// Return the support.
@@ -766,35 +826,84 @@ impl OffsetSurfaceConstruction {
     pub fn distance(&self) -> FiniteReal {
         self.distance
     }
-    /// Return the u sense.
-    pub fn u_sense(&self) -> &Option<i64> {
-        &self.u_sense
+    /// Return the ASM record, when one was stated.
+    pub fn asm(&self) -> Option<&OffsetAsm<FiniteReal>> {
+        self.asm.as_ref()
     }
-    /// Return the v sense.
-    pub fn v_sense(&self) -> &Option<i64> {
-        &self.v_sense
+    /// Return the u sense the ASM record stated.
+    pub fn u_sense(&self) -> Option<i64> {
+        self.asm.as_ref().and_then(|asm| asm.u_sense)
     }
-    /// Return whether the support extends as ruled linear strips.
-    pub fn linear_support_extension(&self) -> bool {
-        self.linear_support_extension
+    /// Return the v sense the ASM record stated.
+    pub fn v_sense(&self) -> Option<i64> {
+        self.asm.as_ref().and_then(|asm| asm.v_sense)
     }
-    /// Return the extension.
-    pub fn extension(&self) -> &OffsetExtension<FiniteReal> {
-        &self.extension
+    /// Return the linear-strip flag the ASM record stated.
+    pub fn linear_support_extension(&self) -> Option<bool> {
+        self.asm
+            .as_ref()
+            .and_then(|asm| asm.linear_support_extension)
+    }
+    /// Return the extension the ASM record stated.
+    pub fn extension(&self) -> Option<&OffsetExtension<FiniteReal>> {
+        self.asm.as_ref().map(|asm| &asm.extension)
+    }
+}
+
+impl OffsetAsm {
+    /// The record with an admitted extension.
+    pub(super) fn admit(self) -> Option<OffsetAsm<FiniteReal>> {
+        Some(OffsetAsm {
+            u_sense: self.u_sense,
+            v_sense: self.v_sense,
+            linear_support_extension: self.linear_support_extension,
+            extension: self.extension.admit()?,
+        })
+    }
+}
+
+impl OffsetAsm<FiniteReal> {
+    /// The record with a raw extension.
+    #[must_use]
+    pub fn to_raw(&self) -> OffsetAsm {
+        OffsetAsm {
+            u_sense: self.u_sense,
+            v_sense: self.v_sense,
+            linear_support_extension: self.linear_support_extension,
+            extension: self.extension.to_raw(),
+        }
     }
 }
 
 impl TryFrom<OffsetSurfaceConstructionWire> for OffsetSurfaceConstruction {
     type Error = ProceduralGeometryError;
     fn try_from(wire: OffsetSurfaceConstructionWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.support,
-            wire.distance,
-            wire.u_sense,
-            wire.v_sense,
-            wire.linear_support_extension,
-            wire.extension,
-        )
+        if wire.cache.is_some() && wire.asm.is_some() {
+            return Err(ProceduralGeometryError::Payload(
+                "an offset states a fit tolerance and an ASM form",
+            ));
+        }
+        let asm = wire
+            .asm
+            .map(|asm| {
+                OffsetAsm {
+                    u_sense: asm.u_sense,
+                    v_sense: asm.v_sense,
+                    linear_support_extension: asm.linear_support_extension,
+                    extension: asm.extension,
+                }
+                .admit()
+                .ok_or(ProceduralGeometryError::Payload("Offset.asm is invalid"))
+            })
+            .transpose()?;
+        Ok(Self {
+            support: wire.support,
+            distance: FiniteReal::new(wire.distance).ok_or(ProceduralGeometryError::Payload(
+                "Offset.distance is not finite",
+            ))?,
+            cache: wire.cache,
+            asm,
+        })
     }
 }
 
@@ -2640,21 +2749,37 @@ impl ExactSurfacePayload {
 }
 
 impl OffsetSurfaceConstruction {
-    /// Solved-cache fit contract the legacy extension states.
+    /// Solved-cache fit contract stated apart from a revision form.
+    ///
+    /// The construction cache is that contract when no ASM record was stated.
+    /// A legacy ASM extension carries its own cache. A document does not state
+    /// both.
     #[must_use]
     pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        match &self.extension {
-            OffsetExtension::Legacy { cache, .. } => *cache,
-            OffsetExtension::Revision { .. } => None,
+        if self.cache.is_some() {
+            return self.cache;
+        }
+        match &self.asm {
+            Some(OffsetAsm {
+                extension: OffsetExtension::Legacy { cache, .. },
+                ..
+            }) => *cache,
+            _ => None,
         }
     }
 
-    /// Mutable legacy solved-cache slot, absent when the revision extension
-    /// states the tolerance instead.
+    /// Mutable legacy solved-cache slot.
+    ///
+    /// A neutral offset writes the construction cache. A legacy ASM extension
+    /// writes the cache inside that record. A revision form states none.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        match &mut self.extension {
-            OffsetExtension::Legacy { cache, .. } => Some(LegacyCacheSlot::Optional(cache)),
-            OffsetExtension::Revision { .. } => None,
+        match &mut self.asm {
+            Some(OffsetAsm {
+                extension: OffsetExtension::Legacy { cache, .. },
+                ..
+            }) => Some(LegacyCacheSlot::Optional(cache)),
+            Some(_) => None,
+            None => Some(LegacyCacheSlot::Optional(&mut self.cache)),
         }
     }
 }
@@ -2735,6 +2860,12 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_u_sense, i64, "u_sense");
 cadmpeg_core::named_optional_field!(deserialize_v_sense, i64, "v_sense");
+cadmpeg_core::named_optional_field!(
+    deserialize_linear_support_extension,
+    bool,
+    "linear_support_extension"
+);
+cadmpeg_core::named_optional_field!(deserialize_offset_asm, OffsetAsmWire, "asm");
 cadmpeg_core::named_optional_field!(
     deserialize_subset_surface_construction_u_sense,
     bool,

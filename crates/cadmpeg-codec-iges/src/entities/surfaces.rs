@@ -3336,18 +3336,12 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         let admitted_payload =
-            cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
+            cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                 support_id,
-                signed_distance,
-                Some(0),
-                Some(0),
-                false,
-                cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                    flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    cache: None,
-                },
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?;
+                cadmpeg_ir::scalar::FiniteReal::new(signed_distance).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("offset distance is not finite")
+                })?,
+            );
         let procedural = ProceduralSurface::new(
             crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
             ProceduralSurfaceDefinition::Offset(admitted_payload),

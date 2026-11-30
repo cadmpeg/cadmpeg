@@ -5,7 +5,7 @@ use super::{
     AxisRevolutionSurfaceConstruction, BlendSurfacePayload, CompoundLoftSurfacePayload,
     CompoundSurfacePayload, DeformableSurfacePayload, ExactSurfacePayload,
     ExtrusionSurfaceConstruction, G2BlendSurfacePayload, LawSurfacePayload,
-    LinearSweepSurfaceConstruction, LoftLayout, LoftSurfacePayload, NetSurfacePayload,
+    LinearSweepSurfaceConstruction, LoftLayout, LoftSurfacePayload, NetSurfacePayload, OffsetAsm,
     OffsetSurfaceConstruction, OrderedOptionalRange, ParallelOffsetSurfaceConstruction,
     RevolutionSurfaceConstruction, ScaledCompoundLoftSurfacePayload, SkinSurfacePayload,
     SubSurfaceConstruction, SubsetSurfaceConstruction, SumSurfaceConstruction, SweepSurfacePayload,
@@ -28,7 +28,8 @@ rewrite_enum!(LoftLayout<R>, [R]; {
 });
 rewrite_record!(LoftSurfacePayload, []; {sections, parameters, layout});
 rewrite_record!(NetSurfacePayload, []; {construction, cache});
-rewrite_record!(OffsetSurfaceConstruction, []; {support, distance, u_sense, v_sense, linear_support_extension, extension});
+rewrite_record!(OffsetAsm<R>, [R]; {u_sense, v_sense, linear_support_extension, extension});
+rewrite_record!(OffsetSurfaceConstruction, []; {support, distance, cache, asm});
 rewrite_scalar!(OrderedOptionalRange);
 rewrite_record!(ParallelOffsetSurfaceConstruction, []; {support, distance, self_intersect});
 rewrite_record!(RevolutionSurfaceConstruction, []; {directrix, axis_origin, axis_direction, angular_interval, angular_parameter_interval, parameter_interval, transposed, cache});

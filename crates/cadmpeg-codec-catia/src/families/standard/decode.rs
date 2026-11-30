@@ -2545,14 +2545,9 @@ fn try_decode_standard_population(
                     "object_stream_b5_03_30",
                     carrier_object_id,
                     ProceduralSurfaceDefinition::Offset(
-                        cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                        cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                             support_id,
                             distance,
-                            None,
-                            None,
-                            false,
-                            cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                            None,
                         ),
                     ),
                     Exactness::Derived,

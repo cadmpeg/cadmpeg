@@ -1208,9 +1208,23 @@ fn native_procedural_surface_definition(
         ProceduralSurfaceDefinition::Offset(definition_payload) => {
             let support = definition_payload.support();
             let distance = definition_payload.distance();
-            let u_sense = definition_payload.u_sense();
-            let v_sense = definition_payload.v_sense();
-            let extension = &definition_payload.extension().to_raw();
+            let raw_asm = definition_payload
+                .asm()
+                .map(cadmpeg_ir::geometry::surface_payloads::OffsetAsm::to_raw);
+            let unstated;
+            let extension = match &raw_asm {
+                Some(asm) => &asm.extension,
+                None => {
+                    // The Fusion record still carries senses and an extension.
+                    // Zero and an absent legacy extension are that record when
+                    // the source stated no ASM offset.
+                    unstated = cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: None,
+                    };
+                    &unstated
+                }
+            };
             {
                 let support = target
                     .geometry
@@ -1252,15 +1266,19 @@ fn native_procedural_surface_definition(
                         legacy_extension_flag_run(*flags)
                     }
                 };
-                let u_sense = (*u_sense).ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "source-less F3D offset surface requires a U sense".into(),
-                    )
+                let u_sense = raw_asm.as_ref().map_or(Ok(0), |asm| {
+                    asm.u_sense.ok_or_else(|| {
+                        CodecError::NotImplemented(
+                            "source-less F3D offset surface requires a U sense".into(),
+                        )
+                    })
                 })?;
-                let v_sense = (*v_sense).ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "source-less F3D offset surface requires a V sense".into(),
-                    )
+                let v_sense = raw_asm.as_ref().map_or(Ok(0), |asm| {
+                    asm.v_sense.ok_or_else(|| {
+                        CodecError::NotImplemented(
+                            "source-less F3D offset surface requires a V sense".into(),
+                        )
+                    })
                 })?;
                 native_surface_base(bytes, "spline")?;
                 bytes.push(0x0f);

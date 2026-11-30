@@ -340,8 +340,8 @@ impl ProceduralSurfaceDefinition {
             }
             Self::Sum(payload) => payload.revision_form().map(|form| &form.cache),
             Self::Offset(payload) => match payload.extension() {
-                OffsetExtension::Revision { form } => Some(&form.cache),
-                OffsetExtension::Legacy { .. } => None,
+                Some(OffsetExtension::Revision { form }) => Some(&form.cache),
+                _ => None,
             },
             Self::Loft(payload) => payload.revision_cache(),
             Self::RevisionCompoundLoft { construction } => Some(&construction.cache),

@@ -1187,7 +1187,7 @@ fn complete_support_uv_wave(
                         )
                         .is_some_and(|procedural| match procedural.definition() {
                             ProceduralSurfaceDefinition::Offset(matched_payload) => {
-                                matched_payload.linear_support_extension()
+                                matched_payload.linear_support_extension().unwrap_or(true)
                             }
                             _ => false,
                         }),

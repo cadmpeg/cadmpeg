@@ -880,14 +880,9 @@ pub(super) fn try_decode_geometry(
             );
             annotations.derived(&procedural_id, "definition")?;
             let admitted_payload =
-                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::legacy(
+                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
                     support,
                     offset.state.distance(),
-                    None,
-                    None,
-                    true,
-                    cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    None,
                 );
             let mut definition = ProceduralSurfaceDefinition::Offset(admitted_payload);
             if let Some(tolerance) = cache_fit_tolerance {

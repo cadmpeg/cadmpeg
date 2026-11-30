@@ -62,12 +62,14 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support.clone(),
                     30.0,
-                    Some(0),
-                    Some(0),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
+                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                        u_sense: Some(0),
+                        v_sense: Some(0),
+                        linear_support_extension: Some(false),
+                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
+                        },
                     },
                 )
                 .unwrap(),
@@ -137,13 +139,12 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
             {
                 let replacement = true;
                 edit::replace(definition_payload, |previous| {
+                    let mut asm = previous.asm().expect("stated ASM form").to_raw();
+                    asm.linear_support_extension = Some(replacement);
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         previous.support().clone(),
                         previous.distance().get(),
-                        *previous.u_sense(),
-                        *previous.v_sense(),
-                        replacement,
-                        previous.extension().to_raw(),
+                        asm,
                     )
                 })
                 .unwrap();
@@ -160,13 +161,12 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
             {
                 let replacement = false;
                 edit::replace(definition_payload, |previous| {
+                    let mut asm = previous.asm().expect("stated ASM form").to_raw();
+                    asm.linear_support_extension = Some(replacement);
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         previous.support().clone(),
                         previous.distance().get(),
-                        *previous.u_sense(),
-                        *previous.v_sense(),
-                        replacement,
-                        previous.extension().to_raw(),
+                        asm,
                     )
                 })
                 .unwrap();
@@ -177,10 +177,7 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         previous.support().clone(),
                         replacement,
-                        *previous.u_sense(),
-                        *previous.v_sense(),
-                        previous.linear_support_extension(),
-                        previous.extension().to_raw(),
+                        previous.asm().expect("stated ASM form").to_raw(),
                     )
                 })
             }
@@ -223,12 +220,14 @@ fn cyclic_offset_supports_are_not_parameterization_equivalent() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surfaces[1 - index].clone(),
                     30.0,
-                    Some(0),
-                    Some(0),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
+                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                        u_sense: Some(0),
+                        v_sense: Some(0),
+                        linear_support_extension: Some(false),
+                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
+                        },
                     },
                 )
                 .expect("offset construction"),

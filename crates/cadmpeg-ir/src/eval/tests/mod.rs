@@ -1105,13 +1105,13 @@ fn recursive_offsets_use_exact_support_normals_at_large_parameters() {
     ir.geometry.procedural_surfaces = vec![
         procedural_surface! {
             id: first_construction,
-            definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(support_id, 2.0, None, None, false, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+            definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(support_id, crate::scalar::FiniteReal::new(2.0).unwrap())),
             cache_fit_tolerance: None,
             record_bounds: None,
         },
         procedural_surface! {
             id: second_construction,
-            definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(first_id, -5.0, None, None, false, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+            definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(first_id, crate::scalar::FiniteReal::new(-5.0).unwrap())),
             cache_fit_tolerance: None,
             record_bounds: None,
         },
@@ -1201,7 +1201,7 @@ fn linear_offset_support_extension_uses_the_boundary_tangent_plane() {
     ];
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction,
-        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(support_id, 0.0, None, None, true, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(support_id, 0.0, crate::geometry::surface_payloads::OffsetAsm { u_sense: None, v_sense: None, linear_support_extension: Some(true), extension: OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None } }).unwrap()),
         cache_fit_tolerance: None,
         record_bounds: None,
     });
@@ -1265,7 +1265,7 @@ fn offset_uses_the_nurbs_carrier_normal_orientation() {
     ];
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction,
-        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(support_id, 2.0, None, None, false, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+        definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(support_id, crate::scalar::FiniteReal::new(2.0).unwrap())),
         cache_fit_tolerance: None,
         record_bounds: None,
     });
@@ -1324,7 +1324,7 @@ fn offset_of_reversed_subset_uses_the_local_surface_normal() {
     ir.geometry
         .add_procedural_surface(&offset_id, procedural_surface! {
                 id: offset_construction,
-                definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(subset_id, 2.0, None, None, false, OffsetExtension::Legacy { flags: LegacyExtensionFlags::Absent {}, cache: None }).unwrap()),
+                definition: ProceduralSurfaceDefinition::Offset(crate::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(subset_id, crate::scalar::FiniteReal::new(2.0).unwrap())),
                 cache_fit_tolerance: None,
                 record_bounds: None,
             })

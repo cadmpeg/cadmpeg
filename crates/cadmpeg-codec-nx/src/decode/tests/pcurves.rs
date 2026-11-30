@@ -1586,15 +1586,17 @@ fn saved_offset_cache_retains_its_procedural_lineage() {
             cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                 support.clone(),
                 4.0,
-                Some(0),
-                Some(0),
-                false,
-                cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                    flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    cache: Some(
-                        cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.0)
-                            .expect("fit tolerance"),
-                    ),
+                cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                    u_sense: Some(0),
+                    v_sense: Some(0),
+                    linear_support_extension: Some(false),
+                    extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                        cache: Some(
+                            cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.0)
+                                .expect("fit tolerance"),
+                        ),
+                    },
                 },
             )
             .unwrap(),
@@ -1735,12 +1737,14 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support,
                     1.0,
-                    Some(0),
-                    Some(0),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
+                    cadmpeg_ir::geometry::surface_payloads::OffsetAsm {
+                        u_sense: Some(0),
+                        v_sense: Some(0),
+                        linear_support_extension: Some(false),
+                        extension: cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
+                            cache: None,
+                        },
                     },
                 )
                 .unwrap(),
