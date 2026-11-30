@@ -156,7 +156,6 @@ pub fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
         native_ref: None,
     }];
     ir.design.features.push(Feature {
-        unstated: None,
         id,
         name: Some(key.into()),
         suppressed: None,
@@ -168,6 +167,7 @@ pub fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
         },
         placement: None,
         component: None,
+        unstated: None,
         native_ref: None,
     });
 }

@@ -463,8 +463,12 @@ pub(super) struct UserParameter<'a> {
     pub(super) record: &'a crate::records::parameters::DesignParameter,
     pub(super) family_discriminator: crate::records::parameters::DesignParameterDiscriminator,
     pub(super) source_ordinal: u32,
+    pub(super) name: &'a str,
     pub(super) expression: &'a str,
     pub(super) evaluated: f64,
+    /// The design comment, where it differs from the record. `None` keeps
+    /// the record's comment.
+    pub(super) comment: Option<&'a str>,
 }
 
 /// The document parameters as Design records whose tails name the parameter
@@ -480,8 +484,10 @@ pub(super) fn encode_document_parameters(
         record: parameter,
         family_discriminator,
         source_ordinal,
+        name,
         expression,
         evaluated,
+        comment,
     } in parameters
     {
         if !parameter_indices.insert(parameter.record_index)
@@ -501,7 +507,10 @@ pub(super) fn encode_document_parameters(
         out.extend_from_slice(&[0; 11]);
         out.extend_from_slice(&family_discriminator.code().to_le_bytes());
         out.push(0);
-        native_lp_utf16(&mut out, parameter.comment().unwrap_or_default())?;
+        native_lp_utf16(
+            &mut out,
+            comment.unwrap_or_else(|| parameter.comment().unwrap_or_default()),
+        )?;
         out.extend_from_slice(&source_ordinal.to_le_bytes());
         out.push(0);
         native_lp_utf16(&mut out, expression)?;
@@ -513,7 +522,7 @@ pub(super) fn encode_document_parameters(
         } else {
             out.extend_from_slice(&0u32.to_le_bytes());
         }
-        native_lp_utf16(&mut out, parameter.name())?;
+        native_lp_utf16(&mut out, name)?;
         out.extend_from_slice(&evaluated.to_le_bytes());
         out.extend_from_slice(&[0, 1]);
         out.extend_from_slice(&collection_record_index.to_le_bytes());

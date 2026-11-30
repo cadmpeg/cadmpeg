@@ -115,9 +115,12 @@ fn a_polygonal_surface_maps_its_vertices_and_scales_its_deflection_by_the_larges
         );
     }
     assert_eq!(placed.triangles(), polygonal(&source).triangles());
+    let deflection = placed
+        .chordal_deflection()
+        .expect("the source records a deflection")
+        .get();
     assert!(
-        (placed.chordal_deflection().get() - DEFLECTION * SHEAR_STRETCH).abs() <= PLACED,
-        "the deflection {} is not scaled by the largest stretch",
-        placed.chordal_deflection().get()
+        (deflection - DEFLECTION * SHEAR_STRETCH).abs() <= PLACED,
+        "the deflection {deflection} is not scaled by the largest stretch"
     );
 }

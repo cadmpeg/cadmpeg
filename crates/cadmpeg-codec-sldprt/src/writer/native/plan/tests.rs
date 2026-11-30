@@ -327,7 +327,7 @@ fn the_configuration_takes_the_active_configuration_name() {
             unstated: None,
             id: ConfigurationId::mint(format!("synthetic:test:configuration#{name}")).expect("id"),
             scope: ir.design.scopes[0].definition.clone(),
-            name: name.into(),
+            name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
             position: None,
             parent: None,
             comment: None,

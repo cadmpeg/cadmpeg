@@ -235,7 +235,7 @@ fn a_pcurve_with_no_native_form_is_omitted_and_the_face_written() {
 }
 
 #[test]
-fn configurations_without_native_design_records_are_dropped_by_name() {
+fn configurations_only_in_the_old_arena_are_not_named() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/golden/fixtures/design_configuration.f3d"
@@ -247,12 +247,17 @@ fn configurations_without_native_design_records_are_dropped_by_name() {
     let (mut ir, _, _) = decoded.into_parts();
     ir.source = None;
     ir.native = cadmpeg_ir::native::Native::default();
+    assert!(ir.design.scopes.is_empty());
+    assert!(ir.design.configurations.is_empty());
     let configuration = ir.model.configurations[0].id.to_string();
-    assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterConfigurationOmitted.kind().to_string(),
-        &configuration,
+    let (report, _) = write(&ir);
+    assert!(
+        report.losses.iter().all(|loss| {
+            loss.code.to_string() != F3dLossCode::WriterConfigurationOmitted.kind().to_string()
+                && !loss.message.contains(&configuration)
+        }),
+        "{:#?}",
+        report.losses
     );
 }
 

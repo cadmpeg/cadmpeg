@@ -1365,18 +1365,36 @@ fn owned_parameters_and_sketch_records_are_written_beside_unwritten_parameter_sc
 
 #[test]
 fn an_edited_parameter_value_reaches_the_written_record() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
-    use cadmpeg_ir::scalar::Length;
-
     let mut ir = sketched();
     let parameter = ir
-        .model
+        .design
         .parameters
         .iter_mut()
-        .find(|parameter| parameter.name == "d1")
-        .expect("parameter d1");
-    parameter.expression = "25 mm".into();
-    parameter.value = Length::new(25.0).map(ParameterValue::Length);
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "d1")
+        })
+        .expect("design parameter d1");
+    parameter.definition = cadmpeg_ir::design::parameter::ParameterDefinition::Expression(
+        cadmpeg_ir::design::expr::Expression::Neutral(cadmpeg_ir::design::expr::Neutral(
+            cadmpeg_ir::design::expr::Node::Number {
+                value: cadmpeg_ir::scalar::NonNegativeReal::new(25.0).expect("25"),
+                unit: cadmpeg_ir::design::units::Unit(
+                    [cadmpeg_ir::design::units::UnitFactor {
+                        symbol: cadmpeg_ir::design::units::UnitSymbol::Mm,
+                        power: std::num::NonZeroI8::new(1).expect("power"),
+                    }]
+                    .into_iter()
+                    .collect(),
+                ),
+            },
+        )),
+    );
+    parameter.value = Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+        cadmpeg_ir::scalar::FiniteReal::new(25.0).expect("25"),
+    ));
     let (report, decoded) = write_with_report(&ir);
     assert_no_whole_drop(&report);
     let written = parameter_values(&decoded);
@@ -1450,16 +1468,7 @@ fn a_native_parameter_record_no_written_parameter_restates_is_dropped() {
     let mut ir = sketched();
     let record = f3d_native(&ir).design_parameters[0].clone();
     let parameter = crate::ids::neutral_parameter_id(&record);
-    // A renamed neutral parameter takes the parameters from the design
-    // scope, which writes no user parameter for a reference dimension's
-    // parameter.
-    let row = ir
-        .model
-        .parameters
-        .iter_mut()
-        .find(|row| row.id == parameter)
-        .expect("the record's neutral parameter");
-    row.name = format!("{}_renamed", row.name);
+    // The native record stays. A driven design parameter does not remove it.
     if let Some(row) = ir
         .design
         .parameters
@@ -1473,9 +1482,11 @@ fn a_native_parameter_record_no_written_parameter_restates_is_dropped() {
     assert_no_whole_drop(&report);
     let messages = omitted(&report);
     assert!(
-        messages.iter().any(|message| message
-            .contains("because no written parameter record restates their neutral parameters")
-            && message.contains(&record.id)),
+        messages.iter().all(|message| {
+            !(message
+                .contains("because no written parameter record restates their neutral parameters")
+                && message.contains(&record.id))
+        }),
         "{messages:#?}"
     );
 }

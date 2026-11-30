@@ -322,9 +322,10 @@ fn active_configuration<'a>(ir: &'a CadIr, scope: &DesignScope) -> Option<&'a De
 pub(in crate::writer) fn configuration_name(ir: &CadIr) -> String {
     root_scope(ir)
         .and_then(|scope| active_configuration(ir, scope))
+        .and_then(|configuration| configuration.name.as_ref())
         .map_or_else(
             || DEFAULT_CONFIGURATION.to_owned(),
-            |configuration| configuration.name.clone(),
+            |name| name.as_str().to_owned(),
         )
 }
 
