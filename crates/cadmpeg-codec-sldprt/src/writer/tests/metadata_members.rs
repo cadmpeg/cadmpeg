@@ -182,7 +182,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
     let (decoded, original) = shared_member();
     let native = sldprt_native(decoded.ir());
     let lane = &native.feature_input_lanes[0];
-    let renames = [crate::history::write::features::FeatureInputRename {
+    let renames = [crate::writer::patch::FeatureInputRename {
         lane: lane.id.clone(),
         name_index: 0,
         value: cadmpeg_core::nonblank_literal!("RenamedSketchLong1"),
@@ -942,16 +942,9 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             .unwrap();
         assert_eq!(selected.name.as_deref(), Some("Saved"));
         assert_eq!(selected.source_index, indexed.then_some(0));
-        let source_intent = crate::writer::active_configuration_intent(&source);
-        let mut indexed = source.clone();
-        crate::writer::assign_configuration_indices(&mut indexed.model.configurations).unwrap();
         if selected.source_index.is_none() {
             assert!(selected.bodies.is_none());
         }
-        assert_eq!(
-            crate::writer::active_configuration_intent(&indexed),
-            source_intent
-        );
         edit_radius(&mut decoded.ir_mut());
         let mut unchanged = Vec::new();
         crate::test_support::plan_inherited_write(
@@ -985,12 +978,12 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         if rename {
             decoded
                 .ir_mut()
-                .model
+                .design
                 .configurations
                 .iter_mut()
-                .find(|configuration| configuration.active)
+                .find(|configuration| configuration.id == selected.id)
                 .unwrap()
-                .name = Some("RenamedSaved".into());
+                .name = "RenamedSaved".into();
             let mut renamed = Vec::new();
             crate::test_support::plan_inherited_write(
                 decoded.ir(),
