@@ -9,6 +9,7 @@ use crate::decode::feature_history::dimensions::{
 use crate::decode::feature_history::outputs::{
     evaluated_sweep_body_kind, evaluated_sweep_output_bodies,
 };
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::geometry::section_circle_geometry;
 use crate::decode::sketch::radii::resolved_section_radii;
 use crate::decode::sketch_transfer::constraints::{
@@ -27,10 +28,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-    SketchId,
-};
+use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,15 +67,9 @@ fn sketch_curve_references_require_a_materialized_curve() {
     )
     .expect("valid section frame");
     let sketch = SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture");
-    let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-        start: Point2::new(0.0, 0.0),
-        end: Point2::new(2.0, 0.0),
-    })
-    .expect("valid test fixture");
-    let point = SketchGeometry::try_from(SketchGeometryDefinition::Point {
-        position: Point2::new(1.0, 2.0),
-    })
-    .expect("valid test fixture");
+    let line = SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 0.0))
+        .expect("valid test fixture");
+    let point = SectionGeometry::point(Point2::new(1.0, 2.0)).expect("valid test fixture");
 
     assert_eq!(
         placed_sketch_curve_ref(Some(&transform), &sketch, 3, &line),
@@ -141,10 +133,10 @@ fn placed_extrusion_arc_defines_cylinder() {
     assert_eq!(
         placed_section_geometry_curve(
             &transform,
-            &SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(3.0, -4.0),
-                radius: Length::new(2.0).expect("finite length fixture"),
-            })
+            &SectionGeometry::circle(
+                Point2::new(3.0, -4.0),
+                Length::new(2.0).expect("finite length fixture")
+            )
             .expect("valid test fixture"),
         ),
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
@@ -638,10 +630,10 @@ fn dimension_identity_includes_its_feature_definition() {
                 .collect::<Vec<_>>()[0],
         ),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(1.0, 2.0),
-                radius: Length::new(5.0).expect("finite length fixture"),
-            })
+            SectionGeometry::circle(
+                Point2::new(1.0, 2.0),
+                Length::new(5.0).expect("finite length fixture")
+            )
             .expect("valid test fixture")
         )
     );

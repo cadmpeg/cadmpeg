@@ -10,6 +10,7 @@ use super::round::unique_positive_length;
 use super::selections::feature_result_edge_ids_by_feature;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_core::text::NonBlankString;
@@ -32,7 +33,7 @@ const EPS_OFFSET_AGREEMENT: f64 = 1.0e-9;
 
 pub(in super::super) fn filled_surface_feature_definition(
     scan: &ContainerScan,
-    ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
     feature_id: u32,
 ) -> IrFeatureDefinition {
     let sketch = match unique_feature_profile_definition(
@@ -45,10 +46,10 @@ pub(in super::super) fn filled_surface_feature_definition(
     };
     let boundary = sketch
         .filter(|sketch| {
-            ir.model
-                .sketches
+            source_carriers
+                .sections()
                 .iter()
-                .any(|candidate| candidate.id == *sketch)
+                .any(|section| section.id == *sketch)
         })
         .map_or(
             SurfaceBoundary::Edges(EdgeSelection::Unresolved),

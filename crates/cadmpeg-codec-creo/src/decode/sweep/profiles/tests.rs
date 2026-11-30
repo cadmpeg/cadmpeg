@@ -1,41 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::document::CadIr;
+use crate::decode::section::test_support::{carriers, entity, forward, section};
+use crate::decode::section::{SectionCurve, SectionEntity, SectionGeometry};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry,
-    SketchGeometryDefinition, SketchId, SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 const EPS_WIDE_NURBS_AREA: f64 = 1.0e-12;
 const EPS_QUARTER_CIRCLE_SEAM: f64 = 1.0e-12;
 
-fn sketch(id: &SketchId, entity: &SketchEntityId) -> Sketch {
-    Sketch {
-        id: id.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![SketchEntityUse {
-            entity: entity.clone(),
-            reversed: false,
-        }]])
-        .expect("valid test fixture"),
-        native_ref: None,
-    }
-}
-
-fn line_entity(id: &SketchEntityId, sketch: &SketchId, end: [f64; 2]) -> SketchEntity {
-    SketchEntity::new(
-        id.clone(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(0.0, 0.0),
-            end: Point2::new(end[0], end[1]),
-        })
-        .expect("valid test fixture"),
+fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
+    entity(
+        id,
+        SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(end[0], end[1]))
+            .expect("valid test fixture"),
     )
 }
 
@@ -140,15 +118,14 @@ fn connected_profile_vertices_read_line_endpoints() {
     let sketch_id = SketchId::mint("creo:model:sketch#71").expect("identity grammar");
     let entity_id =
         SketchEntityId::mint("creo:featdefs:sketch_entity#71:1").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    ir.model.sketches.push(sketch(&sketch_id, &entity_id));
-    ir.model
-        .sketch_entities
-        .push(line_entity(&entity_id, &sketch_id, [1.0, 0.0]));
-    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carriers = carriers(section(
+        &sketch_id,
+        vec![line_entity(&entity_id, [1.0, 0.0])],
+        vec![vec![forward(&entity_id)]],
+    ));
     assert_eq!(
         crate::decode::with_service_context(|ctx| {
-            super::connected_sketch_profile_vertices(ctx, &ir, &carriers, &sketch_id)
+            super::connected_sketch_profile_vertices(ctx, &carriers, &sketch_id)
                 .map(std::iter::Iterator::collect::<Vec<_>>)
         })
         .expect("find the connected sketch profile vertices"),
@@ -157,46 +134,39 @@ fn connected_profile_vertices_read_line_endpoints() {
 }
 
 #[test]
-fn source_sketch_geometry_drives_profile_analysis_after_millimeter_admission() {
+fn stored_section_geometry_drives_profile_analysis() {
     let sketch_id = SketchId::mint("creo:model:sketch#8").expect("identity grammar");
     let entity_id =
         SketchEntityId::mint("creo:featdefs:sketch_entity#8:1").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    ir.model.sketches.push(sketch(&sketch_id, &entity_id));
-    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::new(
-        cadmpeg_ir::scalar::PositiveReal::new(25.4),
-    );
-    carriers
-        .admit_sketch_entities(
-            &mut ir,
-            vec![SketchEntity::new(
-                entity_id,
-                sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(1.0, 0.0),
-                    radius: cadmpeg_ir::scalar::Length::new(2.0).expect("finite source radius"),
-                })
-                .expect("source circle"),
-            )],
+    let stored = entity(
+        &entity_id,
+        SectionGeometry::circle(
+            Point2::new(1.0, 0.0),
+            cadmpeg_ir::scalar::Length::new(2.0).expect("finite source radius"),
         )
-        .expect("entity admission");
-    let SketchGeometryDefinition::Circle { center, radius } =
-        ir.model.sketch_entities[0].geometry.definition()
-    else {
-        panic!("admitted entity changed family");
+        .expect("source circle"),
+    );
+    let mut inches = section(&sketch_id, Vec::new(), vec![vec![forward(&entity_id)]]);
+    inches.curves.push(
+        SectionCurve::read(stored, cadmpeg_ir::scalar::PositiveReal::new(25.4))
+            .expect("millimetre reading"),
+    );
+    let SectionGeometry::Circle { center, radius } = &inches.curves[0].millimetres else {
+        panic!("millimetre reading changed family");
     };
     assert_eq!(center.u, 25.4);
     assert_eq!(radius.get(), 50.8);
+    let carriers = carriers(inches);
     assert_eq!(
         crate::decode::with_service_context(|ctx| super::connected_sketch_profile_vertices(
-            ctx, &ir, &carriers, &sketch_id
+            ctx, &carriers, &sketch_id
         )
         .map(std::iter::Iterator::collect::<Vec<_>>))
         .expect("find the connected sketch profile vertices"),
         vec![(0, vec![[3.0, 0.0]])]
     );
     let profiles = crate::decode::with_service_context(|ctx| {
-        super::resolved_sketch_profiles(ctx, &ir, &carriers, &sketch_id, 1)
+        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
     })
     .expect("resolve the sketch profiles")
     .expect("source profile");
@@ -224,16 +194,13 @@ fn resolved_nurbs_profile_keeps_closed_source_geometry() {
         false,
     )
     .expect("closed source NURBS");
-    let mut ir = CadIr::empty();
-    ir.model.sketches.push(sketch(&sketch_id, &entity_id));
-    ir.model.sketch_entities.push(SketchEntity::new(
-        entity_id,
-        sketch_id.clone(),
-        SketchGeometry::nurbs(nurbs),
+    let carriers = carriers(section(
+        &sketch_id,
+        vec![entity(&entity_id, SectionGeometry::Nurbs { curve: nurbs })],
+        vec![vec![forward(&entity_id)]],
     ));
-    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let profiles = crate::decode::with_service_context(|ctx| {
-        super::resolved_sketch_profiles(ctx, &ir, &carriers, &sketch_id, 1)
+        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
     })
     .expect("resolve the sketch profiles")
     .expect("closed source profile");
@@ -247,19 +214,18 @@ fn resolved_profile_reads_closed_circle() {
     let sketch_id = SketchId::mint("creo:model:sketch#73").expect("identity grammar");
     let entity_id =
         SketchEntityId::mint("creo:featdefs:sketch_entity#73:1").expect("identity grammar");
-    let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-        center: Point2::new(1.0, 0.0),
-        radius: cadmpeg_ir::scalar::Length::new(2.0).expect("finite radius"),
-    })
+    let geometry = SectionGeometry::circle(
+        Point2::new(1.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(2.0).expect("finite radius"),
+    )
     .expect("source circle");
-    let mut ir = CadIr::empty();
-    ir.model.sketches.push(sketch(&sketch_id, &entity_id));
-    ir.model
-        .sketch_entities
-        .push(SketchEntity::new(entity_id, sketch_id.clone(), geometry));
-    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carriers = carriers(section(
+        &sketch_id,
+        vec![entity(&entity_id, geometry)],
+        vec![vec![forward(&entity_id)]],
+    ));
     let profiles = crate::decode::with_service_context(|ctx| {
-        super::resolved_sketch_profiles(ctx, &ir, &carriers, &sketch_id, 1)
+        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
     })
     .expect("resolve the sketch profiles")
     .expect("closed circle profile");
@@ -278,8 +244,8 @@ fn forward_arc_sweep_reduces_a_wide_finite_angle_interval() {
 
 #[test]
 fn nurbs_profile_area_uses_finite_gauss_samples_on_a_wide_domain() {
-    let geometry = SketchGeometry::nurbs(
-        PcurveNurbs::from_lanes(
+    let geometry = SectionGeometry::Nurbs {
+        curve: PcurveNurbs::from_lanes(
             1,
             vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
             vec![Point2::new(1.0, 0.0), Point2::new(1.0, 1.0)],
@@ -287,7 +253,7 @@ fn nurbs_profile_area_uses_finite_gauss_samples_on_a_wide_domain() {
             false,
         )
         .expect("wide finite sketch NURBS"),
-    );
+    };
     let area = crate::decode::with_service_context(|ctx| {
         super::nurbs_profile_signed_area_twice(ctx, &geometry, false)
     })
@@ -301,21 +267,21 @@ fn profile_joins_reject_duplicate_sketch_ids() {
     let sketch_id = SketchId::mint("creo:model:sketch#7".to_string()).expect("valid test fixture");
     let entity_id = SketchEntityId::mint("creo:featdefs:sketch_entity#7:1".to_string())
         .expect("valid test fixture");
-    let mut ir = CadIr::empty();
-    ir.model.sketches.extend([
-        sketch(&sketch_id, &entity_id),
-        sketch(&sketch_id, &entity_id),
-    ]);
-    ir.model
-        .sketch_entities
-        .push(line_entity(&entity_id, &sketch_id, [1.0, 0.0]));
+    let row = || {
+        section(
+            &sketch_id,
+            vec![line_entity(&entity_id, [1.0, 0.0])],
+            vec![vec![forward(&entity_id)]],
+        )
+    };
+    let mut carriers = carriers(row());
+    carriers
+        .admit_section(&mut cadmpeg_ir::document::CadIr::empty(), row())
+        .expect("section admission");
 
     assert!(
         crate::decode::with_service_context(|ctx| super::connected_sketch_profile_vertices(
-            ctx,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            &sketch_id
+            ctx, &carriers, &sketch_id
         )
         .map(std::iter::Iterator::collect::<Vec<_>>))
         .expect("find the connected sketch profile vertices")
@@ -323,11 +289,7 @@ fn profile_joins_reject_duplicate_sketch_ids() {
     );
     assert!(
         crate::decode::with_service_context(|ctx| super::resolved_sketch_profiles(
-            ctx,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            &sketch_id,
-            1
+            ctx, &carriers, &sketch_id, 1
         ))
         .expect("resolve the sketch profiles")
         .is_none()
@@ -339,19 +301,18 @@ fn profile_joins_reject_duplicate_sketch_entity_ids() {
     let sketch_id = SketchId::mint("creo:model:sketch#7".to_string()).expect("valid test fixture");
     let entity_id = SketchEntityId::mint("creo:featdefs:sketch_entity#7:1".to_string())
         .expect("valid test fixture");
-    let mut ir = CadIr::empty();
-    ir.model.sketches.push(sketch(&sketch_id, &entity_id));
-    ir.model.sketch_entities.extend([
-        line_entity(&entity_id, &sketch_id, [1.0, 0.0]),
-        line_entity(&entity_id, &sketch_id, [0.0, 1.0]),
-    ]);
+    let carriers = carriers(section(
+        &sketch_id,
+        vec![
+            line_entity(&entity_id, [1.0, 0.0]),
+            line_entity(&entity_id, [0.0, 1.0]),
+        ],
+        vec![vec![forward(&entity_id)]],
+    ));
 
     assert!(
         crate::decode::with_service_context(|ctx| super::connected_sketch_profile_vertices(
-            ctx,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            &sketch_id
+            ctx, &carriers, &sketch_id
         )
         .map(std::iter::Iterator::collect::<Vec<_>>))
         .expect("find the connected sketch profile vertices")
@@ -359,11 +320,7 @@ fn profile_joins_reject_duplicate_sketch_entity_ids() {
     );
     assert!(
         crate::decode::with_service_context(|ctx| super::resolved_sketch_profiles(
-            ctx,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            &sketch_id,
-            1
+            ctx, &carriers, &sketch_id, 1
         ))
         .expect("resolve the sketch profiles")
         .is_none()
@@ -404,12 +361,12 @@ fn circular_pcurve_quarter_circle_spans_quarter_turn() {
 #[test]
 fn extrusion_cap_pcurve_wraps_an_arc_stored_beyond_one_turn() {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
-    let arc = SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-        center: Point2::new(0.0, 0.0),
-        radius: cadmpeg_ir::scalar::Length::new(1.0).expect("finite length fixture"),
-        start_angle: cadmpeg_ir::scalar::Angle::new(0.0).expect("finite angle fixture"),
-        end_angle: cadmpeg_ir::scalar::Angle::new(TAU + FRAC_PI_2).expect("finite angle fixture"),
-    })
+    let arc = SectionGeometry::arc(
+        Point2::new(0.0, 0.0),
+        cadmpeg_ir::scalar::Length::new(1.0).expect("finite length fixture"),
+        cadmpeg_ir::scalar::Angle::new(0.0).expect("finite angle fixture"),
+        cadmpeg_ir::scalar::Angle::new(TAU + FRAC_PI_2).expect("finite angle fixture"),
+    )
     .expect("valid test fixture");
     for (reversed, start, end) in [
         (false, [1.0, 0.0], [0.0, 1.0]),
@@ -545,11 +502,8 @@ fn overflowing_profile_area_is_not_validated() {
     let edge = |start: [f64; 2], end: [f64; 2]| {
         super::ProfileEntity::new(
             &ctx,
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
-            })
-            .expect("finite sketch line"),
+            SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                .expect("finite sketch line"),
             false,
         )
         .expect("construct the profile entity")
@@ -679,16 +633,18 @@ fn resolved_profile_nurbs_copy_keeps_knots_and_poles() {
             false,
         )
         .expect("curve");
-        let mut ir = CadIr::empty();
-        ir.model.sketches.push(sketch(&sketch_id, &entity_id));
-        ir.model.sketch_entities.push(SketchEntity::new(
-            entity_id,
-            sketch_id.clone(),
-            SketchGeometry::nurbs(curve.clone()),
+        let carriers = carriers(section(
+            &sketch_id,
+            vec![entity(
+                &entity_id,
+                SectionGeometry::Nurbs {
+                    curve: curve.clone(),
+                },
+            )],
+            vec![vec![forward(&entity_id)]],
         ));
-        let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
         let profiles = crate::decode::with_service_context(|ctx| {
-            super::resolved_sketch_profiles(ctx, &ir, &carriers, &sketch_id, 1)
+            super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
         })
         .expect("service")
         .expect("profile");
