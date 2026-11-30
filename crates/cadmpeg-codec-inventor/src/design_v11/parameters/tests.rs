@@ -1,30 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 
-fn parameter(name: &str, text: &str, number: Option<f64>) -> LegacyParameter {
-    LegacyParameter {
-        product_definition: None,
+fn parameter(name: &str, text: &str, number: Option<f64>) -> ReadParameter {
+    ReadParameter {
         id: ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id"),
         owner: None,
-        ordinal: 0,
+        source_ordinal: 0,
+        closure_ordinal: 0,
         name: name.into(),
         expression: text.into(),
-        display: None,
-        value: number.and_then(Length::new).map(LegacyValue::Length),
-        dependencies: DistinctMembers::default(),
-        properties: BTreeMap::default(),
-        pmi: None,
-        native_ref: Some(format!("inventor:record:parameter#{name}")),
+        dependencies: Vec::new(),
+        dimension: PmDcUnitDimension::Length,
+        number: number.and_then(FiniteReal::new),
+        symbol: None,
+        native_ref: format!("inventor:record:parameter#{name}"),
     }
 }
 
-fn project_parameters(parameters: &[LegacyParameter]) -> CadIr {
+fn project_parameters(parameters: &[ReadParameter]) -> CadIr {
     let mut ir = root_part_ir();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -164,43 +163,8 @@ fn ambiguous_sign_and_modulo_stay_source() {
 
 #[test]
 fn declared_unit_joins_native_parameter_and_unit_records() {
-    use crate::design::PmDcUnitPayload;
-    use crate::pmdc::PmDcReference;
-    use crate::record_identity::{Located, RecordTypeId};
-
-    let (mut raw, mut legacy) = crate::feature::fillet::tests::parameter(
-        0,
-        LegacyValue::Length(Length::new(25.4).expect("length")),
-    );
-    raw.edit(|payload| payload.unit = PmDcReference::from_packed(2));
-    legacy.expression = "1 in".into();
-    let make_unit = |ordinal, kind| {
-        let payload: PmDcUnitPayload = json::from_value(cadmpeg_core::json!({
-            "save_version_major":29, "header_value":0, "header_id":0, "kind":kind
-        }))
-        .expect("unit payload");
-        Located::new(
-            payload,
-            RecordTypeId::from_bytes(crate::pmdc::inventor_id(1)),
-            raw.identity.segment_token.clone(),
-            ordinal,
-        )
-    };
-    let units = [
-        make_unit(
-            1,
-            cadmpeg_core::json!({
-                "form":"definition", "numerators":[PmDcReference::from_packed(3)], "numerator_metadata":[0,0],
-                "denominators":[], "denominator_metadata":null, "visible":true, "derived":PmDcReference::from_packed(0)
-            }),
-        ),
-        make_unit(
-            2,
-            cadmpeg_core::json!({
-                "form":"base", "dimension":"length", "symbol":"in", "scale_to_internal":2.54, "magnitude":1.0, "factor":1.0
-            }),
-        ),
-    ];
+    let mut read = parameter("length", "1 in", Some(25.4));
+    read.symbol = Some("in".into());
     let mut ir = root_part_ir();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -208,12 +172,8 @@ fn declared_unit_joins_native_parameter_and_unit_records() {
     project(
         &ctx,
         &mut ir,
-        &[legacy],
-        super::super::ParameterRecords {
-            parameters: &[raw],
-            units: &units,
-            tables: &[],
-        },
+        &[read],
+        super::super::ParameterRecords::default(),
     )
     .expect("projection");
     assert_eq!(ir.design.parameters[0].unit, unit("in"));
@@ -256,9 +216,27 @@ fn a_parameter_is_placed_by_its_table_member_list() {
     use crate::record_identity::{Located, RecordTypeId};
     use crate::test_support::sheet_metal::list;
 
-    let length = || LegacyValue::Length(Length::new(1.0).expect("length"));
+    let length = || {
+        cadmpeg_ir::features::parameters::ParameterValue::Length(Length::new(1.0).expect("length"))
+    };
     let (first, first_legacy) = crate::feature::fillet::tests::parameter(4, length());
     let (second, second_legacy) = crate::feature::fillet::tests::parameter(5, length());
+    let read = |raw: &crate::design::PmDcParameter,
+                legacy: &cadmpeg_ir::features::parameters::DesignParameter| {
+        ReadParameter {
+            id: legacy.id.clone(),
+            owner: legacy.owner.clone(),
+            source_ordinal: legacy.ordinal,
+            closure_ordinal: legacy.ordinal,
+            name: legacy.name.clone(),
+            expression: legacy.expression.clone(),
+            dependencies: Vec::new(),
+            dimension: PmDcUnitDimension::Length,
+            number: Some(FiniteReal::new(1.0).expect("cache")),
+            symbol: None,
+            native_ref: raw.id(),
+        }
+    };
     let table = |ordinal, members: &[u32]| {
         let payload: PmDcParameterTablePayload = json::from_value(cadmpeg_core::json!({
             "save_version_major": 29, "header_value": 0, "header_id": 0,
@@ -276,7 +254,7 @@ fn a_parameter_is_placed_by_its_table_member_list() {
     };
     let positions = |tables: &[_]| {
         let mut ir = root_part_ir();
-        let admitted = [first_legacy.clone(), second_legacy.clone()];
+        let admitted = [read(&first, &first_legacy), read(&second, &second_legacy)];
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -286,7 +264,6 @@ fn a_parameter_is_placed_by_its_table_member_list() {
             &admitted,
             super::super::ParameterRecords {
                 parameters: &[first.clone(), second.clone()],
-                units: &[],
                 tables,
             },
         )

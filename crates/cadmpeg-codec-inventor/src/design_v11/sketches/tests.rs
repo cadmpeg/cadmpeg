@@ -79,20 +79,97 @@ fn add_entity(ir: &mut CadIr, name: &str, geometry: Geometry, construction: bool
     );
 }
 
+fn read_entity(entity: &cadmpeg_ir::sketches::SketchEntity) -> crate::sketch::read::ReadEntity {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition as Definition;
+    let curve = match entity.geometry.definition() {
+        Definition::Point { position } => {
+            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(*position))
+        }
+        Definition::Line { start, end } => {
+            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Line {
+                start: *start,
+                end: *end,
+            })
+        }
+        Definition::Circle { center, radius } => {
+            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Circle {
+                center: *center,
+                radius: *radius,
+            })
+        }
+        Definition::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => crate::sketch::read::ReadCurve::geometric(PlanarCurve::Arc {
+            center: *center,
+            radius: *radius,
+            start: *start_angle,
+            end: *end_angle,
+        }),
+        Definition::Nurbs { curve } => {
+            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(curve.clone()))
+        }
+        Definition::Native { native_kind } => {
+            crate::sketch::read::ReadCurve::native(native_kind.clone())
+        }
+        _ => panic!("fixture geometry has no planar curve"),
+    };
+    crate::sketch::read::ReadEntity {
+        id: entity.id().clone(),
+        sketch: entity.sketch.clone(),
+        curve,
+        construction: entity.construction,
+        native_ref: entity.native_ref.clone(),
+        endpoint_refs: entity.endpoint_refs.clone(),
+    }
+}
+
+fn reads_of(
+    sketches: &[cadmpeg_ir::sketches::Sketch],
+    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    constraints: &[cadmpeg_ir::sketches::SketchConstraint],
+) -> crate::sketch::read::SketchReads {
+    let kinds = BTreeMap::new();
+    crate::sketch::read::SketchReads {
+        sketches: sketches
+            .iter()
+            .map(|sketch| crate::sketch::read::ReadSketch {
+                id: sketch.id.clone(),
+                name: sketch.name.clone(),
+                frame: sketch
+                    .placement
+                    .resolved()
+                    .and_then(|(origin, normal, u_axis)| {
+                        crate::sketch::read::frame_value(origin, normal, u_axis)
+                    }),
+                native_ref: sketch.native_ref.clone(),
+            })
+            .collect(),
+        entities: entities.iter().map(read_entity).collect(),
+        constraints: constraints
+            .iter()
+            .map(|constraint| crate::sketch::read::ReadConstraint {
+                design: super::constraints::project(constraint, &kinds, entities),
+                loss: super::constraints::loss(constraint, &kinds),
+            })
+            .collect(),
+    }
+}
+
 fn run(ir: &mut CadIr) {
     let model = ir.model.clone();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    crate::design_v11::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
-    project(
-        &ctx,
-        ir,
+    let reads = reads_of(
         &model.sketches,
         &model.sketch_entities,
         &model.sketch_constraints,
-    )
-    .expect("sketches");
+    );
+    crate::design_v11::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
+    project(&ctx, ir, &reads).expect("sketches");
     crate::design_v11::datums::project(&ctx, ir).expect("datums");
     assert_eq!(ir.model, model);
     assert_eq!(
@@ -533,7 +610,8 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
             .with_endpoint_refs(vec!["shared-start".into(), "shared-end".into()])
         })
         .collect::<Vec<_>>();
-    let roles = endpoint_roles(&entities);
+    let reads = entities.iter().map(read_entity).collect::<Vec<_>>();
+    let roles = endpoint_roles(&reads);
     for (index, sketch) in sketches.iter().enumerate() {
         assert_eq!(
             roles_at(

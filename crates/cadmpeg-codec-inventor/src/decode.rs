@@ -1792,16 +1792,14 @@ fn decode_container<'a>(
         }
     }
     if document_kind == DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
-        let stated: crate::design_v11::Stated<'_> = match projected.as_ref() {
-            Some(projected) => crate::design_v11::Stated {
+        let reads = match projected.as_ref() {
+            Some(projected) => crate::design_v11::Reads {
                 parameters: projected.parameters.as_slice(),
-                sketches: projected.sketches.sketches.as_slice(),
-                entities: projected.sketches.entities.as_slice(),
-                constraints: projected.sketches.constraints.as_slice(),
+                sketches: &projected.sketches.reads,
             },
             // A container delivery never ran the record read. Design then
             // states no parameters and no sketches.
-            None => crate::design_v11::Stated::EMPTY,
+            None => crate::design_v11::Reads::EMPTY,
         };
         project_layer(ctx, "inventor", &mut ir, &mut losses, |ir, losses| {
             crate::design_v11::project(
@@ -1811,10 +1809,9 @@ fn decode_container<'a>(
                 &sketch_inventory,
                 crate::design_v11::ParameterRecords {
                     parameters: &design_inventory.parameters,
-                    units: &design_inventory.units,
                     tables: &design_inventory.parameter_tables,
                 },
-                stated,
+                reads,
                 losses,
             )?;
             crate::design_v11::evaluations::project(
@@ -1912,7 +1909,7 @@ struct UnresolvedDesign {
 /// The record read of parameters and sketches, kept beside the arena fill.
 struct ProjectedDesign {
     unresolved: UnresolvedDesign,
-    parameters: Vec<cadmpeg_ir::features::parameters::DesignParameter>,
+    parameters: Vec<crate::design::ReadParameter>,
     sketches: crate::sketch::SketchProjection,
 }
 
@@ -1931,8 +1928,8 @@ fn project_design(
     let scopes = crate::design::parameter_scopes(design)?;
     let parameters =
         crate::design::project_parameters(ctx, design, &scopes, &mut admitted_entities)?;
-    let sketches = crate::sketch::project(ctx, sketch, &parameters.parameters)?;
-    // The arenas stay filled from this read. Design states the owned copies.
+    let sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
+    // The arenas are filled from this read. Design states the same read.
     ir.model.parameters.clone_from(&parameters.parameters);
     ir.model.sketches.clone_from(&sketches.sketches);
     ir.model.sketch_entities.clone_from(&sketches.entities);
@@ -2011,7 +2008,7 @@ fn project_design(
             plate_losses: features.plate_losses,
             mirror_losses: features.mirror_losses,
         },
-        parameters: parameters.parameters,
+        parameters: parameters.reads,
         sketches,
     })
 }
