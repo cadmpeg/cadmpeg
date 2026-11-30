@@ -52,6 +52,7 @@ pub(super) fn walk(
             FeatureOperation::Sketch(sketch) => Some((feature.id.clone(), Some(sketch.clone()))),
             FeatureOperation::Unresolved {
                 family: OperationFamily::Sketch,
+                ..
             } => Some((feature.id.clone(), None)),
             _ => None,
         })
@@ -63,7 +64,7 @@ pub(super) fn walk(
             preceding.insert(sketch.clone());
         }
         let unresolved = match &feature.definition.operation {
-            FeatureOperation::Unresolved { family } => Some(*family),
+            FeatureOperation::Unresolved { family, .. } => Some(*family),
             FeatureOperation::Datum(_) | FeatureOperation::Sketch(_) => None,
             _ => {
                 body |= !suppressed(feature);

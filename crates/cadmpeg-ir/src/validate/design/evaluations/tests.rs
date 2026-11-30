@@ -116,9 +116,8 @@ fn an_evaluation_at_an_unstated_rollback_is_allowed() {
 #[test]
 fn a_stateless_feature_has_no_evaluation() {
     let mut ir = document();
-    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
-        family: OperationFamily::Sketch,
-    };
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(OperationFamily::Sketch);
     assert_finding(&ir, "is stateless in the evaluation's configuration");
     let mut ir = document();
     ir.design.configurations[0].overrides.features.insert(
@@ -192,6 +191,7 @@ fn suppressed_by_text(text: &str) -> CadIr {
     undecided.definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Text("unread".into())],
+        unplaced: Vec::new(),
     });
     ir.design.parameters.push(undecided);
     let other = ParameterRef {

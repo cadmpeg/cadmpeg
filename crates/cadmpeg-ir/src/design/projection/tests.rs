@@ -152,8 +152,8 @@ fn restated_document() -> CadIr {
         .push(crate::design::configuration::Arrangement {
             id: crate::design::ids::ArrangementId::mint(OPEN).unwrap(),
             scope: ir.design.scopes[0].definition.clone(),
-            name: cadmpeg_core::nonblank_literal!("Open"),
-            kind: crate::design::configuration::ArrangementKind::Positional,
+            name: Some(cadmpeg_core::nonblank_literal!("Open")),
+            kind: Some(crate::design::configuration::ArrangementKind::Positional),
             configuration: None,
             overrides: crate::design::configuration::Overrides::default(),
             appearances: Vec::new(),
@@ -223,9 +223,7 @@ fn a_projection_states_the_fields_a_design_feature_leaves_out_of_its_model_featu
             .expect("design fillet");
         feature.name = None;
         feature.suppressed = None;
-        feature.definition.operation = FeatureOperation::Unresolved {
-            family: OperationFamily::Fillet,
-        };
+        feature.definition.operation = FeatureOperation::unresolved(OperationFamily::Fillet);
         Ok(())
     })
     .expect("projection");
@@ -337,9 +335,7 @@ fn the_outputs_of_a_feature_are_carried_by_its_stored_geometry_or_state() {
             family: crate::features::UnresolvedFamily::Fillet,
         })
     };
-    let operation = || FeatureOperation::Unresolved {
-        family: OperationFamily::Fillet,
-    };
+    let operation = || FeatureOperation::unresolved(OperationFamily::Fillet);
     let stated = project_fillet(unresolved(), current.clone(), Vec::new(), operation());
     assert_eq!(cut_by_itself(&stated, FILLET), Some(Vec::new()));
     let mut more = current;
@@ -477,7 +473,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
             ModelFeatureField::Dependencies,
         ],
         FeatureField::NativeRef => &[ModelFeatureField::NativeRef],
-        FeatureField::Placement | FeatureField::Component => &[],
+        FeatureField::Placement | FeatureField::Component | FeatureField::Unstated => &[],
     }
 }
 

@@ -164,6 +164,7 @@ pub fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
         },
         placement: None,
         component: None,
+        unstated: None,
         native_ref: None,
     });
 }

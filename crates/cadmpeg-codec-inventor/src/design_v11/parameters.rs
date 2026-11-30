@@ -235,6 +235,7 @@ fn expression(
     Expression::Source {
         dialect: ExpressionDialect::Inventor,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
