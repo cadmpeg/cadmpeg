@@ -291,7 +291,7 @@ const UNREAD_THREAD: ThreadSpec = ThreadSpec {
 };
 
 /// A cosmetic thread: its diameter is the dimension shown as one, else that
-/// of the thread of the hole that made its face; its length is its other
+/// of the one thread of the holes that made its faces; its length is its other
 /// dimension, else that of its face.
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let mut major_diameter = None;
@@ -311,14 +311,15 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
             let record = context.read.record_of_id(face.owner?)?;
             (classify(record) == Some(FeatureClass::Hole)).then_some(record)
         });
-        for hole in holes {
-            let [_, Some(sketch)] = reader.hole_sketches(hole) else {
-                continue;
-            };
-            let drawn = reader.hole_profile(sketch);
-            let Some((major, _)) = drawn.and_then(|hole| hole.thread) else {
-                continue;
-            };
+        let mut threads = holes
+            .filter_map(|hole| {
+                let [_, sketch] = reader.hole_sketches(hole);
+                let (major, _) = reader.hole_profile(sketch?)?.thread?;
+                Some((sketch?, major))
+            })
+            .collect::<Vec<_>>();
+        threads.dedup_by_key(|(_, major)| *major);
+        if let [(sketch, major)] = threads[..] {
             let profile = Profile::new(&reader, sketch);
             major_diameter = profile.map(|profile| profile.diameter(&mut reader, major));
         }

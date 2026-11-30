@@ -113,6 +113,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                 reader.unread("the kind of a split line");
             }
             let sketch = tool.and_then(|tool| reader.sketch(tool.as_deref()?));
+            reader.unread("the direction of a split line");
             let method = sketch.is_some().then(|| {
                 let direction = ProjectionDirection::SketchNormal;
                 SplitMethod::Project(Box::new(direction))

@@ -3,8 +3,8 @@
 use super::{
     enrich_history_split_lines, extrusion_operation, feature_inline_operation,
     feature_inline_operation_fields, feature_operation_code, inherit_configuration_operations,
-    revolution_operation, SPLIT_LINE_MODE_PROPERTY, SPLIT_LINE_PROJECTION_MODE,
-    SPLIT_LINE_TOOL_PROPERTY,
+    revolution_operation, revolution_operation_of, SPLIT_LINE_MODE_PROPERTY,
+    SPLIT_LINE_PROJECTION_MODE, SPLIT_LINE_TOOL_PROPERTY,
 };
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -461,10 +461,33 @@ fn revolution_form_eight_joins_and_other_forms_leave_the_operation_unread() {
         revolution_operation(Some("moRevolution_c"), 8),
         Some(Stated::Join)
     );
+}
+
+#[test]
+fn the_class_of_a_revolved_cut_states_its_operation() {
+    let mut record = Feature {
+        id: "spin".into(),
+        parent: "history".into(),
+        xml_tag: "Revolve".into(),
+        tree_parent: None,
+        source_id: None,
+        ordinal: 0,
+        name: "Spin".into(),
+        kind: "Revolve".into(),
+        input_class: Some("moRevCut_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
     assert_eq!(
-        revolution_operation(Some("moRevCut_c"), 13),
+        revolution_operation_of(&record, &[], None),
         Some(Stated::Cut)
     );
+    record.input_class = Some("moRevolution_c".into());
+    assert_eq!(revolution_operation_of(&record, &[], None), None);
 }
 
 #[test]

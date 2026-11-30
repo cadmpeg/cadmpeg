@@ -5,9 +5,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::{
-    BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
-};
+use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{Anchor, Selection, SetSelection};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -145,10 +143,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         fit: None,
         outside: None,
         sheet_cut: None,
-        output: SolidOutput {
-            body: reader.form(sheet),
-            boolean: reader.boolean(op, false),
-        },
+        output: reader.output(sheet, op, false),
         native_options,
         source_settings: NativeOptions::new(),
     }))

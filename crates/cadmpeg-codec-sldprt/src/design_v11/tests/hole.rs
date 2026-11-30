@@ -13,6 +13,10 @@ use cadmpeg_ir::sketches::SketchId;
 
 use super::dressup::{dressed, unread};
 use super::{part_with_history, timeline_feature, typed_timeline};
+use crate::records::{
+    FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
+};
+use crate::test_support::hops::EdgeLane;
 
 /// The hole of a part whose position sketch has the dimensions of
 /// `position` and whose profile sketch those of `profile`, with the
@@ -233,4 +237,90 @@ fn a_cosmetic_thread_states_its_diameter_and_its_length() {
     thread(&[], |thread, _| {
         assert_eq!(thread.spec.major_diameter, None);
     });
+}
+
+/// Two holes whose profiles state threads of one diameter or of two made the
+/// faces of a thread that shows no diameter.
+#[test]
+fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
+    for (second, agree) in [("5", true), ("6", false)] {
+        let profile = |source: u32, major: &str| {
+            let dimensions = [
+                ("D1", "&lt;MOD-DIAM&gt;4.2"),
+                ("D2", "12.4"),
+                ("D3", &["&lt;MOD-DIAM&gt;", major].concat()),
+                ("D4", "10"),
+                ("D5", "118°"),
+            ]
+            .map(|(name, text)| format!(r#"<Dimension Name="{name}">{text}</Dimension>"#))
+            .concat();
+            format!(
+                r#"<Sketch Name="Sketch{source}" id="{source}">{dimensions}</Sketch><Feature Name="Hole{source}" id="{hole}" DissectableChildren="{source}"/>"#,
+                hole = source + 10,
+            )
+        };
+        let history = [
+            r#"<Keywords Name="Part">"#,
+            &profile(7, "5"),
+            &profile(8, second),
+            r#"<Feature Name="Thread1" id="30"/></Keywords>"#,
+        ]
+        .concat();
+        let ir = part_with_history(
+            history.as_bytes(),
+            &[
+                ("moProfileFeature_c", "Sketch7", 7),
+                ("moHoleWzd_c", "Hole7", 17),
+                ("moProfileFeature_c", "Sketch8", 8),
+                ("moHoleWzd_c", "Hole8", 18),
+                ("moCosmeticThread_c", "Thread1", 30),
+            ],
+        );
+        let mut native = crate::test_support::native::load_under(
+            ir.native.namespace("sldprt").unwrap(),
+            cadmpeg_core::decode::ResourceLimits::default(),
+            ir.tolerances.linear,
+        )
+        .unwrap();
+        let record = |name: &str| {
+            let records = &native.feature_histories[0].features;
+            let record = records.iter().find(|record| record.name == name);
+            record.unwrap().id.clone()
+        };
+        let mut lane = EdgeLane::new().lane();
+        lane.surface_selections = ["Hole7", "Hole8"]
+            .into_iter()
+            .zip(0..)
+            .map(|(hole, ordinal)| FeatureInputSurfaceSelection {
+                id: format!("face:{ordinal}"),
+                parent: "lane".into(),
+                ordinal,
+                offset: u64::from(ordinal),
+                selector: 0,
+                kind: FeatureInputSurfaceSelectionKind::Component,
+                object_name_ref: "name".into(),
+                feature_ref: record("Thread1"),
+                producer_feature_refs: Vec::new(),
+                terminal_feature_ref: Some(record(hole)),
+                components: vec![FeatureInputComponentPathEntry {
+                    instance: Some(1),
+                    type_signature: [0; 12].into(),
+                    local_id: Some(ordinal),
+                }],
+            })
+            .collect();
+        native.feature_input_lanes = vec![lane];
+        let (timeline, entries, _) = typed_timeline(&ir, &native);
+        let feature = timeline_feature(&timeline, "Thread1");
+        let FeatureOperation::Thread(thread) = &feature.definition.operation else {
+            panic!("expected thread")
+        };
+        let diameter = entries.owned(&timeline_feature(&timeline, "Sketch7").id, "D3");
+        let diameter = diameter.cloned().filter(|_| agree);
+        assert_eq!(
+            thread.spec.major_diameter,
+            diameter.map(Dimension::Parameter),
+            "{second}"
+        );
+    }
 }

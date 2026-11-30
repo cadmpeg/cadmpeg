@@ -1524,9 +1524,12 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     )
 }
 
-/// The stations of a fillet whose dimensions are the ordered radii of its one
-/// chain.
+/// The stations of a fillet whose dimensions are the radii of the two ends of
+/// its one chain, in order. The places of more radii are unread.
 fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<RadiusStation>> {
+    if radii.len() > 2 {
+        return None;
+    }
     radii
         .into_iter()
         .enumerate()

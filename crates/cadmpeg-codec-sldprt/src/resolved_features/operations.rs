@@ -120,7 +120,6 @@ fn feature_operation_code(
 fn revolution_operation(class: Option<&str>, code: u32) -> Option<BooleanOp> {
     match (class, code) {
         (Some("moRevolution_c"), 8) => Some(BooleanOp::Join),
-        (Some("moRevCut_c"), _) => Some(BooleanOp::Cut),
         _ => None,
     }
 }
@@ -157,14 +156,17 @@ pub(crate) fn decoded(op: &BooleanOp) -> DecodedOp {
     }
 }
 
-/// The operation of the revolution `record`: the one every lane that states
-/// it agrees on.
+/// The operation of the revolution `record`: its class's, else the one every
+/// lane that states it agrees on.
 pub(crate) fn revolution_operation_of(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
 ) -> Option<BooleanOp> {
     let class = record.input_class.as_deref();
+    if class == Some("moRevCut_c") {
+        return Some(BooleanOp::Cut);
+    }
     let mut operations = lane_names.iter().filter_map(|(lane, names)| {
         let name = names.of(record)?;
         revolution_operation(

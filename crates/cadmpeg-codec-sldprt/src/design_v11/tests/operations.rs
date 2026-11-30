@@ -211,18 +211,19 @@ fn a_class_tells_a_cut_sweep_and_loft_from_a_sheet_and_a_first_body() {
         ("moBlend_c", BodyForm::Solid, None),
         ("moSweepRefSurface_c", BodyForm::Sheet, None),
         ("moBlendRefSurface_c", BodyForm::Sheet, None),
+        ("moExtruRefSurface_c", BodyForm::Sheet, None),
     ] {
         bare(class, &[], |operation, _| {
             let output = match operation {
                 Operation::Sweep(sweep) => &sweep.output,
                 Operation::Loft(loft) => &loft.output,
+                Operation::Extrude(extrude) => &extrude.output,
                 other => panic!("{class}: {other:?}"),
             };
             assert_eq!(output.body, Some(form.clone()), "{class}");
             match (&output.boolean, boolean) {
                 (Some(Boolean::Apply { op, .. }), Some(expected)) => assert_eq!(*op, expected),
-                (Some(Boolean::NewBody), None) => assert_eq!(form, BodyForm::Solid, "{class}"),
-                (None, None) => assert_eq!(form, BodyForm::Sheet, "{class}"),
+                (Some(Boolean::NewBody), None) => {}
                 other => panic!("{class}: {other:?}"),
             }
         });
@@ -256,6 +257,25 @@ fn a_thin_class_or_kind_states_no_form_of_its_result() {
         };
         assert_eq!(output.body, None, "{class}");
         assert!(unread(feature, &typed).contains("the wall of a thin feature"));
+    }
+}
+
+#[test]
+fn a_side_a_condition_and_a_direction_that_no_record_gives_are_unread() {
+    for (class, operand) in [
+        ("moOffsetRefSurface_c", "the side of a surface offset"),
+        (
+            "moFillRefSurface_c",
+            "the conditions of a patch at its boundary",
+        ),
+        ("moPLine_c", "the direction of a split line"),
+    ] {
+        dressed(
+            ("Feature", class),
+            &[("D1", "2mm")],
+            |_| Vec::new(),
+            |feature, _, typed| assert!(unread(feature, typed).contains(operand), "{class}"),
+        );
     }
 }
 

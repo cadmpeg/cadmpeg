@@ -40,7 +40,7 @@ impl Reader<'_> {
     }
 
     /// The form of a result that is a `sheet` or a solid.
-    pub(super) fn form(&mut self, sheet: bool) -> Option<BodyForm> {
+    fn form(&mut self, sheet: bool) -> Option<BodyForm> {
         if self.thin() {
             self.unread("the wall of a thin feature");
             return None;
@@ -52,9 +52,27 @@ impl Reader<'_> {
         })
     }
 
+    /// The result of the feature, whose record states `op`. A `sheet` is a
+    /// body of its own.
+    pub(super) fn output(
+        &mut self,
+        sheet: bool,
+        op: Option<&BooleanOp>,
+        adds: bool,
+    ) -> SolidOutput {
+        SolidOutput {
+            body: self.form(sheet),
+            boolean: if sheet {
+                Some(Boolean::NewBody)
+            } else {
+                self.boolean(op, adds)
+            },
+        }
+    }
+
     /// The result of a class that cuts, makes a sheet or adds material, the
     /// last where the record states that it `joins`.
-    fn output(&mut self, joins: bool) -> SolidOutput {
+    fn swept(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
         let sheet = class.contains("RefSurface");
         let op = if class.contains("Cut") {
@@ -62,17 +80,13 @@ impl Reader<'_> {
         } else {
             joins.then_some(BooleanOp::Join)
         };
-        let op = op.filter(|_| !sheet);
-        SolidOutput {
-            body: self.form(sheet),
-            boolean: self.boolean(op.as_ref(), !sheet),
-        }
+        self.output(sheet, op.as_ref(), true)
     }
 
     /// How the result of the feature, whose record states `op`, combines with
     /// the bodies. A join into a part that holds no body is a new body, as is
     /// the result of a class that `adds` material and states no operation.
-    pub(super) fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
+    fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
         match op {
             Some(BooleanOp::Join) if !self.body => Some(Boolean::NewBody),
             Some(op) => Some(Boolean::Apply {
@@ -166,7 +180,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             end: None,
         },
         transition: None,
-        output: reader.output(objects.joined_sweeps.contains(&reader.record.id)),
+        output: reader.swept(objects.joined_sweeps.contains(&reader.record.id)),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
@@ -200,7 +214,7 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
             smoothing: None,
             section_law: None,
         },
-        output: reader.output(false),
+        output: reader.swept(false),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

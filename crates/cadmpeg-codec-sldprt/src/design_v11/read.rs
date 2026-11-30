@@ -83,15 +83,11 @@ impl<'a> Read<'a> {
         }
         let revolutions = &self.objects.revolutions;
         let source = revolutions.inputs.get(&owner.id)?.profile?;
-        let assigned = revolutions.sources.iter();
-        self.record_of_source(source)
-            .map(|record| record.id.as_str())
-            .or_else(|| {
-                assigned
-                    .filter(|(_, id)| **id == source)
-                    .map(|(record, _)| *record)
-                    .next()
-            })
+        let profile = self.unique(|record| {
+            let assigned = revolutions.sources.get(record.id.as_str()).copied();
+            record.source_value().or(assigned) == Some(source)
+        })?;
+        Some(&profile.id)
     }
 
     /// The other sketch, where the two records after `hole` are `profile` and

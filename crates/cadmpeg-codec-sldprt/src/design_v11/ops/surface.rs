@@ -36,6 +36,7 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the side of a surface offset");
     FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
             faces: reader.stored_faces("the faces of a surface offset"),
@@ -103,6 +104,7 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
+    reader.unread("the conditions of a patch at its boundary");
     let stored = reader.context.read.edges(reader.record);
     let curve = stored
         .and_then(|stored| reader.edges(&stored.edges, &stored.native))

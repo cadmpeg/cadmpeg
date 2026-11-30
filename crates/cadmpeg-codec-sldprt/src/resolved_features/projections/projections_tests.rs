@@ -1805,6 +1805,23 @@ fn variable_fillet_two_control_roster_rejects_endpoint_collision() {
 }
 
 #[test]
+fn the_radii_of_a_chain_have_places_only_at_its_two_ends() {
+    let radii = |count: usize| {
+        let radius = cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap();
+        (0..count)
+            .map(|index| (index, format!("D{index}"), radius))
+            .collect()
+    };
+    let places = super::ordered_stations(radii(2))
+        .unwrap()
+        .iter()
+        .map(|station| station.position)
+        .collect::<Vec<_>>();
+    assert_eq!(places, [0.0, 1.0]);
+    assert!(super::ordered_stations(radii(3)).is_none());
+}
+
+#[test]
 fn a_full_round_fillet_triple_needs_three_ordered_selections_per_lane() {
     let selection = |parent: &str, offset: u64, local_id: u32| FeatureInputSurfaceSelection {
         id: format!("{parent}-{offset}"),

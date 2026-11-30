@@ -8,7 +8,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
@@ -140,10 +140,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         axis: Some(axis.unwrap_or_else(|| reader.unread_construction("the axis of a revolve"))),
         span,
         fit: None,
-        output: SolidOutput {
-            body: reader.form(false),
-            boolean: reader.boolean(op, adds),
-        },
+        output: reader.output(false, op, adds),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

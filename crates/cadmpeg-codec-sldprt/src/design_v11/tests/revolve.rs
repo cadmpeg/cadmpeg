@@ -16,6 +16,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
@@ -28,6 +29,7 @@ use super::{
     typed_timeline_with,
 };
 use crate::design_v11::parameters::Entries;
+use crate::design_v11::read::objects::Objects;
 use crate::design_v11::tree::Timeline;
 use crate::design_v11::typed::Typed;
 use crate::loss::SldprtLossCode;
@@ -242,9 +244,26 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
 
 impl Part {
     fn timeline(&self) -> (Timeline, Entries<'_>, Typed<'static>) {
+        let axes = self.axes();
+        let mut objects = self.objects();
+        objects.witnessed.axes = &axes;
+        typed_timeline_with(&self.ir, &self.native, None, objects)
+    }
+
+    /// The axes derived for the revolves.
+    fn axes(&self) -> HashMap<FeatureId, AxisValue> {
+        let turns = self.turns.iter().enumerate();
+        turns
+            .filter_map(|(index, turn)| {
+                let feature = feature_named(&self.ir, &format!("Revolve{}", index + 1));
+                Some((feature.id.clone(), axis_value(turn.derived?)))
+            })
+            .collect()
+    }
+
+    fn objects(&self) -> Objects<'_> {
         let histories = &self.native.feature_histories;
         let mut objects = objects(histories, &self.native.feature_input_lanes);
-        let mut axes = HashMap::new();
         for (index, turn) in self.turns.iter().enumerate() {
             let name = format!("Revolve{}", index + 1);
             let record = histories
@@ -264,13 +283,8 @@ impl Part {
             if let Some(op) = &turn.op {
                 objects.operations.insert(record.id.clone(), op.clone());
             }
-            if let Some(axis) = turn.derived {
-                let id = feature_named(&self.ir, &name).id.clone();
-                axes.insert(id, axis_value(axis));
-            }
         }
-        objects.witnessed.axes = &axes;
-        typed_timeline_with(&self.ir, &self.native, None, objects)
+        objects
     }
 
     /// The revolve `name`, and its unread operands.
@@ -449,6 +463,37 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     ir.design.sketch_entities = typed.sketches.entities;
     ir.design.sketch_constraints = typed.sketches.constraints;
     assert_no_design_findings(&ir);
+}
+
+/// A lane gives a profile whose record states no source id the source id that
+/// a revolve names.
+#[test]
+fn the_source_id_of_a_profile_names_one_record() {
+    let named = |turn| Turn {
+        profile: Some(99),
+        ..turn
+    };
+    let mut part = part(FULL, &with_centreline(), vec![named(about_y())]);
+    let history = &mut part.native.feature_histories[0];
+    for record in &mut history.features {
+        if ["Sketch1", "Origin"].contains(&record.name.as_str()) {
+            record.source_id = None;
+        }
+    }
+    for (assigned, stated) in [(&["Sketch1"][..], true), (&["Sketch1", "Origin"], false)] {
+        let mut objects = part.objects();
+        for record in &part.native.feature_histories[0].features {
+            if assigned.contains(&record.name.as_str()) {
+                objects.revolutions.sources.insert(record.id.as_str(), 99);
+            }
+        }
+        let (timeline, _, _) = typed_timeline_with(&part.ir, &part.native, None, objects);
+        let feature = timeline_feature(&timeline, "Revolve1");
+        let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("{:?}", feature.definition.operation);
+        };
+        assert_eq!(matches!(revolve.profile.picks, Picks::Named(_)), stated);
+    }
 }
 
 #[test]
