@@ -26,12 +26,13 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::read::Read;
 use super::swept::{self, Context};
 use crate::classification::{classify, FeatureClass};
 use crate::history::literals::parse_angle_rad;
 use crate::records::{
-    FeatureHistory, FeatureInputLane, CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE,
-    LEGACY_FACE_ALIAS_NATIVE, REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY,
+    CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE, LEGACY_FACE_ALIAS_NATIVE,
+    REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY,
 };
 use crate::resolved_features::scalars::FeatureObjectNames;
 
@@ -69,14 +70,9 @@ struct Reading {
 /// Type each unresolved datum of `features` whose decoded definition states
 /// its geometry or its offset from a reference plane. `angular` is the
 /// document's angular tolerance.
-pub(super) fn project(
-    features: &mut [Feature],
-    context: &Context<'_>,
-    lanes: &[FeatureInputLane],
-    angular: f64,
-) -> Projected {
+pub(super) fn project(features: &mut [Feature], context: &Context<'_>, angular: f64) -> Projected {
     let reading = Reading {
-        fixed: fixed_reference_planes(context.histories, lanes),
+        fixed: fixed_reference_planes(context.read),
         angular,
     };
     let mut projected = Projected::default();
@@ -109,7 +105,7 @@ pub(super) fn project(
                 == Some(CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE)
             {
                 projected.constructed_axis.push(named.clone());
-            } else if angular_d1(source, context) {
+            } else if angular_d1(feature, context) {
                 projected.angled_axis.push(named.clone());
             }
         }
@@ -135,26 +131,21 @@ pub(super) fn project(
     projected
 }
 
-/// Whether the history record of `source` states its `D1` as an angle.
-fn angular_d1(source: &v10::Feature, context: &Context<'_>) -> bool {
-    let Some(native) = source.native_ref.as_deref() else {
-        return false;
-    };
+/// Whether the history record of `feature` states its `D1` as an angle.
+fn angular_d1(feature: &Feature, context: &Context<'_>) -> bool {
     context
-        .histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .find(|record| record.id == native)
+        .read
+        .record(feature)
         .and_then(|record| record.parameters.get("D1"))
         .is_some_and(|text| parse_angle_rad(text).is_some())
 }
 
 /// The ids of the history reference planes whose objects declare
 /// plane-data classes, every one of them a fixed class.
-fn fixed_reference_planes(
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
-) -> HashSet<String> {
+fn fixed_reference_planes(read: &Read<'_>) -> HashSet<String> {
+    let Read {
+        histories, lanes, ..
+    } = *read;
     let mut declared = HashMap::<&str, Vec<&str>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
