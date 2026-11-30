@@ -74,28 +74,15 @@ no component suppression or controlling-expression relation.
 An absent declaration, duplicate declaration, multiple defaults, type mismatch,
 or unequal name does not form the relation.
 
-Every feature producing a body in the selected current B-rep is active in the
-current document state. Its transitive exact feature dependencies are also
-active. Each member of this closed graph has `suppressed=false`. The graph is
-rejected atomically when feature identities repeat, a dependency has no
-feature, a dependency is not earlier than its consumer, or any member is
-explicitly suppressed. The graph is also absent when no feature writes a
-selected body and no native primary-body closure witness applies. Absence of a
-closure root does not itself encode suppression.
-
-When neutral output projection cannot bind an operation to the selected body,
-the retained-history input may carry a native primary-body closure witness.
-The witness is admitted only when the retained input owns the selected body
-set and every admitted primary-body relation is a unique bounded relation. It adds
-the operations with those primary-body relations as closure roots and applies
-the same dependency, ordinal, and explicit-state checks. This witness assigns
-active state only; it does not create a neutral operation output or construction
-semantics.
+No field with an assigned role states the suppression of a feature operation.
+That a feature produces a current body, or that a feature which produces one
+depends on it, does not state that the feature is not suppressed. A feature has
+no suppression state in the decoded history.
 
 NX expressions and their evaluated parameters belong to the part's current
 parameter graph. Arrangements do not select parameter-value maps or parameter
 overrides. A component suppression expression refers to that global graph.
-Current-document feature closure does not assign arrangement-local feature
+The current feature history does not assign arrangement-local feature
 definitions, dependencies, outputs, or suppression states.
 
 The canonical `/Root/UG_PART/UG_PART` payload begins with a segment index of
