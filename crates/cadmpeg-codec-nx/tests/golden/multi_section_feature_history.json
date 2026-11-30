@@ -29,17 +29,28 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "primitive",
                 "value": {
-                  "family": "primitive",
                   "native_options": {},
+                  "output": {},
+                  "shape": {
+                    "kind": "box",
+                    "value": {
+                      "size": [
+                        null,
+                        null,
+                        null
+                      ]
+                    }
+                  },
                   "source_settings": {}
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000000",
             "name": "BLOCK",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000",
+            "unstated": "members"
           },
           {
             "definition": {
