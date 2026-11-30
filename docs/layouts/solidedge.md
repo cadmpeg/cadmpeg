@@ -460,12 +460,11 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence \| |
 | 8 | 4 | `object` | `u32` | little | spec | \| 8 \| `u32` identifier of the `CLSID_JAsmReference` object (§9.2) \| |
-| 12 | 4 | `marker` | `u32` | little | spec | \| 12 \| `u32` `0x80000027` \| · value `2147483687` |
-| 16 | 4 | `sequence` | `u32` | little | spec | \| 16 \| `u32` sequence number \| |
 
 Unstated regions:
 
 - `4..8` (4 B): §9.4 states no field between the flags and the occurrence identifier.
+- `12..20` (8 B): Marker and sequence words.
 
 ## `file_moniker`
 

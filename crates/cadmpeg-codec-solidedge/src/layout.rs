@@ -350,12 +350,6 @@ pub(crate) mod occurrence_structure_entry {
     pub(crate) const FLAGS: usize = 0;
     /// Offset of `object` (`u32`, little-endian). Spec §9.4.
     pub(crate) const OBJECT: usize = 8;
-    /// Offset of `marker` (`u32`, little-endian). Spec §9.4.
-    pub(crate) const MARKER: usize = 12;
-    /// Stated value of `marker` (`u32`). Spec §9.4.
-    pub(crate) const MARKER_VALUE: u32 = 0x8000_0027;
-    /// Offset of `sequence` (`u32`, little-endian). Spec §9.4.
-    pub(crate) const SEQUENCE: usize = 16;
 }
 
 /// Byte offsets for the `file_moniker` record.

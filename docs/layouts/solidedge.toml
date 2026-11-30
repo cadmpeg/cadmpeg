@@ -1041,20 +1041,10 @@ type = "u32"
 source = "spec"
 anchor = "| 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |"
 
-[[record.field]]
-name = "marker"
+[[record.gap]]
 offset = 12
-type = "u32"
-value = 2147483687
-source = "spec"
-anchor = "| 12 | `u32` `0x80000027` |"
-
-[[record.field]]
-name = "sequence"
-offset = 16
-type = "u32"
-source = "spec"
-anchor = "| 16 | `u32` sequence number |"
+size = 8
+note = "Marker and sequence words."
 
 [[record]]
 name = "file_moniker"
