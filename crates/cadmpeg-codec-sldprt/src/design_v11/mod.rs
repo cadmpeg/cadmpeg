@@ -224,16 +224,17 @@ pub(crate) fn project(
     let joins = sources
         .as_ref()
         .map(|sources| states::between::joins(sources, &timeline.features));
-    if listed {
-        let orders = joins.iter().flat_map(states::between::Joins::orders);
-        losses.extend(order::regeneration_order(&mut timeline, &ir.model, orders));
-    } else if read.sketches.is_empty()
+    if !listed
+        && read.sketches.is_empty()
         && read.spatial_sketches.is_empty()
         && configurations.records.is_empty()
     {
         losses.extend(equations::without_design(&managers, active));
         return Ok(Projection::default());
     }
+    let tree = timeline.clone();
+    let orders = || joins.iter().flat_map(states::between::Joins::orders);
+    let mut folders_dropped = order::regeneration_order(&mut timeline, &[], orders());
     let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&read.parameters));
     let mut readings = parameters::Readings::new(
@@ -270,30 +271,45 @@ pub(crate) fn project(
     if configured.len() < 2 {
         configured.clear();
     }
-    let typed = typed::project(
-        &ir.model.tessellations,
-        read,
-        &read::Read::new(
-            histories,
-            lanes,
-            datums,
-            datums,
-            read::selections::Hops::read(lanes, scan, persistent, active),
-            read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
-            ir.tolerances.angular.get(),
-        ),
-        &mut timeline,
-        &entries,
-        &typed::Scope {
-            ctx,
-            definition: &definition,
-            outside_profile,
-            geometry: &ir.geometry,
-            linear: ir.tolerances.linear.get(),
-            configured: &configured,
-        },
-        persistent,
-    )?;
+    let operands = read::Read::new(
+        histories,
+        lanes,
+        datums,
+        datums,
+        read::selections::Hops::read(lanes, scan, persistent, active),
+        read::objects::Objects::read(ctx, histories, lanes, form_padding, witnessed)?,
+        ir.tolerances.angular.get(),
+    );
+    let scope = typed::Scope {
+        ctx,
+        definition: &definition,
+        outside_profile,
+        geometry: &ir.geometry,
+        linear: ir.tolerances.linear.get(),
+        configured: &configured,
+    };
+    let state = |timeline: &mut tree::Timeline| {
+        let tessellations = &ir.model.tessellations;
+        typed::project(
+            tessellations,
+            read,
+            &operands,
+            timeline,
+            &entries,
+            &scope,
+            persistent,
+        )
+    };
+    let mut typed = state(&mut timeline)?;
+    let mut ordered = tree;
+    let dropped = order::regeneration_order(&mut ordered, &typed.named, orders());
+    let placed = timeline.features.iter().map(|feature| &feature.id);
+    if !placed.eq(ordered.features.iter().map(|feature| &feature.id)) {
+        timeline = ordered;
+        folders_dropped = dropped;
+        typed = state(&mut timeline)?;
+    }
+    losses.extend(folders_dropped);
     losses.extend(typed.loss);
     losses.extend(typed.state_construction);
     losses.extend(typed.dimension_circles);

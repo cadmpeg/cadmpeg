@@ -3,6 +3,7 @@
 //! operations stated from theirs, and what their dimensions state of the
 //! parameters they bind.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::construction::InputReference;
@@ -56,6 +57,8 @@ pub(super) struct Typed<'a> {
     pub(super) operations: Vec<LossNote>,
     /// The features as the lane of each configuration states them.
     pub(super) configured: Vec<(ConfigurationId, Vec<Feature>)>,
+    /// Each feature that a record names, with the feature of that record.
+    pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
 }
@@ -120,6 +123,7 @@ pub(super) fn project<'a>(
         names: &names,
         features: &timeline.features_by_record,
         order,
+        named: RefCell::default(),
         sketch_of: timeline
             .features
             .iter()
@@ -148,6 +152,18 @@ pub(super) fn project<'a>(
             }
         }
         configured.push((configuration.clone(), features));
+    }
+    let mut named = context.named.into_inner();
+    named.extend(
+        supports
+            .into_iter()
+            .map(|(sketch, (datum, _))| (datum, sketch)),
+    );
+    for feature in &timeline.features {
+        if let FeatureOperation::Datum(datum) = &feature.definition.operation {
+            let picked = ops::datum::picked(&datum.element);
+            named.extend(picked.map(|picked| (picked.clone(), feature.id.clone())));
+        }
     }
     let mut bound = HashMap::<ParameterId, Option<ValueKind>>::new();
     let quantities = sketches
@@ -187,6 +203,7 @@ pub(super) fn project<'a>(
         sketch_notes,
         operations: notes,
         configured,
+        named,
         inferred: operations.inferred,
     })
 }

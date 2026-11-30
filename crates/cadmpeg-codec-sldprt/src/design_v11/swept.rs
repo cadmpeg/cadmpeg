@@ -2,6 +2,7 @@
 //! What the readers of the operations read besides the feature, and the
 //! check of a profile against its stored loops.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -28,6 +29,8 @@ pub(super) struct Context<'a> {
     pub(super) features: &'a HashMap<String, FeatureId>,
     /// The position of each feature in the timeline.
     pub(super) order: HashMap<FeatureId, usize>,
+    /// Each feature that a record names, with the feature of that record.
+    pub(super) named: RefCell<Vec<(FeatureId, FeatureId)>>,
     /// The sketch of each planar sketch feature.
     pub(super) sketch_of: HashMap<FeatureId, SketchId>,
     /// The entities of those sketches.
@@ -41,8 +44,16 @@ pub(super) struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// Whether `feature` precedes `other` in the timeline.
+    /// Records that the record of `other` names `feature`.
+    pub(super) fn name(&self, feature: &FeatureId, other: &FeatureId) {
+        let named = (feature.clone(), other.clone());
+        self.named.borrow_mut().push(named);
+    }
+
+    /// Whether `feature`, which the record of `other` names, precedes it in
+    /// the timeline.
     pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {
+        self.name(feature, other);
         self.order.get(feature) < self.order.get(other)
     }
 }

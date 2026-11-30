@@ -28,7 +28,7 @@ use crate::records::{self, FeatureHistory, FeatureSource};
 
 /// The members of a part's timeline and what the parameter projection needs
 /// to know of the tree.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Timeline {
     /// The features, in member order.
     pub(super) features: Vec<Feature>,

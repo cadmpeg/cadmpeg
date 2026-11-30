@@ -1557,24 +1557,25 @@ fn member_position(timeline: &super::tree::Timeline, name: &str) -> usize {
         .unwrap()
 }
 
-fn depends(features: &mut [cadmpeg_ir::features::Feature], consumer: &str, on: &str) {
-    let on = features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(on))
-        .unwrap()
-        .id
-        .clone();
-    features
-        .iter_mut()
-        .find(|feature| feature.name.as_deref() == Some(consumer))
-        .unwrap()
-        .dependencies
-        .insert(on);
+fn picks(
+    timeline: &super::tree::Timeline,
+    feature: &str,
+    picked: &str,
+) -> [(
+    cadmpeg_ir::features::FeatureId,
+    cadmpeg_ir::features::FeatureId,
+); 1] {
+    let id = |name| {
+        timeline.features[member_position(timeline, name)]
+            .id
+            .clone()
+    };
+    [(id(picked), id(feature))]
 }
 
 #[test]
-fn members_follow_the_features_they_depend_on() {
-    let (mut ir, native) = sketch_and_extrude_from(
+fn members_follow_the_features_they_pick() {
+    let (ir, native) = sketch_and_extrude_from(
         br#"<Keywords Name="Block">
             <Feature Name="Front" id="2"/>
             <Feature Name="Top" id="3"/>
@@ -1590,10 +1591,10 @@ fn members_follow_the_features_they_depend_on() {
             </Sketch>
         </Keywords>"#,
     );
-    depends(&mut ir.model.features, "Boss", "Sketch1");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Sketch1"));
-    let note = super::order::regeneration_order(&mut timeline, &ir.model, std::iter::empty());
+    let boss = picks(&timeline, "Boss", "Sketch1");
+    let note = super::order::regeneration_order(&mut timeline, &boss, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
     assert_eq!(
         member_position(&timeline, "Sketch1") + 1,
@@ -1657,7 +1658,7 @@ fn compatible_configuration_marks_fill_gaps_in_the_active_order() {
     let reversed = [id("Fillet1"), id("Odd")];
     super::order::regeneration_order(
         &mut timeline,
-        &ir.model,
+        &[],
         [&active[..], &alternate[..], &reversed[..]],
     );
     assert!(member_position(&timeline, "Boss") < member_position(&timeline, "Odd"));
@@ -1681,10 +1682,9 @@ fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
             .collect::<Vec<_>>()
     };
 
-    let mut model = ir.model.clone();
-    depends(&mut model.features, "Sketch1", "Boss");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let note = super::order::regeneration_order(&mut timeline, &model, std::iter::empty());
+    let sketch = picks(&timeline, "Sketch1", "Boss");
+    let note = super::order::regeneration_order(&mut timeline, &sketch, std::iter::empty());
     assert!(note.is_none(), "{note:?}");
     assert_eq!(
         names(&timeline),
@@ -1706,10 +1706,10 @@ fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
         .unwrap();
     assert_eq!(timeline.folder_records, std::slice::from_ref(&group.id));
 
-    let mut model = ir.model.clone();
-    depends(&mut model.features, "Sketch1", "Odd");
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let note = super::order::regeneration_order(&mut timeline, &model, std::iter::empty()).unwrap();
+    let sketch = picks(&timeline, "Sketch1", "Odd");
+    let note =
+        super::order::regeneration_order(&mut timeline, &sketch, std::iter::empty()).unwrap();
     assert_eq!(
         note.code,
         crate::loss::SldprtLossCode::DesignFolderDropped.kind()

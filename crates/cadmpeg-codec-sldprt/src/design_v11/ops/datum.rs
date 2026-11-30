@@ -159,6 +159,27 @@ fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
     })
 }
 
+/// The features that `element` picks.
+pub(in crate::design_v11) fn picked(element: &DatumElement) -> impl Iterator<Item = &FeatureId> {
+    let inputs = match element {
+        DatumElement::Plane(plane) => &plane.inputs[..],
+        DatumElement::Axis(axis) => &axis.inputs,
+        DatumElement::Frame(frame) => &frame.inputs,
+        DatumElement::Points(points) => points.first().map_or(&[][..], |point| &point.inputs[..]),
+    };
+    let picks = inputs.iter().flat_map(|input| match &input.reference {
+        Some(InputReference::Picks(Selection {
+            picks: Picks::Named(picks),
+            ..
+        })) => picks.as_slice(),
+        _ => &[],
+    });
+    picks.filter_map(|pick| match &pick.target {
+        PickTarget::Datum { feature, .. } => Some(feature),
+        _ => None,
+    })
+}
+
 /// Whether `element` states neither a reference nor its geometry.
 fn states_nothing(element: &DatumElement) -> bool {
     fn unread<K: ConstructionKind>(construction: &Construction<K>) -> bool {
