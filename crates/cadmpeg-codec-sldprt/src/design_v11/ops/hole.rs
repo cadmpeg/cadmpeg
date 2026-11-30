@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 
@@ -71,7 +71,8 @@ impl<'a> Profile<'a> {
         let parameter = name.and_then(|name| reader.context.entries.owned(&self.owner, name));
         match parameter {
             Some(parameter) => {
-                reader.out.bound.push((parameter.clone(), quantity));
+                let kind = ValueKind::Quantity(quantity);
+                reader.out.bound.push((parameter.clone(), kind));
                 Dimension::Parameter(parameter.clone())
             }
             None => Dimension::Literal(value),

@@ -112,6 +112,7 @@ pub(crate) mod parameter_classes;
 
 pub(crate) mod parameters;
 
+pub(crate) mod patterns;
 pub(crate) mod profile_data;
 pub(crate) mod profiles;
 

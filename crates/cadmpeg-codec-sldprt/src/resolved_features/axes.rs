@@ -322,12 +322,20 @@ pub(super) fn linear_pattern_display_directions(
         .collect()
 }
 
-pub(super) fn typed_linear_pattern_dimensions(
-    feature: &crate::records::Feature,
+/// The run of a linear pattern whose count and spacing its typed dimension
+/// objects name: each the name of a dimension and its value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TypedRun<'a> {
+    pub(crate) count: (&'a str, u32),
+    pub(crate) spacing: (&'a str, PositiveLength),
+}
+
+pub(super) fn typed_linear_pattern_dimensions<'a>(
+    feature: &'a crate::records::Feature,
     lane: &FeatureInputLane,
     object_start: usize,
     object_end: usize,
-) -> Option<(PositiveLength, u32)> {
+) -> Option<TypedRun<'a>> {
     let parameter = |class_name: &str| {
         let mut classes = lane.classes.iter().filter(|class| {
             class.name == class_name
@@ -343,17 +351,19 @@ pub(super) fn typed_linear_pattern_dimensions(
                 && feature.parameters.contains_key(name.value.as_str())
         });
         let name = names.next().filter(|_| names.next().is_none())?;
-        feature.parameters.get(name.value.as_str())
+        feature.parameters.get_key_value(name.value.as_str())
     };
-    let count = parameter("moNumberDim_c")?
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|count| *count > 0)?;
-    let spacing = crate::history::literals::parse_positive_dimension_length_mm(parameter(
-        "ParallelPlaneDistanceDim_c",
-    )?)?;
-    Some((spacing, count))
+    let (count, text) = parameter("moNumberDim_c")?;
+    let count = (
+        count.as_str(),
+        text.trim().parse::<u32>().ok().filter(|count| *count > 0)?,
+    );
+    let (spacing, text) = parameter("ParallelPlaneDistanceDim_c")?;
+    let spacing = (
+        spacing.as_str(),
+        crate::history::literals::parse_positive_dimension_length_mm(text)?,
+    );
+    Some(TypedRun { count, spacing })
 }
 
 #[cfg(test)]

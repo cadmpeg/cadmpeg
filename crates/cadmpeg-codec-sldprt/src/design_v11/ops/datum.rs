@@ -360,7 +360,10 @@ fn unread() -> InputReference {
 
 /// The plane of `frame`, where its u axis is perpendicular to its normal
 /// within the angular tolerance `angular`.
-fn plane_value((origin, normal, u_axis): PlaneFrame, angular: f64) -> Option<PlaneValue> {
+pub(super) fn plane_value(
+    (origin, normal, u_axis): PlaneFrame,
+    angular: f64,
+) -> Option<PlaneValue> {
     let value = PlaneValue {
         origin: FinitePoint3::new(origin)?,
         normal: unit(normal)?,

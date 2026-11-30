@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::projection::spatial_sketch;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -24,17 +24,17 @@ use super::read::Read;
 use super::revolve::AxisPick;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{extrude, ops, pattern, revolve, sketch, swept};
+use super::{extrude, ops, revolve, sketch, swept};
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::resolved_features::side_generators::SideGenerators;
 
-/// The sketch records, the quantity of each parameter a dimension binds, and
+/// The sketch records, the kind of each parameter a dimension binds, and
 /// the note of the features left `Unresolved`.
 pub(super) struct Typed<'a> {
     pub(super) sketches: Sketches,
     /// The names the persistent ids of the part state.
     pub(super) names: Names<'a>,
-    pub(super) bound: HashMap<ParameterId, Quantity>,
+    pub(super) bound: HashMap<ParameterId, ValueKind>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     /// The tree parameters a reference dimension binds.
     pub(super) references: HashSet<ParameterId>,
@@ -163,28 +163,23 @@ pub(super) fn project<'a>(
     let operations = ops::project(&mut timeline.features, &context);
     let extrudes = extrude::project(&mut timeline.features, &context);
     let revolves = revolve::project(&mut timeline.features, &context);
-    pattern::project(&mut timeline.features, &context);
-    let mut bound = HashMap::<ParameterId, Option<Quantity>>::new();
-    for (parameter, quantity) in sketches
+    let mut bound = HashMap::<ParameterId, Option<ValueKind>>::new();
+    let quantities = sketches
         .bound
         .iter()
         .chain(&extrudes.bound)
         .chain(&revolves.bound)
-        .chain(
-            operations
-                .bound
-                .iter()
-                .map(|(parameter, quantity)| (parameter, quantity)),
-        )
-    {
+        .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(*quantity)));
+    let kinds = operations.bound.iter();
+    for (parameter, kind) in quantities.chain(kinds.map(|(id, kind)| (id, kind.clone()))) {
         bound
             .entry(parameter.clone())
             .and_modify(|known| {
-                if *known != Some(*quantity) {
+                if known.as_ref() != Some(&kind) {
                     *known = None;
                 }
             })
-            .or_insert(Some(*quantity));
+            .or_insert(Some(kind));
     }
     let loss = loss(
         &sketches.unprojected,

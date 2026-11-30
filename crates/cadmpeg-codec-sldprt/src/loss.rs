@@ -668,6 +668,9 @@ pub(crate) enum SldprtLossCode {
     /// Typed datums whose geometry decodes differently in a configuration:
     /// the datum states the active configuration's geometry.
     DesignDatumConfigurationDropped,
+    /// Circular patterns whose angle is no full turn: it is read as the angle
+    /// between neighbours.
+    DesignPatternAngleAssumed,
 }
 }
 
@@ -941,6 +944,7 @@ impl SldprtLossCode {
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
             Self::DesignDatumConfigurationDropped => "design.datum-configuration-dropped",
+            Self::DesignPatternAngleAssumed => "design.pattern-angle-assumed",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
@@ -1174,7 +1178,8 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped => Severity::Warning,
+            | Self::DesignDatumConfigurationDropped
+            | Self::DesignPatternAngleAssumed => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
@@ -1311,7 +1316,8 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped => LossTaxonomy::DecodeDiagnostic,
+            | Self::DesignDatumConfigurationDropped
+            | Self::DesignPatternAngleAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
@@ -1859,6 +1865,7 @@ mod tests {
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
                 "design.datum-configuration-dropped",
+                "design.pattern-angle-assumed",
             ]
         );
     }

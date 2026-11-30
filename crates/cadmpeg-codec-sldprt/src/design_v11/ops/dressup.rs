@@ -7,9 +7,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
-};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
@@ -24,7 +21,7 @@ use cadmpeg_ir::scalar::{Fraction, NonNegativeLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::read::selections::StoredEdges;
-use super::Reader;
+use super::{picks, Reader};
 use crate::history::literals::{
     parse_angle_rad, parse_bounded_angle_rad, parse_dimension_length_mm,
     parse_positive_dimension_length_mm,
@@ -183,22 +180,7 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
     match stored.map(|stored| &stored.anchor) {
         Some(DraftAnchor::NeutralPlane(path)) => {
             let plane = reader.faces(&context.read.paths(std::slice::from_ref(path)));
-            neutral = plane.map(|plane| Construction {
-                inputs: vec![ConstructionInput {
-                    role: Some(InputRole {
-                        subject: Subject::Whole,
-                        relation: Relation::Coincident,
-                    }),
-                    reference: Some(InputReference::Picks(plane)),
-                    value: None,
-                    reversed: None,
-                }],
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: None,
-                resolved_in: BTreeMap::new(),
-            });
+            neutral = plane.map(picks::coincident);
         }
         Some(DraftAnchor::PartingTool(paths)) => {
             parting = reader.faces(&context.read.paths(paths));

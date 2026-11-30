@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::Fraction;
 
@@ -331,7 +331,10 @@ fn a_fillet_states_its_one_dimension_as_its_radius() {
         dressed(FILLET, &[(name, "2mm")], one_edge, |feature, id, typed| {
             let radius = FilletSize::Radius(Dimension::Parameter(id(name)));
             assert_eq!(fillet_size(feature), Some(&radius));
-            assert_eq!(typed.bound.get(&id(name)), Some(&Quantity::LENGTH));
+            assert_eq!(
+                typed.bound.get(&id(name)),
+                Some(&ValueKind::Quantity(Quantity::LENGTH))
+            );
             assert_eq!(feature.unstated, None);
             assert!(typed.operations.is_empty());
         });
@@ -406,7 +409,10 @@ fn a_variable_fillet_states_the_radius_of_each_control() {
                     }
                 );
                 assert_eq!(station.value, Some(Dimension::Parameter(id(name))));
-                assert_eq!(typed.bound.get(&id(name)), Some(&Quantity::LENGTH));
+                assert_eq!(
+                    typed.bound.get(&id(name)),
+                    Some(&ValueKind::Quantity(Quantity::LENGTH))
+                );
             }
             assert_eq!(feature.unstated, None);
         },
@@ -474,7 +480,10 @@ fn a_chamfer_of_one_length_states_its_distance() {
     dressed(CHAMFER, &[("D1", "2mm")], one_edge, |feature, id, typed| {
         let distance = ChamferSize::Distance(Dimension::Parameter(id("D1")));
         assert_eq!(chamfer_size(feature), Some(&distance));
-        assert_eq!(typed.bound.get(&id("D1")), Some(&Quantity::LENGTH));
+        assert_eq!(
+            typed.bound.get(&id("D1")),
+            Some(&ValueKind::Quantity(Quantity::LENGTH))
+        );
         assert_eq!(feature.unstated, None);
     });
 }
@@ -509,8 +518,14 @@ fn a_chamfer_of_a_length_and_an_angle_tells_them_apart_by_their_text() {
                 angle: Some(Dimension::Parameter(id(names[1]))),
             };
             assert_eq!(chamfer_size(feature), Some(&size));
-            assert_eq!(typed.bound.get(&id(names[0])), Some(&Quantity::LENGTH));
-            assert_eq!(typed.bound.get(&id(names[1])), Some(&Quantity::ANGLE));
+            assert_eq!(
+                typed.bound.get(&id(names[0])),
+                Some(&ValueKind::Quantity(Quantity::LENGTH))
+            );
+            assert_eq!(
+                typed.bound.get(&id(names[1])),
+                Some(&ValueKind::Quantity(Quantity::ANGLE))
+            );
             assert!(unread(feature, typed).contains("reference face and the flip"));
         });
     }

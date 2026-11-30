@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection};
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::Severity;
 use serde_json::Value;
@@ -349,7 +349,10 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
             end: Box::new(Limit::Amount(Dimension::Parameter(angle.clone()))),
         })
     );
-    assert_eq!(typed.bound.get(&angle), Some(&Quantity::ANGLE));
+    assert_eq!(
+        typed.bound.get(&angle),
+        Some(&ValueKind::Quantity(Quantity::ANGLE))
+    );
     assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
     assert_eq!(revolve.output.body, Some(BodyForm::Solid));
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
@@ -740,7 +743,10 @@ fn an_angle_without_angle_or_d1_binds_the_first_positive_angle_dimension() {
             end: Box::new(Limit::Amount(Dimension::Parameter(angle.clone()))),
         })
     );
-    assert_eq!(typed.bound.get(&angle), Some(&Quantity::ANGLE));
+    assert_eq!(
+        typed.bound.get(&angle),
+        Some(&ValueKind::Quantity(Quantity::ANGLE))
+    );
 }
 
 #[test]

@@ -12,7 +12,7 @@ mod swept;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -25,8 +25,11 @@ use crate::records::{self, FeatureContent};
 #[derive(Default)]
 pub(super) struct Out {
     datums: datum::Losses,
-    /// The quantity of each parameter that an operand binds.
-    pub(super) bound: Vec<(ParameterId, Quantity)>,
+    /// The circular patterns whose angle is read as the angle between
+    /// neighbours.
+    pattern_pitches: Vec<FeatureId>,
+    /// The kind of each parameter that an operand binds.
+    pub(super) bound: Vec<(ParameterId, ValueKind)>,
     /// The operands that a feature's record states and the operation does
     /// not.
     unread: Vec<(FeatureId, &'static str)>,
@@ -35,6 +38,15 @@ pub(super) struct Out {
 impl Out {
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
+        if !self.pattern_pitches.is_empty() {
+            let features = self.pattern_pitches.iter();
+            notes.push(SldprtLossCode::DesignPatternAngleAssumed.note(format!(
+                "{} circular patterns read an angle that is no full turn as the angle between \
+                 neighbours: {}",
+                self.pattern_pitches.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
         let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
         for (feature, operand) in &self.unread {
             match operands.iter_mut().find(|(known, _)| known == operand) {
@@ -89,9 +101,14 @@ impl Reader<'_> {
     /// The operand that the dimension `name` holds: its parameter, else the
     /// `value` of its text.
     fn dimension<Q>(&mut self, name: &str, quantity: Quantity, value: Q) -> Dimension<Q> {
+        self.bind(name, ValueKind::Quantity(quantity), value)
+    }
+
+    /// [`Self::dimension`] of the kind `kind`.
+    fn bind<Q>(&mut self, name: &str, kind: ValueKind, value: Q) -> Dimension<Q> {
         match self.context.entries.owned(&self.feature.id, name) {
             Some(parameter) => {
-                self.out.bound.push((parameter.clone(), quantity));
+                self.out.bound.push((parameter.clone(), kind));
                 Dimension::Parameter(parameter.clone())
             }
             None => Dimension::Literal(value),
@@ -203,7 +220,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Shell => Some(dressup::shell(reader)),
         OperationFamily::Hole => Some(hole::hole(reader)),
         OperationFamily::Thread => Some(hole::thread(reader)),
-        OperationFamily::Pattern => pattern::read(reader.record, reader.context.read),
+        OperationFamily::Pattern => Some(pattern::read(reader)),
         OperationFamily::Extend => Some(surface::extend(reader)),
         OperationFamily::ImplicitSweep => Some(surface::ruled(reader)),
         OperationFamily::Knit => Some(surface::knit(reader)),

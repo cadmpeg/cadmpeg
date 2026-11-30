@@ -4,7 +4,6 @@
 pub(super) mod objects;
 pub(super) mod selections;
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::Feature;
 
 use crate::classification::{classify, FeatureClass};
@@ -37,19 +36,19 @@ impl<'a> Read<'a> {
         datums: &'a Datums,
         configured: Vec<&'a Datums>,
         hops: Hops,
+        objects: Objects<'a>,
         angular: f64,
-        form_padding: Option<usize>,
-    ) -> Result<Self, CodecError> {
-        Ok(Self {
+    ) -> Self {
+        Self {
             histories,
             lanes,
             datums,
             configured,
             hops,
-            objects: Objects::read(histories, lanes, form_padding)?,
+            objects,
             angular,
             records: HistoryFeatures::new(histories),
-        })
+        }
     }
 
     /// The history record of `feature`.
@@ -100,13 +99,22 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The one history record whose name is `name`.
+    pub(super) fn record_of_name(&self, name: &str) -> Option<&'a records::Feature> {
+        self.unique(|record| record.name == name)
+    }
+
     /// The one history record whose source id is `source`.
     pub(super) fn record_of_source(&self, source: u32) -> Option<&'a records::Feature> {
+        self.unique(|record| record.source_value() == Some(source))
+    }
+
+    fn unique(&self, holds: impl Fn(&records::Feature) -> bool) -> Option<&'a records::Feature> {
         let mut found = self
             .histories
             .iter()
             .flat_map(|history| &history.features)
-            .filter(|record| record.source_value() == Some(source));
+            .filter(|record| holds(record));
         let record = found.next()?;
         found.next().is_none().then_some(record)
     }

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::Read;
+use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, ContainerScan};
 use crate::records::{
     self, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
@@ -114,6 +115,22 @@ impl Read<'_> {
         active
             .filter(|lane| stored(lane))
             .or_else(|| self.lanes.iter().find(|lane| stored(lane)))
+    }
+
+    /// The seed list of the pattern `record` and its lane, which holds one of
+    /// that name.
+    pub(in crate::design_v11) fn seeds(
+        &self,
+        record: &records::Feature,
+    ) -> Option<(&FeatureInputLane, &PatternSeeds)> {
+        let lists = |lane: &FeatureInputLane| {
+            let lists = self.objects.walked.get(&lane.id).into_iter().flatten();
+            lists.filter(|list| list.pattern.as_deref() == Some(record.name.as_str()))
+        };
+        let lane = self.lane(|lane| lists(lane).next().is_some())?;
+        let mut lists = lists(lane);
+        let list = lists.next()?;
+        lists.next().is_none().then_some((lane, list))
     }
 
     fn hops(&self, vector: &str) -> &[Vec<u32>] {

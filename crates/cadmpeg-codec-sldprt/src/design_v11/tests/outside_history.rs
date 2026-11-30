@@ -78,6 +78,7 @@ pub(in crate::design_v11) fn project_from(
             parameter_histories,
             lanes,
             form_padding: None,
+            patterns: &crate::resolved_features::walked_patterns::WalkedPatterns::new(),
             datums: &crate::resolved_features::datums::Datums::default(),
             configuration_datums: &[],
             configuration_maps: &maps,

@@ -4861,6 +4861,7 @@ fn build_ir(
                 configuration_samples: &design_history.configuration_samples,
                 lanes: &native.feature_input_lanes,
                 form_padding,
+                patterns: &walked_patterns,
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,
                 configuration_maps: &configuration_maps,

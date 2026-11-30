@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::surface::{CurveDefinition, ExtendLimit, PatchBounds
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape, HelixStart, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, Thickness};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::ParameterId;
 
 use super::dressup::{dressed, unread};
@@ -278,7 +278,10 @@ fn a_size_of_the_wrong_kind_is_unread_and_binds_nothing() {
         |_| Vec::new(),
         |feature, id, typed| {
             assert!(unread(feature, typed).contains("the thickness of a shell"));
-            assert_ne!(typed.bound.get(&id("D1")), Some(&Quantity::LENGTH));
+            assert_ne!(
+                typed.bound.get(&id("D1")),
+                Some(&ValueKind::Quantity(Quantity::LENGTH))
+            );
         },
     );
 }

@@ -13,9 +13,11 @@ use crate::resolved_features::direct_edits::{move_body_translations, move_face_d
 use crate::resolved_features::drafts::{draft_operands_of, DraftOperands};
 use crate::resolved_features::holes::{self, HolePositionSketches};
 use crate::resolved_features::operations::{split_line_projections, sweep_joins};
+use crate::resolved_features::patterns::{pattern_operands, PatternOperands};
 use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::sweeps::{self, SweepOperands};
 use crate::resolved_features::terminations::{combine_selections, CombineSelection};
+use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 pub(in crate::design_v11) struct Objects<'a> {
     /// The translation of each body move.
@@ -28,6 +30,9 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) hole_positions: HashMap<String, &'a Feature>,
     /// The sketch of the profile of each hole that lists no children.
     pub(in crate::design_v11) hole_profiles: HashMap<String, &'a Feature>,
+    pub(in crate::design_v11) patterns: HashMap<String, PatternOperands<'a>>,
+    /// The seed lists of the patterns of each lane.
+    pub(in crate::design_v11) walked: &'a WalkedPatterns,
     /// The split lines that project a sketch, each with the record of that
     /// sketch where one is established.
     pub(in crate::design_v11) split_lines: HashMap<String, Option<String>>,
@@ -37,10 +42,11 @@ pub(in crate::design_v11) struct Objects<'a> {
 }
 
 impl<'a> Objects<'a> {
-    pub(super) fn read(
+    pub(in crate::design_v11) fn read(
         histories: &'a [FeatureHistory],
         lanes: &'a [FeatureInputLane],
         form_padding: Option<usize>,
+        walked: &'a WalkedPatterns,
     ) -> Result<Self, CodecError> {
         let lane_names = lanes
             .iter()
@@ -76,6 +82,8 @@ impl<'a> Objects<'a> {
             face_moves: move_face_directions(histories, lanes),
             hole_positions,
             hole_profiles,
+            patterns: pattern_operands(histories, lanes)?,
+            walked,
             split_lines: split_line_projections(histories, lanes),
             sweeps,
             joined_sweeps,

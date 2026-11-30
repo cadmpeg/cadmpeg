@@ -93,10 +93,9 @@ impl Part {
                 datums,
                 configured,
                 Hops::default(),
+                super::objects(&native.feature_histories, &[]),
                 ir.tolerances.angular.get(),
-                None,
-            )
-            .unwrap(),
+            ),
             &mut timeline,
             &entries,
             &super::super::typed::Scope {

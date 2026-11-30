@@ -697,7 +697,7 @@ struct Entry<'a> {
 }
 
 /// What the decoder read beside a parameter's text: its own parameters and
-/// scalar classes, the definition's length unit, and the quantity of each
+/// scalar classes, the definition's length unit, and the kind of each
 /// dimension that binds a parameter.
 pub(super) struct Readings<'a> {
     pub(super) decoded: Decoded<'a>,
@@ -705,7 +705,7 @@ pub(super) struct Readings<'a> {
     /// The number of decimal places at which the part shows lengths, where
     /// its units tables state one (the largest, where they differ).
     pub(super) length_places: Option<u32>,
-    pub(super) bound: HashMap<ParameterId, Quantity>,
+    pub(super) bound: HashMap<ParameterId, ValueKind>,
     /// The parameters a radius or diameter dimension binds, by what it
     /// measures: such a parameter states no display of that measure.
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
@@ -1208,7 +1208,11 @@ fn read(
                 | cadmpeg_ir::features::parameters::ParameterValue::Real(_)
         )
     });
-    let bound = readings.bound.get(&entry.id).copied();
+    let bound = readings.bound.get(&entry.id);
+    let count = bare
+        .filter(|_| bound == Some(&ValueKind::Integer))
+        .and_then(cadmpeg_core::convert::truncate_f64_to_u32)
+        .map(i64::from);
     let managed = readings
         .manager
         .get(&entry.id)
@@ -1224,6 +1228,7 @@ fn read(
             (kind, Some(value))
         }
         None if user => (ValueKind::Quantity(Quantity::REAL), None),
+        None if count.is_some() => (ValueKind::Integer, count.map(ParameterValue::Integer)),
         None => match decoded
             .dimension(
                 &entry.id,
@@ -1251,7 +1256,11 @@ fn read(
             unvalued => {
                 unread = unvalued.and_then(Result::err);
                 let manager = shown
-                    .filter(|_| !references && bound.is_none_or(|q| q == Quantity::LENGTH))
+                    .filter(|_| {
+                        !references
+                            && bound
+                                .is_none_or(|kind| *kind == ValueKind::Quantity(Quantity::LENGTH))
+                    })
                     .zip(managed)
                     .and_then(|(shown, stored)| {
                         manager_length(shown.number, *stored, readings.length_unit)
@@ -1261,8 +1270,8 @@ fn read(
                     (ValueKind::Quantity(Quantity::LENGTH), Some(value))
                 } else if native_parameter_is_length(feature, name, Some(text)) {
                     (ValueKind::Quantity(Quantity::LENGTH), None)
-                } else if let Some(quantity) = bound {
-                    (ValueKind::Quantity(quantity), None)
+                } else if let Some(kind) = bound {
+                    (kind.clone(), None)
                 } else {
                     (
                         ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),

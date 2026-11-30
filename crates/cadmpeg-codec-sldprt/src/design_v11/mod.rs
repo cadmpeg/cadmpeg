@@ -25,7 +25,6 @@ mod operation;
 mod ops;
 mod order;
 pub(crate) mod parameters;
-mod pattern;
 pub(crate) mod profile_check;
 mod read;
 mod revolve;
@@ -65,6 +64,7 @@ use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
@@ -84,6 +84,8 @@ pub(crate) struct Part<'a> {
     pub(crate) lanes: &'a [FeatureInputLane],
     /// The padding of the class records that the part's streams hold.
     pub(crate) form_padding: Option<usize>,
+    /// The seed lists of the patterns of each lane.
+    pub(crate) patterns: &'a WalkedPatterns,
     pub(crate) datums: &'a Datums,
     /// The datums of each configuration that its own lane holds.
     pub(crate) configuration_datums: &'a [(ConfigurationId, Datums)],
@@ -159,6 +161,7 @@ pub(crate) fn project(
         configuration_samples,
         lanes,
         form_padding,
+        patterns,
         datums,
         configuration_datums,
         configuration_maps,
@@ -231,9 +234,9 @@ pub(crate) fn project(
             datums,
             configured,
             read::selections::Hops::read(lanes, scan, persistent, active),
+            read::objects::Objects::read(histories, lanes, form_padding, patterns)?,
             ir.tolerances.angular.get(),
-            form_padding,
-        )?,
+        ),
         &mut timeline,
         &entries,
         &typed::Scope {

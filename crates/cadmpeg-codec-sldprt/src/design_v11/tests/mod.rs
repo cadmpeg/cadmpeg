@@ -18,6 +18,7 @@ use cadmpeg_ir::report::check::Check;
 
 use super::read::selections::Hops;
 use crate::loss::SldprtLossCode;
+use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
@@ -52,6 +53,16 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
         &resolved_feature_classes_with_ids(classes),
     ));
     source
+}
+
+/// The objects of `lanes`, none of whose patterns has a seed list.
+fn objects<'a>(
+    histories: &'a [crate::records::FeatureHistory],
+    lanes: &'a [crate::records::FeatureInputLane],
+) -> super::read::objects::Objects<'a> {
+    static NO_PATTERNS: std::sync::LazyLock<WalkedPatterns> =
+        std::sync::LazyLock::new(WalkedPatterns::new);
+    super::read::objects::Objects::read(histories, lanes, None, &NO_PATTERNS).unwrap()
 }
 
 fn no_ids() -> super::Persistent<'static> {
@@ -928,7 +939,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::sketch::{DefiningRole, DistanceAxis, Operand, SketchRelation};
     use cadmpeg_ir::design::options::Boolean;
-    use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
     let (mut ir, native) = sketch_and_extrude();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
@@ -947,10 +958,9 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
             Hops::default(),
+            objects(&native.feature_histories, &[]),
             ir.tolerances.angular.get(),
-            None,
-        )
-        .unwrap(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1048,7 +1058,10 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     );
     assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
     for parameter in [&width, &depth] {
-        assert_eq!(typed.bound.get(parameter), Some(&Quantity::LENGTH));
+        assert_eq!(
+            typed.bound[parameter],
+            ValueKind::Quantity(Quantity::LENGTH)
+        );
     }
 
     let (parameters, _, _) = entries.parameters(
@@ -1126,10 +1139,9 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
             Hops::default(),
+            objects(&native.feature_histories, &[]),
             ir.tolerances.angular.get(),
-            None,
-        )
-        .unwrap(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1182,6 +1194,21 @@ fn typed_timeline_of<'a>(
     super::parameters::Entries<'a>,
     super::typed::Typed<'static>,
 ) {
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    typed_timeline_with(ir, native, active, objects)
+}
+
+/// [`typed_timeline_of`] a part whose lane objects store `objects`.
+fn typed_timeline_with<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+    objects: super::read::objects::Objects<'_>,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
     let lanes = native.feature_input_lanes.as_slice();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let entries = super::parameters::Entries::new(
@@ -1198,10 +1225,9 @@ fn typed_timeline_of<'a>(
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
             Hops::read(lanes, None, no_ids(), active),
+            objects,
             ir.tolerances.angular.get(),
-            None,
-        )
-        .unwrap(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
@@ -1272,7 +1298,7 @@ fn a_one_sided_extrude_bound_to_its_only_dimension_names_it() {
 #[test]
 fn a_two_sided_extrude_binds_only_the_depth_its_record_lists() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::design::units::Quantity;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
     use cadmpeg_ir::scalar::Length;
 
     let (mut ir, native) = sketch_and_extrude_from(
@@ -1331,7 +1357,7 @@ fn a_two_sided_extrude_binds_only_the_depth_its_record_lists() {
             ))),
         })
     );
-    assert_eq!(typed.bound.get(&second), Some(&Quantity::LENGTH));
+    assert_eq!(typed.bound[&second], ValueKind::Quantity(Quantity::LENGTH));
 }
 
 #[test]
@@ -1490,7 +1516,7 @@ fn assert_sketch_stated(
     named: &str,
 ) -> super::typed::Typed<'static> {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
-    use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
     const MINTED: &str = "sldprt:model:parameter#reference";
     let (mut ir, native) = sketch_and_extrude();
@@ -1536,7 +1562,7 @@ fn assert_sketch_stated(
         FeatureOperation::Sketch(record.id.clone())
     );
     let height = entries.owned(&sketch.id, "D2").unwrap();
-    assert_eq!(typed.bound.get(height), Some(&Quantity::LENGTH));
+    assert_eq!(typed.bound[height], ValueKind::Quantity(Quantity::LENGTH));
     let hole = entries.owned(&sketch.id, "D3").unwrap();
     assert!(typed.references.contains(hole));
     assert!(typed
@@ -1548,7 +1574,7 @@ fn assert_sketch_stated(
     let depth = entries
         .owned(&timeline_feature(&timeline, "Boss").id, "D1")
         .unwrap();
-    assert_eq!(typed.bound.get(depth), Some(&Quantity::LENGTH));
+    assert_eq!(typed.bound[depth], ValueKind::Quantity(Quantity::LENGTH));
     assert!(
         typed
             .sketch_notes
@@ -1699,10 +1725,9 @@ fn members_follow_the_features_they_depend_on() {
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
             Hops::default(),
+            objects(&native.feature_histories, &[]),
             ir.tolerances.angular.get(),
-            None,
-        )
-        .unwrap(),
+        ),
         &mut timeline,
         &entries,
         &super::typed::Scope {

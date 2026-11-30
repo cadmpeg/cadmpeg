@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, ConstructionKind, InputReference,
+    Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
+    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
+    Selection,
 };
 
 use super::super::names::native;
@@ -117,19 +118,7 @@ impl Reader<'_> {
         &mut self,
         operand: &'static str,
     ) -> Construction<K> {
-        Construction {
-            inputs: vec![ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(self.unread_picks(operand))),
-                value: None,
-                reversed: None,
-            }],
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: None,
-            resolved_in: BTreeMap::new(),
-        }
+        through(None, self.unread_picks(operand))
     }
 
     /// A selection that the record holds and the decoder does not read, noted
@@ -167,8 +156,39 @@ impl Reader<'_> {
     }
 }
 
+/// The construction through `reference`, whose role is `role`.
+fn through<K: ConstructionKind>(
+    role: Option<InputRole>,
+    reference: OrderedSelection,
+) -> Construction<K> {
+    Construction {
+        inputs: vec![ConstructionInput {
+            role,
+            reference: Some(InputReference::Picks(reference)),
+            value: None,
+            reversed: None,
+        }],
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: None,
+        resolved_in: BTreeMap::new(),
+    }
+}
+
+/// The construction that coincides with `reference`.
+pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
+    let role = InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Coincident,
+    };
+    through(Some(role), reference)
+}
+
 /// The distinct picks of `picks`, in order.
-fn named<O: MemberOrder>(picks: impl Iterator<Item = Option<Picked>>) -> Option<Picks<O>> {
+pub(super) fn named<O: MemberOrder>(
+    picks: impl Iterator<Item = Option<Picked>>,
+) -> Option<Picks<O>> {
     let mut distinct = Vec::new();
     for picked in picks {
         let picked = picked?;

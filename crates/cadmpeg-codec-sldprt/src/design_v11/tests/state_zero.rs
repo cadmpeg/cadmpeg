@@ -66,10 +66,9 @@ pub(super) fn project(
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
             Hops::default(),
+            super::objects(&native.feature_histories, &[]),
             ir.tolerances.angular.get(),
-            None,
-        )
-        .unwrap(),
+        ),
         &mut timeline,
         &entries,
         &super::super::typed::Scope {
