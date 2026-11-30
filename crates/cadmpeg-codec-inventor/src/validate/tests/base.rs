@@ -34,7 +34,6 @@ fn bound(ir: &CadIr, key: i64) -> Vec<FeatureHistoryState> {
             }),
             state_before: Some(0),
             body_key: Some(key),
-            history_body: None,
             binding: Binding::Bound,
         })
         .collect()

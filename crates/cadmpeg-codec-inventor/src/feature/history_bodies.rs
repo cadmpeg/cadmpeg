@@ -100,15 +100,13 @@ pub(crate) struct StateRecords {
     pub(crate) provenance: Vec<AnnotationRecord>,
 }
 
-/// The history bodies of a part and their links.
+/// The history bodies of a part.
 #[derive(Debug, Default)]
 pub(crate) struct Built {
     /// The admitted bodies, sorted by identity.
     pub(crate) held: Vec<HeldBody>,
     /// The states of the admitted bodies, by oldest-first ordinal.
     pub(crate) states: BTreeMap<u32, StateRecords>,
-    /// Identity of the history body of each feature record, by record index.
-    pub(crate) links: HashMap<usize, Identity>,
     /// The identity that each given-up body would have, and why the body was
     /// given up.
     pub(crate) unbuilt: Vec<(Identity, Unbuilt, String)>,
@@ -361,7 +359,6 @@ pub(crate) fn build(
                             Unbuilt::ResourceBounded(limit)
                         } else {
                             keep = true;
-                            built.links.insert(want.record, body.id.clone());
                             built.held.push(body);
                             built.outcome.built += 1;
                             continue;

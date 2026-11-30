@@ -460,13 +460,6 @@ pub(crate) struct FeatureHistoryState {
         deserialize_with = "deserialize_body_key"
     )]
     pub(crate) body_key: Option<i64>,
-    /// Nested history body of the Split or Base body in its state.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_history_body"
-    )]
-    pub(crate) history_body: Option<String>,
     /// Join outcome.
     #[serde(flatten)]
     pub(crate) binding: Binding,
@@ -475,7 +468,6 @@ pub(crate) struct FeatureHistoryState {
 cadmpeg_core::named_optional_field!(deserialize_state_after, StateRef, "state_after");
 cadmpeg_core::named_optional_field!(deserialize_state_before, u32, "state_before");
 cadmpeg_core::named_optional_field!(deserialize_body_key, i64, "body_key");
-cadmpeg_core::named_optional_field!(deserialize_history_body, String, "history_body");
 
 /// Records the join reads.
 pub(crate) struct Inputs<'a> {
@@ -611,7 +603,6 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
                 state_after: None,
                 state_before: None,
                 body_key: None,
-                history_body: None,
                 binding: Binding::Bound,
             },
             check,
@@ -841,16 +832,13 @@ pub(crate) fn project(
         Read::Unread(unread) => return Ok(Projection::without_records(Some(*unread))),
         Read::Closed(closed) => closed,
     };
-    let mut records = join(&closed.index, inputs);
+    let records = join(&closed.index, inputs);
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(records.len()),
         "join Inventor features to history states",
     )?;
     let schema_assumed = schema_assumed(&records, &closed.index);
     let bodies = super::history_bodies::build(ctx, carrier, closed, &records, inputs.nodes.nodes)?;
-    for (&record, body) in &bodies.links {
-        records[record].history_body = Some(body.as_str().to_owned());
-    }
     Ok(Projection {
         records,
         unread: None,

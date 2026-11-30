@@ -51,7 +51,6 @@ fn record(kind: &str, native: &str, before: Option<u32>, key: Option<i64>) -> Fe
         }),
         state_before: before,
         body_key: key,
-        history_body: None,
         binding: Binding::Bound,
     }
 }
@@ -378,7 +377,6 @@ fn the_state_before_a_split_gives_the_consumed_body() {
             "{:?}",
             state.surfaces[0].geometry
         );
-        assert_eq!(built.links.get(&0), Some(&body.id));
     }
 }
 

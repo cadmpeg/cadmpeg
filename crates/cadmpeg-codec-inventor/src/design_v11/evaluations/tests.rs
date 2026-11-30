@@ -175,7 +175,6 @@ fn bound_history(
         }),
         state_before: after.checked_sub(1),
         body_key,
-        history_body: None,
         binding: Binding::Bound,
     }
 }
@@ -491,9 +490,72 @@ fn a_base_whose_state_is_not_the_active_state_names_no_result() {
             },
             Vec::new(),
         );
-        assert!(losses.is_empty(), "{losses:?}");
+        assert_unnamed(
+            &losses,
+            "the operation of its feature does not name it as its result, and no record holds \
+             its state identifier 12",
+        );
         assert!(!stores(&ir, "base", 7));
     }
+}
+
+/// The one loss of `losses` states the history body in part because of
+/// `cut`.
+fn assert_unnamed(losses: &[LossNote], cut: &str) {
+    let [loss] = losses else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code.local_code(),
+        InventorLossCode::FeatureHistoryBodyUnnamed.code()
+    );
+    assert!(
+        loss.message
+            .ends_with(&format!("is stated in part: {cut}.")),
+        "{}",
+        loss.message
+    );
+}
+
+/// An evaluation states the body of an operation that cannot name it, so the
+/// decode charges the feature's link to the body.
+#[test]
+fn a_body_that_its_operation_cannot_name_is_charged() {
+    for (consumed, features, cut) in [
+        (
+            false,
+            vec![extrude("a", 0), extrude("b", 1)],
+            "the operation of its feature does not name it as its result",
+        ),
+        (
+            true,
+            vec![extrude("x", 0), extrude("a", 1)],
+            "the operation of its feature does not name it as its input",
+        ),
+    ] {
+        let bodies = [history_body("a", 0, consumed, 9)];
+        let mut ir = part(features);
+        let losses = project_part(&mut ir, &bodies, &states());
+        assert_eq!(ir.design.evaluations.len(), 1);
+        assert_unnamed(&losses, cut);
+    }
+}
+
+/// A Split at the current position whose state is not the active state
+/// leaves the identifier of the state in no record.
+#[test]
+fn a_held_split_without_an_active_state_is_charged_its_identifier() {
+    let mut rolled_back = split("s", 1);
+    rolled_back.suppressed = Some(true);
+    rolled_back.source_properties.insert(
+        cadmpeg_core::text::NonBlankString::new("end_of_part".to_owned()).expect("key"),
+        "below".to_owned(),
+    );
+    let bodies = [history_body("s", 0, true, 7)];
+    let mut ir = part(vec![extrude("a", 0), rolled_back]);
+    let states = BTreeMap::from([(0, state(vec![body(7)]))]);
+    let losses = project_part(&mut ir, &bodies, &states);
+    assert_unnamed(&losses, "no record holds its state identifier 12");
 }
 
 /// A decoded state whose surface names spline record 20.
@@ -657,7 +719,7 @@ fn an_undecoded_record_that_a_later_state_holds_with_other_bytes_is_charged() {
     let mut second = history_body("b", 1, false, 11);
     second.id = Identity::new("inventor:history-body:nest#h0001").expect("id");
     let bodies = [history_body("a", 0, false, 9), second];
-    let mut ir = part(vec![extrude("a", 0), extrude("b", 1), extrude("c", 2)]);
+    let mut ir = part(vec![stored("a", 0), stored("b", 1), extrude("c", 2)]);
     let (losses, retained) = project_retaining(
         &mut ir,
         &bodies,
@@ -785,10 +847,10 @@ fn earlier_states_are_based_on_later_ones() {
 /// with distinct ids that name the one native record of the state.
 #[test]
 fn two_evaluations_of_one_history_state_take_distinct_ids() {
-    let mut split = history_body("c", 0, true, 9);
-    split.id = Identity::new("inventor:history-body:nest#h0000-split").expect("id");
-    let bodies = [history_body("a", 0, false, 9), split];
-    let mut ir = part(vec![extrude("a", 0), extrude("b", 1), extrude("c", 2)]);
+    let mut consumed = history_body("c", 0, true, 9);
+    consumed.id = Identity::new("inventor:history-body:nest#h0000-split").expect("id");
+    let bodies = [history_body("a", 0, false, 9), consumed];
+    let mut ir = part(vec![stored("a", 0), extrude("b", 1), split("c", 2)]);
     let losses = project_part(&mut ir, &bodies, &states());
     assert!(losses.is_empty(), "{losses:?}");
     let (id, native) = ids(0);

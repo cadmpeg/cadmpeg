@@ -433,7 +433,6 @@ fn blank(source_index: u32) -> FeatureHistoryState {
         state_after: None,
         state_before: None,
         body_key: None,
-        history_body: None,
         binding: Binding::Bound,
     }
 }

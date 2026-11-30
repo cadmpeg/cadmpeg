@@ -24,7 +24,7 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use serde::Serialize;
@@ -229,11 +229,9 @@ pub(crate) fn project(
             unplaced.push((body, why));
             continue;
         }
-        if active.is_some_and(|record| record.ordinal == ordinal) {
-            if let Some(bodies) = stored_bodies(ir, body) {
-                *bodies = Some(vec![body.slot.clone()]);
-            }
-        }
+        let recorded = active.is_some_and(|record| record.ordinal == ordinal);
+        let named = name_body(ir, body, recorded);
+        charge_unnamed(body, named, recorded, losses);
     }
     let mut open = Vec::new();
     for (index, plan) in planned.iter().rev() {
@@ -280,9 +278,8 @@ pub(crate) fn project(
             .id
             .clone();
         for body in bodies {
-            if let Some(bodies) = stored_bodies(ir, body) {
-                *bodies = Some(vec![body.slot.clone()]);
-            }
+            let named = name_body(ir, body, true);
+            charge_unnamed(body, named, true, losses);
         }
         evaluations.push(Evaluation {
             id: id.clone(),
@@ -368,19 +365,29 @@ fn close_state<'a>(
     Ok(None)
 }
 
-/// The result bodies of the stored operation of the Base feature of `body`.
-fn stored_bodies<'a>(ir: &'a mut CadIr, body: &HeldBody) -> Option<&'a mut Option<Vec<BodyId>>> {
-    if body.role != Role::Base {
-        return None;
-    }
-    let index = ir
+/// Whether the operation of the feature of `body` names the body: a split by
+/// its input, and a stored operation by its result bodies. With `write` the
+/// stored operation's result is set to the body first.
+fn name_body(ir: &mut CadIr, body: &HeldBody, write: bool) -> bool {
+    let Ok(index) = ir
         .design
         .features
         .binary_search_by(|item| item.id.cmp(&body.feature))
-        .ok()?;
-    match &mut ir.design.features[index].definition.operation {
-        FeatureOperation::Stored { bodies, .. } => Some(bodies),
-        _ => None,
+    else {
+        return false;
+    };
+    match (
+        body.role,
+        &mut ir.design.features[index].definition.operation,
+    ) {
+        (Role::Split, FeatureOperation::Split(_)) => true,
+        (Role::Base, FeatureOperation::Stored { bodies, .. }) => {
+            if write {
+                *bodies = Some(vec![body.slot.clone()]);
+            }
+            bodies.as_deref() == Some(std::slice::from_ref(&body.slot))
+        }
+        _ => false,
     }
 }
 
@@ -507,6 +514,29 @@ fn stateless(ir: &CadIr, feature: &FeatureId) -> bool {
 /// Whether `member` is a feature that is not stateless.
 fn has_state(ir: &CadIr, member: &Member) -> bool {
     matches!(member, Member::Feature(feature) if !stateless(ir, feature))
+}
+
+/// Charge what no design record states of `body`: the feature that produces
+/// or consumes it where the feature's operation does not name it, and the
+/// identifier of its state where no `recorded` state holds it.
+fn charge_unnamed(body: &HeldBody, named: bool, recorded: bool, losses: &mut Vec<LossNote>) {
+    let role = match body.role {
+        Role::Base => "result",
+        Role::Split => "input",
+    };
+    let cut = match (named, recorded) {
+        (true, true) => return,
+        (false, true) => format!("the operation of its feature does not name it as its {role}"),
+        (true, false) => format!("no record holds its state identifier {}", body.identifier),
+        (false, false) => format!(
+            "the operation of its feature does not name it as its {role}, and no record holds its state identifier {}",
+            body.identifier
+        ),
+    };
+    losses.push(InventorLossCode::FeatureHistoryBodyUnnamed.note(format!(
+        "History body {} of {} in history state {} is stated in part: {cut}.",
+        body.id, body.feature, body.ordinal
+    )));
 }
 
 fn charge(unplaced: &[(&HeldBody, Cow<'static, str>)], losses: &mut Vec<LossNote>) {
