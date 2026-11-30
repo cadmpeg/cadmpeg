@@ -358,7 +358,7 @@ fn a_writer_failure_is_a_typed_plan_refusal_with_the_completed_reports() {
         panic!("the writer fails");
     };
     let refusal = error.refusal().expect("a writer failure is a refusal");
-    let report = serde_json::to_value(refusal.report()).unwrap();
+    let report = cadmpeg_core::serde_erase::json::to_value(refusal.report()).unwrap();
     assert_eq!(report["code"], "encode_failed");
     assert_eq!(report["stage"], "plan");
     assert!(

@@ -892,7 +892,7 @@ pub enum EncodeError {
     #[error("{0}")]
     UnsupportedTarget(Box<TargetRefusal>),
     /// An output the writer produces has no name of its own. Nothing is
-    /// planned or written.
+    /// written.
     #[error("{}", .reason.message(.definition))]
     OutputUnnamed {
         /// The definition whose output has no name of its own.
