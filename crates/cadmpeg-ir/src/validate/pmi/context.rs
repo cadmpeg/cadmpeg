@@ -43,6 +43,7 @@ pub(super) struct Context<'a> {
     occurrence_definition: HashMap<&'a str, Option<&'a str>>,
     definitions: HashMap<&'a str, &'a ProductDefinition>,
     feature_scopes: OnceCell<HashMap<&'a str, &'a str>>,
+    meshes: OnceCell<HashMap<&'a str, &'a Meshed>>,
 }
 
 impl<'a> Context<'a> {
@@ -193,6 +194,7 @@ impl<'a> Context<'a> {
             occurrence_definition,
             definitions,
             feature_scopes: OnceCell::new(),
+            meshes: OnceCell::new(),
         }
     }
 
@@ -314,8 +316,11 @@ impl<'a> Context<'a> {
                 .flatten(),
             PmiTarget::Feature { feature } => self.feature_scope(feature.as_str()),
             PmiTarget::Tessellation { tessellation } => {
-                let mut meshes = self.ir.model.tessellations.iter();
-                match &meshes.find(|mesh| mesh.id == *tessellation)?.of {
+                let meshes = self.meshes.get_or_init(|| {
+                    let meshes = self.ir.model.tessellations.iter();
+                    meshes.map(|mesh| (mesh.id.as_str(), &mesh.of)).collect()
+                });
+                match meshes.get(tessellation.as_str())? {
                     Meshed::Body { body, .. } => self.definition_of_body(body.as_str()),
                     Meshed::Display { definition } | Meshed::Definition { definition, .. } => {
                         Some(definition.as_str())
@@ -400,6 +405,26 @@ pub fn general_tolerance_contexts(ir: &CadIr) -> HashMap<&str, &str> {
         }
     }
     found
+}
+
+/// The context definitions of the targets of a document.
+pub struct PmiContexts<'a>(Context<'a>);
+
+impl<'a> PmiContexts<'a> {
+    /// The contexts of `ir`.
+    pub fn new(ir: &'a CadIr) -> Self {
+        Self(Context::new(ir))
+    }
+
+    /// The definition that `target` names.
+    pub fn of_target(&self, target: &InstanceTarget<PmiTarget>) -> Option<&'a str> {
+        self.0.of_target(target)
+    }
+
+    /// The definition whose coordinates a datum target states.
+    pub fn of_datum_target(&self, annotation: &PmiAnnotation) -> Option<&'a str> {
+        self.0.of_datum_target(annotation)
+    }
 }
 
 /// The definition whose coordinates each datum target states, by the annotation

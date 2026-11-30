@@ -400,6 +400,8 @@ impl WalkCaps {
 #[derive(Default)]
 struct WalkDepths<'a> {
     expanded: BTreeMap<&'a str, usize>,
+    /// Whether the walk met an expanded feature again.
+    shared: bool,
     /// Features met at `MAX_DEPTH`, where expansion stops.
     cut: Vec<&'a str>,
 }
@@ -412,6 +414,7 @@ impl<'a> WalkDepths<'a> {
             .get(id)
             .is_some_and(|expanded| *expanded <= depth)
         {
+            self.shared = true;
             return None;
         }
         let Some(child_depth) = swift_child_depth(depth) else {
@@ -1910,7 +1913,12 @@ fn project_dimension(
     let Some(id) = pmi_id(&reference.id) else {
         return Ok(None);
     };
-    let Some(mut targets) = targets(ctx, entity, feature_index, topology)? else {
+    let Some(PositionTargetSelection {
+        mut targets,
+        first_side,
+        unresolved: _,
+    }) = target_walk(ctx, entity, feature_index, topology, false)?
+    else {
         return Ok(None);
     };
     let inferred_spherical_target = (dimension == DimensionKind::SphericalDiameter)
@@ -1921,6 +1929,15 @@ fn project_dimension(
     dimension.nominal =
         nominal.map(|value| Dimension::Literal(PmiValue::from_parts(value, quantity)));
     dimension.tolerance = tolerance;
+    dimension.first_side = first_side
+        .filter(|_| {
+            matches!(
+                short_class(&entity.class),
+                "GdtDistanceBetween" | "GdtAngleBetween"
+            )
+        })
+        .and_then(|first| u32::try_from(first).ok())
+        .and_then(NonZeroU32::new);
     let places = entity.integers.get("BlockToleranceDecimalPlaces").copied();
     dimension.decimals = places.and_then(|places| u8::try_from(places).ok());
     let mut annotation = PmiAnnotation::new(
@@ -3482,6 +3499,9 @@ impl CompoundHoleChildren {
 struct PositionTargetSelection {
     targets: Vec<PmiTarget>,
     unresolved: bool,
+    /// How many of `targets` the first of exactly two references names, where
+    /// each reference names targets and no feature is in both.
+    first_side: Option<usize>,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -3594,11 +3614,13 @@ fn target_walk(
     topology: Option<&TopologyIdentityIndex>,
     position_mode: bool,
 ) -> Result<Option<PositionTargetSelection>, CodecError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = SeenFeatures::default();
     let mut depths = WalkDepths::default();
     let mut targets = Vec::new();
     let mut unresolved = false;
-    for reference in &entity.features.references {
+    let mut side_ends = [0; 2];
+    for (side, reference) in entity.features.references.iter().enumerate() {
+        seen.side = side;
         let work_caps_at_start = feature_index.work_capped.get();
         let valid = visit_expanded_feature_ids(
             ctx,
@@ -3691,15 +3713,47 @@ fn target_walk(
                 return Ok(None);
             }
         }
+        if let Some(end) = side_ends.get_mut(side) {
+            *end = targets.len();
+        }
     }
     if depths.truncated() {
         feature_index.record_cap();
         return Ok(None);
     }
+    let sides = entity.features.references.len() == 2 && !seen.shared && !depths.shared;
+    let [first, all] = side_ends;
     Ok(Some(PositionTargetSelection {
         targets,
         unresolved,
+        first_side: (sides && 0 < first && first < all).then_some(first),
     }))
+}
+
+/// The features the references of an annotation reach.
+#[derive(Default)]
+struct SeenFeatures<'a> {
+    sides: BTreeMap<&'a str, usize>,
+    /// The reference being walked.
+    side: usize,
+    /// Whether two references reach one feature.
+    shared: bool,
+}
+
+impl<'a> SeenFeatures<'a> {
+    /// Whether no reference reached `id` before.
+    fn insert(&mut self, id: &'a str) -> bool {
+        match self.sides.get(id) {
+            Some(side) => {
+                self.shared |= *side != self.side;
+                false
+            }
+            None => {
+                self.sides.insert(id, self.side);
+                true
+            }
+        }
+    }
 }
 
 fn push_target_once(
@@ -3918,6 +3972,7 @@ fn compound_hole_position_targets(
     Ok(Some(PositionTargetSelection {
         targets,
         unresolved,
+        first_side: None,
     }))
 }
 
@@ -4306,8 +4361,16 @@ fn object_name(entity: &Entity) -> Option<String> {
         .cloned()
 }
 
+/// The id of each annotation of a SWIFT block starts with this.
+const PMI_ID_PREFIX: &str = "sldprt:model:pmi#";
+
+/// Whether a SWIFT block supplies `pmi`.
+pub(crate) fn supplies(pmi: &PmiAnnotation) -> bool {
+    pmi.id.as_str().starts_with(PMI_ID_PREFIX)
+}
+
 fn pmi_id(source_id: &str) -> Option<PmiId> {
-    PmiId::mint(format!("sldprt:model:pmi#{source_id}")).ok()
+    PmiId::mint(format!("{PMI_ID_PREFIX}{source_id}")).ok()
 }
 
 fn suppressed(entity: &Entity) -> bool {

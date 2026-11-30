@@ -460,6 +460,9 @@ pub(super) fn decode(
                     .entry(style_id)
                     .or_default()
                     .push(ir.model.appearance_bindings.len());
+                // An unresolved target has no id that states the item.
+                let source_entity_id = matches!(target, AppearanceTarget::Unresolved)
+                    .then(|| format!("#{target_step}"));
                 ir.model.appearance_bindings.push(AppearanceBinding {
                     id: ids::presentation(
                         kind!("binding"),
@@ -471,7 +474,7 @@ pub(super) fn decode(
                     target: target.into(),
                     appearance: appearance_id.clone(),
                     precedence: None,
-                    source_entity_id: Some(format!("#{target_step}")),
+                    source_entity_id,
                     visible,
                     channels: BTreeMap::new(),
                     native_ref: None,

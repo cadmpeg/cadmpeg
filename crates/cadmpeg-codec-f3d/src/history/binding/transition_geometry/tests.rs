@@ -262,3 +262,120 @@ fn transition_geometry_refuses_geometric_change_beside_saved_free_edges() {
     // Deleted saved free edges stay refused.
     assert!(!free_edge_unchanged(false, false, -1, 30));
 }
+
+/// One SAB name chain: each part before the last a sub-identifier.
+fn name_chain(bytes: &mut Vec<u8>, chain: &[&str]) {
+    for (index, part) in chain.iter().enumerate() {
+        let tag = if index + 1 == chain.len() { 0x0d } else { 0x0e };
+        bytes.extend_from_slice(&[tag, u8::try_from(part.len()).unwrap()]);
+        bytes.extend_from_slice(part.as_bytes());
+    }
+}
+
+/// The framed history record with name `chain` and entity `references`,
+/// wrapped by the `End-of-ASM-History-Section` chain when `wrapped`.
+fn framed_history_record(wrapped: bool, chain: &[&str], references: &[i64]) -> Record {
+    let mut bytes = Vec::new();
+    if wrapped {
+        name_chain(&mut bytes, &["End", "of", "ASM", "History", "Section"]);
+    }
+    name_chain(&mut bytes, chain);
+    for reference in references {
+        bytes.push(0x0c);
+        bytes.extend_from_slice(&reference.to_le_bytes());
+    }
+    bytes.push(0x11);
+    let mut records = crate::test_support::with_decode_context(|ctx| {
+        cadmpeg_asm::sab::frame_history(
+            ctx,
+            &bytes,
+            0,
+            bytes.len(),
+            cadmpeg_asm::kernel_header::RefWidth::Eight,
+            None,
+        )
+        .unwrap()
+    });
+    assert_eq!(records.len(), 1);
+    records.remove(0)
+}
+
+#[test]
+fn transition_geometry_reads_the_wrapped_snapshot_record_after_its_name_chain() {
+    let active = framed_history_record(false, &["body"], &[61, -1, 8, -1, -1]);
+    let snapshot = framed_history_record(true, &["body"], &[70, -1, 8, -1, -1]);
+    assert_eq!(snapshot.name, "body");
+    assert!(same_content(&snapshot, &active));
+    assert!(same_content(&active, &snapshot));
+    let moved = framed_history_record(true, &["body"], &[70, -1, 9, -1, -1]);
+    assert!(!same_content(&moved, &active));
+    let surface = framed_history_record(false, &["plane", "surface"], &[61, -1, 8]);
+    let snapshot_surface = framed_history_record(true, &["plane", "surface"], &[70, -1, 8]);
+    assert_eq!(snapshot_surface.name, "plane-surface");
+    assert!(same_content(&snapshot_surface, &surface));
+}
+
+#[test]
+fn transition_geometry_keeps_a_payload_identifier_that_is_not_the_record_name() {
+    let before = named("body", vec![Token::Ident("lump".into()), Token::Ref(3)]);
+    let after = named("body", vec![Token::Ref(3)]);
+    assert!(!same_content(&before, &after));
+}
+
+#[test]
+fn transition_geometry_admits_a_timestamp_change_on_the_wrapped_snapshot_body() {
+    let topology = AsmHistoricalTopology {
+        bodies: vec![5],
+        ..Default::default()
+    };
+    let older = BTreeMap::from([(5, 50), (7, 52), (9, 53)]);
+    let newer = BTreeMap::from([(5, 5), (6, 6), (7, 7)]);
+    let mut transition = AsmHistoricalTransition::between(
+        Some(AsmStateSnapshot {
+            state_id: 0,
+            topology: &topology,
+            versions: &older,
+        }),
+        AsmStateSnapshot {
+            state_id: 1,
+            topology: &topology,
+            versions: &newer,
+        },
+    )
+    .unwrap();
+    transition.records = AsmHistoricalEntityDelta {
+        inserted: vec![6],
+        deleted: vec![9],
+        updated: vec![5, 7],
+    };
+    transition.topology.bodies = AsmHistoricalEntityDelta {
+        updated: vec![5],
+        ..Default::default()
+    };
+    let wrapped_body = framed_history_record(true, &["body"], &[9, -1, 8, -1, -1]);
+    let attribute = |next: i64, previous: i64| {
+        named(
+            "ATTRIB_CUSTOM-attrib",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(next),
+                Token::Ref(previous),
+                Token::Ref(5),
+                Token::Str("Timestamp_attrib_def".into()),
+            ],
+        )
+    };
+    let archive = HistoricalRecordArchive::from([
+        (50, wrapped_body),
+        (
+            5,
+            framed_history_record(false, &["body"], &[6, -1, 8, -1, -1]),
+        ),
+        (53, attribute(7, -1)),
+        (6, attribute(7, -1)),
+        (52, attribute(-1, 9)),
+        (7, attribute(-1, 6)),
+    ]);
+    assert!(unchanged(&transition, &older, &newer, &archive));
+}
