@@ -376,39 +376,40 @@ impl<'a> Graph<'a> {
             leaving.entry(self.start(half)).or_default().push(half);
         }
         let count = leaving.keys().next_back().map_or(0, |last| last + 1);
-        let mut ordered = vec![Vec::new(); count];
-        for (joint, halves) in leaving {
-            let away = halves
-                .iter()
-                .map(|half| {
-                    let [from, to] = self.edges[half / 2].range;
-                    self.curve(*half).reach([from, to])
-                })
-                .fold(f64::INFINITY, f64::min)
-                / 2.0;
-            let mut halves = halves
-                .into_iter()
-                .map(|half| (self.curve(half).heading(self.range(half), away), half))
-                .collect::<Vec<_>>();
-            halves.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
-            ordered[joint] = halves.into_iter().map(|(_, half)| half).collect();
-        }
-        ordered
+        (0..count)
+            .map(|joint| {
+                let halves = leaving.remove(&joint).unwrap_or_default();
+                let away = halves
+                    .iter()
+                    .map(|half| {
+                        let [from, to] = self.edges[half / 2].range;
+                        self.curve(*half).reach([from, to])
+                    })
+                    .fold(f64::INFINITY, f64::min)
+                    / 2.0;
+                let mut halves = halves
+                    .into_iter()
+                    .map(|half| (self.curve(half).heading(self.range(half), away), half))
+                    .collect::<Vec<_>>();
+                halves.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
+                halves.into_iter().map(|(_, half)| half).collect()
+            })
+            .collect()
     }
 
     /// The closed walks of the edges of the graph.
     fn walks(&self) -> Vec<Walk> {
-        let mut next = vec![None; 2 * self.edges.len()];
+        let mut next = vec![[None; 2]; self.edges.len()];
         for halves in &self.leaving {
             for (before, half) in halves.iter().zip(halves.iter().cycle().skip(1)) {
-                next[half ^ 1] = Some(*before);
+                next[half / 2][1 - half % 2] = Some(*before);
             }
         }
         let mut walks = Vec::new();
-        for first in 0..next.len() {
+        for first in 0..2 * next.len() {
             let mut halves = Vec::new();
             let mut at = first;
-            while let Some(follows) = next[at].take() {
+            while let Some(follows) = next[at / 2][at % 2].take() {
                 halves.push(at);
                 at = follows;
             }
@@ -438,16 +439,17 @@ impl<'a> Graph<'a> {
     fn prune(&mut self) -> Vec<Walk> {
         loop {
             let walks = self.walks();
-            let mut of = vec![0; 2 * self.edges.len()];
+            let mut of = vec![[0; 2]; self.edges.len()];
             for (at, walk) in walks.iter().enumerate() {
                 for half in &walk.halves {
-                    of[*half] = at;
+                    of[half / 2][half % 2] = at;
                 }
             }
             let mut removed = false;
             for halves in &mut self.leaving {
                 halves.retain(|half| {
-                    let bounds = of[*half] != of[half ^ 1];
+                    let [along, against] = of[half / 2];
+                    let bounds = along != against;
                     removed |= !bounds;
                     bounds
                 });
@@ -567,10 +569,10 @@ impl Arrangement {
                 pinched: graph.pinched(walk),
             })
             .collect::<Vec<_>>();
-        let mut side = vec![None; 2 * graph.edges.len()];
+        let mut side = vec![[None; 2]; graph.edges.len()];
         for (face, walk) in outer.iter().enumerate() {
             for half in &walk.halves {
-                side[*half] = Some(face);
+                side[half / 2][half % 2] = Some(face);
             }
         }
         for walk in walks.iter().filter(|walk| walk.doubled_area <= 0.0) {
@@ -587,7 +589,7 @@ impl Arrangement {
                 faces[face].holes.push(graph.ring(walk));
                 faces[face].pinched |= graph.pinched(walk);
                 for half in &walk.halves {
-                    side[*half] = Some(face);
+                    side[half / 2][half % 2] = Some(face);
                 }
             }
         }
@@ -613,7 +615,7 @@ impl Arrangement {
             edges: kept
                 .into_iter()
                 .map(|edge| Border {
-                    sides: [side[2 * edge], side[2 * edge + 1]],
+                    sides: side[edge],
                     joints: graph.edges[edge].joints,
                 })
                 .collect(),
