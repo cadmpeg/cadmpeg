@@ -106,3 +106,33 @@ fn a_text_runs_along_a_curve_and_fits_a_frame_of_no_text() {
     assert!(!finds(&frame("line"), names));
     assert!(finds(&frame("text"), names));
 }
+
+#[test]
+fn the_first_radius_of_an_ellipse_is_its_greater_one() {
+    let exceeds = "the second radius of the entity's ellipse exceeds its first";
+    let ellipse = |major: f64, minor: f64| PlanarCurve::Ellipse {
+        center: point(0.0, 0.0),
+        major: crate::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+        radii: [positive(major), positive(minor)],
+        range: None,
+    };
+    let sketch = |definition: EntityDefinition<Planar>| {
+        let mut ir = sketched();
+        let mut entity = sketch_entity("ellipse", ellipse(2.0, 1.0), Vec::new());
+        entity.definition = definition;
+        ir.design.sketch_entities.push(entity);
+        ir
+    };
+    let free = |major, minor| sketch(EntityDefinition::Free(ellipse(major, minor)));
+    assert!(!finds(&free(2.0, 1.0), exceeds));
+    assert!(!finds(&free(2.0, 2.0), exceeds));
+    assert!(finds(&free(1.0, 2.0), exceeds));
+    let solved = |major, minor| {
+        sketch(EntityDefinition::Defined {
+            form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!("test"))),
+            solved: Some(ellipse(major, minor)),
+        })
+    };
+    assert!(!finds(&solved(2.0, 1.0), exceeds));
+    assert!(finds(&solved(1.0, 2.0), exceeds));
+}

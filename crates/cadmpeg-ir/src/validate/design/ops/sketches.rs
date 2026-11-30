@@ -76,6 +76,8 @@ trait Space: SketchSpace + Sized {
     fn entity(id: &Self::Entity) -> &str;
     fn constraint(id: &Self::Constraint) -> &str;
     fn shape(curve: &Self::Curve) -> Shape;
+    /// Whether the curve is an ellipse whose second radius exceeds its first.
+    fn minor_exceeds_major(curve: &Self::Curve) -> bool;
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>];
     fn entity_by_id<'a>(index: &DesignRecords<'a>, id: &str) -> Option<&'a SketchEntity<Self>>;
     fn constraints<'a>(index: &DesignRecords<'a>) -> &'a [SketchConstraint<Self>];
@@ -114,6 +116,13 @@ impl Space for Planar {
             },
             PlanarCurve::Spatial(_) => Shape::Spatial,
         }
+    }
+
+    fn minor_exceeds_major(curve: &PlanarCurve) -> bool {
+        matches!(
+            curve,
+            PlanarCurve::Ellipse { radii: [major, minor], .. } if minor.get() > major.get()
+        )
     }
 
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>] {
@@ -165,6 +174,10 @@ impl Space for Spatial {
             },
             InlineCurve::Polyline(_) | InlineCurve::Transformed { .. } => Shape::Other,
         }
+    }
+
+    fn minor_exceeds_major(_: &SpatialCurve) -> bool {
+        false
     }
 
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>] {
@@ -585,6 +598,16 @@ fn check_entity<S: Space>(
             .is_some_and(|other| S::sketch(&other.sketch) == sketch)
     };
     let mut refuse = |message: Ruled<'_>| error(findings, id, message);
+    let curve = match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+    };
+    if curve.is_some_and(S::minor_exceeds_major) {
+        refuse(crate::rule!(
+            "design.ellipse-second-radius-exceeds-first",
+            "the second radius of the entity's ellipse exceeds its first"
+        ));
+    }
     match &entity.definition {
         EntityDefinition::Free(curve) => {
             if S::shape(curve) == Shape::Spatial {
