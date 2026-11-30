@@ -41,7 +41,9 @@
 //! Another item whose state the walk does not place has no evaluation, and
 //! a loss names it and the assumption that it commits no state. The walk
 //! stops where the stored states of the items of one history do not meet,
-//! and a loss names each feature whose state it leaves unstated.
+//! and a loss names each feature whose state it leaves unstated. The state
+//! of a history before its first item has no evaluation, and a loss names
+//! one that holds a body.
 //!
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.
@@ -147,6 +149,7 @@ pub(super) fn project(
         tails,
         pairs: sources.history_owners,
         bindings: &sources.records.design_body_bindings,
+        body_states: &sources.records.body_states,
         losses: &mut found,
     }
     .read(sources.scan, &mut evaluations, &mut carried);
@@ -939,6 +942,45 @@ fn tails_assumed(
         .collect()
 }
 
+/// The loss of the state before the first item of `entries` that each of
+/// `histories` binds, where that state is one of `body_states`.
+fn unstated_starts(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    histories: &[History<'_>],
+    body_states: &BTreeSet<String>,
+) -> Vec<LossNote> {
+    let mut begun = BTreeSet::new();
+    let mut losses = Vec::new();
+    for entry in entries {
+        let Kind::Bound {
+            history: index,
+            previous,
+            ..
+        } = entry.kind
+        else {
+            continue;
+        };
+        if !begun.insert(index) {
+            continue;
+        }
+        let history = &histories[index];
+        let held = previous.filter(|state| {
+            history
+                .states
+                .get(state)
+                .is_some_and(|id| body_states.contains(id))
+        });
+        if let Some(state) = held {
+            losses.push(F3dLossCode::HistoryStateUnread.note(format!(
+                "scope {definition}: the state before feature {} is not stated: state {state} of {} holds a body, and no earlier timeline item has a state of that history.",
+                entry.feature, history.blob.stream
+            )));
+        }
+    }
+    losses
+}
+
 /// The loss of the states that `stop` leaves unstated, if any.
 fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
     let mut features = stop
@@ -1135,6 +1177,8 @@ struct Reader<'r, 'c> {
     /// body-map pair, by pair id.
     pairs: &'r HashMap<String, HistoryPairOwner>,
     bindings: &'r [DesignBodyBinding],
+    /// The native ids of the states that hold a body.
+    body_states: &'r BTreeSet<String>,
     losses: &'r mut Vec<LossNote>,
 }
 
@@ -1215,6 +1259,12 @@ impl<'r> Reader<'r, '_> {
                 .chain(&stop)
                 .filter_map(|stop| stopped(&scope.definition, stop)),
         );
+        self.losses.extend(unstated_starts(
+            &scope.definition,
+            &entries,
+            &histories,
+            self.body_states,
+        ));
         if planned.is_empty() {
             return Ok(Ok(()));
         }

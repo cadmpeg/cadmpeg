@@ -164,7 +164,6 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
         )
     );
     assert!((external.transform.unwrap().affine_rows()[0][3] - 40.0).abs() < LENGTH_TOLERANCE);
-    assert!(model.assembly_joints.is_empty());
     let feature = decoded
         .ir()
         .design

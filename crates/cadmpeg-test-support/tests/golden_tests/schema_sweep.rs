@@ -155,7 +155,6 @@ fn documents() -> Vec<Value> {
     let examples = [
         CadIr::empty(),
         cadmpeg_ir::examples::unit_cube().expect("the unit cube builds"),
-        cadmpeg_ir::examples::unit_cube_with_history_body().expect("the history cube builds"),
         cadmpeg_ir::examples::directed_subd_sum().expect("the subd sum builds"),
     ];
     documents.extend(

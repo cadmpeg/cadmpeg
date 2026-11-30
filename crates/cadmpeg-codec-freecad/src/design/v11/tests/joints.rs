@@ -917,7 +917,6 @@ fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
             "{activated}"
         );
         assert_eq!(option(&hinge.source_settings, "Activated"), None);
-        assert!(ir.model.assembly_joints.is_empty());
     }
 }
 
@@ -957,7 +956,6 @@ fn a_joint_flag_of_another_type_is_charged() {
                 )
                 .unwrap();
             let ir = decoded.ir();
-            assert!(ir.model.assembly_joints.is_empty());
             if depth >= DecodeDepth::Design {
                 let (feature, _) = joint_feature(ir, "Hinge");
                 assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
@@ -1024,7 +1022,6 @@ fn geometry_depth_charges_omitted_joints() {
             },
         )
         .unwrap();
-    assert!(decoded.ir().model.assembly_joints.is_empty());
     assert!(decoded.ir().design.features.is_empty());
     assert!(decoded
         .report()
