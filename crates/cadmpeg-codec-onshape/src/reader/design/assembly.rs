@@ -191,6 +191,7 @@ pub(in crate::reader) fn project(
         occurrences,
         current: Vec::new(),
         unproduced,
+        unstated: None,
     });
     for (joint, by, cut) in restated {
         ir.model.restated_mut().record(joint.as_str(), by, cut);

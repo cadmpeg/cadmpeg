@@ -81,15 +81,18 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             continue;
         }
         let id = record.id.as_str();
-        let active = index
-            .scope_of(MemberKey::Feature(record.owner.as_str()))
+        let scope = index.scope_of(MemberKey::Feature(record.owner.as_str()));
+        let active = scope
             .and_then(|scope| index.scopes.get(scope))
             .and_then(|scope| scope.active_configuration.as_ref())
             .map(crate::features::ConfigurationId::as_str);
+        let Some(chain) = index.configuration_chain(scope, active) else {
+            continue;
+        };
         let held = entities.get(id).map(Vec::as_slice).unwrap_or_default();
         let sketch = Sketch {
             index,
-            chain: index.configuration_chain(active),
+            chain,
             curves: held
                 .iter()
                 .filter_map(|entity| Some((entity.id.as_str(), solved(entity)?)))

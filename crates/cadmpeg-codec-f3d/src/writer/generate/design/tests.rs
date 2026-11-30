@@ -154,6 +154,7 @@ fn scoped_cube() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     let mut owned = parameter(
         "d1",
@@ -1287,6 +1288,7 @@ fn place_part_scope(ir: &mut CadIr) -> (ProductDefinitionId, ContainerId) {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     let mut depth = parameter(
         "depth",

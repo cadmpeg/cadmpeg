@@ -1332,6 +1332,7 @@ fn project(
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
     }
 

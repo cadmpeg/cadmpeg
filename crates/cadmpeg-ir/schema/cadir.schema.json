@@ -2222,6 +2222,10 @@
             "$ref": "#/$defs/NestedArrangement"
           }
         },
+        "unstated": {
+          "description": "Marks an arrangement a record or value of which the document does not\nstate (§5.11).",
+          "$ref": "#/$defs/Unstated"
+        },
         "native_ref": {
           "description": "The arrangement's native record.",
           "type": "string"
@@ -7110,6 +7114,43 @@
             "value"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "A container whose kind, order, and state are not stated, and which\nholds at least these members.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unstated"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "The container's identity.",
+                  "$ref": "#/$defs/ContainerId"
+                },
+                "members": {
+                  "description": "The members the document states.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/Member"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "members"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -11151,6 +11192,10 @@
             "$ref": "#/$defs/MaterialOverride"
           }
         },
+        "unstated": {
+          "description": "Marks a configuration a record or value of which the document does not\nstate (§5.11).",
+          "$ref": "#/$defs/Unstated"
+        },
         "native_ref": {
           "description": "The configuration's native record.",
           "type": "string"
@@ -11305,6 +11350,10 @@
           "items": {
             "$ref": "#/$defs/BodyId"
           }
+        },
+        "unstated": {
+          "description": "Marks a scope a record or value of which the document does not state\n(§5.1).",
+          "$ref": "#/$defs/Unstated"
         }
       },
       "additionalProperties": false,
@@ -36580,8 +36629,9 @@
           "type": "boolean"
         },
         "items": {
-          "description": "Assigned items, each in the placed instance and the state that hold\nit, in deterministic projection order; order has no semantic meaning.",
+          "description": "Assigned items, each in the placed instance and the state that hold\nit.",
           "type": "array",
+          "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/PresentationItemInstanceTarget"
           }
@@ -39080,6 +39130,10 @@
         "units": {
           "description": "The unit system the definition's source document is authored and\ndisplayed in.",
           "$ref": "#/$defs/UnitSystem"
+        },
+        "unstated": {
+          "description": "Marks a definition a record or value of which the document does not\nstate (§8.1).",
+          "$ref": "#/$defs/Unstated"
         },
         "native_ref": {
           "description": "Format-native object supplying this definition.",

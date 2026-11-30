@@ -116,6 +116,7 @@ pub fn cube() -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir.design.containers.push(Container::Ordered {
         id: root,
@@ -132,7 +133,9 @@ pub fn cube() -> CadIr {
 pub fn members(ir: &mut CadIr) -> &mut Vec<Member> {
     match &mut ir.design.containers[0] {
         Container::Ordered { members, .. } => members,
-        Container::Unordered { .. } => unreachable!("the timeline is ordered"),
+        Container::Unordered { .. } | Container::Unstated { .. } => {
+            unreachable!("the timeline is ordered")
+        }
     }
 }
 
