@@ -3,12 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
 use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use cadmpeg_ir::ids::FeatureResultTopologyId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Angle;
@@ -378,79 +377,6 @@ pub(super) fn project(
         index.note_operation(&source.id(), motion.operation);
         Ok((feature, result))
     })())
-}
-
-pub(crate) struct ValidationIndex<'a> {
-    properties: PropertyIndex<'a>,
-    transforms: TransformIndex<'a>,
-}
-
-impl<'a> ValidationIndex<'a> {
-    pub(crate) fn new(
-        properties: &'a [PmDcFeatureProperty],
-        transforms: &'a [PmDcTransform],
-    ) -> Self {
-        Self {
-            properties: unique_index(properties.iter().map(|record| {
-                (
-                    (
-                        record.identity.segment_token.as_str(),
-                        record.identity.record_ordinal,
-                    ),
-                    record,
-                )
-            })),
-            transforms: unique_index(transforms.iter().map(|record| {
-                (
-                    (
-                        record.identity.segment_token.as_str(),
-                        record.identity.record_ordinal,
-                    ),
-                    record,
-                )
-            })),
-        }
-    }
-
-    pub(crate) fn matches(
-        &self,
-        source: &PmDcFeature,
-        definition: &FeatureDefinition,
-        bodies: &HashMap<String, cadmpeg_ir::ids::BodyId>,
-    ) -> bool {
-        decode(source, &self.properties, &self.transforms).is_some_and(|motion| {
-            let Some(mut expected) = motion.operation.arena() else {
-                return false;
-            };
-            // A historical face selection keeps its native collection; the
-            // face join is checked by `face_selection::valid`.
-            if let (
-                FeatureOperation::MoveFace {
-                    faces: expected_faces,
-                    ..
-                },
-                FeatureDefinition::Operation(FeatureOperation::MoveFace { faces: actual, .. }),
-            ) = (&mut expected, definition)
-            {
-                if let (
-                    FaceSelection::Native(native),
-                    FaceSelection::Historical { native: stored, .. }
-                    | FaceSelection::HistoricalPartial { native: stored, .. },
-                ) = (&*expected_faces, actual)
-                {
-                    if native == stored.as_str() {
-                        *expected_faces = actual.clone();
-                    }
-                }
-            }
-            super::body_selection::matches(
-                FeatureDefinition::Operation(expected),
-                definition,
-                bodies,
-                None,
-            )
-        })
-    }
 }
 
 #[cfg(test)]

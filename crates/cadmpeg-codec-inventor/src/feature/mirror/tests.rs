@@ -8,7 +8,18 @@ use crate::test_support::mirror::{pattern, property, seed, supplied_form, Fixtur
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
 use cadmpeg_ir::features::patterns::PatternSeed;
 use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+
+impl MirrorIndex<'_> {
+    pub(super) fn resolve(
+        &self,
+        source: &PmDcPatternFeature,
+        label: &PmDcFeatureLabel,
+        seed_feature: impl FnMut(u32) -> Option<FeatureId>,
+    ) -> Option<ResolvedMirror> {
+        self.resolve_with_refusal(source, label, seed_feature, |_| {})
+    }
+}
 
 #[test]
 fn mirrors_keep_ordered_feature_seeds_and_reflect_about_the_offset_plane() {
@@ -328,113 +339,6 @@ fn mirrors_refuse_nonorthogonal_plane_frames_and_nonidentity_placements() {
         .index()
         .resolve(&source, &fixture.label, seed)
         .is_none());
-}
-
-#[test]
-fn native_validation_compares_the_reflection_seeds_and_result_identity() {
-    let fixture = Fixture::new(false);
-    let source = pattern(19, false, &[3], &[]);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (mut feature, mut result) = fixture
-        .index()
-        .project(&ctx, &source, &fixture.label, seed, |_| {}, |_| {})
-        .expect("mirror")
-        .expect("projection");
-    assert!(fixture.index().matches_projection(
-        &source,
-        &fixture.label,
-        &feature,
-        &result,
-        false,
-        seed
-    ));
-    result.native_ref = Some(source.id());
-    assert!(!fixture.index().matches_projection(
-        &source,
-        &fixture.label,
-        &feature,
-        &result,
-        false,
-        seed
-    ));
-    result.native_ref = Some(fixture.properties[2].id());
-    assert!(!fixture.index().matches_projection(
-        &source,
-        &fixture.label,
-        &feature,
-        &result,
-        false,
-        |_| seed(4)
-    ));
-    feature.evaluation = cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: vec![PatternSeed::Feature(seed(2).expect("seed"))],
-            pattern: PatternKind::new(PatternTransform::Mirror {
-                plane_origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
-                plane_normal: FeatureDirection3::new(Vector3::new(1.0, 0.0, 0.0)).expect("normal"),
-            })
-            .expect("reflection"),
-        }),
-    );
-    assert!(!fixture.index().matches_projection(
-        &source,
-        &fixture.label,
-        &feature,
-        &result,
-        false,
-        seed
-    ));
-}
-
-#[test]
-fn native_validation_requires_canonical_feature_and_result_ids() {
-    let fixture = Fixture::new(false);
-    let source = pattern(19, false, &[3], &[]);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = fixture
-        .index()
-        .project(&ctx, &source, &fixture.label, seed, |_| {}, |_| {})
-        .expect("mirror")
-        .expect("projection");
-    let mut changed_result = result.clone();
-    changed_result.id = FeatureResultTopologyId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature-result"),
-        fixture.transforms[0].identity.key().expect("record key"),
-    );
-    assert!(!fixture.index().matches_projection(
-        &source,
-        &fixture.label,
-        &feature,
-        &changed_result,
-        false,
-        seed
-    ));
-    let mut changed_feature = feature.clone();
-    changed_feature.id = seed(4).expect("other feature id");
-    changed_result = result.clone();
-    changed_result.output_of = changed_feature.id.clone();
-    assert!(!fixture.index().matches_projection(
-        &source,
-        &fixture.label,
-        &changed_feature,
-        &changed_result,
-        false,
-        seed
-    ));
-    let mut changed_feature = feature.clone();
-    changed_feature.native_ref = Some(fixture.transforms[0].id());
-    assert!(!fixture.index().matches_projection(
-        &source,
-        &fixture.label,
-        &changed_feature,
-        &result,
-        false,
-        seed
-    ));
 }
 
 #[test]
@@ -816,11 +720,10 @@ fn multi_operation_sheet_metal_parent_seeds_keep_the_pinned_native_loss() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let (feature, result) = fixture
+    assert!(fixture
         .index()
         .project(&ctx, &source, &fixture.label, seed, |_| {}, |_| {})
-        .expect("mirror")
-        .expect("projection");
+        .is_some());
     let mut history = History::default();
     let before = HistoryPlacement {
         ordinal: 1,
@@ -858,14 +761,6 @@ fn multi_operation_sheet_metal_parent_seeds_keep_the_pinned_native_loss() {
                 |_| {},
             )
             .is_none());
-        assert!(!fixture.index().matches_projection(
-            &source,
-            &fixture.label,
-            &feature,
-            &result,
-            false,
-            |_| seed_feature_id(&history, 20, &parent)
-        ));
         let losses = native_losses(
             std::slice::from_ref(&source),
             crate::test_support::records::read(&[]),

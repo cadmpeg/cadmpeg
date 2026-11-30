@@ -156,7 +156,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
         (vec![6], vec![7], 1),
     ] {
         let properties = properties(&targets, &tools, operation, false);
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -169,7 +169,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
             u32::try_from(corrupt + 1).expect("synthetic property ordinal"),
             PmDcFeaturePropertyKind::TerminationFlag { value: 1 },
         );
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -179,7 +179,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
     let properties = properties(&[6], &[7], 3, false);
     for count in [3, 5] {
         let source = test_feature(0, count, &[(0, 1), (1, 2), (2, 3)]);
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)

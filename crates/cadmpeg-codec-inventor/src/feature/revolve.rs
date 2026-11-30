@@ -5,14 +5,14 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::extents::AngularTermination;
 use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
-use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
+use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveExtent};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityId, SketchGeometryDefinition};
 use serde::{Deserialize, Serialize};
 
+use super::maps::{ProfileRead, RegionRead};
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily, AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
@@ -464,50 +464,31 @@ fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
 /// what this predicate evaluates: whole-loop regions of lines, arcs, and
 /// circles about an axis in the sketch plane.
 pub(crate) fn profile_crosses_axis<'a>(
-    profile: &PlanarProfileRef,
+    profile: &ProfileRead,
     axis: &RevolutionAxis,
     sketch: impl Fn(&cadmpeg_ir::sketches::SketchId) -> Option<&'a Sketch>,
     entity: impl Fn(&SketchEntityId) -> Option<&'a SketchEntity>,
 ) -> Option<bool> {
-    let PlanarProfileRef::SketchRegions {
+    let ProfileRead::Regions {
         sketch: id,
         regions,
     } = profile
     else {
         return None;
     };
-    let sketch = sketch(id)?;
-    let axis = SketchAxis::in_sketch(sketch, axis)?;
+    let axis = SketchAxis::in_sketch(sketch(id)?, axis)?;
     let (mut negative, mut positive) = (false, false);
-    for region in regions.as_slice() {
-        let SketchProfileRegion::Loops { loops } = region else {
+    for region in regions {
+        let RegionRead::Loops { outer, holes, .. } = region else {
             return None;
         };
-        for index in std::iter::once(loops.outer()).chain(loops.holes().iter().copied()) {
-            let chain = sketch
-                .profiles
-                .as_slice()
-                .get(cadmpeg_core::decode::index_from_u32(index))?;
-            for entity_use in chain {
-                let geometry = entity(&entity_use.entity)?;
-                let (low, high) = axis.side_range(&geometry.geometry.definition().to_raw())?;
-                negative |= low < -EPS_AXIS_SIDE;
-                positive |= high > EPS_AXIS_SIDE;
-            }
+        for member in outer.iter().chain(holes.iter().flatten()) {
+            let (low, high) = axis.side_range(&entity(member)?.geometry.definition().to_raw())?;
+            negative |= low < -EPS_AXIS_SIDE;
+            positive |= high > EPS_AXIS_SIDE;
         }
     }
     Some(negative && positive)
-}
-
-pub(crate) fn matches(
-    expected: &Operands,
-    construction: &RevolveConstruction,
-    op: BooleanOp,
-) -> bool {
-    matches!(construction, RevolveConstruction::Resolved {
-        axis, extent, solid: Some(true), face_maker: None, fuse_order: None,
-        allow_multi_profile_faces: None, ..
-    } if *axis == expected.axis && *extent == expected.extent && op == expected.op)
 }
 
 #[cfg(test)]

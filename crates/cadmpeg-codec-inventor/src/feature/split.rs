@@ -85,15 +85,7 @@ impl NativeReason {
     }
 }
 
-/// Checks the split operand forms for projection and validation.
-pub(crate) fn definition<'a>(
-    source: &PmDcFeature,
-    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-    plane: impl Fn(u32) -> Option<FeatureId>,
-) -> Result<FeatureDefinition, NativeReason> {
-    noted(source, resolve, plane).map(|(definition, _)| definition)
-}
-
+/// The operation of a split feature in one of the decoded operand forms.
 pub(crate) fn noted<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -417,7 +409,7 @@ fn checked_enumeration(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{definition, SPLIT_BOOLEAN_TYPE, SPLIT_ENUM_TYPE, TOOL_ENUM_TYPE};
+    use super::{SPLIT_BOOLEAN_TYPE, SPLIT_ENUM_TYPE, TOOL_ENUM_TYPE};
     use crate::feature::{
         feature_property_parser, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
         PmDcFeaturePropertyPayload,
@@ -628,7 +620,7 @@ pub(crate) mod tests {
         use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
         use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 
-        use super::definition;
+        use crate::feature::split::noted;
         use crate::feature::tests::{reference, test_feature, test_property};
         use crate::feature::{
             PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -765,7 +757,7 @@ pub(crate) mod tests {
             source: &PmDcFeature,
             properties: &[PmDcFeatureProperty],
         ) -> Result<FeatureDefinition, crate::feature::split::NativeReason> {
-            definition(
+            noted(
                 source,
                 |index| {
                     properties
@@ -774,6 +766,7 @@ pub(crate) mod tests {
                 },
                 |ordinal| (ordinal == PLANE).then(plane_id),
             )
+            .map(|(definition, _)| definition)
         }
 
         fn decode(

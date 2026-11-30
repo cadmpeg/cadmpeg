@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::unique_index;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
@@ -107,46 +106,6 @@ pub(crate) fn admission<'a>(
         return Err(NativeReason::Axis);
     }
     Err(NativeReason::Polarity)
-}
-
-pub(crate) fn definition_matches(
-    feature: &Feature,
-    source: &PmDcFeature,
-    has_result: bool,
-    labels: &[super::PmDcFeatureLabel],
-    properties: &[PmDcFeatureProperty],
-) -> bool {
-    let unique_label = labels
-        .iter()
-        .filter(|label| {
-            label.identity.segment_token == source.identity.segment_token
-                && label.header.owner.record_ordinal() == Some(source.identity.record_ordinal)
-        })
-        .take(2)
-        .count()
-        == 1;
-    let properties = unique_index(properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    admission(source, |ordinal| {
-        properties
-            .get(&(source.identity.segment_token.as_str(), ordinal))?
-            .as_ref()
-            .copied()
-    })
-    .is_err()
-        && !has_result
-        && feature.evaluation.definition()
-            == &FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: super::native_kind(unique_label.then_some(CLASS_ID)),
-                parameters: std::collections::BTreeMap::new(),
-            })
 }
 
 pub(crate) fn native_losses(

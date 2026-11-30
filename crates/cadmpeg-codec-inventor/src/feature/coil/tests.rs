@@ -2,7 +2,7 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{admission, definition_matches, native_losses, NativeReason, CLASS_ID};
+use super::{admission, native_losses, NativeReason, CLASS_ID};
 use crate::feature::tests::{test_feature, test_label, test_property};
 use crate::feature::{
     native_feature, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
@@ -138,13 +138,6 @@ fn coil_refusals_pin_the_loss_code_and_first_unresolved_operand() {
         let label = test_label(0, 1, CLASS_ID, &[]);
         let feature = native_feature(&ctx, &source.identity, Some(&label), source.id())
             .expect("native feature");
-        assert!(definition_matches(
-            &feature,
-            &source,
-            false,
-            std::slice::from_ref(&label),
-            &properties
-        ));
         let inventory = FeatureInventory {
             features: vec![source],
             properties,

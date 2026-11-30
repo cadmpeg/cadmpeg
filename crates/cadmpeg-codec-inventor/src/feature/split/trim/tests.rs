@@ -21,7 +21,7 @@ fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Result<FeatureDefinition, split::NativeReason> {
-    split::definition(
+    split::noted(
         source,
         |index| {
             properties
@@ -30,6 +30,7 @@ fn admit(
         },
         |_| None,
     )
+    .map(|(definition, _)| definition)
 }
 
 #[test]

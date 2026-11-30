@@ -34,7 +34,7 @@ pub(in crate::feature) fn project<'a>(
                 return None;
             }
         },
-        FeatureFamily::Loft => match loft(ctx, source, label, index) {
+        FeatureFamily::Loft => match loft(ctx, source, label, index, losses) {
             Ok(operation) => operation,
             Err(Refusal::Native(reason)) => {
                 let mut loss = reason.note();
@@ -185,7 +185,7 @@ fn section_parameter<'a>(
 
 /// A positional surface loft: one sketch-wire section and one face-loop
 /// section. The sketch section selects the whole single closed profile of its
-/// consumed sketch, so that a validator recomputes it from the sketch alone.
+/// consumed sketch.
 /// The face-loop section stays a native reference to its section record. The
 /// second label participant has the face-loop participant type, and the two
 /// sections select different wires.
@@ -256,6 +256,7 @@ fn loft(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<FeatureOperation, Refusal> {
     let token = source.identity.segment_token.as_str();
     let (links, op) = controls::sections(
@@ -337,6 +338,16 @@ fn loft(
         .ok_or(NativeReason::Profile)?;
     let arena = operation.arena().ok_or(NativeReason::Profile)?;
     index.note_operation(&source.id(), operation);
+    if index.result_model.is_some_and(|model| {
+        evidence::loft_contradicted(model, source.header.source_index, section_sources, curves)
+    }) {
+        losses.push(
+            crate::loss::InventorLossCode::FeatureLoftFinalModelContradicts.note(format!(
+                "Loft {} reads the history state that proves it; the final model names a face of the loft that its sections and curves do not give.",
+                source.id()
+            )),
+        );
+    }
     Ok(arena)
 }
 

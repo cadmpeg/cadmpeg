@@ -1003,23 +1003,6 @@ pub(crate) fn all_items_empty<'a>(
         })
 }
 
-pub(crate) fn matches_selection(
-    selection: &cadmpeg_ir::features::selections::EdgeSelection,
-    native: &str,
-    direct: bool,
-) -> bool {
-    match selection {
-        cadmpeg_ir::features::selections::EdgeSelection::Native(actual) => actual == native,
-        cadmpeg_ir::features::selections::EdgeSelection::Generated { native: actual, .. } => {
-            direct && actual.as_str() == native
-        }
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { native: actual, .. } => {
-            direct && actual.as_str() == native
-        }
-        _ => false,
-    }
-}
-
 pub(crate) fn native_losses(
     inventory: &super::FeatureInventory,
     nodes: super::node::Nodes<'_>,

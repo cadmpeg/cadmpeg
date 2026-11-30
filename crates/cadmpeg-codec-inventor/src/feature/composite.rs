@@ -30,9 +30,6 @@ pub(crate) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBy
 /// The kernel-entity link state of a body selection in a body set.
 const SET_SELECTION_STATE: u8 = 3;
 
-pub(crate) const SOURCE_SET_PROPERTY: &str = "source_body_set";
-pub(crate) const RESULT_SET_PROPERTY: &str = "result_body_set";
-pub(crate) const CONTROL_PROPERTY: &str = "control";
 pub(crate) const SOURCE_TAG: &str = "composite";
 
 /// The external-reference join of one result-set member.

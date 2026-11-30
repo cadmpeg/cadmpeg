@@ -28,7 +28,7 @@ fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Result<FeatureDefinition, split::NativeReason> {
-    split::definition(
+    split::noted(
         source,
         |index| {
             properties
@@ -37,6 +37,7 @@ fn admit(
         },
         |ordinal| (ordinal == PLANE).then(plane_id),
     )
+    .map(|(definition, _)| definition)
 }
 
 #[test]
@@ -110,7 +111,7 @@ fn plane_trim_checks_each_slot_type_and_qualifier() {
 #[test]
 fn plane_trim_refuses_unresolved_planes_controls_and_bodies() {
     let (source, properties) = plane_trim_fixture(false);
-    let unresolved = split::definition(
+    let unresolved = split::noted(
         &source,
         |index| {
             properties

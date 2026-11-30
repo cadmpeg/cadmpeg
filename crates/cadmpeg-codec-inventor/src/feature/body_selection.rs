@@ -7,11 +7,7 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::patterns::PatternSeed;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{
-    CombineOperands, FeatureDefinition, FeatureOperation, TrimBodyOperands,
-};
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
 
@@ -242,122 +238,6 @@ pub(crate) fn body_map(
     bodies
 }
 
-fn selection(selection: &mut BodySelection, bodies: &HashMap<String, BodyId>, group: Option<&str>) {
-    let (wrappers, native) = match selection {
-        BodySelection::Native(native) => (vec![native.clone()], native.clone()),
-        BodySelection::NativeSet(members) => {
-            let Some(group) = group else { return };
-            (
-                members.iter().map(|id| id.as_str().to_owned()).collect(),
-                group.to_owned(),
-            )
-        }
-        BodySelection::Local { bodies, native } => (
-            bodies.iter().map(|id| id.as_str().to_owned()).collect(),
-            native.as_str().to_owned(),
-        ),
-        _ => return,
-    };
-    let Some(resolved) = wrappers
-        .iter()
-        .map(|id| bodies.get(id).cloned())
-        .collect::<Option<Vec<_>>>()
-    else {
-        return;
-    };
-    let Ok(resolved) = resolved.try_into() else {
-        return;
-    };
-    *selection = BodySelection::Resolved {
-        bodies: resolved,
-        native,
-    };
-}
-
-pub(crate) fn definition(
-    definition: &mut FeatureDefinition,
-    bodies: &HashMap<String, BodyId>,
-    tools_group: Option<&str>,
-) {
-    match definition {
-        FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) => {
-            let (mut target, mut tools) = operands.clone().into_parts();
-            selection(&mut target, bodies, None);
-            selection(&mut tools, bodies, tools_group);
-            if let Ok(resolved) = CombineOperands::new(target, tools) {
-                *operands = resolved;
-            }
-        }
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies { operands, .. }) => {
-            let mut targets = operands.targets().clone();
-            let mut tools = operands.tools().clone();
-            selection(&mut targets, bodies, None);
-            selection(&mut tools, bodies, tools_group);
-            if let Ok(resolved) = TrimBodyOperands::new(targets, tools) {
-                *operands = resolved;
-            }
-        }
-        FeatureDefinition::Operation(FeatureOperation::MirrorShape { source, .. }) => {
-            selection(source, bodies, None);
-        }
-        FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) => {
-            for seed in seeds {
-                if let PatternSeed::Bodies(source) = seed {
-                    selection(source, bodies, None);
-                }
-            }
-        }
-        FeatureDefinition::Operation(
-            FeatureOperation::MoveBody {
-                bodies: selected, ..
-            }
-            | FeatureOperation::SplitBody {
-                targets: selected, ..
-            }
-            | FeatureOperation::TrimBodiesAtPlane {
-                targets: selected, ..
-            },
-        ) => {
-            selection(selected, bodies, None);
-        }
-        _ => {}
-    }
-}
-
-pub(crate) fn matches(
-    mut expected: FeatureDefinition,
-    actual: &FeatureDefinition,
-    bodies: &HashMap<String, BodyId>,
-    tools_group: Option<&str>,
-) -> bool {
-    definition(&mut expected, bodies, tools_group);
-    &expected == actual
-}
-
-pub(crate) fn combine_matches(
-    mut expected: FeatureDefinition,
-    actual: &FeatureDefinition,
-    bodies: &HashMap<String, BodyId>,
-    tools_group: Option<&str>,
-    earlier: &HashSet<String>,
-) -> bool {
-    definition(&mut expected, bodies, tools_group);
-    combine_local(&mut expected, earlier, tools_group);
-    &expected == actual
-}
-
-pub(crate) fn split_matches(
-    mut expected: FeatureDefinition,
-    actual: &FeatureDefinition,
-    bodies: &HashMap<String, BodyId>,
-    earlier: &HashSet<String>,
-    qualified_target: bool,
-) -> bool {
-    definition(&mut expected, bodies, None);
-    split_local(&mut expected, earlier, qualified_target);
-    &expected == actual
-}
-
 pub(crate) struct ProducerRecords<'a> {
     sources: HashMap<String, Option<&'a super::PmDcFeature>>,
     labels: HashMap<(&'a str, Option<u32>), Option<&'a super::PmDcFeatureLabel>>,
@@ -461,41 +341,6 @@ pub(crate) fn produced_before(
     wrappers
 }
 
-fn combine_local(
-    definition: &mut FeatureDefinition,
-    earlier: &HashSet<String>,
-    tools_group: Option<&str>,
-) {
-    let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) = definition
-    else {
-        return;
-    };
-    let local = |selection: &mut BodySelection, group: Option<&str>| {
-        let (wrappers, native) = match selection {
-            BodySelection::Native(wrapper) => (vec![wrapper.clone()], wrapper.clone()),
-            BodySelection::NativeSet(members) => {
-                let Some(group) = group else { return };
-                (
-                    members.iter().map(|id| id.as_str().to_owned()).collect(),
-                    group.to_owned(),
-                )
-            }
-            _ => return,
-        };
-        if wrappers.iter().all(|wrapper| earlier.contains(wrapper)) {
-            if let Ok(local) = BodySelection::local(wrappers, native) {
-                *selection = local;
-            }
-        }
-    };
-    let (mut target, mut tools) = operands.clone().into_parts();
-    local(&mut target, None);
-    local(&mut tools, tools_group);
-    if let Ok(retained) = CombineOperands::new(target, tools) {
-        *operands = retained;
-    }
-}
-
 pub(crate) fn qualified_split_target(
     source: &super::PmDcFeature,
     properties: &[PmDcFeatureProperty],
@@ -537,44 +382,6 @@ pub(crate) fn qualified_split_target(
         })
 }
 
-fn split_local(
-    definition: &mut FeatureDefinition,
-    earlier: &HashSet<String>,
-    qualified_target: bool,
-) {
-    let targets = match definition {
-        FeatureDefinition::Operation(FeatureOperation::TrimBodiesAtPlane { targets, .. }) => {
-            targets
-        }
-        FeatureDefinition::Operation(FeatureOperation::SplitBody { targets, .. })
-            if qualified_target =>
-        {
-            targets
-        }
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies { operands, .. }) => {
-            let mut targets = operands.targets().clone();
-            local_split_selection(&mut targets, earlier);
-            if let Ok(retained) = TrimBodyOperands::new(targets, operands.tools().clone()) {
-                *operands = retained;
-            }
-            return;
-        }
-        _ => return,
-    };
-    local_split_selection(targets, earlier);
-}
-
-fn local_split_selection(targets: &mut BodySelection, earlier: &HashSet<String>) {
-    let BodySelection::Native(wrapper) = targets else {
-        return;
-    };
-    if earlier.contains(wrapper.as_str()) {
-        if let Ok(local) = BodySelection::local(vec![wrapper.clone()], wrapper.clone()) {
-            *targets = local;
-        }
-    }
-}
-
 pub(crate) fn tools_group(
     source: &super::PmDcFeature,
     properties: &[PmDcFeatureProperty],
@@ -605,20 +412,6 @@ pub(crate) fn outputs(
             .filter_map(|wrapper| bodies.get(wrapper.as_str()).cloned())
             .collect(),
     )
-}
-
-pub(crate) fn outputs_match(
-    feature: &cadmpeg_ir::features::Feature,
-    results: &[cadmpeg_ir::features::evaluation::FeatureResultTopology],
-    bodies: &HashMap<String, BodyId>,
-) -> bool {
-    match outputs(&feature.id, results, bodies) {
-        Some(expected) => feature.evaluation.outputs().as_slice() == &*expected,
-        None => {
-            feature.evaluation.outputs().is_empty()
-                && !results.iter().any(|result| result.output_of == feature.id)
-        }
-    }
 }
 
 pub(crate) fn project(

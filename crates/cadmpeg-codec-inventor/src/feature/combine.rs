@@ -19,13 +19,6 @@ pub(super) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x33, 0x67, 0x23, 0xc0, 0x7e, 0x40, 0xea, 0xcb, 0x2e, 0xff, 0x66, 0x9e, 0x9a, 0xdd, 0x87, 0xf8,
 ]));
 
-pub(crate) fn definition<'a>(
-    source: &PmDcFeature,
-    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<FeatureDefinition> {
-    stated(source, resolve).map(|(definition, _)| definition)
-}
-
 pub(super) fn stated<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,

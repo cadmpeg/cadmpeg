@@ -4,6 +4,8 @@ use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKin
 use crate::test_support::sheet_metal::{feature, reference, ContourFixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::profiles::PlanarProfileRef;
+use cadmpeg_ir::features::sheet_metal::SheetMetalContourFlangeConstruction;
 use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::sketches::{Sketch, SketchEntityId, SketchId, SketchPlacement, SketchProfiles};
@@ -43,11 +45,16 @@ fn open_construction(fixture: &ContourFixture) -> SheetMetalContourFlangeConstru
     let sketch = sketch("open");
     let profile = PlanarProfileRef::sketch_entities(sketch.id.clone(), curves(&["floor", "wall"]))
         .expect("profile");
-    fixture
-        .operands()
-        .expect("contour operands")
-        .construction(profile)
-        .expect("construction")
+    let operands = fixture.operands().expect("contour operands");
+    SheetMetalContourFlangeConstruction {
+        profile: Some(profile),
+        direction: None,
+        extent: None,
+        thickness: Some(operands.thickness),
+        inside_radius: Some(operands.inside_radius),
+        side: Some(operands.side),
+        neutral_factor: None,
+    }
 }
 
 #[test]
@@ -58,42 +65,7 @@ fn contour_operands_read_travel_distance_thickness_and_radius() {
     assert_eq!(values.distance.get(), 29.0);
     assert_eq!(values.thickness.get(), 7.0);
     assert_eq!(values.inside_radius.get(), 11.0);
-    let construction = open_construction(&fixture);
-    assert_eq!(
-        construction.profile,
-        Some(
-            PlanarProfileRef::sketch_entities(
-                sketch("open").id.clone(),
-                curves(&["floor", "wall"])
-            )
-            .expect("profile")
-        )
-    );
-    assert_eq!(
-        construction.direction,
-        Some(FeatureDirection3::from(UnitVector3::Z_AXIS))
-    );
-    let Some(ExtrudeExtent::OneSided {
-        side:
-            ExtrudeSide {
-                termination: LinearTermination::Blind { length },
-                draft: None,
-            },
-    }) = construction.extent
-    else {
-        panic!("one-sided blind extent");
-    };
-    assert_eq!(length.get(), 29.0);
-    assert_eq!(construction.thickness.map(PositiveLength::get), Some(7.0));
-    assert_eq!(
-        construction.inside_radius.map(NonNegativeLength::get),
-        Some(11.0)
-    );
-    assert_eq!(
-        construction.side,
-        Some(SheetMetalContourThicknessSide::Right)
-    );
-    assert_eq!(construction.neutral_factor, None);
+    assert_eq!(values.side, SheetMetalContourThicknessSide::Right);
 }
 
 #[test]

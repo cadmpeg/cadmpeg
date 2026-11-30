@@ -169,8 +169,7 @@ fn shell_projects_thickness_native_faces_and_result_without_direction_defaults()
             result.native_ref,
             Some(format!("inventor:pmdc:feature-property#{}-3", segment()))
         );
-        let family = FeatureFamily::from_definition(feature.evaluation.definition())
-            .expect("Shell feature family");
+        let family = FeatureFamily::Shell;
         assert_eq!(family.class_ids(), &[SHELL_CLASS_ID]);
         assert!(FeatureFamily::from_class_id(SHELL_CLASS_ID)
             .is_some_and(|actual| actual.class_ids() == family.class_ids()));

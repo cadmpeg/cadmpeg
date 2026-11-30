@@ -401,29 +401,17 @@ fn side_surface_is_loft(geometry: &Topology, surface: &SurfaceGeometry) -> Optio
         .then_some(())
 }
 
-/// Loft result proof from the final model alone, for the validator. The
-/// final model holds the result faces unless a later feature consumed or
-/// split a cap, or copied faces with a pattern or a mirror. The history state
-/// after the loft holds them then (spec section 13.2), and the validator
-/// cannot decode the state. `history_bound` says that the loft has a bound
-/// history-state record of the loft kind. The loft stays proved then when no
-/// generator-owned face of the final model contradicts it.
-///
-/// A loft proved this way is screened for contradicting faces, not proved
-/// again: the state is not persisted with its faces, so the validator has
-/// nothing to prove the result against. The projector proved it when it
-/// decoded the state.
-pub(in crate::feature::loft_sweep) fn loft_final_proof(
+/// Whether the final model contradicts a loft that its history state proves:
+/// it does not hold the complete result, and a face that it names for the loft
+/// is one that no later feature produces (spec section 13.2).
+pub(in crate::feature::loft_sweep) fn loft_contradicted(
     ir: &CadIr,
     generator: u32,
     sections: [u32; 2],
     section_curves: impl Fn(usize) -> Vec<i64>,
-    history_bound: bool,
-) -> Option<()> {
-    if loft_result(ir, generator, sections, &section_curves).is_some() {
-        return Some(());
-    }
-    (history_bound && loft_owned_consistent(ir, generator, sections, &section_curves)).then_some(())
+) -> bool {
+    loft_result(ir, generator, sections, &section_curves).is_none()
+        && !loft_owned_consistent(ir, generator, sections, &section_curves)
 }
 
 /// Whether no generator-owned face of `ir` contradicts the loft. A later
@@ -444,7 +432,7 @@ pub(in crate::feature::loft_sweep) fn loft_final_proof(
 /// naming attribute that the projector refuses (a form other than the
 /// count-prefixed pairs of integers, or a source count below one) refuses
 /// the screen as well, whichever generator it names.
-pub(in crate::feature::loft_sweep) fn loft_owned_consistent(
+fn loft_owned_consistent(
     ir: &CadIr,
     generator: u32,
     sections: [u32; 2],
@@ -556,7 +544,7 @@ pub(in crate::feature::loft_sweep) fn loft_owned_consistent(
 
 /// Loft result check for either attribute carrier. `section_curves` lists the
 /// associative curve names of a section boundary.
-pub(in crate::feature::loft_sweep) fn loft_result(
+fn loft_result(
     ir: &CadIr,
     generator: u32,
     sections: [u32; 2],

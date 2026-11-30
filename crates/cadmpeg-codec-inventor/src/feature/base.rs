@@ -26,8 +26,6 @@ use crate::rse::{
     SegmentMetaState,
 };
 
-pub(crate) const RESULT_LINK_PROPERTY: &str = "result_body_link";
-
 fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
     values.next().is_none().then_some(value)

@@ -160,7 +160,7 @@ fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Result<FeatureDefinition, split::NativeReason> {
-    split::definition(
+    split::noted(
         source,
         |index| {
             properties
@@ -169,6 +169,7 @@ fn admit(
         },
         |_| Some(crate::feature::history_feature_id(&source.identity).expect("synthetic plane")),
     )
+    .map(|(definition, _)| definition)
 }
 
 #[test]
@@ -196,7 +197,7 @@ fn face_split_checks_every_slot_and_segment_version() {
         );
         assert!(admit(&source, &properties).is_err(), "version {version}");
     }
-    assert!(split::definition(
+    assert!(split::noted(
         &source,
         |index| properties
             .iter()

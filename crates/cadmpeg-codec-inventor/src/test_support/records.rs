@@ -355,7 +355,7 @@ fn record(operation: &FeatureOperation) -> Option<Operation> {
     })
 }
 
-fn body_operand(selection: &BodySelection) -> BodyOperand {
+pub(crate) fn body_operand(selection: &BodySelection) -> BodyOperand {
     match selection {
         BodySelection::Native(native) => BodyOperand::one(native.clone()),
         BodySelection::NativeSet(names) => {

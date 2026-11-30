@@ -7,15 +7,10 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::sheet_metal::{
-    SheetMetalContourFlangeConstruction, SheetMetalContourThicknessSide,
-};
+use cadmpeg_ir::features::sheet_metal::SheetMetalContourThicknessSide;
 use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureId};
-use cadmpeg_ir::scalar::{Length, NonNegativeLength, NonZeroLength, PositiveLength};
+use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::flange::{Flange, FlangeKind};
@@ -316,31 +311,6 @@ pub(crate) struct ContourOperands {
     /// Inside bend radius, the attachment radius.
     pub(crate) inside_radius: NonNegativeLength,
     side: SheetMetalContourThicknessSide,
-}
-
-impl ContourOperands {
-    /// The construction these operands state for `profile`.
-    pub(crate) fn construction(
-        self,
-        profile: PlanarProfileRef,
-    ) -> Option<SheetMetalContourFlangeConstruction> {
-        Some(SheetMetalContourFlangeConstruction {
-            profile: Some(profile),
-            direction: Some(FeatureDirection3::from(self.direction)),
-            extent: Some(ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: NonZeroLength::new(self.distance.get())?,
-                    },
-                    draft: None,
-                },
-            }),
-            thickness: Some(self.thickness),
-            inside_radius: Some(self.inside_radius),
-            side: Some(self.side),
-            neutral_factor: None,
-        })
-    }
 }
 
 /// The travel length that a plate slot-3 parameter value states: a length,

@@ -80,7 +80,6 @@ fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
 }
 
 /// Whether the record is a line whose entity flags carry a construction bit.
-/// The projection and the validator share this predicate.
 pub(crate) fn marks_construction(entity: &PmDcSketchEntity) -> bool {
     matches!(entity.kind, PmDcSketchEntityKind::Line { .. })
         && entity.entity_flags & LINE_CONSTRUCTION_FLAGS != 0
@@ -1733,6 +1732,13 @@ pub(crate) fn project(
             resolve_point(token, reference, &raw_entities)
         })
     });
+    let line_decision = |entity: &PmDcSketchEntity| {
+        let key = (
+            entity.identity.segment_token.as_str(),
+            entity.identity.record_ordinal,
+        );
+        read::line_decision(&key, &conflicted_lines, &degenerate_lines, &rounded_lines)
+    };
     let native_lines = conflicted_lines
         .union(&degenerate_lines)
         .copied()
@@ -1819,13 +1825,31 @@ pub(crate) fn project(
                     u64::try_from(count).map_err(CodecError::malformed)?,
                     "project Inventor sketch block curves",
                 )?;
-                if let Some(placed) = place_block_curves(entity, &id, inventory, &raw_entities) {
+                if let Some((placed, native)) =
+                    place_block_curves(entity, &id, inventory, &raw_entities, line_decision)
+                {
                     block_curves.push(placed);
+                    for decision in native {
+                        match decision {
+                            read::LineDecision::Project => {}
+                            read::LineDecision::CarrierConflict => {
+                                carrier_conflicts.push(id.clone());
+                            }
+                            read::LineDecision::Degenerate {
+                                rounded: is_rounded,
+                            } => {
+                                degenerate.push(id.clone());
+                                if is_rounded {
+                                    rounded.push(id.clone());
+                                }
+                            }
+                        }
+                    }
                 }
             }
             continue;
         }
-        match read::line_decision(&key, &conflicted_lines, &degenerate_lines, &rounded_lines) {
+        match line_decision(entity) {
             read::LineDecision::Project => {}
             read::LineDecision::CarrierConflict => {
                 // The line stays native: no neutral geometry and no guessed line.
@@ -3585,19 +3609,27 @@ pub(crate) fn block_curve_id(
 }
 
 /// The definition curves that one projected block instance places in its
-/// sketch, or nothing when one of them does not project.
+/// sketch and the decision for each definition line that stays native, or
+/// nothing when another curve does not project.
 fn place_block_curves(
     instance: &PmDcSketchEntity,
     sketch: &SketchId,
     inventory: &SketchInventory,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
-) -> Option<Vec<read::ReadEntity>> {
+    line_decision: impl Fn(&PmDcSketchEntity) -> read::LineDecision,
+) -> Option<(Vec<read::ReadEntity>, Vec<read::LineDecision>)> {
     let PmDcSketchEntityKind::BlockInstance { placement, .. } = &instance.kind else {
         return None;
     };
     let placement = BlockPlacement::new(placement)?;
     let mut placed = Vec::new();
+    let mut native = Vec::new();
     for curve in block_definition_curves(instance, &inventory.entities) {
+        let decision = line_decision(curve);
+        if !matches!(decision, read::LineDecision::Project) {
+            native.push(decision);
+            continue;
+        }
         let read_curve = read_placed_geometry(curve, entities, &placement)?;
         let read_entity = read::ReadEntity {
             id: block_curve_id(instance, curve)?,
@@ -3610,7 +3642,7 @@ fn place_block_curves(
         read::arena_entity(&read_entity)?;
         placed.push(read_entity);
     }
-    Some(placed)
+    Some((placed, native))
 }
 
 fn sketch_id(sketch: &PmDcSketch) -> Option<SketchId> {
@@ -5074,8 +5106,8 @@ pub(crate) mod tests {
         ]
     }
 
-    #[test]
-    fn a_block_instance_places_its_definition_curves_in_its_sketch() {
+    /// The half disc with a block instance that places the block definition.
+    fn block_inventory() -> SketchInventory {
         let mut inventory = half_disc_inventory();
         let mut sketch = PmDcSketchPayload::clone(&inventory.sketches[0]);
         let (marker, metadata, mut references) = sketch.entities.clone().into_parts();
@@ -5093,6 +5125,41 @@ pub(crate) mod tests {
             .entities
             .push(block_instance(9, [0x010a, 0x00d3], &[5.0, 0.0]));
         inventory.entities.extend(block_definition());
+        inventory
+    }
+
+    #[test]
+    fn a_block_line_whose_endpoints_differ_by_rounding_stays_native() {
+        let mut inventory = block_inventory();
+        let end = inventory
+            .entities
+            .iter_mut()
+            .find(|entity| entity.identity.record_ordinal == 23)
+            .expect("line end point");
+        crate::test_support::sketch_curves::edit_entity(end, |payload| {
+            let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
+                unreachable!("generated point")
+            };
+            *position = [real(1.0 + f64::EPSILON), real(0.0)];
+        });
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
+        let holds = |ordinal: u32| {
+            projected.entities.iter().any(|entity| {
+                entity.id().as_str() == format!("inventor:design:sketch-entity#segment-9-{ordinal}")
+            })
+        };
+        assert!(holds(21));
+        assert!(!holds(24));
+        assert_eq!(projected.native_degenerate_lines, 1);
+        assert_eq!(projected.native_rounded_lines, 1);
+    }
+
+    #[test]
+    fn a_block_instance_places_its_definition_curves_in_its_sketch() {
+        let inventory = block_inventory();
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");

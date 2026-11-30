@@ -6,10 +6,9 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
     CodecError,
 };
-use cadmpeg_ir::features::edge_treatments::ChamferSpec;
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 use super::Operands;
@@ -212,57 +211,6 @@ pub(crate) fn project<'a>(
         });
     }
     Ok(states)
-}
-
-/// Whether a joined two-distance chamfer holds its support face in its input
-/// state: the state lists that face once, and the sample of the edge names it
-/// as the only face. Other chamfers pass.
-pub(crate) fn valid(
-    feature: &Feature,
-    source: &PmDcFeature,
-    expected: &Operands<'_>,
-    states: &[FeatureInputTopology],
-) -> bool {
-    let FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) =
-        feature.evaluation.definition()
-    else {
-        return true;
-    };
-    let [group] = groups.as_slice() else {
-        return true;
-    };
-    let (EdgeSelection::Historical { state, edges, .. }, ChamferSpec::TwoDistances { .. }) =
-        (&group.edges, group.spec)
-    else {
-        return true;
-    };
-    if expected
-        .distances
-        .is_none_or(|[first, second]| first == second)
-    {
-        return true;
-    }
-    let token = source.identity.segment_token.as_str();
-    let Some(face) = expected
-        .support
-        .and_then(|selector| face_selection::face_id(token, selector).ok())
-    else {
-        return false;
-    };
-    let mut rows = states
-        .iter()
-        .filter(|row| row.id == *state && row.input_of == feature.id);
-    let Some(row) = rows.next() else {
-        return false;
-    };
-    rows.next().is_none()
-        && row.faces.as_slice() == [face.clone()]
-        && edges.iter().all(|edge| {
-            row.edge_geometry
-                .iter()
-                .filter(|sample| sample.edge == *edge)
-                .all(|sample| sample.faces.as_slice() == [face.clone()])
-        })
 }
 
 #[cfg(test)]

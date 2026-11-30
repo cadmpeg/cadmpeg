@@ -2117,137 +2117,10 @@ impl FeatureFamily {
         .into_iter()
         .find(|family| family.class_ids().contains(&class_id))
     }
-
-    /// Whether a neutral definition is the operation this family projects.
-    pub(crate) fn admits_definition(self, definition: &FeatureDefinition) -> bool {
-        matches!(
-            (self, definition),
-            (
-                Self::Base,
-                FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
-            ) | (
-                Self::Extrusion,
-                FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    solid: Some(true),
-                    ..
-                })
-            ) | (
-                Self::SurfaceExtrusion,
-                FeatureDefinition::Operation(FeatureOperation::Extrude {
-                    solid: Some(false),
-                    ..
-                })
-            ) | (
-                Self::Plate,
-                FeatureDefinition::Operation(
-                    FeatureOperation::SheetMetalBaseFlange { .. }
-                        | FeatureOperation::SheetMetalAttachedPlate { .. }
-                )
-            ) | (
-                Self::Bend,
-                FeatureDefinition::Operation(FeatureOperation::SheetMetalBend { .. })
-            ) | (
-                Self::Fillet,
-                FeatureDefinition::Operation(FeatureOperation::Fillet { .. })
-            ) | (
-                Self::Chamfer,
-                FeatureDefinition::Operation(FeatureOperation::Chamfer { .. })
-            ) | (
-                Self::Hole,
-                FeatureDefinition::Operation(FeatureOperation::Hole { .. })
-            ) | (
-                Self::Thicken,
-                FeatureDefinition::Operation(
-                    FeatureOperation::Thicken { .. }
-                        | FeatureOperation::MoveFace {
-                            motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset { .. },
-                            ..
-                        }
-                )
-            ) | (
-                Self::Shell,
-                FeatureDefinition::Operation(FeatureOperation::Shell { .. })
-            ) | (
-                Self::Sweep,
-                FeatureDefinition::Operation(FeatureOperation::Sweep { .. })
-            ) | (
-                Self::Loft,
-                FeatureDefinition::Operation(FeatureOperation::Loft { solid: true, .. })
-            ) | (
-                Self::SurfaceLoft,
-                FeatureDefinition::Operation(FeatureOperation::Loft { solid: false, .. })
-            ) | (
-                Self::Revolve,
-                FeatureDefinition::Operation(FeatureOperation::Revolve { .. })
-            ) | (
-                Self::Motion,
-                FeatureDefinition::Operation(
-                    FeatureOperation::MoveBody { .. } | FeatureOperation::MoveFace { .. }
-                )
-            ) | (
-                Self::Combine,
-                FeatureDefinition::Operation(FeatureOperation::Combine { .. })
-            ) | (
-                Self::Split,
-                FeatureDefinition::Operation(
-                    FeatureOperation::SplitBody { .. }
-                        | FeatureOperation::SplitFace { .. }
-                        | FeatureOperation::TrimBodies { .. }
-                        | FeatureOperation::TrimBodiesAtPlane { .. }
-                )
-            ) | (
-                Self::Stitch,
-                FeatureDefinition::Operation(FeatureOperation::SewBodies { .. })
-            )
-        )
-    }
-
-    pub(crate) fn from_definition(definition: &FeatureDefinition) -> Option<Self> {
-        match definition {
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}) => Some(Self::Base),
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                solid: Some(false), ..
-            }) => Some(Self::SurfaceExtrusion),
-            FeatureDefinition::Operation(FeatureOperation::Extrude { .. }) => Some(Self::Extrusion),
-            FeatureDefinition::Operation(
-                FeatureOperation::SheetMetalBaseFlange { .. }
-                | FeatureOperation::SheetMetalAttachedPlate { .. },
-            ) => Some(Self::Plate),
-            FeatureDefinition::Operation(FeatureOperation::SheetMetalBend { .. }) => {
-                Some(Self::Bend)
-            }
-            FeatureDefinition::Operation(FeatureOperation::Fillet { .. }) => Some(Self::Fillet),
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { .. }) => Some(Self::Chamfer),
-            FeatureDefinition::Operation(FeatureOperation::Hole { .. }) => Some(Self::Hole),
-            FeatureDefinition::Operation(FeatureOperation::Thicken { .. }) => Some(Self::Thicken),
-            FeatureDefinition::Operation(FeatureOperation::Shell { .. }) => Some(Self::Shell),
-            FeatureDefinition::Operation(FeatureOperation::Sweep { .. }) => Some(Self::Sweep),
-            FeatureDefinition::Operation(FeatureOperation::Loft { solid: true, .. }) => {
-                Some(Self::Loft)
-            }
-            FeatureDefinition::Operation(FeatureOperation::Loft { solid: false, .. }) => {
-                Some(Self::SurfaceLoft)
-            }
-            FeatureDefinition::Operation(FeatureOperation::Revolve { .. }) => Some(Self::Revolve),
-            FeatureDefinition::Operation(
-                FeatureOperation::MoveBody { .. } | FeatureOperation::MoveFace { .. },
-            ) => Some(Self::Motion),
-            FeatureDefinition::Operation(FeatureOperation::Combine { .. }) => Some(Self::Combine),
-            FeatureDefinition::Operation(
-                FeatureOperation::SplitBody { .. }
-                | FeatureOperation::SplitFace { .. }
-                | FeatureOperation::TrimBodies { .. }
-                | FeatureOperation::TrimBodiesAtPlane { .. },
-            ) => Some(Self::Split),
-            FeatureDefinition::Operation(FeatureOperation::SewBodies { .. }) => Some(Self::Stitch),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Default)]
 pub(crate) struct ProjectionIndex<'a> {
-    body_joins: Option<&'a HashMap<String, cadmpeg_ir::ids::BodyId>>,
     result_model: Option<&'a CadIr>,
     /// Models of history states, which a loft result check reads when the
     /// final model no longer holds the faces of the loft.
@@ -2410,7 +2283,6 @@ pub(crate) fn project(
         )
     }));
     let mut index = ProjectionIndex {
-        body_joins: None,
         result_model,
         result_states,
         thread_definitions: &inventory.thread_definitions,
@@ -3816,9 +3688,8 @@ fn project_revolve(
         return Some(Err(error));
     }
     let profile = boundary.resolve(index)?;
-    let planar = profile.arena_planar()?;
     if revolve::profile_crosses_axis(
-        &planar,
+        &profile,
         &axis,
         |id| index.sketches_by_id.get(id.as_str()).copied(),
         |id| index.neutral_entities.get(id.as_str()).copied(),
@@ -5752,7 +5623,6 @@ pub(crate) mod tests {
         entity_style_links: &'a [PmDcEntityStyleLink],
     ) -> ProjectionIndex<'a> {
         ProjectionIndex {
-            body_joins: None,
             result_model: None,
             result_states: None,
             thread_definitions: &[],

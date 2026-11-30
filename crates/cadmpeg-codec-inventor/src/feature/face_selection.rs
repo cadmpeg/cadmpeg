@@ -13,10 +13,9 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::features::direct_edit::FaceMotion;
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::selections::{DistinctMembers, FaceSelection};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalFaceId};
 
 use super::edge_selection::{generated_family, matched_qualified, source_names, values};
@@ -706,39 +705,6 @@ impl Kind {
     }
 }
 
-/// The kind and face selection of a feature that takes the join. A Thicken
-/// feature in the face-offset form is a Move Face operation that carries the
-/// Thicken source tag.
-fn selection(feature: &Feature) -> Option<(Kind, &FaceSelection)> {
-    let tag = feature.source_tag.as_deref();
-    match (tag, feature.evaluation.definition()) {
-        (
-            Some("move_face"),
-            FeatureDefinition::Operation(FeatureOperation::MoveFace { faces, .. }),
-        ) => Some((Kind::MoveFace, faces)),
-        (
-            Some("shell"),
-            FeatureDefinition::Operation(FeatureOperation::Shell { removed_faces, .. }),
-        ) => Some((Kind::Shell, removed_faces)),
-        (
-            Some("thread"),
-            FeatureDefinition::Operation(FeatureOperation::CosmeticThread { face, .. }),
-        ) => Some((Kind::Thread, face)),
-        (
-            Some("thicken"),
-            FeatureDefinition::Operation(FeatureOperation::Thicken { faces, .. }),
-        ) => Some((Kind::Thicken, faces)),
-        (
-            Some("thicken"),
-            FeatureDefinition::Operation(FeatureOperation::MoveFace {
-                faces,
-                motion: FaceMotion::Offset { .. },
-            }),
-        ) => Some((Kind::ThickenOffset, faces)),
-        _ => None,
-    }
-}
-
 /// The stated nominal diameter of a thread annotation, in millimetres.
 fn thread_diameter(operation: &Operation) -> Option<f64> {
     match operation {
@@ -940,121 +906,6 @@ fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
         }
         _ => false,
     }
-}
-
-/// Whether a historical face selection of a feature re-derives from its
-/// native face collection and its input state.
-pub(crate) fn valid<'a>(
-    feature: &Feature,
-    source: &PmDcFeature,
-    states: &[FeatureInputTopology],
-    carrier: &crate::native::ActiveCarrierRecord,
-    property: impl Fn(&str) -> Option<&'a PmDcFeatureProperty>,
-    property_at: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> bool {
-    let (kind, state, faces, native, unresolved) = match selection(feature) {
-        Some((
-            kind,
-            FaceSelection::Historical {
-                state,
-                faces,
-                native,
-            },
-        )) => (kind, state, faces.as_slice(), native.as_str(), None),
-        Some((
-            kind,
-            FaceSelection::HistoricalPartial {
-                state,
-                faces,
-                unresolved,
-                native,
-            },
-        )) => (
-            kind,
-            state,
-            faces.as_slice(),
-            native.as_str(),
-            Some(unresolved.as_slice()),
-        ),
-        _ => return true,
-    };
-    if !matches!(carrier, crate::native::ActiveCarrierRecord::Selected { family: crate::kernel::KernelFamily::Asm, schema, .. } if super::edge_selection::historical::supported_schema(*schema))
-    {
-        return false;
-    }
-    // Only Move Face keeps a partly joined collection, and a Thread
-    // annotation selects one face.
-    if (kind != Kind::MoveFace && unresolved.is_some())
-        || (kind == Kind::Thread && faces.len() != 1)
-    {
-        return false;
-    }
-    let token = source.identity.segment_token.as_str();
-    let Some(collection) = property(native) else {
-        return false;
-    };
-    if collection.identity.segment_token != source.identity.segment_token {
-        return false;
-    }
-    let Some(operands) = selection_sources(collection, &property_at) else {
-        return false;
-    };
-    let Ok(expected_state) = state_id(source) else {
-        return false;
-    };
-    let Ok(expected) = operands
-        .iter()
-        .map(|(_, selector)| face_id(token, *selector))
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return false;
-    };
-    let mut rows = states
-        .iter()
-        .filter(|row| row.id == *state && row.input_of == feature.id);
-    let Some(row) = rows.next() else {
-        return false;
-    };
-    let faces_match = match unresolved {
-        None => faces == expected,
-        Some(unresolved) => {
-            let mut remaining = expected.iter();
-            let in_order = faces
-                .iter()
-                .all(|face| remaining.by_ref().any(|candidate| candidate == face));
-            let items = operands
-                .iter()
-                .filter_map(|(item, _)| {
-                    by_item(&property_at, collection, *item).map(PmDcFeatureProperty::id)
-                })
-                .collect::<HashSet<_>>();
-            in_order
-                && faces.len() < expected.len()
-                && unresolved.iter().all(|name| items.contains(name))
-        }
-    };
-    *state == expected_state
-        && faces_match
-        && rows.next().is_none()
-        && row.native_ref.as_deref() == Some(source.id().as_str())
-        && row.edges.is_empty()
-        && row.edge_geometry.is_empty()
-        && faces.iter().all(|face| row.faces.contains(face))
-}
-
-fn by_item<'a>(
-    property_at: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    collection: &PmDcFeatureProperty,
-    ordinal: u32,
-) -> Option<&'a PmDcFeatureProperty> {
-    let PmDcFeaturePropertyKind::References { items, .. } = &collection.kind else {
-        return None;
-    };
-    items
-        .references()
-        .iter()
-        .filter_map(|reference| property_at(*reference))
-        .find(|item| item.identity.record_ordinal == ordinal)
 }
 
 /// One note counting Move Face features that retain an unresolved face

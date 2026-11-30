@@ -6,9 +6,10 @@ use crate::feature::{
     tests::{test_feature, test_property},
     PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
 };
-use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferGroup};
+use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferGroup, ChamferSpec};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
+use cadmpeg_ir::features::selections::{EdgeSelection, NonEmptyMembers};
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -432,78 +433,6 @@ fn a_chamfer_with_resolved_dimensions_is_not_rewritten() {
     let (projected, states) = run(&inventory, &feature);
     assert!(states.is_empty());
     assert_eq!(group(&projected), group(&feature));
-}
-
-fn operands_of(inventory: &FeatureInventory) -> Operands<'_> {
-    crate::feature::chamfer::operands(
-        &inventory.features[0],
-        |reference| {
-            inventory.properties.iter().find(|property| {
-                Some(property.identity.record_ordinal) == reference.record_ordinal()
-            })
-        },
-        |slot| match slot {
-            2 => Length::new(SLOT_FIRST),
-            3 => Length::new(SLOT_SECOND),
-            _ => None,
-        },
-        |_| None,
-    )
-    .expect("operands")
-}
-
-#[test]
-fn the_validator_accepts_the_projection_and_rejects_each_departure() {
-    let (inventory, feature) = fixture();
-    let (projected, states) = run(&inventory, &feature);
-    let expected = operands_of(&inventory);
-    let source = &inventory.features[0];
-    let flat = [group(&projected).clone()];
-    assert!(crate::feature::chamfer::matches(
-        &expected, source, &flat, true
-    ));
-    assert!(valid(&projected, source, &expected, &states));
-    // The first and second distances keep their slots.
-    let mut swapped = flat.clone();
-    swapped[0].spec = ChamferSpec::TwoDistances {
-        first: length(SLOT_SECOND),
-        second: length(SLOT_FIRST),
-    };
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &swapped, true
-    ));
-    // The edges of a resolved group belong to the slot-0 collection.
-    let mut native = flat.clone();
-    native[0].edges = EdgeSelection::Native(source.id());
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &native, true
-    ));
-    let mut other = flat.clone();
-    other[0].edges = EdgeSelection::historical(
-        historical::state_id(source).expect("state"),
-        vec![historical::edge_id(&token(&inventory), EDGE_SOURCE).expect("edge")],
-        inventory.properties[1].id(),
-    )
-    .expect("selection");
-    assert!(!crate::feature::chamfer::matches(
-        &expected, source, &other, true
-    ));
-    // The state holds the support face once and nothing else.
-    let mut tampered = states.clone();
-    tampered[0].faces = DistinctMembers::default();
-    assert!(!valid(&projected, source, &expected, &tampered));
-    let mut tampered = states.clone();
-    tampered[0].edge_geometry[0].faces = DistinctMembers::default();
-    assert!(!valid(&projected, source, &expected, &tampered));
-    let mut tampered = states.clone();
-    tampered[0].faces =
-        vec![face_selection::face_id(&token(&inventory), FACE_SOURCE + 1).expect("face")]
-            .try_into()
-            .expect("faces");
-    assert!(!valid(&projected, source, &expected, &tampered));
-    assert!(!valid(&projected, source, &expected, &[]));
-    // A native group needs no state.
-    assert!(valid(&feature, source, &expected, &[]));
 }
 
 /// Projects the fixture through the whole feature projection, with the

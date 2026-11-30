@@ -9,8 +9,8 @@ use cadmpeg_core::{
     CodecError,
 };
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
-use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::selections::DistinctMembers;
+use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
 
 use super::{geometry::EdgeGeometry, PmDcFeaturePropertyKind};
@@ -500,97 +500,6 @@ pub(crate) fn project(
         });
     }
     Ok(states)
-}
-
-/// Whether the selection is a historical edge selection whose native
-/// reference is `native`.
-pub(crate) fn joins(selection: &EdgeSelection, native: &str) -> bool {
-    matches!(selection, EdgeSelection::Historical { native: actual, .. } if actual.as_str() == native)
-}
-
-fn selections(feature: &Feature) -> Vec<&EdgeSelection> {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Fillet { groups }) => {
-            groups.iter().map(|g| &g.edges).collect()
-        }
-        FeatureDefinition::Operation(FeatureOperation::Chamfer { groups, .. }) => {
-            groups.iter().map(|g| &g.edges).collect()
-        }
-        _ => Vec::new(),
-    }
-}
-
-pub(crate) fn valid<'a>(
-    feature: &Feature,
-    source: &crate::feature::PmDcFeature,
-    states: &[FeatureInputTopology],
-    carrier: &crate::native::ActiveCarrierRecord,
-    corner: bool,
-    property: impl Fn(&str) -> Option<&'a crate::feature::PmDcFeatureProperty>,
-    property_at: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
-) -> bool {
-    selections(feature).iter().all(|selection| {
-        let EdgeSelection::Historical {
-            state,
-            edges,
-            native,
-        } = selection
-        else {
-            return true;
-        };
-        if !matches!(carrier, crate::native::ActiveCarrierRecord::Selected { family: crate::kernel::KernelFamily::Asm, schema, .. } if supported_schema(*schema)) {
-            return false;
-        }
-        let treatment = match feature.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::Fillet { .. }) => Treatment::Fillet,
-            FeatureDefinition::Operation(FeatureOperation::Chamfer { .. }) => Treatment::Chamfer,
-            _ => return false,
-        };
-        if !controls(treatment, source, corner, &property_at) { return false; }
-        let Some(collection) = property(native.as_str()) else {
-            return false;
-        };
-        if collection.identity.segment_token != source.identity.segment_token {
-            return false;
-        }
-        let Some(sources) = listed_sources(collection, &property_at) else {
-            return false;
-        };
-        let Ok(expected_state) = state_id(source) else {
-            return false;
-        };
-        let expected = sources
-            .iter()
-            .map(|(_, index)| edge_id(source.identity.segment_token.as_str(), *index))
-            .collect::<Result<Vec<_>, _>>();
-        let Ok(expected) = expected else {
-            return false;
-        };
-        let mut matches = states
-            .iter()
-            .filter(|row| row.id == *state && row.input_of == feature.id);
-        let Some(row) = matches.next() else {
-            return false;
-        };
-        *state == expected_state
-            && edges.as_slice() == expected
-            && matches.next().is_none()
-            && row.native_ref.as_deref() == Some(source.id().as_str())
-            && edges.iter().all(|edge| {
-                row.edges.contains(edge)
-                    && row
-                        .edge_geometry
-                        .iter()
-                        .filter(|sample| {
-                            sample.edge == *edge
-                                && sample.start.is_some()
-                                && sample.end.is_some()
-                                && sample.tangent.is_some()
-                        })
-                        .count()
-                        == 1
-            })
-    })
 }
 
 /// One note counting the features that use a selected input

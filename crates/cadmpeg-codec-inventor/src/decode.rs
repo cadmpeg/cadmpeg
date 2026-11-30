@@ -790,6 +790,8 @@ fn decode_container<'a>(
         malformed_annotations = malformed;
         needs_parameter = needs;
     }
+    let mut transferred_feature_result_count =
+        projected.as_ref().map_or(0, |projected| projected.results);
     let mut stored_body_losses = Vec::new();
     if delivered >= DecodeDepth::Design && (!body_keys.is_empty() || result_states.is_some()) {
         let projection = crate::feature::base::project(
@@ -811,6 +813,7 @@ fn decode_container<'a>(
             .ok_or_else(|| {
                 CodecError::malformed("Inventor Base projection exceeds unresolved feature count")
             })?;
+        transferred_feature_result_count += projection.transferred;
         stored_body_losses = projection.losses;
     }
     let composite_links = if delivered >= DecodeDepth::Design {
@@ -845,6 +848,7 @@ fn decode_container<'a>(
         .ok_or_else(|| {
             CodecError::malformed("Inventor Composite projection exceeds unresolved feature count")
         })?;
+    transferred_feature_result_count += composite.transferred;
     let composite_losses = composite.losses;
     projected_operations.extend(composite.operations);
     if !composite_links.is_empty() {
@@ -1543,12 +1547,24 @@ fn decode_container<'a>(
     }
     let appearance_binding_count = ir.model.appearance_bindings.len();
     let transferred_occurrence_count = ir.model.occurrences.len();
-    let design_parameter_count = ir.model.parameters.len();
-    let transferred_sketch_count = ir.model.sketches.len();
-    let transferred_sketch_entity_count = ir.model.sketch_entities.len();
-    let transferred_sketch_constraint_count = ir.model.sketch_constraints.len();
-    let transferred_feature_count = ir.model.features.len();
-    let transferred_feature_result_count = ir.model.feature_result_topologies.len();
+    let design_parameter_count = projected
+        .as_ref()
+        .map_or(0, |projected| projected.parameters.len());
+    let (
+        transferred_sketch_count,
+        transferred_sketch_entity_count,
+        transferred_sketch_constraint_count,
+    ) = projected.as_ref().map_or((0, 0, 0), |projected| {
+        let reads = &projected.sketches.reads;
+        (
+            reads.sketches.len(),
+            reads.entities.len(),
+            reads.constraints.len(),
+        )
+    });
+    let transferred_feature_count = projected
+        .as_ref()
+        .map_or(0, |projected| projected.nodes.len());
     let coverage_entries = [
         (crate::coverage::RSE_STORAGE_BANDS, storage_bands.len()),
         (crate::coverage::RSE_DATABASES, databases.len()),
@@ -1909,6 +1925,8 @@ struct ProjectedDesign {
     sketches: crate::sketch::SketchProjection,
     operations: crate::feature::operation::Operations,
     nodes: Vec<crate::feature::node::Node>,
+    /// Features whose result body is read.
+    results: usize,
 }
 
 /// Projects the design inventories into the document's design arenas and
@@ -1958,6 +1976,7 @@ fn project_design(
                 .map_err(CodecError::malformed)?;
         }
     }
+    let results = features.result_topologies.len();
     ir.model.features = features.features;
     ir.model.feature_result_topologies = features.result_topologies;
     ir.model.feature_input_topologies = features.input_topologies;
@@ -2015,6 +2034,7 @@ fn project_design(
         sketches,
         operations: features.operations,
         nodes,
+        results,
     })
 }
 

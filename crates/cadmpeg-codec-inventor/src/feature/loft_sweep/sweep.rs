@@ -2,8 +2,7 @@
 //! Circular sweep operands and first-refusal losses.
 
 use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::sweeps::{SolidSweepOperation, SweepSection, SweepShape};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::FeatureOperation;
 
 use crate::design::PmDcParameter;
 use crate::feature::{
@@ -265,22 +264,6 @@ pub(super) fn project(
     let arena = operation.arena().ok_or(NativeReason::Path)?;
     index.note_operation(&source.id(), operation);
     Ok(arena)
-}
-
-pub(crate) fn validates<'a>(
-    source: &PmDcFeature,
-    definition: &FeatureDefinition,
-    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    parameter: impl Fn(PmDcReference) -> Option<(&'a PmDcParameter, &'a ParameterValue)>,
-    dimension: impl Fn(PmDcReference) -> Option<&'a crate::feature::revolve::Dimension>,
-) -> bool {
-    matches!(definition, FeatureDefinition::Operation(FeatureOperation::Sweep {
-        shape: SweepShape::Solid { op: SolidSweepOperation::NewBody, section: SweepSection::Profile(_), sections },
-        path: Some(_), orientation: None, transition: None, transformation: None,
-        path_tangent: false, linearize: false, twist: None, path_extent: None, guide_rail: None,
-        taper: None, scale: None, allow_multi_profile_faces: None,
-    }) if sections.is_empty())
-        && operands(source, property, parameter, dimension).is_ok()
 }
 
 #[cfg(test)]
