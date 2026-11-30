@@ -810,6 +810,7 @@ fn a_parameter_definition_is_carried_by_its_owner_feature_component() {
         },
         placement: None,
         component: component.map(|key| ProductDefinitionId::mint(key).unwrap()),
+        driven_by: None,
         native_ref: None,
     };
     let id = model.id.as_str().to_owned();

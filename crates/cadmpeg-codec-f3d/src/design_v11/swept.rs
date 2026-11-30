@@ -1124,6 +1124,7 @@ mod tests {
                 },
                 placement: None,
                 component: None,
+                driven_by: None,
                 native_ref: None,
             }];
             let mut losses = Vec::new();
@@ -1338,6 +1339,7 @@ mod tests {
             },
             placement: None,
             component: None,
+            driven_by: None,
             native_ref: None,
         }];
         let mut losses = Vec::new();

@@ -970,6 +970,7 @@ mod tests {
             transform: Some(transform),
             suppressed: None,
             visible: None,
+            representation: None,
             overrides: Vec::new(),
             name: None,
             native_ref: None,

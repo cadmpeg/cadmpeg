@@ -635,6 +635,7 @@ impl WireWalk for Feature {
             id,
             definition,
             component: _,
+            driven_by: _,
             unstated: _,
         } = self;
         let owner = id.as_str();

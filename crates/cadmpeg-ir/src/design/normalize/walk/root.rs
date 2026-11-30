@@ -177,6 +177,7 @@ impl Walk for Feature {
             definition,
             placement,
             component: _,
+            driven_by: _,
             unstated: _,
             native_ref: _,
         } = self;

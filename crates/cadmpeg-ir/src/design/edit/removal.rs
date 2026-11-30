@@ -32,6 +32,7 @@ use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::features::FeatureId;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
+use crate::products::RepresentationContent;
 use crate::CadIr;
 
 /// Lists the model-class arenas of the `model` home.
@@ -465,6 +466,15 @@ impl CadIr {
         let mut names = self.design.names.entries().clone();
         names.retain(|entity, _| !leaving.contains(entity.id()));
         self.design.names = names.into();
+        let stored: BTreeSet<&str> = self
+            .design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.content.as_ref())
+            .flat_map(|content| &content.delta.owners)
+            .filter(|(_, owner)| owner.is_some())
+            .map(|(body, _)| body.as_str())
+            .collect();
         for definition in &mut self.model.product_definitions {
             definition
                 .bodies
@@ -475,6 +485,13 @@ impl CadIr {
             definition
                 .instance_bodies
                 .retain(|entry| !entry.bodies.is_empty());
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    listed.bodies.retain(|body| {
+                        !leaving.contains(body.as_str()) || stored.contains(body.as_str())
+                    });
+                }
+            }
         }
         Ok(leaving)
     }
@@ -612,6 +629,13 @@ impl CadIr {
             .containers
             .retain(|container| !gone(container.id().as_str()));
         design.features.retain(|feature| !gone(feature.id.as_str()));
+        for definition in &mut self.model.product_definitions {
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    listed.features.retain(|feature| !gone(feature.as_str()));
+                }
+            }
+        }
         design.sketches.retain(|sketch| !gone(sketch.id.as_str()));
         design
             .sketch_entities

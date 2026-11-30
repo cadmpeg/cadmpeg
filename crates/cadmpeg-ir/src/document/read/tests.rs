@@ -108,22 +108,34 @@ fn removed_product_members_give_the_definition_up() {
     let (_, mut value) = wire();
     let definition = &mut value["model"]["product_definitions"][0];
     definition["general_tolerance"] = json!({"linear": {"kind": "uniform"}});
-    definition["generated_from"] = json!({"configuration": {"kind": "named", "value": "base"}});
-    definition["representations"] = json!([]);
-    definition["active"] = json!(false);
     let read = read(value.to_string().as_bytes());
     assert_eq!(codes(&read.report), ["decode/record.undecoded"]);
     let written = json::to_value(&read.document).unwrap();
     let definition = &written["model"]["product_definitions"][0];
     assert_eq!(definition["unstated"], json!("members"));
-    for key in [
-        "general_tolerance",
-        "generated_from",
-        "representations",
-        "active",
-    ] {
+    assert!(definition.get("general_tolerance").is_none());
+}
+
+#[test]
+fn product_members_no_decoder_states_read_back() {
+    let (_, mut value) = wire();
+    let definition = &mut value["model"]["product_definitions"][0];
+    let members = json!({
+        "generated_from": {"configuration": {"kind": "named", "value": "base"}},
+        "representations": [{"name": "light"}],
+        "active": false
+    });
+    for (key, member) in members.as_object().unwrap() {
         assert!(definition.get(key).is_none(), "{key}");
+        definition[key] = member.clone();
     }
+    let read = read(value.to_string().as_bytes());
+    assert!(read.report.is_empty(), "{:?}", read.report);
+    let written = json::to_value(&read.document).unwrap();
+    assert_eq!(
+        written["model"]["product_definitions"],
+        value["model"]["product_definitions"]
+    );
 }
 
 /// A scope that breaks a rule of §2.1 is read and written as stated; the

@@ -1332,8 +1332,11 @@ fn project(
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
             units: None,
             unstated: None,
+            active: None,
+            generated_from: None,
         });
     }
 

@@ -56,6 +56,7 @@ pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }

@@ -305,6 +305,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
             resolved_in: BTreeMap::new(),
         })),
         component: None,
+        driven_by: None,
         native_ref: None,
     });
 
@@ -325,6 +326,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     });
 

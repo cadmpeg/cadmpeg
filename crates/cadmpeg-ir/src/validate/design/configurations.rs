@@ -23,7 +23,7 @@ use crate::ids::ProductDefinitionId;
 use crate::products::Storage;
 use crate::report::check::Finding;
 use crate::validate::design::selections::{check_path, check_unconfigured};
-use crate::validate::products::definitions::last_prototype;
+use crate::validate::products::definitions::{check_representation, last_prototype};
 
 /// What holds a set of overrides.
 #[derive(Clone, Copy)]
@@ -269,7 +269,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
 
 /// A `ConfigurationRef::Local` names a configuration of the prototype's
 /// scope; `Named` occurs only where that scope is absent or lacks the name.
-pub(super) fn check_configuration_ref(
+pub(in crate::validate) fn check_configuration_ref(
     index: &DesignRecords<'_>,
     configuration: &ConfigurationRef,
     prototype: Option<&str>,
@@ -820,6 +820,14 @@ fn check_occurrence_override(
             .or_else(|| index.prototype(occurrence));
         check_configuration_ref(index, configuration, prototype, holder, findings);
     }
+    if let Some(shown) = &value.representation {
+        let prototype = value
+            .prototype
+            .as_ref()
+            .map(ProductDefinitionId::as_str)
+            .or_else(|| index.prototype(occurrence));
+        check_representation(index, prototype, shown, holder, findings);
+    }
     let mut paths = BTreeSet::new();
     let moved = index.moved_occurrences();
     let prototype = value
@@ -830,6 +838,15 @@ fn check_occurrence_override(
     for nested in &value.nested {
         check_path(index, prototype, &nested.path, moved, holder, findings);
         check_unconfigured(&nested.path, holder, "a nested override's path", findings);
+        if let Some(shown) = &nested.representation {
+            check_representation(
+                index,
+                last_prototype(index, &nested.path),
+                shown,
+                holder,
+                findings,
+            );
+        }
         if !paths.insert(&nested.path) {
             super::error(
                 findings,

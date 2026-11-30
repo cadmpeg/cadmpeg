@@ -202,8 +202,11 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
             units: None,
             unstated: None,
+            active: None,
+            generated_from: None,
         });
 
     let report = write_step(

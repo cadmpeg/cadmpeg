@@ -285,13 +285,16 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             part_number: None,
             title: None,
             bom_properties: std::collections::BTreeMap::new(),
+            generated_from: None,
             bodies: Vec::new(),
             native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
             units: None,
             unstated: None,
+            active: None,
         });
     let conversion = prepared(
         ir,
@@ -1156,6 +1159,7 @@ fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     });
     ir.finalize();

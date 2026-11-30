@@ -127,6 +127,7 @@ fn native_feature(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         unstated: None,
         native_ref: None,
     }

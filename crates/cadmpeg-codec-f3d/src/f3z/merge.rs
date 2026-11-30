@@ -2771,14 +2771,17 @@ mod tests {
                 part_number: None,
                 title: None,
                 bom_properties: std::collections::BTreeMap::new(),
+                generated_from: None,
                 bodies: vec![body.clone()],
                 sketches: Vec::new(),
                 native_ref: None,
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
+                representations: None,
                 units: None,
                 unstated: None,
+                active: None,
             });
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();

@@ -1495,6 +1495,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
         FeatureField::Definition
         | FeatureField::Placement
         | FeatureField::Component
+        | FeatureField::DrivenBy
         | FeatureField::NativeRef
         | FeatureField::Unstated => &[],
     }
