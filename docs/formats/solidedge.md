@@ -501,6 +501,11 @@ object identifiers after the end of its function name:
 Chamfer type `41` has one setback on both faces. Type `43` has two setbacks.
 Type `42` has a setback and an angle.
 
+In a chamfer of type `43`, the reference slot selects the planar face on which
+the first setback is measured. The second setback is measured on the other face
+at the edge. The slot selects the same face when the two setbacks exchange
+values.
+
 ### 7.5 Topology proxies
 
 A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,
@@ -514,7 +519,13 @@ bytes of the identifier give the geometry class:
 | `74 0C 54 25 15 3A` | straight edge | `u8` `3`, `f64` start point (3), `f64` unit direction (3), `f64` `0`, `f64` length |
 | `76 E3 FE 7C 16 3A` | planar face | `u8` `14`, `f64` point (3), `f64` unit normal (3), `f64` unit vector (3) |
 | `72 C7 D4 1D 15 3A` | vertex | `f64` point (3) |
-| `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3) |
+| `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
+| `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+The start vector of a circle or an arc is perpendicular to the axis, and its
+length is the radius. The point of the arc at angle `t` is the center plus the
+start vector turned by `t` radians about the axis in the right-handed sense.
+The arc starts at `t` = `0` and ends at the end angle.
 
 The end point of a straight edge is the start point plus the length times the
 direction. The unit normal of a planar face points out of the material.
