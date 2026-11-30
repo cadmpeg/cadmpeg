@@ -4304,7 +4304,7 @@ fn build_ir(
         &ir.model.sketch_entities,
         &histories,
         &all_lanes,
-    )?;
+    );
     crate::resolved_features::holes::project_spatial_hole_position_sketches(
         &mut ir.model.features,
         &ir.model.spatial_sketches,
@@ -4856,6 +4856,11 @@ fn build_ir(
                 parameter_histories: &design_history.parameter_histories,
                 configuration_samples: &design_history.configuration_samples,
                 lanes: &native.feature_input_lanes,
+                form_padding,
+                witnessed: crate::design_v11::Witnessed {
+                    patterns: &walked_patterns,
+                    planes: &plane_bindings,
+                },
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,
                 configuration_maps: &configuration_maps,
@@ -5676,7 +5681,7 @@ fn project_design_history(
         lanes,
     );
     crate::resolved_features::holes::
-        enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {})?;
+        enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
     crate::pmi::enrich_history_parameters(&mut parameter_projection, pmi_dimensions);
     ir.model.parameters =
         crate::history::parameters::project_parameters(ctx, &parameter_projection)?;

@@ -26,7 +26,6 @@ use cadmpeg_ir::units::UnitVector3;
 use super::super::read::Read;
 use super::super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
-use crate::history::literals::parse_angle_rad;
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
 use crate::records;
@@ -40,7 +39,7 @@ type Named = (FeatureId, Option<String>);
 
 /// The datums that state less than their source, or an assumed value.
 #[derive(Default)]
-pub(in super::super) struct Losses {
+pub(super) struct Losses {
     /// The datums whose record states no geometry that the decoder reads.
     unread: Vec<Named>,
     /// The planes whose origin and x axis the decoder constructs.
@@ -53,7 +52,7 @@ pub(in super::super) struct Losses {
 }
 
 impl Losses {
-    pub(in super::super) fn notes(&self) -> Vec<LossNote> {
+    pub(super) fn notes(&self) -> Vec<LossNote> {
         [
             (
                 SldprtLossCode::DesignDatumUnresolved,
@@ -97,11 +96,13 @@ impl Losses {
     }
 }
 
-/// The datum of `feature`, whose record is `record`.
+/// The datum of `feature`, whose record is `record` and whose first dimension
+/// is an angle where it is `angled`.
 pub(super) fn read(
     feature: &Feature,
     record: &records::Feature,
     read: &Read<'_>,
+    angled: bool,
     losses: &mut Losses,
 ) -> Option<FeatureOperation> {
     let element = element(record, read.datums, read)?;
@@ -117,11 +118,7 @@ pub(super) fn read(
     {
         if plane.constructed {
             losses.constructed_axis.push(datum());
-        } else if record
-            .parameters
-            .get("D1")
-            .is_some_and(|text| parse_angle_rad(text).is_some())
-        {
+        } else if angled {
             losses.angled_axis.push(datum());
         }
     }
@@ -360,7 +357,10 @@ fn unread() -> InputReference {
 
 /// The plane of `frame`, where its u axis is perpendicular to its normal
 /// within the angular tolerance `angular`.
-fn plane_value((origin, normal, u_axis): PlaneFrame, angular: f64) -> Option<PlaneValue> {
+pub(super) fn plane_value(
+    (origin, normal, u_axis): PlaneFrame,
+    angular: f64,
+) -> Option<PlaneValue> {
     let value = PlaneValue {
         origin: FinitePoint3::new(origin)?,
         normal: unit(normal)?,
