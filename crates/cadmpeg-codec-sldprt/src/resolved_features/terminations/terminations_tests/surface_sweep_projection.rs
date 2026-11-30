@@ -16,7 +16,7 @@ fn component_reference_curve_is_a_native_sweep_path() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords>
         <Feature Name="Helix1" Type="Helix/Spiral" id="119"/>
         <Feature Name="Surface-Sweep1" Type="Surface-Sweep" id="137"/>

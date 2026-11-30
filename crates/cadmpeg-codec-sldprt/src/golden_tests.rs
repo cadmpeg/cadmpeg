@@ -222,6 +222,27 @@ fn fixtures_survive_the_semantic_write_path() {
             });
             continue;
         }
+        if name == "written_history_summary" {
+            // The part states no active configuration, so its partition is
+            // written from the document.
+            let source = decode_container(&bytes);
+            let fixture = bytes.as_slice();
+            semantic_roundtrip(&SldprtCodec, &name, &bytes, |outcome| match outcome {
+                SemanticOutcome::Written { report, bytes, .. } => {
+                    written_count += 1;
+                    assert_members_carried_or_named(&name, fixture, bytes, &report.losses);
+                    assert!(written_measures_agree(
+                        &name,
+                        &source,
+                        &decode_container(bytes)
+                    ));
+                }
+                SemanticOutcome::Refused { error } => {
+                    panic!("fixture `{name}`: the part writes: {error}")
+                }
+            });
+            continue;
+        }
         if name == "document_envelope" {
             // The part keeps its `SWObjects` member, and with it
             // every metadata record.
@@ -379,20 +400,13 @@ fn omits_every_body(
 fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     let mut ir = decoded.ir().clone();
     ir.geometry = cadmpeg_ir::document::Topology::default();
-    let configured = !ir.model.configurations.is_empty();
     for definition in &mut ir.model.product_definitions {
         definition.bodies.clear();
-        if configured && definition.id.as_str() == ROOT_DEFINITION {
-            definition.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-        }
     }
     let scan = crate::test_support::container::scan(bytes);
     let sections = section_identities(&scan).expect("unique admitted source member identities");
     snapshot_text(&normalized_document(&ir, &sections))
 }
-
-/// The id of a part's root definition, the part file itself.
-const ROOT_DEFINITION: &str = "sldprt:model:product-definition#root";
 
 /// Whether `message` names record `id` as a whole token.
 fn names_record(message: &str, id: &str) -> bool {
@@ -633,7 +647,7 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
     let keywords = scan
         .blocks
         .iter()
-        .find(|block| block.section.name() == Some("Contents/Keywords"))
+        .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .expect("frozen Keywords block");
     assert_eq!(keywords.payload.as_slice(), br#"<Keywords Name="Bracket"><Configuration Name="Default" Material="Steel" DisplayState="Shaded"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Scope="Body1"><Dimension Name="Depth">12.5mm</Dimension><EquationDrivenCurve Name="Profile" id="8"/></Extrusion></Keywords>"#);
     let partition = scan

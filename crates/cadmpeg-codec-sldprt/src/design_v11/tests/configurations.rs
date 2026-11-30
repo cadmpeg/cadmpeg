@@ -125,7 +125,7 @@ fn with_configured_radius(text: &str, radii: &[f64]) -> CadIr {
     }
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         format!(r#"<Keywords>{configurations}<Fillet Name="Round1" Type="Fillet"><Dimension Name="D1">{text}</Dimension><Dimension Name="D2">D1 * 2</Dimension></Fillet></Keywords>"#).as_bytes(),
     ));
     for (lane, &radius) in radii.iter().enumerate() {
@@ -442,7 +442,7 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Large"/>
             <Fillet Name="Round1" Type="Fillet"/></Keywords>"#,
     ));
