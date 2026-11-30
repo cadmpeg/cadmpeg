@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDequ
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::ops::sketch::{DefiningRole, PlanarCurve};
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet as DesignSpreadsheet;
 use cadmpeg_ir::document::CadIr;
@@ -46,23 +48,25 @@ use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
 };
 use cadmpeg_ir::geometry::nurbs::KnotVector;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::sketches::{
     Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId,
     SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-    SketchId, SketchLocus, SketchNativeOperand,
+    SketchId, SketchLocus, SketchNativeOperand, SketchPlacement,
 };
 use cadmpeg_ir::spreadsheets::{
     CellAddress, Spreadsheet, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId,
     SpreadsheetRange,
 };
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 use crate::layout::fillet_edge_item;
 
 use self::v11::sketches::{
-    OperandTarget, StoredConstraint, StoredExternal, StoredOperand, StoredSketches,
+    OperandTarget, StoredAlignment, StoredConstraint, StoredEntity, StoredExternal, StoredOperand,
+    StoredSketch, StoredSketches,
 };
 use crate::brep::ShapePayloadRecord;
 use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyRecord};
@@ -328,10 +332,8 @@ pub(crate) fn transfer(
             for parameter in decoded.parameters {
                 admit_parameter(&mut ir.model.parameters, &mut reads, parameter);
             }
-            stored_sketches
-                .constraints
-                .extend(decoded.stored.constraints);
-            stored_sketches.externals.extend(decoded.stored.externals);
+            stored_sketches.sketches.push(decoded.stored);
+            stored_sketches.externals.extend(decoded.externals);
             FeatureDefinition::Operation(FeatureOperation::Sketch {
                 sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
             })
@@ -1794,7 +1796,8 @@ struct SketchTransfer {
     entities: Vec<SketchEntity>,
     constraints: Vec<SketchConstraint>,
     parameters: Vec<StoredParameter>,
-    stored: StoredSketches,
+    stored: StoredSketch,
+    externals: BTreeMap<SketchEntityId, StoredExternal>,
 }
 
 fn sketch_carrier<'a, 'input>(
@@ -2092,7 +2095,7 @@ fn parse_sketch(
     let id = SketchId::mint(design_identity_text("sketch", object, format_args!("")))
         .map_err(CodecError::malformed)?;
     let mut entities = Vec::new();
-    let mut stored = StoredSketches::default();
+    let mut externals = BTreeMap::new();
     let mut matched_references = BTreeSet::new();
     if let Some(geometry) = property(properties, "Geometry") {
         if geometry.type_name != "Part::PropertyGeometryList" {
@@ -2161,7 +2164,7 @@ fn parse_sketch(
         ) {
             Ok(cache) => {
                 entities.extend(cache.entities);
-                stored.externals.extend(cache.externals);
+                externals.extend(cache.externals);
                 matched_references = cache.matched_references;
                 losses.extend(cache.losses);
             }
@@ -2198,7 +2201,7 @@ fn parse_sketch(
                 format_args!(":{entity_kind}:{external_index}"),
             ))
             .map_err(CodecError::malformed)?;
-            stored.externals.insert(
+            externals.insert(
                 entity_id.clone(),
                 StoredExternal {
                     flags: None,
@@ -2286,15 +2289,11 @@ fn parse_sketch(
             .with_native_ref(Some(object.id().to_owned())),
         );
     }
-    let (constraints, parameters) = parse_constraints(
-        ctx,
-        object,
-        properties,
-        &id,
-        &entities,
-        &mut stored.constraints,
-        losses,
-    )?;
+    let ParsedConstraints {
+        constraints,
+        stored: stored_constraints,
+        parameters,
+    } = parse_constraints(ctx, object, properties, &id, &entities, losses)?;
     let profiles = build_profiles(&entities, &constraints, profile_work).unwrap_or_else(|| {
         losses.push(
             crate::loss::FreecadLossCode::SketchProfileMatchingBounded.note(format!(
@@ -2306,19 +2305,27 @@ fn parse_sketch(
         );
         Vec::new()
     });
+    let placement = match sketch_frame(properties) {
+        Some((origin, normal, u_axis)) => SketchPlacement::try_resolved(origin, normal, u_axis)
+            .map_err(cadmpeg_core::CodecError::malformed)?,
+        None => SketchPlacement::Unresolved {},
+    };
+    let stored = StoredSketch {
+        id: id.clone(),
+        feature: feature_id(object)?,
+        name: object.name().to_owned(),
+        native_ref: Some(object.id().to_owned()),
+        frame: stated_frame(placement),
+        entities: entities.iter().map(stated_entity).collect(),
+        constraints: stored_constraints,
+    };
     Ok(SketchTransfer {
         sketch: Sketch {
             id,
             name: Some(object.name().to_owned()),
             configuration: None,
             visible: None,
-            placement: match sketch_frame(properties) {
-                Some((origin, normal, u_axis)) => {
-                    cadmpeg_ir::sketches::SketchPlacement::try_resolved(origin, normal, u_axis)
-                        .map_err(cadmpeg_core::CodecError::malformed)?
-                }
-                None => cadmpeg_ir::sketches::SketchPlacement::Unresolved {},
-            },
+            placement,
             profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles)
                 .map_err(cadmpeg_core::CodecError::malformed)?,
             native_ref: Some(object.id().to_owned()),
@@ -2327,6 +2334,186 @@ fn parse_sketch(
         constraints,
         parameters,
         stored,
+        externals,
+    })
+}
+
+/// The frame `placement` stores, where its axes normalize: its `x` axis the
+/// stored `u` axis and its `z` axis the stored normal.
+fn stated_frame(placement: SketchPlacement) -> Option<FrameValue> {
+    let (origin, normal, u_axis) = placement.resolved()?;
+    let z_axis = UnitVector3::normalized_nonzero(normal)?;
+    let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
+    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
+    Some(FrameValue {
+        origin,
+        x_axis,
+        y_axis,
+        z_axis,
+    })
+}
+
+/// The stored entity of one admitted geometry element.
+fn stated_entity(entity: &SketchEntity) -> StoredEntity {
+    StoredEntity {
+        id: entity.id().clone(),
+        curve: stated_curve(&entity.geometry),
+        native_kind: stated_kind(&entity.geometry),
+        construction: entity.construction,
+        native_ref: entity.native_ref.clone(),
+    }
+}
+
+/// The planar curve of an admitted sketch geometry, where the geometry is a
+/// point, a line, a circle, an arc, a conic, or a NURBS curve whose
+/// directions have a length.
+fn stated_curve(geometry: &SketchGeometry) -> Option<PlanarCurve> {
+    Some(match geometry.definition() {
+        SketchGeometryDefinition::Point { position } => PlanarCurve::Point(*position),
+        SketchGeometryDefinition::Line { start, end } => PlanarCurve::Line {
+            start: *start,
+            end: *end,
+        },
+        SketchGeometryDefinition::ReferenceLine { origin, direction } => {
+            let [u, v] = [direction.get().u, direction.get().v];
+            let length = u.portable_hypot(v);
+            PlanarCurve::InfiniteLine {
+                through: *origin,
+                direction: UnitVector2::new([u / length, v / length])?,
+            }
+        }
+        SketchGeometryDefinition::Circle { center, radius } => PlanarCurve::Circle {
+            center: *center,
+            radius: *radius,
+        },
+        SketchGeometryDefinition::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => PlanarCurve::Arc {
+            center: *center,
+            radius: *radius,
+            start: *start_angle,
+            end: *end_angle,
+        },
+        SketchGeometryDefinition::Ellipse {
+            center,
+            major_angle,
+            radii,
+            bounds,
+        } => {
+            let (sin, cos) = major_angle.get().portable_sin_cos();
+            PlanarCurve::Ellipse {
+                center: *center,
+                major: UnitVector2::new([cos, sin])?,
+                radii: [radii.major(), radii.minor()],
+                range: *bounds,
+            }
+        }
+        SketchGeometryDefinition::Hyperbola {
+            center,
+            major_angle,
+            major_radius,
+            minor_radius,
+            bounds,
+        } => {
+            let (sin, cos) = major_angle.get().portable_sin_cos();
+            PlanarCurve::Hyperbola {
+                center: *center,
+                major: UnitVector2::new([cos, sin])?,
+                radii: [*major_radius, *minor_radius],
+                range: *bounds,
+            }
+        }
+        SketchGeometryDefinition::Parabola {
+            vertex,
+            axis_angle,
+            focal_length,
+            bounds,
+        } => {
+            let (sin, cos) = axis_angle.get().portable_sin_cos();
+            PlanarCurve::Parabola {
+                vertex: *vertex,
+                axis: UnitVector2::new([cos, sin])?,
+                focal: *focal_length,
+                range: *bounds,
+            }
+        }
+        SketchGeometryDefinition::Nurbs { curve } => PlanarCurve::Nurbs(curve.clone()),
+        SketchGeometryDefinition::Text { .. }
+        | SketchGeometryDefinition::ExternalReference { .. }
+        | SketchGeometryDefinition::Native { .. } => return None,
+    })
+}
+
+/// The kind of an entity with no planar curve, named `fcstd:<class>`.
+fn stated_kind(geometry: &SketchGeometry) -> NonBlankString {
+    let codec = cadmpeg_core::nonblank_literal!("fcstd");
+    let name = match geometry.definition() {
+        SketchGeometryDefinition::Native { native_kind } => native_kind.as_str(),
+        SketchGeometryDefinition::Point { .. } => "point",
+        SketchGeometryDefinition::Line { .. } => "line",
+        SketchGeometryDefinition::ReferenceLine { .. } => "reference_line",
+        SketchGeometryDefinition::Circle { .. } => "circle",
+        SketchGeometryDefinition::Arc { .. } => "arc",
+        SketchGeometryDefinition::Ellipse { .. } => "ellipse",
+        SketchGeometryDefinition::Hyperbola { .. } => "hyperbola",
+        SketchGeometryDefinition::Parabola { .. } => "parabola",
+        SketchGeometryDefinition::Nurbs { .. } => "nurbs",
+        SketchGeometryDefinition::Text { .. } => "text",
+        SketchGeometryDefinition::ExternalReference { .. } => "external_reference",
+    };
+    match name
+        .strip_prefix(codec.as_str())
+        .filter(|tail| tail.starts_with(':'))
+    {
+        Some(tail) => codec.with_suffix(tail),
+        None => codec.with_suffix(&format!(":{name}")),
+    }
+}
+
+/// The role an internal alignment gives its helper, with the
+/// `InternalAlignmentType` name and the pole or knot index.
+fn stored_alignment(definition: &SketchConstraintDefinitionInput) -> Option<StoredAlignment> {
+    use cadmpeg_ir::sketches::SketchInternalAlignment as Alignment;
+    let SketchConstraintDefinitionInput::InternalAlignment {
+        helper,
+        parent,
+        alignment,
+    } = definition
+    else {
+        return None;
+    };
+    let (name, index, role) = match alignment {
+        Alignment::EllipseMajorDiameter => ("EllipseMajorDiameter", None, DefiningRole::MajorAxis),
+        Alignment::EllipseMinorDiameter => ("EllipseMinorDiameter", None, DefiningRole::MinorAxis),
+        Alignment::EllipseFocus1 => ("EllipseFocus1", None, DefiningRole::Focus(1)),
+        Alignment::EllipseFocus2 => ("EllipseFocus2", None, DefiningRole::Focus(2)),
+        Alignment::HyperbolaMajor => ("HyperbolaMajor", None, DefiningRole::MajorAxis),
+        Alignment::HyperbolaMinor => ("HyperbolaMinor", None, DefiningRole::MinorAxis),
+        Alignment::HyperbolaFocus => ("HyperbolaFocus", None, DefiningRole::Focus(1)),
+        Alignment::ParabolaFocus => ("ParabolaFocus", None, DefiningRole::Focus(1)),
+        Alignment::BsplineControlPoint(index) => (
+            "BSplineControlPoint",
+            Some(*index),
+            DefiningRole::Pole(*index),
+        ),
+        Alignment::BsplineKnotPoint(index) => {
+            ("BSplineKnotPoint", Some(*index), DefiningRole::Knot(*index))
+        }
+        Alignment::ParabolaFocalAxis => (
+            "ParabolaFocalAxis",
+            None,
+            DefiningRole::Native(cadmpeg_core::nonblank_literal!("fcstd:parabola_focal_axis")),
+        ),
+    };
+    Some(StoredAlignment {
+        helper: helper.clone(),
+        parent: parent.clone(),
+        name,
+        index,
+        role,
     })
 }
 
@@ -2783,17 +2970,26 @@ fn direct_fuzzy_tolerance(
     ))
 }
 
+struct ParsedConstraints {
+    constraints: Vec<SketchConstraint>,
+    stored: Vec<StoredConstraint>,
+    parameters: Vec<StoredParameter>,
+}
+
 fn parse_constraints(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
     sketch: &SketchId,
     entities: &[SketchEntity],
-    stored: &mut BTreeMap<SketchConstraintId, StoredConstraint>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(Vec<SketchConstraint>, Vec<StoredParameter>), CodecError> {
+) -> Result<ParsedConstraints, CodecError> {
     let Some(property) = property(properties, "Constraints") else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(ParsedConstraints {
+            constraints: Vec::new(),
+            stored: Vec::new(),
+            parameters: Vec::new(),
+        });
     };
     if property.type_name != "Sketcher::PropertyConstraintList" {
         return Err(CodecError::malformed(format_args!(
@@ -2822,6 +3018,7 @@ fn parse_constraints(
         }
     }
     let mut constraints = Vec::new();
+    let mut stored_constraints = Vec::new();
     let mut parameters = Vec::new();
     for (index, node) in records.into_iter().enumerate() {
         let (type_code, native_kind) = match node.attribute("Type") {
@@ -3123,17 +3320,27 @@ fn parse_constraints(
                 target,
             });
         }
-        stored.insert(
-            id.clone(),
-            StoredConstraint {
-                code: type_code,
-                operands: stored_operands,
-                parameter: parameter.clone(),
-                value: node
-                    .attribute("Value")
-                    .and_then(|value| value.parse::<f64>().ok()),
-            },
-        );
+        stored_constraints.push(StoredConstraint {
+            id: id.clone(),
+            code: type_code,
+            operands: stored_operands,
+            parameter: parameter.clone(),
+            value: node
+                .attribute("Value")
+                .and_then(|value| value.parse::<f64>().ok()),
+            name: nonempty_attr(node, "Name"),
+            active: bool_attr(node, "IsActive"),
+            orientation: node
+                .attribute("Orientation")
+                .and_then(|value| value.parse().ok()),
+            metadata: nonempty_attr(node, "MetaData"),
+            visible: bool_attr(node, "IsVisible"),
+            virtual_space: bool_attr(node, "IsInVirtualSpace"),
+            label_distance: stated_label(node, "LabelDistance"),
+            label_position: stated_label(node, "LabelPosition"),
+            native_ref: Some(property.id.clone()),
+            alignment: stored_alignment(&definition),
+        });
         constraints.push(SketchConstraint {
             id,
             sketch: sketch.clone(),
@@ -3153,7 +3360,16 @@ fn parse_constraints(
             native_ref: Some(property.id.clone()),
         });
     }
-    Ok((constraints, parameters))
+    Ok(ParsedConstraints {
+        constraints,
+        stored: stored_constraints,
+        parameters,
+    })
+}
+
+/// A finite label distance or position.
+fn stated_label(node: roxmltree::Node<'_, '_>, name: &str) -> Option<FiniteReal> {
+    FiniteReal::new(label_attr(node, name)?.get())
 }
 
 fn symmetry_constraint(

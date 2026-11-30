@@ -233,7 +233,7 @@ pub(crate) fn project(
     let sketches = sketches::project(
         &sketches::Scope {
             ctx,
-            ir,
+            parameters: &document.read.parameters,
             stored: stored_sketches,
             source: &source,
             objects,
