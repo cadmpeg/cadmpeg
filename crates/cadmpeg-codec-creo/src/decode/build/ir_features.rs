@@ -23,7 +23,7 @@ use super::super::feature_history::dimensions::transfer_feature_dimensions;
 use super::super::feature_history::draft::{
     datum_plane_operation, schema_operation, unbounded_feature_plane_operation,
 };
-use super::super::feature_history::knit::emit_feature_result_topologies;
+use super::super::feature_history::knit::transfer_feature_results;
 use super::super::feature_history::link::link_feature_sketch_history;
 use super::super::feature_history::named::{named_operation_with, named_or_referenced_operation};
 use super::super::feature_history::outputs::{
@@ -509,7 +509,7 @@ pub(super) fn finish_feature_transfers(
     coverage: &mut cadmpeg_ir::report::decode::Coverage,
     source_carriers: &mut SourceUnitCarriers,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(usize, usize), cadmpeg_core::CodecError> {
+) -> Result<(), cadmpeg_core::CodecError> {
     let prototype_feature_dependencies = surface_prototype_feature_dependencies(scan)?;
     link_feature_sketch_history(scan, source_carriers.features_mut())?;
     reconcile_feature_links(
@@ -520,13 +520,7 @@ pub(super) fn finish_feature_transfers(
         &prototype_feature_dependencies,
         losses,
     )?;
-    let feature_result_topology_count = emit_feature_result_topologies(ctx, scan, ir)?;
-    let feature_result_edge_count = ir
-        .model
-        .feature_result_topologies
-        .iter()
-        .map(|state| state.edges().len())
-        .sum::<usize>();
+    transfer_feature_results(ctx, scan, ir, source_carriers)?;
     let (transferred_feature_dimension_count, dimension_parameters) =
         transfer_feature_dimensions(ctx, scan, ir, annotations, source_carriers)?;
     let transferred_curve_expression_parameter_count = transfer_curve_expression_features(
@@ -761,8 +755,7 @@ pub(super) fn finish_feature_transfers(
                 })?,
         );
     }
-    source_carriers.admit_relations(ir)?;
-    Ok((feature_result_topology_count, feature_result_edge_count))
+    source_carriers.admit_relations(ir)
 }
 
 #[cfg(test)]

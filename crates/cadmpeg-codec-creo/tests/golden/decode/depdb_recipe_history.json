@@ -736,7 +736,14 @@
   },
   "source_fidelity": {
     "annotations": {
-      "exactness": {},
+      "exactness": {
+        "creo:model:feature#8053": {
+          "fields": {
+            "definition.operation.value.output.boolean": "inferred"
+          },
+          "kind": "fields"
+        }
+      },
       "provenance": {
         "creo:depdb:recipe_row#118": {
           "offset": 118,
