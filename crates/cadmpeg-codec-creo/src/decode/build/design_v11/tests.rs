@@ -582,6 +582,15 @@ fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
         let mut annotations = AnnotationBuilder::new();
         mark_inferred(scan, &carriers, &ir, &mut annotations).expect("marks");
         let annotations = annotations.build();
+        let unresolved =
+            cadmpeg_ir::validate::validate_neutral_with_annotations(&ir, &annotations, Vec::new())
+                .expect("validation")
+                .findings
+                .into_iter()
+                .filter(|finding| finding.check == Check::Annotations)
+                .map(|finding| finding.message)
+                .collect::<Vec<_>>();
+        assert!(unresolved.is_empty(), "{unresolved:?}");
         annotations
             .exactness()
             .iter()
@@ -608,7 +617,7 @@ fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
             boolean(2),
             (
                 "creo:model:timeline#root".to_owned(),
-                "members".to_owned(),
+                "value.members".to_owned(),
                 Exactness::Inferred,
             ),
         ]

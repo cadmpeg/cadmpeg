@@ -1054,7 +1054,7 @@
         },
         "creo:model:timeline#root": {
           "fields": {
-            "members": "inferred"
+            "value.members": "inferred"
           },
           "kind": "fields"
         }

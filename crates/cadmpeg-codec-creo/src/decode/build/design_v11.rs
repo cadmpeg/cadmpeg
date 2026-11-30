@@ -96,6 +96,7 @@ pub(super) fn mark_inferred(
     annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
     const BOOLEAN: &str = "definition.operation.value.output.boolean";
+    const ORDER: &str = "value.members";
 
     let inferred = carriers
         .features()
@@ -130,7 +131,7 @@ pub(super) fn mark_inferred(
             continue;
         };
         if members.len() > 1 && !members.iter().all(stored) {
-            annotations.field_exactness(id, "members", Exactness::Inferred)?;
+            annotations.field_exactness(id, ORDER, Exactness::Inferred)?;
         }
     }
     Ok(())
