@@ -156,13 +156,13 @@
           "items": [
             {
               "entity": {
-                "curve": "iges:model:curve#D3",
+                "curve": "iges:model:curve#D1",
                 "kind": "curve"
               }
             },
             {
               "entity": {
-                "curve": "iges:model:curve#D1",
+                "curve": "iges:model:curve#D3",
                 "kind": "curve"
               }
             }

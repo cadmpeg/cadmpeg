@@ -203,7 +203,9 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
     each(
         "presentation_layers",
         fates(&mut model.presentation_layers, |layer| {
-            kept_if(targets(&mut layer.items))
+            let mut changed = false;
+            layer.each_item_mut(|item| changed |= target(item));
+            kept_if(changed)
         }),
     );
     each(

@@ -222,7 +222,7 @@ impl CadIr {
         let record = self.design_parameter(parameter).ok()?;
         let prototype = &record.scope;
         let configuration = match self.occurrence_configuration(scope, occurrence).ok()? {
-            None => self.active_configuration_of(prototype).cloned(),
+            None => self.active_configuration_of(prototype).ok()?.cloned(),
             Some(ConfigurationRef::Local(configuration)) => {
                 self.design.configurations.iter().find(|candidate| {
                     candidate.id == configuration && &candidate.scope == prototype

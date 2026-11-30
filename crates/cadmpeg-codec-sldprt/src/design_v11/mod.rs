@@ -491,6 +491,7 @@ pub(crate) fn project(
         occurrences: BTreeMap::new(),
         current,
         unproduced,
+        unstated: None,
     });
     ir.design.containers.extend(containers);
     ir.design.features.extend(features);

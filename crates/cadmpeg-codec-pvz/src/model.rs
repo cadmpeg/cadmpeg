@@ -108,6 +108,7 @@ pub(crate) fn definitions(
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),

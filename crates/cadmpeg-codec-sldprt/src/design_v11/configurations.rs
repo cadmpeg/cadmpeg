@@ -119,6 +119,7 @@ pub(super) fn configurations(
             active_arrangements: BTreeSet::new(),
             materials,
             native_ref: Some(configuration.id.clone()),
+            unstated: None,
         });
     }
     let active = records.get(active).map(|record| record.id.clone());

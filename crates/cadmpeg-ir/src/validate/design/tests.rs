@@ -137,6 +137,7 @@ fn timeline(features: Vec<Feature>) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features = features;
     ir.design
