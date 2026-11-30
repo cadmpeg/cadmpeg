@@ -8,13 +8,17 @@ use cadmpeg_ir::design::selection::{
     Picks, Selection, SetSelection, SketchRegion,
 };
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileBoundaryUse};
+use cadmpeg_ir::features::selections::{
+    BodySelection, EdgeSelection, FaceSelection, NonEmptyMembers,
+};
+use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityId};
 
 use super::Projected;
 
 use cadmpeg_ir::design::regions;
+
+use crate::feature::maps::{BodyDecision, BodyOperand, BoundaryPiece, ProfileRead, RegionRead};
 
 /// The planar sketches of the feature layer and their entities, and the
 /// arrangements built from them so far. Without a cache, each use builds its
@@ -266,6 +270,33 @@ pub(super) fn support_face(
     selection(vec![source_pick(face.as_str())?])
 }
 
+fn absent() -> OrderedSelection {
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Unread,
+        native: None,
+    }
+}
+
+pub(super) fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSelection> {
+    let Some(operand) = operand else {
+        return Ok(absent());
+    };
+    match &operand.decision {
+        BodyDecision::Unread { native: text } => native(text),
+        BodyDecision::Named { native, .. } => selection(vec![named(native, None)?]),
+        BodyDecision::Set { names } => selection(
+            names
+                .iter()
+                .map(|name| named(name, None))
+                .collect::<Projected<_>>()?,
+        ),
+        BodyDecision::Local { native, names } => {
+            named_group(native, names.iter().map(String::as_str))
+        }
+    }
+}
+
 pub(super) fn bodies(value: &BodySelection) -> Projected<OrderedSelection> {
     match value {
         BodySelection::Native(text) => native(text),
@@ -286,46 +317,92 @@ pub(super) fn bodies(value: &BodySelection) -> Projected<OrderedSelection> {
     }
 }
 
-pub(super) fn path(value: &cadmpeg_ir::features::profiles::PathRef) -> Projected<OrderedSelection> {
-    match value {
-        cadmpeg_ir::features::profiles::PathRef::Native(text) => native(text),
-        cadmpeg_ir::features::profiles::PathRef::Sketch(id) => {
-            selection(vec![picked(PickTarget::Sketch(id.clone()))])
-        }
-        cadmpeg_ir::features::profiles::PathRef::SketchCurves { curves, .. } => selection(
+pub(super) fn path_read(path: &crate::feature::operation::PathRead) -> Projected<OrderedSelection> {
+    match path {
+        crate::feature::operation::PathRead::Native(text) => native(text),
+        crate::feature::operation::PathRead::Curves { curves, .. } => selection(
             curves
                 .iter()
                 .map(|id| picked(PickTarget::SketchEntity(id.clone())))
                 .collect(),
         ),
-        cadmpeg_ir::features::profiles::PathRef::SpatialSketchCurves { curves, .. } => selection(
-            curves
-                .iter()
-                .map(|id| picked(PickTarget::SpatialSketchEntity(id.clone())))
-                .collect(),
-        ),
-        cadmpeg_ir::features::profiles::PathRef::SpatialSketchSelection { sketch, selections } => {
-            selection(
-                selections
-                    .iter()
-                    .map(|text| named(text, Some(NativeOwner::SpatialSketch(sketch.clone()))))
-                    .collect::<Projected<_>>()?,
-            )
-        }
-        cadmpeg_ir::features::profiles::PathRef::HistoricalEdges { native: text, .. } => {
-            native(text.as_str())
-        }
-        _ => Err("the path selection has unresolved members"),
     }
 }
 
-pub(super) fn profile(
-    value: &cadmpeg_ir::features::profiles::ProfileRef,
-    sketches: SketchData<'_>,
+fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {
+    ids.iter()
+        .map(|entity| BoundaryUse {
+            entity: entity.clone(),
+            fragment: None,
+        })
+        .collect()
+}
+
+fn piece_use(piece: &BoundaryPiece) -> SketchProfileBoundaryUse {
+    SketchProfileBoundaryUse {
+        entity: piece.entity.clone(),
+        parameter_range: piece.parameter_range,
+        reversed: piece.reversed,
+    }
+}
+
+pub(super) fn state_profile(
+    read: Option<&ProfileRead>,
+    data: SketchData<'_>,
 ) -> Projected<OrderedSelection> {
-    match value {
-        cadmpeg_ir::features::profiles::ProfileRef::Planar(value) => planar(value, sketches),
-        _ => Err("the spatial profile has no v11 sketch"),
+    let Some(read) = read else {
+        return Ok(absent());
+    };
+    match read {
+        ProfileRead::Native(text) => native(text),
+        ProfileRead::Selection { sketch, names } => selection(
+            names
+                .iter()
+                .map(|text| named(text, Some(NativeOwner::Sketch(sketch.clone()))))
+                .collect::<Projected<_>>()?,
+        ),
+        ProfileRead::Entities { entities, .. } => selection(
+            entities
+                .iter()
+                .map(|id| picked(PickTarget::SketchEntity(id.clone())))
+                .collect(),
+        ),
+        ProfileRead::Regions { sketch, regions } => {
+            let mut arrangement = None;
+            let mut picks = Vec::new();
+            for region in regions {
+                picks.push(match region {
+                    RegionRead::Loops { outer, holes, .. } => picked(PickTarget::SketchRegion {
+                        sketch: sketch.clone(),
+                        region: SketchRegion {
+                            outer: boundary_of(outer),
+                            holes: holes.iter().map(|ring| boundary_of(ring)).collect(),
+                        },
+                    }),
+                    RegionRead::Trimmed { outer, holes } => {
+                        let built = match &arrangement {
+                            Some(built) => built,
+                            None => arrangement.insert(data.arrangement(sketch)?),
+                        };
+                        let outer = outer.iter().map(piece_use).collect::<Vec<_>>();
+                        let holes = holes
+                            .iter()
+                            .map(|ring| {
+                                NonEmptyMembers::try_from(
+                                    ring.iter().map(piece_use).collect::<Vec<_>>(),
+                                )
+                                .map_err(|_| "a trimmed hole is empty")
+                            })
+                            .collect::<Projected<Vec<_>>>()?;
+                        picked(PickTarget::SketchRegion {
+                            sketch: sketch.clone(),
+                            region: built.region(&outer, &holes)?,
+                        })
+                    }
+                });
+            }
+            selection(picks)
+        }
     }
 }
 

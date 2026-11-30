@@ -3,8 +3,7 @@
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::revolve::RevolveConstruction;
+use cadmpeg_ir::features::profiles::PlanarProfileRef;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -12,9 +11,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::edge_treatments::{ChamferGroup, FilletGroup, RadiusSpec};
 use cadmpeg_ir::features::evaluation::FeatureResultTopology;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection, ExtrudeSide, ExtrusionDirectionSource, LinearTermination,
-};
+use cadmpeg_ir::features::extents::{ExtrudeSide, LinearTermination};
 use cadmpeg_ir::features::holes::HoleKind;
 use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::selections::{DistinctMembers, EdgeSelection};
@@ -56,8 +53,10 @@ pub(crate) mod history_states;
 pub(crate) mod history_views;
 mod hole;
 pub(crate) mod loft_sweep;
+pub(crate) mod maps;
 pub(crate) mod mirror;
 pub(crate) mod motion;
+pub(crate) mod operation;
 pub(crate) mod pattern;
 pub(crate) mod profile;
 pub(crate) mod revolve;
@@ -251,6 +250,8 @@ pub(crate) struct FeatureProjection {
     /// Closed loops that resolved extrusion profiles append to sketch
     /// profile tables, by sketch id, in table order.
     pub(crate) added_profiles: HashMap<String, Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>>,
+    /// Operation records, before the body map resolves their operands.
+    pub(crate) operations: BTreeMap<String, operation::Operation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2272,6 +2273,8 @@ pub(crate) struct ProjectionIndex<'a> {
     /// Profile sketch ordinal of each sheet-metal plate, from the face label
     /// whose participants are that sketch and that plate.
     plate_sketches: HashMap<(&'a str, u32), u32>,
+    /// Operation records, before the body map resolves their operands.
+    operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
 }
 
 /// The projected sketch model that features consume.
@@ -2340,6 +2343,7 @@ pub(crate) fn project(
                 .collect(),
             mirror_losses: mirror::native_losses(&inventory.pattern_features, &[], &[]),
             added_profiles: HashMap::new(),
+            operations: BTreeMap::new(),
         });
     }
 
@@ -2501,6 +2505,7 @@ pub(crate) fn project(
             sketch_entities,
         ),
         plate_sketches: plate_sketches(inventory, sketch),
+        operations: std::cell::RefCell::new(BTreeMap::new()),
     };
     // The label owner is a one-based reference. Keying on the optional record
     // ordinal keeps the null reference out of the ordinal space, so a label
@@ -2842,6 +2847,11 @@ pub(crate) fn project(
             ),
         }
         .transpose()?;
+        if let Some((mirror_index, _)) = mirrors.as_ref() {
+            for (id, operation) in mirror_index.take_operations() {
+                index.note_operation(&id, operation);
+            }
+        }
         let (feature, result) = match value {
             Some((feature, result)) => {
                 neutral += 1;
@@ -3049,6 +3059,7 @@ pub(crate) fn project(
         result_topologies,
         input_topologies,
         added_profiles: index.profiles.into_added_profiles(),
+        operations: index.operations.into_inner(),
     })
 }
 
@@ -3533,14 +3544,18 @@ impl<'a> BoundaryProfile<'a> {
 
     /// The native selection of the profile curves. A surface extrusion keeps
     /// the selection: it does not state whether a closed ring is filled.
-    fn selection(self) -> Option<PlanarProfileRef> {
-        PlanarProfileRef::sketch_selection(self.sketch_id, self.selections).ok()
+    fn selection(self) -> Option<maps::ProfileRead> {
+        PlanarProfileRef::sketch_selection(self.sketch_id.clone(), self.selections.clone()).ok()?;
+        Some(maps::ProfileRead::Selection {
+            sketch: self.sketch_id,
+            names: self.selections,
+        })
     }
 
     /// The selected sketch regions, or the native selection when they do not
     /// resolve. Resolution can append loops to the sketch profile table, so a
     /// projection resolves its profile after every other check.
-    fn resolve(self, index: &ProjectionIndex<'_>) -> Option<PlanarProfileRef> {
+    fn resolve(self, index: &ProjectionIndex<'_>) -> Option<maps::ProfileRead> {
         let regions = index
             .sketches_by_id
             .get(self.sketch_id.as_str())
@@ -3553,8 +3568,15 @@ impl<'a> BoundaryProfile<'a> {
                 )
             });
         match regions {
-            Some(profile) => Some(profile),
-            None => PlanarProfileRef::sketch_selection(self.sketch_id, self.selections).ok(),
+            Some(read) => Some(read),
+            None => {
+                PlanarProfileRef::sketch_selection(self.sketch_id.clone(), self.selections.clone())
+                    .ok()?;
+                Some(maps::ProfileRead::Selection {
+                    sketch: self.sketch_id,
+                    names: self.selections,
+                })
+            }
         }
     }
 }
@@ -3592,6 +3614,9 @@ fn project_extrusion(
         Some(boundary) => boundary.resolve(index)?,
         None => native_profile?,
     };
+    let operation = operation::Operation::extrude(profile, direction, &start, &extent, op, true)?;
+    let arena = operation.arena()?;
+    index.note_operation(&source.id(), operation);
     let feature = Feature {
         product_definition: None,
         id: feature_id,
@@ -3603,23 +3628,8 @@ fn project_extrusion(
         source_tag: Some("extrude".into()),
         source_text: None,
         source_content: FeatureContent::default(),
-
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(profile),
-                direction: ExtrudeDirection::Explicit {
-                    vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
-                    source: Some(ExtrusionDirectionSource::Custom {}),
-                },
-                start,
-                extent,
-                op,
-                solid: Some(true),
-                face_maker: None,
-                inner_wire_taper: None,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            }),
+            FeatureDefinition::Operation(arena),
         ),
         native_ref: Some(source.id()),
     };
@@ -3636,7 +3646,7 @@ fn surface_extrusion_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Option<PlanarProfileRef> {
+) -> Option<maps::ProfileRead> {
     let slots = source.properties.references();
     if slots.len() != 30
         || slots.get(23)? != slots.get(1)?
@@ -3680,6 +3690,9 @@ fn project_surface_extrusion(
         start,
         extent,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Surface)?;
+    let operation = operation::Operation::extrude(profile, direction, &start, &extent, op, false)?;
+    let arena = operation.arena()?;
+    index.note_operation(&source.id(), operation);
     let (feature_id, result) = match body_result(ctx, source, 16, index)? {
         Ok(value) => value,
         Err(error) => return Some(Err(error)),
@@ -3699,21 +3712,7 @@ fn project_surface_extrusion(
         source_text: None,
         source_content: FeatureContent::default(),
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Extrude {
-                profile: ProfileRef::Planar(profile),
-                direction: ExtrudeDirection::Explicit {
-                    vector: cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
-                    source: Some(ExtrusionDirectionSource::Custom {}),
-                },
-                start,
-                extent,
-                op,
-                solid: Some(false),
-                face_maker: None,
-                inner_wire_taper: None,
-                length_along_profile_normal: None,
-                allow_multi_profile_faces: None,
-            }),
+            FeatureDefinition::Operation(arena),
         ),
         native_ref: Some(source.id()),
     };
@@ -3742,8 +3741,9 @@ fn project_revolve(
         return Some(Err(error));
     }
     let profile = boundary.resolve(index)?;
+    let planar = profile.arena_planar()?;
     if revolve::profile_crosses_axis(
-        &profile,
+        &planar,
         &axis,
         |id| index.sketches_by_id.get(id.as_str()).copied(),
         |id| index.neutral_entities.get(id.as_str()).copied(),
@@ -3752,6 +3752,9 @@ fn project_revolve(
         losses.push(revolve::NativeReason::ProfileCrossesAxis.note());
         return None;
     }
+    let operation = operation::Operation::revolve(profile, &axis, &extent, op, unresolved_control)?;
+    let arena = operation.arena()?;
+    index.note_operation(&source.id(), operation);
     let feature = Feature {
         product_definition: None,
         id: feature_id,
@@ -3764,18 +3767,7 @@ fn project_revolve(
         source_text: None,
         source_content: FeatureContent::default(),
         evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Revolve {
-                construction: RevolveConstruction::Resolved {
-                    profile,
-                    axis,
-                    extent,
-                    solid: Some(true),
-                    face_maker: None,
-                    fuse_order: None,
-                    allow_multi_profile_faces: None,
-                },
-                op,
-            }),
+            FeatureDefinition::Operation(arena),
         ),
         native_ref: Some(source.id()),
     };
@@ -3964,7 +3956,8 @@ fn plate_profile(
     let neutral_sketch = index.sketches_by_id.get(sketch_id.as_str())?;
     let profile = index
         .profiles
-        .material(token, sketch_ordinal, neutral_sketch, &[link])?;
+        .material(token, sketch_ordinal, neutral_sketch, &[link])?
+        .arena_planar()?;
     let (_, normal, _) = neutral_sketch.resolved_placement()?;
     Some((profile, normal))
 }
@@ -5830,6 +5823,7 @@ pub(crate) mod tests {
             positions: std::collections::HashMap::new(),
             profiles: super::profile::ProfileIndex::new(&[], &[], entity_style_links, &[], &[]),
             plate_sketches: std::collections::HashMap::new(),
+            operations: std::cell::RefCell::new(BTreeMap::new()),
         }
     }
 
