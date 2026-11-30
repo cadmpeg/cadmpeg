@@ -374,7 +374,7 @@ fn document() -> CadIr {
         owner: None,
         position: None,
         name: Some(cadmpeg_core::text::NonBlankString::new("bore").unwrap()),
-        kind: ValueKind::Integer,
+        kind: Some(ValueKind::Integer),
         unit: None,
         definition: ParameterDefinition::Driven,
         value: None,
