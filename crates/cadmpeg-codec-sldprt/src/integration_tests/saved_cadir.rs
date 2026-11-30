@@ -172,7 +172,7 @@ fn source_entities(source: &[u8]) -> u64 {
 
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let root = ctx.open_input(source, "fixture input").unwrap();
     crate::decode::decode(&ctx, root).unwrap();
     let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =

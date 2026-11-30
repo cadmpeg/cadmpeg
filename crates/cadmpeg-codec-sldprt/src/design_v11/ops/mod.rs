@@ -2,24 +2,25 @@
 //! The operation of a feature, stated from its record.
 
 mod body;
-mod datum;
+pub(super) mod datum;
 mod dressup;
 mod hole;
 mod pattern;
-mod sketch;
 mod swept;
 
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 
 use super::read::Read;
-use crate::records::Feature;
+use crate::records;
 
-/// The operation of `family` that `record` states, `None` where the family's
-/// projection states it from the v10 records.
+/// The operation of `family` that the record of `feature` states, `None`
+/// where the family's projection states it from the v10 records.
 pub(super) fn read(
     family: OperationFamily,
-    record: &Feature,
+    feature: &Feature,
+    record: &records::Feature,
     read: &Read<'_>,
+    losses: &mut datum::Losses,
 ) -> Option<FeatureOperation> {
     match family {
         OperationFamily::Combine
@@ -36,7 +37,7 @@ pub(super) fn read(
         | OperationFamily::Split
         | OperationFamily::Thicken
         | OperationFamily::TransformBodies => body::read(record, read),
-        OperationFamily::Datum => datum::read(record, read),
+        OperationFamily::Datum => datum::read(feature, record, read, losses),
         OperationFamily::Chamfer
         | OperationFamily::Dome
         | OperationFamily::Draft
@@ -45,7 +46,6 @@ pub(super) fn read(
         | OperationFamily::Shell => dressup::read(record, read),
         OperationFamily::Hole | OperationFamily::Thread => hole::read(record, read),
         OperationFamily::Pattern => pattern::read(record, read),
-        OperationFamily::Sketch | OperationFamily::SpatialSketch => sketch::read(record, read),
         OperationFamily::Curve
         | OperationFamily::Extrude
         | OperationFamily::Loft

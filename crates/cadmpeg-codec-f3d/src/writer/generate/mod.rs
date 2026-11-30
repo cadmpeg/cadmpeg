@@ -994,5 +994,6 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
                 ..DesignArenaDispositions::uniform(Omitted)
             }
         },
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }

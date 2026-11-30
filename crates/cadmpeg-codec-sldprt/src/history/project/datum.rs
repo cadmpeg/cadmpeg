@@ -1,112 +1,159 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datum, curve, helix, and wrap projection.
 
-use crate::records::Feature;
+use crate::records::{
+    Feature, CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE, REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY,
+};
+use crate::resolved_features::datums::{
+    Datums, Offset, OffsetReference, PlaneFace, PlaneFaceIdentity,
+};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::{nonblank_const, nonblank_literal, CodecError};
 use cadmpeg_ir::features::datums::DatumPlaneReference;
+use cadmpeg_ir::features::geometry::{
+    FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureDirection3, FeatureSupportPlaneFrame,
+    FeatureUnitPlaneFrame, FinitePoint3,
+};
 use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef};
 use cadmpeg_ir::features::selections::FaceSelection;
 use cadmpeg_ir::features::surface_inputs::{
     CurveProjectionDirection, CurveProjectionDirectionState, WrapMode,
 };
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
+use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Angle;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use super::neutral_feature_id;
 use crate::history::literals::{
     parse_angle_rad, parse_bool, parse_dimension_length_mm, parse_length_mm, parse_point3_mm,
-    parse_positive_length_mm, parse_valid_direction, parse_vector3, valid_direction,
-    valid_plane_frame,
+    parse_positive_length_mm, parse_valid_direction,
 };
 
-pub(super) fn project_datum_plane(feature: &Feature) -> Option<FeatureDefinition> {
-    let origin = parse_point3_mm(feature.properties.get("Origin")?)?;
-    let normal = parse_vector3(feature.properties.get("Normal")?)?;
-    let u_axis = parse_vector3(feature.properties.get("UAxis")?)?;
-    valid_plane_frame(normal, u_axis).then_some(FeatureDefinition::Operation(
-        FeatureOperation::DatumPlane {
-            frame: cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::from_parts(
-                origin,
-                cadmpeg_ir::features::geometry::FeatureDirection3::new(normal)?,
-                cadmpeg_ir::features::geometry::FeatureDirection3::new(u_axis)?,
-            )?,
-        },
-    ))
+/// Copy what the object of the datum of `feature` stores into the source
+/// properties of its v10 feature.
+pub(super) fn copy_datum(
+    feature: &Feature,
+    datums: &Datums,
+    properties: &mut BTreeMap<NonBlankString, String>,
+) {
+    let mut set = |name: NonBlankString, value: String| {
+        properties.insert(name, value);
+    };
+    let point = |point: Point3| format!("{}mm,{}mm,{}mm", point.x, point.y, point.z);
+    let vector = |vector: Vector3| format!("{},{},{}", vector.x, vector.y, vector.z);
+    if let Some(plane) = datums.planes.get(&feature.id) {
+        if let Some((origin, normal, u_axis)) = plane.frame {
+            set(nonblank_literal!("Origin"), point(origin));
+            set(nonblank_literal!("Normal"), vector(normal));
+            set(nonblank_literal!("UAxis"), vector(u_axis));
+        }
+        if plane.constructed {
+            set(
+                nonblank_const!(REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY),
+                CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE.to_owned(),
+            );
+        }
+        if let Some((origin, normal, u_axis)) = plane.support {
+            set(nonblank_literal!("ReferenceFaceOrigin"), point(origin));
+            set(nonblank_literal!("ReferenceFaceNormal"), vector(normal));
+            set(nonblank_literal!("ReferenceFaceUAxis"), vector(u_axis));
+        }
+        if let Some(face) = &plane.face {
+            set(nonblank_literal!("ReferenceFaceNative"), native_face(face));
+        }
+        if let Some(owner) = &plane.face_owner {
+            set(nonblank_literal!("ReferenceFaceFeature"), owner.clone());
+        }
+    }
+    if let Some(axis) = datums.axes.get(&feature.id) {
+        if let Some((origin, direction)) = axis.line {
+            set(nonblank_literal!("Origin"), point(origin));
+            set(nonblank_literal!("Direction"), vector(direction));
+        }
+        if let Some([first, second]) = axis.planes {
+            set(nonblank_literal!("Planes"), format!("{first},{second}"));
+        }
+    }
 }
 
-pub(in crate::history) fn project_offset_plane(
-    feature: &Feature,
-    by_source: &HashMap<String, FeatureId>,
-) -> Option<FeatureDefinition> {
-    let distance = feature
-        .parameters
-        .get("D1")
-        .and_then(|value| parse_dimension_length_mm(value))?;
-    let resolved_frame = || {
-        cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::from_parts(
-            parse_point3_mm(feature.properties.get("ReferenceFaceOrigin")?)?,
-            cadmpeg_ir::features::geometry::FeatureDirection3::new(parse_vector3(
-                feature.properties.get("ReferenceFaceNormal")?,
-            )?)?,
-            cadmpeg_ir::features::geometry::FeatureDirection3::new(parse_vector3(
-                feature.properties.get("ReferenceFaceUAxis")?,
-            )?)?,
-        )
+/// The v10 key of the face that a reference plane names.
+fn native_face(face: &PlaneFace) -> String {
+    match &face.identity {
+        PlaneFaceIdentity::Alias { identity, owner } => format!(
+            "sldprt:feature-input:legacy-face-alias#{}:{}:{identity}:{owner}",
+            face.lane, face.at
+        ),
+        PlaneFaceIdentity::Components(ids) => {
+            let mut native = format!(
+                "sldprt:feature-input:surface-component-ids#{}:{}:",
+                face.lane, face.at
+            );
+            for (position, id) in ids.iter().enumerate() {
+                if position > 0 {
+                    native.push(',');
+                }
+                native.push_str(&id.to_string());
+            }
+            native
+        }
+    }
+}
+
+pub(super) fn project_datum_plane(feature: &Feature, datums: &Datums) -> Option<FeatureDefinition> {
+    let (origin, normal, u_axis) = datums.planes.get(&feature.id)?.frame?;
+    Some(FeatureDefinition::Operation(FeatureOperation::DatumPlane {
+        frame: FeatureDatumPlaneFrame::new(origin, normal, u_axis)?,
+    }))
+}
+
+pub(super) fn project_offset_plane(offset: &Offset) -> Result<FeatureDefinition, CodecError> {
+    let reference = match &offset.reference {
+        Some(OffsetReference::Plane(plane)) => Some(DatumPlaneReference::Feature {
+            feature: neutral_feature_id(plane)?,
+        }),
+        Some(OffsetReference::Support((origin, normal, u_axis))) => {
+            FeatureSupportPlaneFrame::new(*origin, *normal, *u_axis)
+                .map(|frame| DatumPlaneReference::ResolvedPlane { frame })
+        }
+        Some(OffsetReference::Face(face)) => Some(DatumPlaneReference::Face {
+            face: FaceSelection::Native(native_face(face)),
+        }),
+        None => None,
     };
-    let reference = if let Some(reference) = feature
-        .properties
-        .get("Reference")
-        .or_else(|| feature.properties.get("Plane"))
-        .and_then(|source| by_source.get(source.as_str()))
-    {
-        Some(DatumPlaneReference::Feature {
-            feature: reference.clone(),
-        })
-    } else if let Some(frame) = resolved_frame() {
-        Some(DatumPlaneReference::ResolvedPlane { frame })
-    } else {
-        feature
-            .properties
-            .get("ReferenceFaceNative")
-            .map(|native| DatumPlaneReference::Face {
-                face: FaceSelection::Native(native.to_owned()),
-            })
-    };
-    Some(FeatureDefinition::Operation(
+    Ok(FeatureDefinition::Operation(
         FeatureOperation::DatumOffsetPlane {
             reference,
-            distance,
+            distance: offset.distance,
         },
     ))
 }
 
-pub(super) fn project_datum_axis(feature: &Feature) -> Option<FeatureDefinition> {
-    let origin = parse_point3_mm(feature.properties.get("Origin")?)?;
-    let direction = parse_vector3(feature.properties.get("Direction")?)?;
-    valid_direction(direction).then_some(FeatureDefinition::Operation(
-        FeatureOperation::datum_axis(
-            origin,
-            cadmpeg_ir::features::geometry::FeatureDirection3::new(direction)?,
-        ),
-    ))
+pub(super) fn project_datum_axis(feature: &Feature, datums: &Datums) -> Option<FeatureDefinition> {
+    let (origin, direction) = datums.axes.get(&feature.id)?.line?;
+    Some(FeatureDefinition::Operation(FeatureOperation::datum_axis(
+        FinitePoint3::new(origin)?,
+        FeatureDirection3::new(direction)?,
+    )))
 }
 
-pub(super) fn project_datum_point(feature: &Feature) -> Option<FeatureDefinition> {
+pub(super) fn project_datum_point(feature: &Feature, datums: &Datums) -> Option<FeatureDefinition> {
     Some(FeatureDefinition::Operation(FeatureOperation::DatumPoint {
-        position: parse_point3_mm(feature.properties.get("Position")?)?,
+        position: FinitePoint3::new(*datums.points.get(&feature.id)?)?,
         construction: None,
     }))
 }
 
-pub(super) fn project_datum_coordinate_system(feature: &Feature) -> Option<FeatureDefinition> {
-    let origin = parse_point3_mm(feature.properties.get("Origin")?)?;
-    let x_axis = parse_vector3(feature.properties.get("XAxis")?)?;
-    let y_axis = parse_vector3(feature.properties.get("YAxis")?)?;
-    let z_axis = parse_vector3(feature.properties.get("ZAxis")?)?;
+pub(super) fn project_datum_coordinate_system(
+    feature: &Feature,
+    datums: &Datums,
+) -> Option<FeatureDefinition> {
+    let &(origin, x_axis, y_axis, z_axis) = datums.frames.get(&feature.id)?;
     Some(FeatureDefinition::Operation(
         FeatureOperation::DatumCoordinateSystem {
-            frame: cadmpeg_ir::features::geometry::FeatureCoordinateFrame::from_parts(
-                cadmpeg_ir::features::geometry::FeatureUnitPlaneFrame::from_parts(
-                    origin,
+            frame: FeatureCoordinateFrame::from_parts(
+                FeatureUnitPlaneFrame::from_parts(
+                    FinitePoint3::new(origin)?,
                     cadmpeg_ir::units::UnitVector3::new(x_axis)?,
                     cadmpeg_ir::units::UnitVector3::new(y_axis)?,
                 )?,

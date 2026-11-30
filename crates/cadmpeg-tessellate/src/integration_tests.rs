@@ -1832,7 +1832,7 @@ fn a_write_session_refusal_refuses_the_faces_meshed_after_it() {
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     assert!(ctx.charge_entities(1, "a record past the ceiling").is_err());
     let refusal = Tessellator::new(&cube, Options::default())
         .within(EvaluationAdmission::Write(&ctx))
