@@ -859,9 +859,54 @@ pub(crate) const LOFT_SET: u32 = 100;
 /// stored 72 + 20 `k` bytes after the name; the list ends with a word that
 /// names no profile.
 pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u8> {
+    loft_document_with(sections, &[], None)
+}
+
+/// The class names of [`loft_document_with`], by form.
+const LOFT_CLASSES: [&str; 15] = [
+    "ReferencePlaneObject",
+    "CLSID_JMPart",
+    "CLSID_JMGroup",
+    "CLSID_JMPartOwner",
+    "FeatureNavigatorObject",
+    "CLSID_JProfileSet",
+    "CLSID_JProfile",
+    "CLSID_JProfile2d",
+    "CLSID_JLine2d",
+    "CLSID_JCircle2d",
+    "CLSID_JArc2d",
+    "CLSID_JKeyPoint2d",
+    "CLSID_JConstraint2d",
+    "CLSID_JPatternProfile",
+    "Double Value Object",
+];
+
+/// Bytes after the function name to the guide count of a loft with `n`
+/// sections, and to its two extent slots (§5.3).
+fn loft_guide_count_after(n: usize) -> usize {
+    440 + 20 * n
+}
+fn loft_extent_after(n: usize) -> [usize; 2] {
+    [140 + 20 * n, 224 + 20 * n]
+}
+
+/// The first extent slot object of [`loft_document_with`].
+const LOFT_EXTENT_OBJECT: u32 = 400;
+
+/// As [`loft_document`], with the guide profiles `guides` (stored as the
+/// guide list of §5.3) and, when `extent` is `Some`, both extent slots
+/// holding that value.
+pub(crate) fn loft_document_with(
+    sections: &[(ProfileFrame, Vec<Member2d>)],
+    guides: &[(ProfileFrame, Vec<Member2d>)],
+    extent: Option<f64>,
+) -> Vec<u8> {
+    let n = sections.len();
     let mut body = part_body("JMLoftedProtrusionFunction");
     let end = body.len();
-    body.resize(end + 72 + 20 * sections.len() + 4, 0);
+    let size = 72 + 20 * n + 4;
+    let size = size.max(loft_guide_count_after(n) + 8 + 20 * guides.len() + 4);
+    body.resize(end + size.max(loft_extent_after(n)[1] + 4), 0);
     let mut extra = Vec::new();
     for (index, (frame, members)) in sections.iter().enumerate() {
         let step = u32::try_from(index).unwrap();
@@ -870,9 +915,29 @@ pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u
         body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
         extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
     }
-    let after = end + 72 + 20 * sections.len();
+    let after = end + 72 + 20 * n;
     body[after..after + 4].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
-    feature_with_groups(body, extra, &SKETCH_CLASSES)
+    if !guides.is_empty() {
+        let count = end + loft_guide_count_after(n);
+        body[count..count + 4].copy_from_slice(&u32::try_from(guides.len()).unwrap().to_le_bytes());
+        body[count + 4..count + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    }
+    for (index, (frame, members)) in guides.iter().enumerate() {
+        let step = u32::try_from(n + index).unwrap();
+        let set = LOFT_SET + 10 * step;
+        let at = end + loft_guide_count_after(n) + 8 + 20 * index;
+        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+        extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
+    }
+    if let Some(value) = extent {
+        for (index, after) in loft_extent_after(n).into_iter().enumerate() {
+            let id = LOFT_EXTENT_OBJECT + u32::try_from(index).unwrap();
+            let at = end + after;
+            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(slot_object(id, Slot::Double(value)).unwrap());
+        }
+    }
+    feature_with_groups(body, extra, &LOFT_CLASSES)
 }
 
 /// The class names of [`extent_document`], by form.
@@ -1061,6 +1126,9 @@ pub(crate) struct HoleProps {
     pub(crate) head_depth: f64,
     pub(crate) sink_degrees: f64,
     pub(crate) depth: f64,
+    /// The thread depth at object offset 92, in millimetres; `0` leaves the
+    /// bytes zero and the object at its other length.
+    pub(crate) thread_depth: f64,
     /// The thread block at object offset 1053: minor and major diameter in
     /// millimetres and the designation. `None` leaves the object 80 bytes.
     pub(crate) thread: Option<(f64, f64, &'static str)>,
@@ -1162,6 +1230,10 @@ pub(crate) fn dressup_document(
                 put_reals(&mut bytes, 12, &[props.diameter, props.head_diameter]);
                 put_reals(&mut bytes, 28, &[props.head_depth, props.sink_degrees]);
                 put_reals(&mut bytes, 72, &[props.depth]);
+                if props.thread_depth != 0.0 {
+                    bytes.resize(bytes.len().max(100 - 8), 0);
+                    put_reals(&mut bytes, 92, &[props.thread_depth]);
+                }
                 if let Some((minor, major, designation)) = props.thread {
                     let units: Vec<u16> = designation.encode_utf16().collect();
                     bytes.resize(1073 - 8 + units.len() * 2, 0);
@@ -1344,10 +1416,21 @@ pub(crate) fn sphere_partition() -> Vec<u8> {
 /// The sphere partition whose body owns one attribute of the definition
 /// named `definition`, with the character value `role`.
 pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
+    role_partition_with_identifier(definition, role, None)
+}
+
+/// [`role_partition`] whose attribute also holds a REAL_VALUES node of the
+/// body identifier and the entry ordinal, when `identifier` is set.
+pub(crate) fn role_partition_with_identifier(
+    definition: &str,
+    role: &str,
+    identifier: Option<f64>,
+) -> Vec<u8> {
     const KEY: u16 = 20;
     const DEFINITION: u16 = 21;
     const VALUES: u16 = 22;
     const ATTRIBUTE: u16 = 23;
+    const IDENTIFIER: u16 = 24;
     const BODY: u16 = 2;
     let mut bytes = sphere_partition();
     bytes.truncate(bytes.len() - 4);
@@ -1356,6 +1439,13 @@ pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
         integer(&mut bytes, u32::try_from(text.len()).unwrap());
         pointer(&mut bytes, index);
         bytes.extend_from_slice(text.as_bytes());
+    }
+    if let Some(identifier) = identifier {
+        bytes.extend_from_slice(&83u16.to_be_bytes());
+        integer(&mut bytes, 2);
+        pointer(&mut bytes, IDENTIFIER);
+        real(&mut bytes, identifier);
+        real(&mut bytes, 1.0);
     }
     bytes.extend_from_slice(&80u16.to_be_bytes());
     integer(&mut bytes, 2);
@@ -1368,7 +1458,7 @@ pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
     bytes.extend_from_slice(&[1; 14]);
     bytes.extend_from_slice(&[1, 2]);
     bytes.extend_from_slice(&81u16.to_be_bytes());
-    integer(&mut bytes, 1);
+    integer(&mut bytes, if identifier.is_some() { 2 } else { 1 });
     pointer(&mut bytes, ATTRIBUTE);
     integer(&mut bytes, 7);
     pointer(&mut bytes, DEFINITION);
@@ -1376,8 +1466,33 @@ pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
     for _ in 0..4 {
         pointer(&mut bytes, 1);
     }
+    if identifier.is_some() {
+        pointer(&mut bytes, IDENTIFIER);
+    }
     pointer(&mut bytes, VALUES);
     bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
+/// A `PartsLiteData` body entry (`solidedge.md` §13.2) with the given flag
+/// word, entry kind, body identifier and feature name.
+pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> Vec<u8> {
+    let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let mut bytes = b"QQQQ".to_vec();
+    for word in [
+        8,
+        flags,
+        0,
+        kind,
+        identifier,
+        1,
+        u32::try_from(units.len()).unwrap(),
+    ] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    for unit in units {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
     bytes
 }
 

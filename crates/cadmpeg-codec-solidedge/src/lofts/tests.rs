@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
+use std::f64::consts::FRAC_PI_2;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Loft, SectionForm};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
@@ -11,7 +13,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::features::feature_id;
 use crate::sketches::sketch_id;
-use crate::test_support::{loft_document, Member2d, ProfileFrame, LOFT_SET};
+use crate::test_support::{loft_document, loft_document_with, Member2d, ProfileFrame, LOFT_SET};
 use crate::SolidEdgeCodec;
 
 /// A section on the plane z = `height` metres, normal +Z.
@@ -166,4 +168,149 @@ fn one_section_stays_unresolved() {
             if native_options.keys().any(|key| key.as_str() == "solidedge:profile")
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+/// A guide on the plane y = 0 (normal +Y).
+fn guide_frame() -> ProfileFrame {
+    ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 1.0, 0.0],
+        x_axis: [1.0, 0.0, 0.0],
+    }
+}
+
+/// A quarter arc of radius `radius` metres.
+fn guide_arc(radius: f64) -> Vec<Member2d> {
+    vec![Member2d::Arc([0.0, 0.0, radius, 0.0, FRAC_PI_2])]
+}
+
+fn two_sections() -> Vec<(ProfileFrame, Vec<Member2d>)> {
+    vec![
+        (frame(0.0), circle(0.0, 0.008)),
+        (frame(0.020), circle(0.0, 0.005)),
+    ]
+}
+
+fn guide_targets(loft: &Loft) -> Vec<PickTarget> {
+    loft.guides
+        .iter()
+        .map(|guide| {
+            let Picks::Named(members) = &guide.path.picks else {
+                panic!("expected a named selection");
+            };
+            let [pick] = members.as_slice() else {
+                panic!("expected one pick");
+            };
+            pick.target.clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_loft_with_no_guide_count_states_no_guide() {
+    let result = decode(loft_document(&two_sections()));
+    assert!(loft(&result).guides.is_empty());
+    assert_eq!(loft(&result).shape.closed, None);
+}
+
+#[test]
+fn a_guide_profile_is_a_guide_sketch_after_the_sections() {
+    let result = decode(loft_document_with(
+        &two_sections(),
+        &[(guide_frame(), guide_arc(0.009))],
+        None,
+    ));
+    let loft = loft(&result);
+    assert_eq!(
+        guide_targets(loft),
+        vec![PickTarget::Sketch(sketch_id(LOFT_SET + 21))]
+    );
+    assert_eq!(loft.sections.len(), 2);
+    let design = &result.ir().design;
+    let owner = feature_id(10);
+    assert_eq!(
+        design
+            .sketches
+            .iter()
+            .filter(|sketch| sketch.owner == owner)
+            .count(),
+        3
+    );
+    assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn two_guides_are_stated_in_stored_order() {
+    let result = decode(loft_document_with(
+        &two_sections(),
+        &[
+            (guide_frame(), guide_arc(0.009)),
+            (guide_frame(), guide_arc(0.011)),
+        ],
+        None,
+    ));
+    assert_eq!(
+        guide_targets(loft(&result)),
+        vec![
+            PickTarget::Sketch(sketch_id(LOFT_SET + 21)),
+            PickTarget::Sketch(sketch_id(LOFT_SET + 31)),
+        ]
+    );
+}
+
+#[test]
+fn a_moved_guide_changes_its_sketch_entity_only() {
+    let fixed = decode(loft_document_with(
+        &two_sections(),
+        &[(guide_frame(), guide_arc(0.009))],
+        None,
+    ));
+    let moved = decode(loft_document_with(
+        &two_sections(),
+        &[(guide_frame(), guide_arc(0.010))],
+        None,
+    ));
+    assert_eq!(guide_targets(loft(&fixed)), guide_targets(loft(&moved)));
+    let before = &fixed.ir().design;
+    let after = &moved.ir().design;
+    let differing: Vec<_> = before
+        .sketch_entities
+        .iter()
+        .zip(&after.sketch_entities)
+        .filter(|(a, b)| format!("{:?}", a.definition) != format!("{:?}", b.definition))
+        .map(|(a, _)| a.sketch.clone())
+        .collect();
+    assert_eq!(differing, vec![sketch_id(LOFT_SET + 21)]);
+}
+
+#[test]
+fn extent_value_47_in_both_slots_is_a_closed_loft() {
+    let result = decode(loft_document_with(&two_sections(), &[], Some(47.0)));
+    assert_eq!(loft(&result).shape.closed, Some(Dimension::Literal(true)));
+}
+
+#[test]
+fn extent_value_44_in_both_slots_is_an_open_loft() {
+    let result = decode(loft_document_with(&two_sections(), &[], Some(44.0)));
+    assert_eq!(loft(&result).shape.closed, Some(Dimension::Literal(false)));
+}
+
+#[test]
+fn an_unknown_extent_value_states_no_closed_option() {
+    let result = decode(loft_document_with(&two_sections(), &[], Some(13.0)));
+    assert_eq!(loft(&result).shape.closed, None);
+}
+
+#[test]
+fn extent_slots_of_a_three_section_loft_are_read_20_bytes_later() {
+    let result = decode(loft_document_with(
+        &[
+            (frame(0.0), circle(0.0, 0.008)),
+            (frame(0.020), circle(0.0, 0.005)),
+            (frame(0.040), circle(0.0, 0.006)),
+        ],
+        &[],
+        Some(47.0),
+    ));
+    assert_eq!(loft(&result).shape.closed, Some(Dimension::Literal(true)));
 }
