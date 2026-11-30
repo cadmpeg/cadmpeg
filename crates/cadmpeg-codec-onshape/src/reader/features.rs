@@ -8,6 +8,7 @@ use super::parameter::{self, Kind, Parameter, Row};
 use super::refusal::{Cause, Control, Reading, Refusal};
 use super::Report;
 pub(super) const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
+use super::selection::{Axis, Entities, Profile};
 use super::{definition, id, rows, sketch, text, topology};
 
 pub(super) fn parameter<'a>(feature: &'a Value, key: &str) -> Reading<&'a Value> {
@@ -94,7 +95,7 @@ pub(super) fn quantity(parameter: &Value, angle: bool, history: &History) -> Rea
     })
 }
 
-fn length(feature: &Value, key: &str, history: &History) -> Reading<f64> {
+pub(super) fn length(feature: &Value, key: &str, history: &History) -> Reading<f64> {
     let n = quantity(parameter(feature, key)?, false, history)
         .map_err(|refusal| refusal.within(key))?;
     if n > 0.0 {
@@ -133,7 +134,11 @@ fn present_scope(feature: &Value, key: &str) -> Reading<bool> {
     }
 }
 
-pub(super) fn profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> Reading<Value> {
+pub(super) fn profile(
+    feature: &Value,
+    key: &str,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<Profile> {
     let selection = (text(feature, "featureId")?.to_owned(), key.to_owned());
     if let Some(profile) = inputs.profiles.borrow().get(&selection) {
         return profile.clone();
@@ -147,7 +152,7 @@ pub(super) fn profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>)
     profile
 }
 
-fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> Reading<Value> {
+fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> Reading<Profile> {
     inputs
         .regions
         .try_borrow()
@@ -166,7 +171,8 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
             } else {
                 "VERTEX"
             },
-        );
+        )
+        .map(Profile::Entities);
     }
     if query.iter().any(|q| {
         q.get("queryString")
@@ -204,15 +210,16 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
     if solved.has_native_geometry() {
         return Err("the selected sketch contains unresolved geometry".into());
     }
+    let sketch = solved.id.clone();
     drop(sketches);
     if super::boolean_field(query, "filterInnerLoops")? {
         if query.get("btType").and_then(Value::as_str) != Some("BTMIndividualSketchRegionQuery-140")
         {
             return Err("filtered inner sketch regions are not supported yet".into());
         }
-        return Ok(super::regions::filtered_profile(&sketch_id, inputs)?);
+        return Ok(super::regions::filtered_profile(&sketch, inputs)?);
     }
-    Ok(json!({"kind": "sketch", "value": sketch_id}))
+    Ok(Profile::Sketch(sketch))
 }
 /// A sketch-region query whose query string selects every region of its sketch. Its
 /// `deterministicIds` are the regions that string resolved to at the last regeneration, so the
@@ -239,19 +246,18 @@ fn sketch_entities(
     queries: &[Value],
     sketches: &[sketch::SolvedSketch],
     entity_type: &str,
-) -> Reading<Value> {
-    sketch_entities_in_order(queries, sketches, entity_type, false)
+) -> Reading<Entities> {
+    let mut selected = sketch_entities_in_order(queries, sketches, entity_type)?;
+    selected.entities.sort();
+    Ok(selected)
 }
 
 pub(super) fn sketch_entities_in_order(
     queries: &[Value],
     sketches: &[sketch::SolvedSketch],
     entity_type: &str,
-    source_order: bool,
-) -> Reading<Value> {
-    let mut selected = std::collections::BTreeSet::new();
-    let mut ordered = Vec::new();
-    let mut selected_sketch = None;
+) -> Reading<Entities> {
+    let mut selected: Option<Entities> = None;
     for source in queries {
         for query in super::query::resolved_leaves(source)? {
             if text(&query, "queryType")? != "SKETCH_ENTITY"
@@ -268,64 +274,53 @@ pub(super) fn sketch_entities_in_order(
                 .and_then(|s| s.strip_suffix(".wireOp"))
                 .ok_or("the source sketch operation is not supported yet")?;
             let sketch = id("sketch", native);
-            if selected_sketch.as_ref().is_some_and(|id| id != &sketch) {
+            if selected
+                .as_ref()
+                .is_some_and(|selected| selected.sketch.as_str() != sketch)
+            {
                 return Err("selections from multiple sketches are not supported yet".into());
             }
             let entity_id = id(
                 "entity",
                 &format!("{native}/{}", text(&query, "sketchEntityId")?),
             );
-            let entity = sketch::find_entity(sketches, &entity_id)
+            let (sketch, entity) = sketches
+                .iter()
+                .find_map(|sketch| Some((sketch, sketch.entity(&entity_id)?)))
                 .ok_or("the selected sketch entity has no solved geometry")?;
             if entity_type == "VERTEX" && entity.geometry.kind() != "point" {
                 return Err(
                     "hole locations on sketch curve endpoints are not supported yet".into(),
                 );
             }
-            selected_sketch = Some(sketch);
-            if !selected.insert(entity_id.clone()) {
+            let selected = selected.get_or_insert_with(|| Entities {
+                sketch: sketch.id.clone(),
+                entities: Vec::new(),
+            });
+            if selected.entities.contains(&entity.id) {
                 return Err("the sketch selection repeats an entity".into());
             }
-            ordered.push(entity_id);
+            selected.entities.push(entity.id.clone());
         }
     }
-    if !source_order {
-        ordered = selected.into_iter().collect();
-    }
-    Ok(
-        json!({"kind":"sketch_entities","value":{"sketch":selected_sketch.ok_or("the sketch selection is empty")?,"entities":ordered}}),
-    )
+    Ok(selected.ok_or("the sketch selection is empty")?)
 }
 /// The selected sketch line of a revolve axis.
-pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Value> {
+pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
     line_axis(feature, sketches).map_err(|refusal| Refusal::new(Cause::Axis, refusal))
 }
 
-fn line_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Value> {
-    let profile = sketch_entities(queries(feature, "axis")?, sketches, "EDGE")?;
-    let sketch_id = profile
-        .pointer("/value/sketch")
-        .and_then(Value::as_str)
-        .ok_or("the axis sketch is missing")?;
-    let [entity_id] = rows(
-        profile
-            .get("value")
-            .ok_or("the axis selection is missing")?,
-        "entities",
-    )?
-    else {
+fn line_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
+    let selected = sketch_entities(queries(feature, "axis")?, sketches, "EDGE")?;
+    let [line] = selected.entities.as_slice() else {
         return Err("a revolve axis needs exactly one sketch construction line".into());
     };
-    let entity = sketch::find_entity(
-        sketches,
-        entity_id.as_str().ok_or("the axis line is missing")?,
-    )
-    .ok_or("the axis line is missing")?;
+    let entity = sketch::find_entity(sketches, line.as_str()).ok_or("the axis line is missing")?;
     if entity.geometry.kind() != "line" || !entity.construction {
         return Err("the selected revolve axis is not a sketch construction line; this axis is not supported yet".into());
     }
-    let sketch =
-        sketch::find(sketches, sketch_id).ok_or("the axis sketch has no resolved frame")?;
+    let sketch = sketch::find(sketches, selected.sketch.as_str())
+        .ok_or("the axis sketch has no resolved frame")?;
     let frame = sketch.frame;
     let origin = frame.origin;
     let u = frame.u_axis;
@@ -346,9 +341,11 @@ fn line_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Valu
     };
     let start = world("start")?;
     let end = world("end")?;
-    Ok(json!({"origin":topology::point(start),
-        "direction":topology::point(topology::unit(topology::sub(end,start))?),
-        "reference":{"kind":"sketch_curves","value":{"sketch":sketch_id,"curves":[entity_id]}}}))
+    Ok(Axis {
+        origin: start,
+        direction: topology::unit(topology::sub(end, start))?,
+        line: Some((sketch.id.clone(), line.clone())),
+    })
 }
 
 pub(super) fn operation(feature: &Value) -> Reading<&'static str> {
@@ -685,6 +682,14 @@ pub(super) fn dependencies(
     Ok(result)
 }
 
+/// Refuse a negative revolve angle.
+pub(super) fn negative_angle() -> Refusal {
+    Refusal::new(
+        Cause::NegativeAngle,
+        "the direction convention for a negative revolve angle is unresolved",
+    )
+}
+
 /// The stored state before `feature`.
 pub(super) fn load(
     inputs: &topology::Inputs<'_>,
@@ -861,7 +866,7 @@ pub(super) fn map(
             }
             let profile = profile(feature, if thin { "wallShape" } else { "entities" }, inputs)?;
             let profile = if thin {
-                super::thin::profile(profile, &inputs.sketches.borrow())?
+                Profile::Entities(super::thin::profile(profile, &inputs.sketches.borrow())?)
             } else {
                 profile
             };
@@ -916,7 +921,7 @@ pub(super) fn map(
             };
             let definition = definition(
                 "extrude",
-                json!({"profile": {"kind": "planar", "value": profile}, "direction": direction,
+                json!({"profile": {"kind": "planar", "value": profile.arena()}, "direction": direction,
                 "start": {"kind": "profile_plane"}, "extent": {"kind": if enabled(feature,"symmetric")? {"symmetric"} else {"one_sided"}, "side": {"termination": termination}}, "op": operation(feature)?, "solid": true}),
             );
             Ok(definition)
@@ -955,9 +960,7 @@ pub(super) fn map(
                 _ => return Err("this revolve extent is not supported yet".into()),
             };
             if angle < 0.0 {
-                return Err(
-                    "the direction convention for a negative revolve angle is unresolved".into(),
-                );
+                return Err(negative_angle());
             }
             if angle < std::f64::consts::TAU {
                 owned_formula(
@@ -977,7 +980,7 @@ pub(super) fn map(
             };
             Ok(definition(
                 "revolve",
-                json!({"construction": {"kind": "resolved", "value": {"profile": profile, "axis": axis,
+                json!({"construction": {"kind": "resolved", "value": {"profile": profile.arena(), "axis": axis.arena(),
                 "extent": {"kind": "one_sided", "termination": {"kind": "angle", "angle": angle}}}}, "op": operation(feature)?}),
             ))
         }
@@ -1225,7 +1228,7 @@ fn hole(
             specification(feature, standard, tapped, history, report)?,
         );
     }
-    let mut operation = json!({"profile": profile, "profile_filter": "points",
+    let mut operation = json!({"profile": profile.arena(), "profile_filter": "points",
         "shape": {"diameter": diameter, "construction": {"kind": "form", "value": construction}}});
     let fields = operation
         .as_object_mut()

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchGeometryDefinition};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::refusal::{Cause, Control, Reading, Refusal};
+use super::selection::{Entities, Profile};
 use super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
 use super::{definition, features, regions, rows, text, topology, Mapping};
 
@@ -146,7 +147,7 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Val
     for (key, cause) in [
         ("pathOppositeDirection", Cause::Other),
         ("extendToFullPath", Cause::Other),
-        ("hasTwist", Cause::Control(Control::SweepTwist)),
+        ("hasTwist", Cause::Other),
         ("hasScale", Cause::Control(Control::SweepScale)),
         ("trimEnds", Cause::Other),
     ] {
@@ -162,8 +163,8 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Val
         "sweep",
         json!({
             "shape":{"kind":"solid", "op":features::operation(feature)?,
-                "section":{"kind":"profile", "value":profile}, "sections":[]},
-            "path":path,
+                "section":{"kind":"profile", "value":profile.arena()}, "sections":[]},
+            "path":{"kind":"sketch_curves", "value":{"sketch":path.sketch, "curves":path.entities}},
             "path_tangent":false, "linearize":false
         }),
     ))
@@ -173,7 +174,7 @@ pub(super) fn operands(
     feature: &Value,
     profile_key: &str,
     inputs: &topology::Inputs<'_>,
-) -> Reading<(Value, Value)> {
+) -> Reading<(Profile, Entities)> {
     read_operands(feature, profile_key, inputs).map_err(|refusal| {
         if refusal.cause == Cause::PathBudget {
             refusal
@@ -187,21 +188,16 @@ fn read_operands(
     feature: &Value,
     profile_key: &str,
     inputs: &topology::Inputs<'_>,
-) -> Reading<(Value, Value)> {
+) -> Reading<(Profile, Entities)> {
     let profile = features::profile(feature, profile_key, inputs)?;
     let sketches = inputs.sketches.borrow();
-    let selected = features::sketch_entities_in_order(
-        features::queries(feature, "path")?,
-        &sketches,
-        "EDGE",
-        true,
-    )?;
-    let selection = selected.get("value").ok_or("the sweep path is missing")?;
-    let curves = order_path(rows(selection, "entities")?, &sketches)?;
-    Ok((
-        profile,
-        json!({"kind":"sketch_curves", "value":{"sketch":selection["sketch"], "curves":curves}}),
-    ))
+    let selected =
+        features::sketch_entities_in_order(features::queries(feature, "path")?, &sketches, "EDGE")?;
+    let path = Entities {
+        entities: order_path(&selected.entities, &sketches)?,
+        sketch: selected.sketch,
+    };
+    Ok((profile, path))
 }
 
 fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
@@ -239,7 +235,10 @@ fn endpoints(entity: &SolvedEntity) -> Mapping<[[f64; 2]; 2]> {
     regions::curve_endpoints(&json!({"geometry": entity.geometry.json()}))
 }
 
-fn order_path(entities: &[Value], sketches: &[SolvedSketch]) -> Reading<Vec<Value>> {
+fn order_path(
+    entities: &[SketchEntityId],
+    sketches: &[SolvedSketch],
+) -> Reading<Vec<SketchEntityId>> {
     if entities
         .len()
         .checked_mul(entities.len())
@@ -253,11 +252,8 @@ fn order_path(entities: &[Value], sketches: &[SolvedSketch]) -> Reading<Vec<Valu
     let ends = entities
         .iter()
         .map(|id| {
-            let entity = sketch::find_entity(
-                sketches,
-                id.as_str().ok_or("the sweep path curve is missing")?,
-            )
-            .ok_or("the sweep path curve is missing")?;
+            let entity = sketch::find_entity(sketches, id.as_str())
+                .ok_or("the sweep path curve is missing")?;
             endpoints(entity)
         })
         .collect::<Mapping<Vec<_>>>()?;

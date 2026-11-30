@@ -10,6 +10,7 @@ use serde_json::Value;
 
 mod next;
 
+use super::selection::Axis;
 use super::{
     archive::Bundle, coordinate, features::queries, id, optional_rows, rows, text, Mapping,
 };
@@ -127,8 +128,9 @@ pub(crate) struct Inputs<'a> {
     body_features: Vec<usize>,
     provenance: std::cell::RefCell<Provenance<'a>>,
     pub(super) regions: std::cell::RefCell<super::regions::Recovery>,
-    pub(super) profiles:
-        std::cell::RefCell<BTreeMap<(String, String), super::refusal::Reading<Value>>>,
+    pub(super) profiles: std::cell::RefCell<
+        BTreeMap<(String, String), super::refusal::Reading<super::selection::Profile>>,
+    >,
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
     pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
 }
@@ -929,7 +931,7 @@ impl State {
     pub(in crate::reader) fn next_face(
         &self,
         feature: &Value,
-        profile: &Value,
+        profile: &super::selection::Profile,
         sketches: &[super::sketch::SolvedSketch],
     ) -> Mapping<Value> {
         next::prove(self, feature, profile, sketches).map_err(|reason| {
@@ -984,7 +986,7 @@ impl State {
         )
     }
 
-    pub(crate) fn axis(&self, feature: &Value, key: &str) -> Mapping<Value> {
+    pub(in crate::reader) fn axis(&self, feature: &Value, key: &str) -> Mapping<Axis> {
         let selection = self.selection(feature, key, "edges")?;
         let ids = selection
             .pointer("/value/edges")
@@ -1001,10 +1003,14 @@ impl State {
         if text(curve, "type")? != "LINE" {
             return Err("a curved revolve axis is not supported yet".into());
         }
-        Ok(
-            json!({"origin": point(vector(curve.get("origin").ok_or("axis origin is missing")?, 1000.0)?),
-            "direction": point(unit(vector(curve.get("direction").ok_or("axis direction is missing")?, 1.0)?)?)}),
-        )
+        Ok(Axis {
+            origin: vector(curve.get("origin").ok_or("axis origin is missing")?, 1000.0)?,
+            direction: unit(vector(
+                curve.get("direction").ok_or("axis direction is missing")?,
+                1.0,
+            )?)?,
+            line: None,
+        })
     }
 }
 

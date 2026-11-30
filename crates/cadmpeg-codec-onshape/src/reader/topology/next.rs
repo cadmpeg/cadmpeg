@@ -5,6 +5,7 @@
 use cadmpeg_core::json;
 use serde_json::Value;
 
+use super::super::selection::Profile as Selected;
 use super::super::sketch::{self, SolvedSketch};
 use super::super::{features, rows, text, Mapping};
 use super::{cross, sub, unit, vector, State};
@@ -395,15 +396,14 @@ struct Profile {
 
 fn read_profile(
     feature: &Value,
-    profile: &Value,
+    profile: &Selected,
     sketches: &[SolvedSketch],
     work: &mut usize,
 ) -> Mapping<Profile> {
-    if text(profile, "kind")? != "sketch" {
+    let Selected::Sketch(sketch) = profile else {
         return Err("needs one closed source sketch boundary".into());
-    }
-    let sketch_id = text(profile, "value")?;
-    let sketch = sketch::find(sketches, sketch_id).ok_or("source sketch is missing")?;
+    };
+    let sketch = sketch::find(sketches, sketch.as_str()).ok_or("source sketch is missing")?;
     let frame = sketch.frame;
     let origin = frame.origin;
     let normal = unit(frame.normal)?;
@@ -654,7 +654,7 @@ fn read_face(
 pub(super) fn prove(
     state: &State,
     feature: &Value,
-    profile: &Value,
+    profile: &Selected,
     sketches: &[SolvedSketch],
 ) -> Mapping<Value> {
     let mut work = WORK_LIMIT;

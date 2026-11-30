@@ -16,6 +16,7 @@ mod planes;
 pub(super) mod query;
 mod refusal;
 mod regions;
+mod selection;
 pub(in crate::reader) mod sketch;
 mod sweep;
 mod thin;
@@ -323,26 +324,6 @@ pub(super) fn part_bodies(
         .filter(|(_, body)| claims.values().filter(|b| b == body).count() == 1)
         .map(|(ordinal, body)| (*ordinal, (*body).clone()))
         .collect()
-}
-
-/// The body ids of a historical-body list or a design reference. Only the ids are
-/// materialised; the captured design in the reference is skipped.
-fn body_ids(text: &str) -> Result<Vec<String>, serde_json::Error> {
-    #[derive(serde::Deserialize)]
-    struct Row {
-        id: Option<String>,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Bodies {
-        List(Vec<Row>),
-        Reference {
-            #[serde(default)]
-            bodies: Vec<Row>,
-        },
-    }
-    let (Bodies::List(rows) | Bodies::Reference { bodies: rows }) = serde_json::from_str(text)?;
-    Ok(rows.into_iter().filter_map(|row| row.id).collect())
 }
 
 fn boolean_field(row: &Value, key: &str) -> Mapping<bool> {
@@ -758,13 +739,13 @@ fn studio_in(
     } else {
         std::collections::BTreeMap::new()
     };
-    let mut sources = design::Sources::new();
+    let mut sources = design::Sources::default();
     let mut seen = std::collections::BTreeMap::<&str, &Value>::new();
     let mut history = history::History::default();
     let mut assumed_sides = std::collections::BTreeSet::new();
     for (ordinal, feature) in features.iter().enumerate() {
         let mut thin_design = None;
-        let mut legacy_loss = None;
+        let mut legacy = None;
         let note_start = report.notes.len();
         let native = match text(feature, "featureId") {
             Ok(native) => match seen.entry(native) {
@@ -801,14 +782,7 @@ fn studio_in(
                     } else {
                         history.obscure_variables();
                     }
-                    let source = design::Source::read(
-                        feature,
-                        ordinal,
-                        None,
-                        parameter_usage::ParameterUsage::new(feature),
-                        &history,
-                    );
-                    sources.insert(format!("\0{ordinal}"), source);
+                    sources.unidentified.push((ordinal, feature));
                 }
                 report.give_up_as(
                     &format!("{history_path}#/features/{ordinal}"),
@@ -878,36 +852,27 @@ fn studio_in(
                 &usage,
             )
             .and_then(|definition| {
-                json::from_value::<cadmpeg_ir::features::FeatureDefinition>(
-                    definition.clone(),
-                )
-                .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?;
-                dependencies = features::dependencies(
-                    feature,
-                    &definition,
-                    ordinal,
-                    &inputs,
-                    &history,
-                )?;
+                json::from_value::<cadmpeg_ir::features::FeatureDefinition>(definition.clone())
+                    .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?;
+                dependencies =
+                    features::dependencies(feature, &definition, ordinal, &inputs, &history)?;
                 if features::value(feature, "bodyType") == Some("THIN")
                     && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
                 {
-                    let (design, assumed) = thin::feature(
-                        feature,
-                        &definition,
-                        &history,
-                        &inputs,
-                        ordinal,
-                        &usage,
-                    )?;
-                    thin_design = Some(design);
-                    if let Some(assumed) = assumed {
+                    let thin = thin::feature(feature, &history, &inputs, ordinal, &usage)?;
+                    if let Some(assumed) = &thin.assumed {
                         assumed_sides.insert(feature_id.clone());
-                        report.push_coded(name, OnshapeLossCode::ThinNotSupported, assumed);
+                        report.push_coded(
+                            name,
+                            OnshapeLossCode::ThinNotSupported,
+                            assumed.as_str(),
+                        );
                     }
-                    report.push_coded(name, OnshapeLossCode::ThinModelNotSupported,
-                        "model construction retains the native thin operation; design construction carries the proved wall operands");
-                    return Ok(self::definition("native", json!({"kind":"Onshape thin extrusion", "parameters":{}})));
+                    thin_design = Some(Box::new(thin));
+                    return Ok(self::definition(
+                        "native",
+                        json!({"kind":"Onshape thin extrusion", "parameters":{}}),
+                    ));
                 }
                 Ok(definition)
             })
@@ -916,13 +881,21 @@ fn studio_in(
             plane = staged.commit(&mut history, &inputs, &mut model.ir.model)?;
             Ok(definition)
         });
+        let mut read = match (&mapped, thin_design.take()) {
+            (Err(_), _) => design::Read::Refused,
+            (Ok(_), Some(thin)) => design::Read::Thin(thin),
+            (Ok(_), None) => match (plane, feature.get("featureType").and_then(Value::as_str)) {
+                (Some(plane), _) => design::Read::Plane(plane),
+                (None, Some("assignVariable")) => design::Read::Variable,
+                (None, _) => design::Read::Stated,
+            },
+        };
         let mut definition = match mapped {
             Ok(definition) => definition,
             Err(refusal::Refusal { reason, cause }) => {
                 let mut tail = report.notes.split_off(note_start);
                 tail.retain(|note| !OnshapeLossCode::SketchPlaneAssumed.matches(note));
                 report.notes.extend(tail);
-                thin_design = None;
                 let region_budget_exhausted = inputs
                     .regions
                     .try_borrow()
@@ -931,7 +904,10 @@ fn studio_in(
                     mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause);
                 loss(report, name, &reason, model.source_step.is_some(), code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
-                    legacy_loss = report.notes.pop();
+                    legacy = report
+                        .notes
+                        .pop()
+                        .map(|note| design::Legacy { note, cause });
                 }
                 definition(
                     "native",
@@ -939,9 +915,7 @@ fn studio_in(
                 )
             }
         };
-        if definition.pointer("/value/kind").and_then(Value::as_str) == Some("native")
-            && suppressed != Ok(true)
-        {
+        if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
             if bindings.is_empty()
                 && feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
             {
@@ -951,24 +925,21 @@ fn studio_in(
                 history.unresolved.insert((*name).to_owned());
             }
         }
-        if suppressed == Ok(false)
-            && definition.pointer("/value/kind").and_then(Value::as_str) == Some("tree_node")
-            && feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
-        {
+        if suppressed == Ok(false) && matches!(read, design::Read::Variable) {
             for name in &bindings {
                 history.unresolved.remove(*name);
             }
         }
         let mut source =
-            design::Source::read(feature, ordinal, thin_design.take(), usage, &history);
-        source.legacy_loss = legacy_loss;
+            design::Source::read(feature_id.clone(), name, feature, ordinal, usage, &history);
+        source.legacy = legacy;
         if suppressed.is_ok() && !features::is_custom(feature) {
             if let Err(reason) = source.prepare_quantities(&history) {
                 report.push_coded(name, OnshapeLossCode::RecordMalformed, reason);
             }
         }
         if suppressed == Ok(false)
-            && definition.pointer("/value/kind").and_then(Value::as_str) != Some("native")
+            && matches!(read, design::Read::Stated | design::Read::Plane(_))
             && !matches!(
                 feature.get("featureType").and_then(Value::as_str),
                 Some("newSketch" | "assignVariable")
@@ -1004,20 +975,18 @@ fn studio_in(
                 .as_object_mut()
                 .ok_or("the feature source properties are not supported yet")?;
             if let Some(reference) = reference {
-                properties.insert("design_reference".into(), json!(reference));
+                properties.insert("design_reference".into(), json!(reference.payload));
+                result = Some(reference.bodies);
             }
             // Historical bodies can be consumed by a later Boolean and absent from final STEP.
             // Keep their proven rollback identities and names apart from the final geometry.
             if has_derived
                 && creators.contains(&ordinal)
+                && matches!(read, design::Read::Stated)
                 && matches!(
-                    definition.pointer("/value/kind").and_then(Value::as_str),
+                    feature.get("featureType").and_then(Value::as_str),
                     Some("extrude" | "revolve")
                 )
-                && definition
-                    .pointer("/value/value/op")
-                    .and_then(Value::as_str)
-                    == Some("new_body")
             {
                 if let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1))
                 {
@@ -1026,6 +995,7 @@ fn studio_in(
                         .filter(|(key, _)| !before.contains_key(*key))
                         .collect();
                     if let [(native, Some(name))] = made.as_slice() {
+                        result = Some(vec![id("body", native)]);
                         properties.insert(
                             "historical_bodies".into(),
                             json!(serde_json::to_string(
@@ -1036,29 +1006,19 @@ fn studio_in(
                     }
                 }
             }
-            let historical = properties
-                .get("historical_bodies")
-                .or_else(|| properties.get("design_reference"))
-                .and_then(Value::as_str)
-                .map(body_ids)
-                .transpose()
-                .map_err(|error| error.to_string())?;
-            if let Some(local) = historical {
-                let local: Vec<&str> = local.iter().map(String::as_str).collect();
+            if let Some(local) = &result {
                 push(
                     &mut model.ir.model.feature_result_topologies,
                     json!({"id": id("result", native), "output_of": feature_id, "members": local.iter().map(|id| json!({"kind": "body", "id": id})).collect::<Vec<_>>()}),
                 )?;
-                result = Some(history::ResultBodies {
-                    feature: feature_id.clone(),
-                    bodies: local.into_iter().map(str::to_owned).collect(),
-                });
             }
             Ok(())
         })();
         if let Err(reason) = captured {
             dependencies.clear();
             plane = None;
+            result = None;
+            read = design::Read::Refused;
             source_properties = json!({});
             definition = self::definition(
                 "native",
@@ -1107,21 +1067,12 @@ fn studio_in(
             .chain(part_bodies.get(&ordinal))
             .filter(|_| suppressed == Ok(false))
             .filter(|_| {
-                (source.thin.is_some() && features::value(feature, "operationType") == Some("NEW"))
-                    || definition
-                        .pointer("/value/value/shape/op")
-                        .and_then(Value::as_str)
-                        == Some("new_body")
-                        && definition.pointer("/value/kind").and_then(Value::as_str)
-                            == Some("sweep")
-                    || definition
-                        .pointer("/value/value/op")
-                        .and_then(Value::as_str)
-                        == Some("new_body")
-                        && matches!(
-                            definition.pointer("/value/kind").and_then(Value::as_str),
-                            Some("extrude" | "revolve")
-                        )
+                matches!(read, design::Read::Stated | design::Read::Thin(_))
+                    && features::value(feature, "operationType") == Some("NEW")
+                    && matches!(
+                        feature.get("featureType").and_then(Value::as_str),
+                        Some("extrude" | "revolve" | "sweep")
+                    )
             })
             .cloned()
             .collect();
@@ -1129,13 +1080,13 @@ fn studio_in(
         // A source with neither key does not state suppression (§5.10).
         if let (Ok(suppressed), true) = (suppressed, suppression_stated(feature)) {
             row["suppressed"] = json!(suppressed);
+            source.suppressed = Some(suppressed);
         }
         if let Err(reason) = push(&mut model.ir.model.features, row) {
             model.ir.model.feature_result_topologies.truncate(results);
             let mut tail = report.notes.split_off(note_start);
             tail.retain(|note| {
                 !OnshapeLossCode::SketchPlaneAssumed.matches(note)
-                    && !OnshapeLossCode::ThinModelNotSupported.matches(note)
                     && !OnshapeLossCode::ThinNotSupported.matches(note)
             });
             report.notes.extend(tail);
@@ -1146,9 +1097,16 @@ fn studio_in(
                 format!("{reason}; omitted the feature"),
             );
         } else {
-            history.results.extend(result);
-            history.features.insert(feature_id.clone(), plane);
-            sources.insert(feature_id, source);
+            history
+                .results
+                .extend(result.map(|bodies| history::ResultBodies {
+                    feature: feature_id.clone(),
+                    bodies,
+                }));
+            history.features.insert(feature_id, plane);
+            source.read = read;
+            source.outputs = outputs;
+            sources.features.push(source);
         }
     }
     project_design(
@@ -1200,22 +1158,29 @@ fn project_design(
         },
     )?;
     let stated = !ir.design.features.is_empty();
-    for note in &mut report.notes {
-        if !OnshapeLossCode::ThinModelNotSupported.matches(note) {
+    for source in &sources.features {
+        if !matches!(source.read, design::Read::Thin(_)) {
             continue;
         }
         let reason = if stated {
             refused
                 .iter()
-                .find(|(name, _)| note.message.ends_with(&format!("; subject: {name}")))
+                .find(|(id, _)| *id == source.id)
                 .map(|(_, reason)| reason.as_str())
         } else {
             Some("the design layer is not stated")
         };
-        if let Some(reason) = reason {
-            *note = OnshapeLossCode::ThinNotSupported.note(format!(
-                "{reason}; thin construction retains its native model operation"
-            ));
+        match reason {
+            Some(reason) => report.push_coded(
+                &source.name,
+                OnshapeLossCode::ThinNotSupported,
+                format!("{reason}; thin construction retains its native model operation"),
+            ),
+            None => report.push_coded(
+                &source.name,
+                OnshapeLossCode::ThinModelNotSupported,
+                "model construction retains the native thin operation; design construction carries the proved wall operands",
+            ),
         }
     }
     Ok(())

@@ -45,6 +45,74 @@ fn parameter_loss(result: &cadmpeg_ir::codec::DecodeResult, key: &str, subject: 
     })
 }
 
+/// Whether the design feature is marked as stated in part.
+fn unstated(result: &cadmpeg_ir::codec::DecodeResult, native: &str) -> bool {
+    let id = id("feature", native);
+    result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str() == id)
+        .unwrap_or_else(|| panic!("{native} has no design feature"))
+        .unstated
+        .is_some()
+}
+
+#[test]
+fn a_fallback_operation_states_the_stored_parameters() {
+    let bytes = part_studio("plate-fillet", |document| {
+        document["features"][1] = feature(
+            "Plate",
+            "extrude",
+            json!([
+                {"parameterId":"bodyType","value":"UNKNOWN"},
+                {"parameterId":"depth","expression":"5 mm"},
+                {"parameterId":"hasDraft","value":false}
+            ]),
+        );
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Plate");
+    assert_eq!(
+        crate::test_support::review::family(&operation),
+        Some("extrude")
+    );
+    assert_eq!(
+        operation["value"]["native_options"],
+        json!({
+            "onshape:bodyType":{"kind":"text","value":{"kind":"literal","value":"UNKNOWN"}},
+            "onshape:depth":{"kind":"text","value":{"kind":"literal","value":"5 mm"}},
+            "onshape:hasDraft":{"kind":"bool","value":{"kind":"literal","value":false}}
+        })
+    );
+    assert!(!unstated(&result, "Plate"));
+    let (read_back, _) = cadir_round_trip(&result);
+    assert_eq!(design_operation(&read_back, "Plate"), operation);
+    validate(result);
+}
+
+#[test]
+fn a_feature_refused_for_one_parameter_has_one_loss_for_it() {
+    let bytes = part_studio("plate-fillet", |document| {
+        rows(&mut document["features"][1]).push(json!({"parameterId":"depth","expression":"5 mm"}));
+    });
+    let result = decode(&bytes);
+    assert_eq!(
+        crate::test_support::review::family(&design_operation(result.ir(), "Plate")),
+        Some("extrude")
+    );
+    let about: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.message.ends_with("; subject: Plate"))
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert!(about.len() == 1, "{about:?}");
+    validate(result);
+}
+
 #[test]
 fn boolean_scope_keeps_selected_targets_without_a_false_loss() {
     for (fixture, subject) in [("plate-fillet", "Plate"), ("revolve", "Ring")] {
@@ -266,6 +334,7 @@ fn chamfer_angle_measure_and_per_edge_override_come_from_its_parameters() {
             parameter_loss(&result, "chamferMethod", "Corner bevel"),
             measure == "APEX_RANGE"
         );
+        assert!(!unstated(&result, "Corner bevel"));
         assert!(result
             .report()
             .losses
@@ -778,6 +847,7 @@ fn accounting_reports_a_formula_that_evaluates_to_a_flat_drill_bottom() {
         "{operation}"
     );
     assert!(parameter_loss(&result, "tipAngle", "Tapped"));
+    assert!(!unstated(&result, "Tapped"));
     validate(result);
 }
 

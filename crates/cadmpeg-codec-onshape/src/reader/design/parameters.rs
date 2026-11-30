@@ -41,14 +41,20 @@ pub(super) fn project(
     sources: &Sources<'_>,
 ) -> (Vec<DesignParameter>, Vec<ParameterId>) {
     let assignments: Vec<Parameter> = sources
-        .values()
+        .features
+        .iter()
         .filter_map(|source| assignment(source, parameters))
         .collect();
     let (variables, barriers) = variables(sources, parameters, &assignments);
     let mut texts = Vec::new();
     let projected = parameters
         .iter()
-        .chain(sources.values().flat_map(|source| &source.parameters))
+        .chain(
+            sources
+                .features
+                .iter()
+                .flat_map(|source| &source.parameters),
+        )
         .chain(&assignments)
         .map(|parameter| {
             let feature = parameter.row.feature;
@@ -223,27 +229,27 @@ fn variables<'a>(
         .collect();
     let mut bindings = Bindings::new();
     let mut barriers = Vec::new();
-    for source in sources
-        .values()
+    let records = sources
+        .features
+        .iter()
         .filter(|source| source.kind() == Some("assignVariable"))
-    {
-        if super::super::suppression(source.record) != Ok(false) {
+        .map(|source| (source.ordinal, source.record))
+        .chain(sources.unidentified.iter().copied());
+    for (ordinal, record) in records {
+        if super::super::suppression(record) != Ok(false) {
             continue;
         }
-        let Some(name) = source.tag("name").filter(|name| !name.trim().is_empty()) else {
-            barriers.push(source.ordinal);
+        let Some(name) = features::value(record, "name").filter(|name| !name.trim().is_empty())
+        else {
+            barriers.push(ordinal);
             continue;
         };
-        let binding = source
-            .record
+        let binding = record
             .get("featureId")
             .and_then(Value::as_str)
             .and_then(|feature| by_id.get(id("parameter", feature).as_str()))
             .map(|parameter| (&parameter.id, parameter.dimension));
-        bindings
-            .entry(name)
-            .or_default()
-            .push((source.ordinal, binding));
+        bindings.entry(name).or_default().push((ordinal, binding));
     }
     for bindings in bindings.values_mut() {
         bindings.sort_unstable_by_key(|(ordinal, _)| *ordinal);

@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::json;
 use serde_json::Value;
 
+use cadmpeg_ir::sketches::SketchId;
+
 use super::intersection::ROUNDOFF_FACTOR;
+use super::selection::Profile;
 use super::sketch::{self, SolvedSketch};
 use super::{id, query, rows, text, topology, Mapping};
 const WORK_LIMIT: usize = 1_000_000;
@@ -151,13 +154,13 @@ fn kind(query: &Value, entity: &str, query_type: &str) -> Mapping<()> {
     Ok(())
 }
 
-pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mapping<Value> {
+pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mapping<Profile> {
     let sketches = inputs.sketches.borrow();
     let mut recovery = inputs
         .regions
         .try_borrow_mut()
         .map_err(|_| "the sketch-region recovery state is already in use")?;
-    let mut sketch = None;
+    let mut sketch: Option<SketchId> = None;
     let mut regions = Vec::new();
     let mut picks = BTreeSet::new();
     for source in queries {
@@ -183,10 +186,10 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         let Some(solved) = sketch::find(&sketches, &sketch_id) else {
             return Err("the selected sketch has no resolved geometry and plane".into());
         };
-        if sketch.as_ref().is_some_and(|s| s != &sketch_id) {
+        if sketch.as_ref().is_some_and(|s| *s != solved.id) {
             return Err("regions from multiple sketches are not supported yet".into());
         }
-        sketch = Some(sketch_id.clone());
+        sketch = Some(solved.id.clone());
         let [disambiguation] = rows(&resolved, "disambiguationData")? else {
             return Err("the sketch region has no unique boundary disambiguation".into());
         };
@@ -280,16 +283,20 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         }
         regions.push(region);
     }
-    Ok(
-        json!({"kind": "sketch_regions", "value": {"sketch": sketch.ok_or("the sketch-region selection is empty")?, "regions": regions}}),
-    )
+    Ok(Profile::Regions {
+        sketch: sketch.ok_or("the sketch-region selection is empty")?,
+        regions,
+    })
 }
 
 /// The regions `qSketchRegion(sketch, true)` selects: every region not contained in another
 /// region, each with the loops directly inside it as holes. The whole sketch when no loop is
 /// contained. Two crossing loops keep the whole sketch; crossing loops among three or more, and
 /// loops nested more than one level, are refused.
-pub(super) fn filtered_profile(sketch: &str, inputs: &topology::Inputs<'_>) -> Mapping<Value> {
+pub(super) fn filtered_profile(
+    sketch: &SketchId,
+    inputs: &topology::Inputs<'_>,
+) -> Mapping<Profile> {
     let sketches = inputs.sketches.borrow();
     let mut recovery = inputs
         .regions
@@ -297,8 +304,8 @@ pub(super) fn filtered_profile(sketch: &str, inputs: &topology::Inputs<'_>) -> M
         .map_err(|_| "the sketch-region recovery state is already in use")?;
     let Recovery { budget, loops } = &mut *recovery;
     let topology = loops
-        .entry(sketch.to_owned())
-        .or_insert_with(|| source_loops(sketch, &sketches, budget))
+        .entry(sketch.as_str().to_owned())
+        .or_insert_with(|| source_loops(sketch.as_str(), &sketches, budget))
         .as_ref()
         .map_err(Clone::clone)?;
     if topology.open.is_empty() {
@@ -306,7 +313,7 @@ pub(super) fn filtered_profile(sketch: &str, inputs: &topology::Inputs<'_>) -> M
             if has_exterior_vertex(first, second, budget)?
                 && has_exterior_vertex(second, first, budget)?
             {
-                return Ok(json!({"kind":"sketch", "value":sketch}));
+                return Ok(Profile::Sketch(sketch.clone()));
             }
         }
     }
@@ -336,7 +343,7 @@ pub(super) fn filtered_profile(sketch: &str, inputs: &topology::Inputs<'_>) -> M
         );
     }
     if containers.iter().all(Vec::is_empty) {
-        return Ok(json!({"kind":"sketch", "value":sketch}));
+        return Ok(Profile::Sketch(sketch.clone()));
     }
     for edge in &topology.open {
         if !isolated(edge, topology, budget)? {
@@ -365,7 +372,10 @@ pub(super) fn filtered_profile(sketch: &str, inputs: &topology::Inputs<'_>) -> M
             json!({"kind":"trimmed", "outer_boundary":outer.oriented(true)?, "hole_boundaries":holes}),
         );
     }
-    Ok(json!({"kind":"sketch_regions", "value":{"sketch":sketch, "regions":regions}}))
+    Ok(Profile::Regions {
+        sketch: sketch.clone(),
+        regions,
+    })
 }
 
 fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {

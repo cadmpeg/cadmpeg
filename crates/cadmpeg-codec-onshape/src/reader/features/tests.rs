@@ -36,15 +36,22 @@ fn sketch_selections_sort_entities_and_sweep_selections_keep_source_order() {
         relations: Vec::new(),
         unread: false,
     }];
+    let ids = |selected: &Entities| -> Vec<String> {
+        selected
+            .entities
+            .iter()
+            .map(|entity| entity.as_str().to_owned())
+            .collect()
+    };
     let sorted = sketch_entities(&queries, &sketches, "EDGE").unwrap();
     assert_eq!(
-        sorted["value"]["entities"],
-        json!([id("entity", "path/a"), id("entity", "path/z")])
+        ids(&sorted),
+        [id("entity", "path/a"), id("entity", "path/z")]
     );
-    let source = sketch_entities_in_order(&queries, &sketches, "EDGE", true).unwrap();
+    let source = sketch_entities_in_order(&queries, &sketches, "EDGE").unwrap();
     assert_eq!(
-        source["value"]["entities"],
-        json!([id("entity", "path/z"), id("entity", "path/a")])
+        ids(&source),
+        [id("entity", "path/z"), id("entity", "path/a")]
     );
 }
 

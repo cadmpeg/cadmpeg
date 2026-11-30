@@ -253,6 +253,14 @@ fn selected_parts(feature: &Value) -> Mapping<BTreeSet<&str>> {
     Ok(selected)
 }
 
+/// The bodies a derived feature inserts and the studio they come from.
+pub(super) struct Captured {
+    /// The identities of the bodies in the stored states.
+    pub(super) bodies: Vec<String>,
+    /// The referenced studio.
+    pub(super) payload: String,
+}
+
 /// Read the referenced studio of a derived feature and capture it as one payload.
 pub(super) fn map(
     session: &mut Session<'_, '_>,
@@ -262,7 +270,7 @@ pub(super) fn map(
     folder: &str,
     depth: usize,
     report: &mut Report,
-) -> Result<String, Failure> {
+) -> Result<Captured, Failure> {
     if feature
         .get("namespace")
         .and_then(Value::as_str)
@@ -395,6 +403,7 @@ pub(super) fn map(
         }
         _ => None,
     };
+    let mut captured = Vec::new();
     let mut bodies = Vec::new();
     let mut names = BTreeSet::new();
     for body in &source.ir.geometry.bodies {
@@ -414,7 +423,9 @@ pub(super) fn map(
         if !names.insert(name) {
             return Err("referenced body names are not unique".into());
         }
-        bodies.push(json!({"id": id("body", native), "name": name}));
+        let body = id("body", native);
+        bodies.push(json!({"id": body, "name": name}));
+        captured.push(body);
     }
     let named;
     let ir = match (sole_name, source.ir.geometry.bodies.as_slice()) {
@@ -442,7 +453,10 @@ pub(super) fn map(
         cadmpeg_core::decode::u64_from_index(payload.len()),
         "retain Onshape design reference",
     )?;
-    Ok(payload)
+    Ok(Captured {
+        bodies: captured,
+        payload,
+    })
 }
 
 pub(super) struct BooleanBody<'a> {

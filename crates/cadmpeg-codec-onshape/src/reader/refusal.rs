@@ -13,7 +13,6 @@ pub(crate) enum Control {
     SecondDirectionDraft,
     SweepBoolean,
     SweepProfile,
-    SweepTwist,
     SweepScale,
 }
 
@@ -39,6 +38,8 @@ pub(crate) enum Cause {
     PathBudget,
     /// A control of a shell outside the stored and specified forms.
     ShellForm,
+    /// The sense of a negative revolve angle.
+    NegativeAngle,
     /// A stored form with no decoder.
     Form,
     Other,

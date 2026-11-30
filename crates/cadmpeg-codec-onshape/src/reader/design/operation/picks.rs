@@ -7,6 +7,7 @@
 //! derived Boolean selects is a `Native` pick within the feature that made
 //! it, named by its local id.
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
@@ -14,13 +15,14 @@ use cadmpeg_ir::design::selection::{
     Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::profiles::{PathRef, PlanarProfileRef, SketchProfileRegion};
+use cadmpeg_ir::features::profiles::SketchProfileRegion;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::Context;
 use crate::reader::derived::BooleanBody;
 use crate::reader::design::Source;
 use crate::reader::refusal::Reading;
+use crate::reader::selection::{Entities, Profile};
 use crate::reader::topology::{EdgeSample, InputState};
 use crate::reader::{features, query, rows};
 
@@ -57,6 +59,9 @@ pub(super) fn native(id: &str, within: Option<NativeOwner>) -> Mapping<Picked> {
     Ok(picked)
 }
 
+/// The remark of a query list whose ids are not all read.
+pub(super) const UNREADABLE: &str = "contains a query with no readable deterministic ids";
+
 /// The explicit ids in the query list, in source order.
 pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
     let mut ids = Vec::new();
@@ -71,9 +76,7 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a
         }
     }
     if partial {
-        source
-            .usage
-            .partial(key, "contains a query with no readable deterministic ids");
+        source.usage.partial(key, UNREADABLE);
     } else {
         source.usage.account(&[key]);
     }
@@ -177,15 +180,10 @@ pub(super) fn bodies<O: MemberOrder>(values: &[BooleanBody<'_>]) -> Mapping<Sele
 
 /// The profile `profile`: a whole sketch, regions of a sketch, or sketch
 /// entities, of a sketch the design states earlier in the timeline.
-pub(super) fn profile(
-    profile: &PlanarProfileRef,
-    context: &Context<'_, '_>,
-) -> Mapping<OrderedSelection> {
+pub(super) fn profile(profile: &Profile, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
     let (sketch, picks) = match profile {
-        PlanarProfileRef::Sketch(sketch) => {
-            (sketch, vec![pick(PickTarget::Sketch(sketch.clone()))])
-        }
-        PlanarProfileRef::SketchEntities { sketch, entities } => (
+        Profile::Sketch(sketch) => (sketch, vec![pick(PickTarget::Sketch(sketch.clone()))]),
+        Profile::Entities(Entities { sketch, entities }) => (
             sketch,
             entities
                 .iter()
@@ -198,7 +196,7 @@ pub(super) fn profile(
                 })
                 .collect::<Mapping<_>>()?,
         ),
-        PlanarProfileRef::SketchRegions { sketch, regions } => {
+        Profile::Regions { sketch, regions } => {
             let sketches = context.topology.sketches.borrow();
             let solved = super::super::super::sketch::find(&sketches, sketch.as_str())
                 .ok_or("the profile sketch is missing")?;
@@ -210,14 +208,14 @@ pub(super) fn profile(
             let picks = regions
                 .iter()
                 .map(|region| {
-                    let SketchProfileRegion::Trimmed {
+                    let Ok(SketchProfileRegion::Trimmed {
                         outer_boundary,
                         hole_boundaries,
-                    } = region
+                    }) = json::from_value(region.clone())
                     else {
                         return Err("the profile region is no trimmed region");
                     };
-                    let region = arrangement.region(outer_boundary, hole_boundaries)?;
+                    let region = arrangement.region(&outer_boundary, &hole_boundaries)?;
                     if region
                         .outer
                         .iter()
@@ -234,20 +232,16 @@ pub(super) fn profile(
                 .collect::<Mapping<_>>()?;
             (sketch, picks)
         }
-        _ => return Err("the profile is no sketch, sketch regions, or sketch entities"),
     };
     stated_before(sketch.as_str(), context)?;
     selection(picks)
 }
 
 /// The sketch curves of the path `path`, in path order.
-pub(super) fn path(path: &PathRef, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
-    let PathRef::SketchCurves { sketch, curves } = path else {
-        return Err("the path is no chain of sketch curves");
-    };
-    stated_before(sketch.as_str(), context)?;
+pub(super) fn path(path: &Entities, context: &Context<'_, '_>) -> Mapping<OrderedSelection> {
+    stated_before(path.sketch.as_str(), context)?;
     selection(
-        curves
+        path.entities
             .iter()
             .map(|curve| {
                 context
