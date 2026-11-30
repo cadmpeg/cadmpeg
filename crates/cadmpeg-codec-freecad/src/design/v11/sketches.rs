@@ -106,8 +106,13 @@ pub(crate) struct StoredEntity {
 pub(crate) struct StoredConstraint {
     /// The constraint's id.
     pub(crate) id: SketchConstraintId,
-    /// The `Type` code.
+    /// The `Type` code. Absent when the attribute is missing or not an integer.
     pub(crate) code: Option<i64>,
+    /// `Type` was present and not an integer. The arena's native kind is then
+    /// `malformed_type` rather than `missing_type`.
+    pub(crate) type_malformed: bool,
+    /// `IsDriving`, as the constraint stores it.
+    pub(crate) driving: Option<bool>,
     /// The set operands, in stored order.
     pub(crate) operands: Vec<StoredOperand>,
     /// The parameter that holds the constraint's `Value`.
