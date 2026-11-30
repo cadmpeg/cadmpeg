@@ -150,11 +150,12 @@ fn compose(
         );
     }
 
+    let mut followed = derives::resolve(ctx, session)?;
     let (merged, instance_scopes, joint_roots) = merge::merge_archive(
         ctx,
         session,
         members,
-        (operation_poses, &mut scene_sources),
+        (operation_poses, &mut scene_sources, &mut followed),
         &mut ir,
         &mut report,
         &mut fidelity,
@@ -169,7 +170,6 @@ fn compose(
     report.notes.push(format!(
         "merged {merged} external occurrence(s) from the f3z archive"
     ));
-    let followed = derives::resolve(ctx, session)?;
     combine_tools::bind(ctx, &mut ir, &mut report.losses)?;
     crate::scene::bind(
         ctx,

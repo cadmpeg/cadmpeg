@@ -1894,7 +1894,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The F3Z reader links the stored feature of a derive scope to the external definition of its source member and removes `feature.derived-base-unresolved` for it. A derive scope whose feature does not project as a stored feature stays native and keeps the loss. The decoder projects the derived base scopes that name one owner as one feature at the owner's timeline position when the owner is a timeline item that no scope occupies and no other feature claims, no scope of the group holds its own timeline position, the scopes' history states chain, and no derived base scope without an owner reference continues or precedes the chain. The feature lists the group's record indices in its `derived_base_scopes` source property. A one-body source-pair scope that takes its owner's timeline position and has a captured result body projects as a Base Feature over that body and reports `feature.stored-bodies-recipe-absent`. Its local frame and mirror plane remain unresolved. Unresolved derived base operations remain native or retain a stored result snapshot with `feature.derived-base-unresolved`. Component context bindings identify the result owners of such scopes. The source-body and source-frame joins require the derivation references independently of those owner bindings.
+**Note.** The F3Z reader reads each followed source member as a definition that no occurrence places, and links the stored feature of a derive scope to it and removes `feature.derived-base-unresolved` for it. A derive scope whose feature does not project as a stored feature stays native and keeps the loss. The decoder projects the derived base scopes that name one owner as one feature at the owner's timeline position when the owner is a timeline item that no scope occupies and no other feature claims, no scope of the group holds its own timeline position, the scopes' history states chain, and no derived base scope without an owner reference continues or precedes the chain. The feature lists the group's record indices in its `derived_base_scopes` source property. A one-body source-pair scope that takes its owner's timeline position and has a captured result body projects as a Base Feature over that body and reports `feature.stored-bodies-recipe-absent`. Its local frame and mirror plane remain unresolved. Unresolved derived base operations remain native or retain a stored result snapshot with `feature.derived-base-unresolved`. Component context bindings identify the result owners of such scopes. The source-body and source-frame joins require the derivation references independently of those owner bindings.
 
 ### DR-552. Sphere frame assumptions and unresolved placement references
 
@@ -4341,7 +4341,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The F3Z reader follows the derive to the source member and does not pair elements.
+**Note.** The F3Z reader follows the derive to the source member and does not pair elements. The link states no source selection of bodies.
 
 ### DR-1171. Derive update state
 

@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::selection::DefinitionRef;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use serde::Deserialize;
@@ -26,21 +27,37 @@ struct Document {
     sources: Vec<String>,
 }
 
-/// One derive record of the model root and the archive member it names.
-pub(super) struct FollowedDerive {
-    derive: DesignExternalDerive,
-    /// Archive member of the source document.
-    path: String,
-    /// Edges `(deriving member, source member)` the source document reaches
-    /// through its own derive records.
-    chain: Vec<(String, String)>,
-}
-
-/// The derive records of the model root that resolve to archive members.
+/// The derive records of the model root and of the members it reaches through
+/// derives, with the archive member each names.
 #[derive(Default)]
 pub(super) struct Followed {
-    derives: Vec<FollowedDerive>,
-    documents: BTreeMap<String, ExternalDocument>,
+    /// The model root's member path.
+    root: String,
+    /// The derive records of each member that holds one, with the target
+    /// member of each, by member path.
+    documents: BTreeMap<String, Vec<(DesignExternalDerive, String)>>,
+    /// The identity of each followed source member.
+    identities: BTreeMap<String, ExternalDocument>,
+    /// The definition and placement scope of each source member that the
+    /// merge read.
+    merged: BTreeMap<String, (ProductDefinitionId, String)>,
+}
+
+impl Followed {
+    /// The followed source members, in path order.
+    pub(super) fn member_paths(&self) -> Vec<String> {
+        self.identities.keys().cloned().collect()
+    }
+
+    /// Records the definition and scope the merge gave the member `path`.
+    pub(super) fn record_merged(
+        &mut self,
+        path: &str,
+        definition: ProductDefinitionId,
+        scope: String,
+    ) {
+        self.merged.insert(path.to_owned(), (definition, scope));
+    }
 }
 
 /// A scope row of the Design stream, as far as the join reads it.
@@ -106,88 +123,123 @@ fn locate(
     Ok(None)
 }
 
-/// Resolves each derive record of the model root to the archive member that
-/// holds its source document, and that member's own derive sources in turn.
+/// Resolves each derive record of the model root, and of each member it
+/// reaches, to the archive member that holds its source document.
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
 ) -> Result<Followed, CodecError> {
-    let mut followed = Followed::default();
-    let Some(root) = read_document(ctx, session, &session.model_root)? else {
-        return Ok(followed);
+    let root = session.model_root.clone();
+    let mut followed = Followed {
+        root: root.clone(),
+        ..Followed::default()
     };
     let mut cache = BTreeMap::new();
-    for derive in &root.derives {
-        let Some(path) = locate(
-            ctx,
-            session,
-            &mut cache,
-            &root.sources,
-            &derive.source_asset_guid,
-        )?
-        else {
-            continue;
+    let document = read_document(ctx, session, &root)?;
+    cache.insert(root.clone(), document);
+    let mut visited = BTreeSet::from([root.clone()]);
+    let mut pending = vec![root];
+    while let Some(from) = pending.pop() {
+        let (derives, sources) = match cache.get(&from).and_then(Option::as_ref) {
+            Some(document) => (document.derives.clone(), document.sources.clone()),
+            None => continue,
         };
-        let mut visited = BTreeSet::from([session.model_root.clone(), path.clone()]);
-        let mut pending = vec![path.clone()];
-        let mut chain = Vec::new();
-        while let Some(from) = pending.pop() {
-            let (derives, sources) = match cache.get(&from).and_then(Option::as_ref) {
-                Some(document) => (document.derives.clone(), document.sources.clone()),
-                None => continue,
+        for derive in derives {
+            let Some(to) = locate(
+                ctx,
+                session,
+                &mut cache,
+                &sources,
+                &derive.source_asset_guid,
+            )?
+            else {
+                continue;
             };
-            for next in &derives {
-                let Some(to) = locate(ctx, session, &mut cache, &sources, &next.source_asset_guid)?
-                else {
-                    continue;
-                };
-                if visited.insert(to.clone()) {
-                    chain.push((from.clone(), to.clone()));
-                    pending.push(to);
-                }
+            followed
+                .documents
+                .entry(from.clone())
+                .or_default()
+                .push((derive, to.clone()));
+            if visited.insert(to.clone()) {
+                let identity = session.document_identity(&to).cloned().unwrap_or_default();
+                followed.identities.insert(
+                    to.clone(),
+                    ExternalDocument {
+                        path: NonBlankString::new(to.as_str()),
+                        ..identity
+                    },
+                );
+                pending.push(to);
             }
         }
-        let members = std::iter::once(&path).chain(chain.iter().map(|(_, to)| to));
-        for member in members {
-            let identity = session
-                .document_identity(member)
-                .cloned()
-                .unwrap_or_default();
-            followed.documents.insert(
-                member.clone(),
-                ExternalDocument {
-                    path: NonBlankString::new(member.as_str()),
-                    ..identity
-                },
-            );
-        }
-        followed.derives.push(FollowedDerive {
-            derive: derive.clone(),
-            path,
-            chain,
-        });
     }
     Ok(followed)
 }
 
+/// The derive scopes of the Design streams by the placement scope of their
+/// member (`None` for the root) and record index.
 fn scope_ids(
     ctx: &DecodeContext<'_>,
     ir: &cadmpeg_ir::CadIr,
-) -> Result<BTreeMap<u64, String>, CodecError> {
+) -> Result<BTreeMap<Option<String>, BTreeMap<u64, String>>, CodecError> {
+    let mut scopes = BTreeMap::<Option<String>, BTreeMap<u64, String>>::new();
     let Some(namespace) = ir.native.namespace("f3d") else {
-        return Ok(BTreeMap::new());
+        return Ok(scopes);
     };
     let rows: Vec<ScopeRow> = namespace
         .arena_as_for_decode(ctx, "design_parameter_scopes")
         .map_err(CodecError::from)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| (row.record_index, row.id))
-        .collect())
+    for row in rows {
+        let member = crate::ids::member_key(&row.id).map(str::to_owned);
+        scopes
+            .entry(member)
+            .or_default()
+            .insert(row.record_index, row.id);
+    }
+    Ok(scopes)
 }
 
-/// Gives each followed source an external definition and links the stored
-/// feature of each derive scope to it.
+/// Gives each stored feature of `features` whose native record is in `wanted`
+/// a link to `definition`, and returns the native records it linked.
+fn link_features(
+    features: &mut [Feature],
+    wanted: &[&String],
+    definition: &ProductDefinitionId,
+) -> Vec<String> {
+    let mut linked = Vec::new();
+    for feature in features {
+        let Some(native_ref) = feature.native_ref.clone() else {
+            continue;
+        };
+        if !wanted.iter().any(|scope| **scope == native_ref) {
+            continue;
+        }
+        let FeatureOperation::Stored { origin, .. } = &mut feature.definition.operation else {
+            continue;
+        };
+        if !matches!(origin, StoredOrigin::Base {}) {
+            continue;
+        }
+        *origin = StoredOrigin::Linked(Box::new(Link {
+            source: None,
+            document: Some(DefinitionRef {
+                definition: definition.clone(),
+                configuration: None,
+            }),
+            transform: None,
+            scale: None,
+            associative: Some(true),
+            state: None,
+            native_ref: Some(native_ref.clone()),
+        }));
+        linked.push(native_ref);
+    }
+    linked
+}
+
+/// Gives each followed source member that the merge did not read an external
+/// definition, and links the stored feature of each derive scope to the
+/// definition of its source member.
 pub(super) fn apply(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
@@ -195,11 +247,15 @@ pub(super) fn apply(
     losses: &mut Vec<LossNote>,
     notes: &mut Vec<String>,
 ) -> Result<(), CodecError> {
-    if followed.derives.is_empty() {
+    if followed.documents.is_empty() {
         return Ok(());
     }
     let mut definitions = BTreeMap::new();
-    for (path, document) in &followed.documents {
+    for (path, document) in &followed.identities {
+        if let Some((definition, _)) = followed.merged.get(path) {
+            definitions.insert(path.clone(), definition.clone());
+            continue;
+        }
         let id = crate::xref::document_definition_id(path);
         if !ir
             .model
@@ -216,69 +272,54 @@ pub(super) fn apply(
         definitions.insert(path.clone(), id);
     }
     let scopes = scope_ids(ctx, ir)?;
-    for item in &followed.derives {
-        let Some(definition) = definitions.get(&item.path) else {
-            continue;
+    for (from, derives) in &followed.documents {
+        let member = if *from == followed.root {
+            Some(None)
+        } else {
+            followed
+                .merged
+                .get(from)
+                .map(|(_, scope)| Some(scope.clone()))
         };
-        let wanted = item
-            .derive
-            .scope_records
-            .iter()
-            .filter_map(|record| scopes.get(record))
-            .collect::<Vec<_>>();
-        let mut linked = 0usize;
-        for feature in &mut ir.design.features {
-            let Some(native_ref) = feature.native_ref.clone() else {
+        let rows = member.and_then(|member| scopes.get(&member));
+        for (derive, to) in derives {
+            let Some(definition) = definitions.get(to) else {
                 continue;
             };
-            if !wanted.iter().any(|scope| **scope == native_ref) {
-                continue;
+            let wanted = rows
+                .map(|rows| {
+                    derive
+                        .scope_records
+                        .iter()
+                        .filter_map(|record| rows.get(record))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let linked = link_features(&mut ir.design.features, &wanted, definition);
+            for native_ref in &linked {
+                losses.retain(|loss| {
+                    loss.code != F3dLossCode::FeatureDerivedBaseUnresolved.kind()
+                        || !loss.message.contains(native_ref.as_str())
+                });
             }
-            let FeatureOperation::Stored { origin, .. } = &mut feature.definition.operation else {
-                continue;
-            };
-            if !matches!(origin, StoredOrigin::Base {}) {
-                continue;
-            }
-            *origin = StoredOrigin::Linked(Box::new(Link {
-                source: None,
-                document: Some(DefinitionRef {
-                    definition: definition.clone(),
-                    configuration: None,
-                }),
-                transform: None,
-                scale: None,
-                associative: Some(true),
-                state: None,
-                native_ref: Some(native_ref.clone()),
-            }));
-            linked += 1;
-            losses.retain(|loss| {
-                loss.code != F3dLossCode::FeatureDerivedBaseUnresolved.kind()
-                    || !loss.message.starts_with(native_ref.as_str())
-            });
+            notes.push(format!(
+                "derive record {} ({}) of {from} follows member {to} ({}): {} result entit(ies), {} source element(s), {} stored feature(s) linked, source {}",
+                derive.record_index,
+                derive.derived_name,
+                derive.source_name,
+                derive.result_count,
+                derive.source_count,
+                linked.len(),
+                if followed.merged.contains_key(to) {
+                    "merged"
+                } else {
+                    "external"
+                }
+            ));
         }
-        let chain = item
-            .chain
-            .iter()
-            .map(|(from, to)| format!("{from} -> {to}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        notes.push(format!(
-            "derive record {} ({}) follows member {} ({}): {} result entit(ies), {} source element(s), {} stored feature(s) linked{}",
-            item.derive.record_index,
-            item.derive.derived_name,
-            item.path,
-            item.derive.source_name,
-            item.derive.result_count,
-            item.derive.source_count,
-            linked,
-            if chain.is_empty() {
-                String::new()
-            } else {
-                format!("; derive chain {chain}")
-            }
-        ));
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

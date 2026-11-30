@@ -3,6 +3,10 @@
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
 use crate::container::ContainerScan;
+use crate::layout::{
+    external_derive_element as element, external_derive_prefix as prefix,
+    external_derive_result as result,
+};
 use crate::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
@@ -23,20 +27,10 @@ const KIND_UNITS: u32 = 15;
 /// Bytes of the indexed header: the three-digit LP-ASCII class tag and the u32
 /// record index.
 const HEADER_LEN: usize = 11;
-/// Offset of the marker byte `1` that precedes the result count.
-const MARKER: usize = 19;
-/// Offset of the u32 result count.
-const RESULT_COUNT: usize = 20;
-/// Offset of the first result element.
-const RESULTS: usize = 24;
-/// Bytes of one result element: marker, u64 target, two zero bytes, u32 flag.
-const RESULT_LEN: usize = 15;
 /// Largest distance from the end of the result run to the source asset GUID.
 const ASSET_SEARCH: usize = 16;
 /// Characters of a GUID text.
 const GUID_CHARS: usize = 36;
-/// Bytes of one cross-document typed reference element.
-const EXTERNAL_LEN: usize = 59;
 /// Bytes between the kind string and the derived name.
 const NAME_GAP: usize = 8;
 
@@ -113,20 +107,23 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
         || !tag.bytes().all(|byte| byte.is_ascii_digit())
         || after_tag.checked_add(4)? != HEADER_LEN
         || View::u32_le_at(frame, after_tag)? != record_index
-        || frame.get(HEADER_LEN..MARKER)?.iter().any(|byte| *byte != 0)
-        || *frame.get(MARKER)? != 1
+        || frame
+            .get(HEADER_LEN..prefix::RESULT_MARKER)?
+            .iter()
+            .any(|byte| *byte != 0)
+        || *frame.get(prefix::RESULT_MARKER)? != prefix::RESULT_MARKER_VALUE
     {
         return None;
     }
-    let count = usize::try_from(View::u32_le_at(frame, RESULT_COUNT)?).ok()?;
-    let mut at = RESULTS;
+    let count = usize::try_from(View::u32_le_at(frame, prefix::RESULT_COUNT)?).ok()?;
+    let mut at = prefix::LEN;
     for _ in 0..count {
-        let end = at.checked_add(RESULT_LEN)?;
-        let element = frame.get(at..end)?;
-        if element.first() != Some(&1) || element.get(9..11)? != [0, 0] {
+        let end = at.checked_add(result::LEN)?;
+        let slot = frame.get(at..end)?;
+        if slot.get(result::MARKER) != Some(&1) || slot.get(result::ZERO..result::FLAG)? != [0, 0] {
             return None;
         }
-        if View::u64_le_at(frame, at.checked_add(1)?)? == 0 {
+        if View::u64_le_at(frame, at.checked_add(result::TARGET)?)? == 0 {
             return None;
         }
         at = end;
@@ -155,7 +152,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
         }
         if external_element(frame, at).is_some() {
             source_count = source_count.checked_add(1)?;
-            at = at.checked_add(EXTERNAL_LEN)?;
+            at = at.checked_add(element::LEN)?;
             continue;
         }
         if derived_name.is_none() && View::u32_le_at(frame, at) == Some(KIND_UNITS) {
@@ -193,15 +190,15 @@ fn plain_reference(frame: &[u8], at: usize) -> Option<u64> {
 /// marker one, u64 document key, a zero byte, and an LP-ASCII type GUID.
 fn external_element(frame: &[u8], at: usize) -> Option<((u64, u64, String), usize)> {
     if *frame.get(at)? != 1
-        || *frame.get(at.checked_add(9)?)? != 1
-        || *frame.get(at.checked_add(18)?)? != 0
+        || *frame.get(at.checked_add(element::DOCUMENT_MARKER)?)? != 1
+        || *frame.get(at.checked_add(element::SEPARATOR)?)? != 0
     {
         return None;
     }
-    let target = View::u64_le_at(frame, at.checked_add(1)?)?;
-    let key = View::u64_le_at(frame, at.checked_add(10)?)?;
-    let (type_guid, end) = lp_ascii(frame, at.checked_add(19)?)?;
-    (target != 0 && guid_text(type_guid) && end.checked_sub(at)? == EXTERNAL_LEN)
+    let target = View::u64_le_at(frame, at.checked_add(element::TARGET)?)?;
+    let key = View::u64_le_at(frame, at.checked_add(element::DOCUMENT_KEY)?)?;
+    let (type_guid, end) = lp_ascii(frame, at.checked_add(element::TYPE_GUID)?)?;
+    (target != 0 && guid_text(type_guid) && end.checked_sub(at)? == element::LEN)
         .then(|| ((target, key, type_guid.to_owned()), end))
 }
 

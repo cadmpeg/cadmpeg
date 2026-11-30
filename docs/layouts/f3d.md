@@ -16360,6 +16360,58 @@ Parsed by:
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 
+## `external_derive_prefix`
+
+Spec §1.5 · layout: byte offsets · size: 24 B
+
+Offsets are relative to the primary indexed header of an ExternalDerived record. The counted result elements start at the end of the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 19 | 1 | `result_marker` | `u8` | little | spec | A derive operation is stored as one `ExternalDerived` record · value `1` |
+| 20 | 4 | `result_count` | `u32` | little | spec | A derive operation is stored as one `ExternalDerived` record |
+
+Unstated regions:
+
+- `0..19` (19 B): The indexed header and eight zero bytes precede the result marker.
+
+## `external_derive_result`
+
+Spec §1.5 · layout: byte offsets · size: 15 B
+
+Offsets are relative to the start of one result element.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | Each result element is `u8 1` · value `1` |
+| 1 | 8 | `target` | `u64` | little | spec | Each result element is `u8 1` |
+| 9 | 2 | `zero` | `bytes[2]` | little | spec | Each result element is `u8 1` |
+| 11 | 4 | `flag` | `u32` | little | spec | Each result element is `u8 1` |
+
+## `external_derive_element`
+
+Spec §1.5 · layout: byte offsets · size: 59 B
+
+Offsets are relative to the start of one cross-document typed reference element.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | A cross-document typed reference element follows · value `1` |
+| 1 | 8 | `target` | `u64` | little | spec | A cross-document typed reference element follows |
+| 9 | 1 | `document_marker` | `u8` | little | spec | A cross-document typed reference element follows · value `1` |
+| 10 | 8 | `document_key` | `u64` | little | spec | A cross-document typed reference element follows |
+| 18 | 1 | `separator` | `u8` | little | spec | A cross-document typed reference element follows · value `0` |
+| 19 | ? | `type_guid` | `lp_ascii` | little | spec | A cross-document typed reference element follows |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
