@@ -4747,9 +4747,7 @@
         "model": true
       },
       "source": {
-        "attributes": {
-          "rmfastload_hits": "100"
-        },
+        "attributes": {},
         "identity": {
           "dialects": {
             "extra": [

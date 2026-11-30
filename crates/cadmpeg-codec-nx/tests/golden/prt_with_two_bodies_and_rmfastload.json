@@ -2429,9 +2429,7 @@
         "model": true
       },
       "source": {
-        "attributes": {
-          "rmfastload_hits": "50"
-        },
+        "attributes": {},
         "identity": {
           "dialects": {
             "extra": [
