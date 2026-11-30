@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 design layer of a Creo model: its scope, its regeneration timeline,
-//! one feature per model feature, its parameters, and its sketches.
+//! one feature per feature record, its parameters, and its sketches.
 //!
-//! The projection reads the records the decoder has already built and leaves
-//! them unchanged. A model whose feature list the decoder does not read
-//! states no design records: whether its bodies belong to members minted for
-//! them is under review (interim, errata A1).
+//! The projection reads the feature, section and parameter records of the
+//! decoder. A model whose feature list the decoder does not read states no
+//! design records: whether its bodies belong to members minted for them is
+//! under review (interim, errata A1).
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -6941,10 +6941,11 @@ neither a row nor an operation precedes them, and a curve relation, which
 names no feature, follows them.
 
 A class-926 feature owns the section its row holds. A section no class-926 row
-holds belongs to the one feature whose operation names it as its profile, else
-to the one feature its definition record names. A section that none of these
-places is the sketch of a feature without a name, in the unordered group
-`creo:model:sections#root`.
+holds belongs to the one feature whose operation names it as its profile. Else
+it belongs to the feature its definition record names, where no other
+definition names that feature and its operation names no section. A section
+that none of these places is the sketch of a feature without a name, in the
+unordered group `creo:model:sections#root`.
 
 A native operation has the kind `creo:<schema class>`. Without an established
 class the kind is the family of the stored display name, else `creo:feature`.

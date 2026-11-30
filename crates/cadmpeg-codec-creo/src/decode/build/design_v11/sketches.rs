@@ -129,11 +129,12 @@ impl<'a> Owners<'a> {
             let holder = join
                 .and_then(|join| join.definition.as_ref())
                 .filter(|holder| {
-                    joins
-                        .values()
-                        .filter(|join| join.definition.as_ref() == Some(*holder))
-                        .count()
-                        == 1
+                    !owners.profiles.contains_key(holder)
+                        && joins
+                            .values()
+                            .filter(|join| join.definition.as_ref() == Some(*holder))
+                            .count()
+                            == 1
                         && timeline.iter().any(|record| {
                             record.id == **holder
                                 && !matches!(record.operation, Operation::Sketch(_))
