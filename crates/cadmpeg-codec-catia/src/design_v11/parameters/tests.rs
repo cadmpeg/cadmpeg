@@ -284,7 +284,17 @@ fn a_formula_that_is_one_input_of_another_kind_keeps_its_text() {
     let [input, _] = result.ir().model.parameters.as_slice() else {
         panic!("an input and a formula");
     };
-    let parameters = BTreeMap::from([(&input.id, input)]);
+    let input = crate::formula::record::Parameter {
+        id: input.id.clone(),
+        ordinal: input.ordinal,
+        name: input.name.clone(),
+        expression: input.expression.clone(),
+        value: None,
+        dependencies: Vec::new(),
+        properties: input.properties.clone(),
+        native_ref: input.native_ref.clone(),
+    };
+    let parameters = BTreeMap::from([(&input.id, &input)]);
     for kind in [ValueKind::Boolean, ValueKind::Quantity(Quantity::LENGTH)] {
         assert_eq!(
             super::whole_reference(&reference(&input.id), "#1_", &kind, &parameters),
@@ -359,6 +369,16 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
         .iter()
         .find(|parameter| !parameter.dependencies.is_empty())
         .unwrap();
+    let formula = crate::formula::record::Parameter {
+        id: formula.id.clone(),
+        ordinal: formula.ordinal,
+        name: formula.name.clone(),
+        expression: formula.expression.clone(),
+        value: None,
+        dependencies: formula.dependencies.iter().cloned().collect(),
+        properties: BTreeMap::new(),
+        native_ref: None,
+    };
     let width_id = &parameter(&result, "Width").id;
     let width = reference(width_id);
     let source = |tokens| Expression::Source {
@@ -378,7 +398,7 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
     ];
     for expression in &held {
         assert!(
-            super::dropped_inputs(formula, expression).is_empty(),
+            super::dropped_inputs(&formula, expression).is_empty(),
             "{expression:?}"
         );
     }
@@ -388,7 +408,7 @@ fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
     ];
     for expression in &dropped {
         assert_eq!(
-            super::dropped_inputs(formula, expression),
+            super::dropped_inputs(&formula, expression),
             [width_id],
             "{expression:?}"
         );
