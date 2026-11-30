@@ -22,6 +22,7 @@ mod dialect;
 mod drawing;
 mod drawing_content;
 mod element_map;
+mod facts;
 mod gui;
 mod joint;
 /// Byte-offset constants generated from `docs/layouts/freecad.toml`.
@@ -49,15 +50,12 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::{
     check::{Check, Finding},
     Severity as FindingSeverity,
 };
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
-
-use crate::loss::FreecadLossCode;
 
 /// `FCStd` document codec.
 #[derive(Debug, Default, Clone, Copy)]
@@ -870,8 +868,8 @@ impl CodecBackend for FcstdCodec {
         let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
         let mut geometry_transferred = false;
         let mut stored_sketches = design::v11::sketches::StoredSketches::default();
-        let mut read_extrudes = BTreeMap::new();
-        let mut feature_native_losses = Vec::new();
+        let mut read_features = Vec::new();
+        let mut design_native_losses = Vec::new();
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
         let mut design_beyond_depth = false;
@@ -980,22 +978,17 @@ impl CodecBackend for FcstdCodec {
             namespace.set_arena(ctx, "joints", &joint_records)?;
             let drawings = drawing::transfer(ctx, &graph.objects, &graph.properties)?;
             let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
-            let link_targets = drawing::LinkTargets::new(&drawings, &annotations)?;
+            let link_targets = drawing::LinkTargets::new(&drawings)?;
+            let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);
             transfer_losses.extend(drawing::transfer_neutral(
                 ctx,
                 &mut ir.model,
                 &drawings,
                 &graph.properties,
                 &link_targets,
+                &hosts,
             )?);
             namespace.set_arena(ctx, "drawings", &drawings)?;
-            annotation::transfer_neutral(
-                ctx,
-                &mut ir.model,
-                &annotations,
-                &graph.properties,
-                &link_targets,
-            )?;
             drawing::content::enrich(
                 ctx,
                 &mut ir.model,
@@ -1003,7 +996,6 @@ impl CodecBackend for FcstdCodec {
                 &scan.data,
                 &mut scan.losses,
             )?;
-            annotation::enrich_dimensions(ctx, &mut ir.model, &graph.properties, &mut scan.losses)?;
             namespace.set_arena(ctx, "annotations", &annotations)?;
             application::install(
                 ctx,
@@ -1059,7 +1051,7 @@ impl CodecBackend for FcstdCodec {
                     losses: design_losses,
                     sketches,
                     parameters: stated,
-                    extrudes,
+                    features,
                     native_losses,
                 } = design::transfer(
                     ctx,
@@ -1076,29 +1068,29 @@ impl CodecBackend for FcstdCodec {
                 )?;
                 stored_sketches = sketches;
                 read = stated;
-                read_extrudes = extrudes;
-                feature_native_losses = native_losses;
+                read_features = features;
+                design_native_losses = native_losses;
                 transfer_losses.extend(design_losses);
-                design::resolve_operation_selections(
-                    ctx,
+                design::resolve::resolve_operation_selections(
                     &mut ir,
+                    &mut read_features,
                     &graph.properties,
-                    &entry_records,
                     &topology_occurrences,
                     &cycle_affected,
                     &intermediate
                         .iter()
                         .map(|intermediate| crate::native::id_key(&intermediate.payload.id))
                         .collect(),
-                )?;
+                );
             }
-            transfer_losses.extend(drawing_content::transfer(
+            let measurements = drawing_content::transfer(
                 ctx,
                 &mut ir,
                 &graph.objects,
                 &graph.properties,
                 &scan.data,
-            )?);
+                &mut transfer_losses,
+            )?;
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
                 &mut admitted_entities,
@@ -1185,6 +1177,22 @@ impl CodecBackend for FcstdCodec {
             } else {
                 gui::Graph::default()
             };
+            annotation::pmi::transfer(
+                ctx,
+                &mut ir,
+                &mut source_fidelity.annotations,
+                &annotation::pmi::Sources {
+                    records: &annotations,
+                    properties: &graph.properties,
+                    entries: &scan.data,
+                    targets: &link_targets,
+                    hosts: &hosts,
+                    measurements: &measurements,
+                    gui: &gui_graph,
+                    program_version: document.program_version.as_deref(),
+                },
+                &mut transfer_losses,
+            )?;
             visibility::project(&mut ir, &gui_graph, &products.parents);
             design::hide_intermediate_bodies(&mut ir, &intermediate);
             if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
@@ -1202,9 +1210,8 @@ impl CodecBackend for FcstdCodec {
                     product::document_definition_id()?,
                     &design::v11::Document {
                         graph: &graph,
-                        entries: &entry_records,
                         read: &read,
-                        extrudes: &read_extrudes,
+                        features: &read_features,
                     },
                     &design::v11::Assembly {
                         nodes: &product_layer,
@@ -1222,9 +1229,9 @@ impl CodecBackend for FcstdCodec {
                     &mut transfer_losses,
                 )?;
             }
-            drawing::resolve_shows(&mut ir);
+            drawing::resolve_targets(&mut ir);
             design_beyond_depth |=
-                ctx.depth() < DecodeDepth::Design && drawing::shows_feature(&ir, &graph.objects);
+                ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
             design::v11::states::state(
                 ctx,
                 &mut ir,
@@ -1351,7 +1358,8 @@ impl CodecBackend for FcstdCodec {
         let mut losses = if ctx.container_only() {
             Vec::new()
         } else {
-            semantic_losses(&ir, feature_native_losses, gui_losses)
+            gui_losses.extend(design_native_losses);
+            gui_losses
         };
         // Charged on both decode branches: a schema outside the declared rows
         // is read with the schema-4 strategy on either path, so the charge is
@@ -1428,77 +1436,6 @@ impl EncoderBackend for FcstdCodec {
     ) -> Result<ExportBody, CodecError> {
         writer::target::plan(ctx, input, &target)
     }
-}
-
-fn semantic_losses(
-    ir: &CadIr,
-    feature_native: Vec<LossNote>,
-    gui_losses: Vec<LossNote>,
-) -> Vec<LossNote> {
-    let mut losses = gui_losses;
-    losses.extend(feature_native);
-    for entity in &ir.model.sketch_entities {
-        let cadmpeg_ir::sketches::SketchGeometryDefinition::Native { native_kind } =
-            entity.geometry.definition()
-        else {
-            continue;
-        };
-        push_semantic_loss(
-            &mut losses,
-            if matches!(
-                native_kind.as_str(),
-                "Part::GeomBSplineCurve" | "BSplineCurve"
-            ) {
-                FreecadLossCode::SketchNurbsNative
-            } else {
-                FreecadLossCode::SketchNativeGeometry
-            },
-            &[
-                "FCStd sketch geometry ",
-                native_kind.as_str(),
-                " is retained natively but is not neutralized",
-            ],
-            entity.native_ref.as_deref(),
-        );
-    }
-    for constraint in &ir.model.sketch_constraints {
-        let cadmpeg_ir::sketches::SketchConstraintDefinitionInput::Native { native_kind, .. } =
-            constraint.definition.kind()
-        else {
-            continue;
-        };
-        push_semantic_loss(
-            &mut losses,
-            FreecadLossCode::SketchNativeConstraint,
-            &[
-                "FCStd sketch constraint ",
-                native_kind.as_str(),
-                " is retained natively but is not neutralized",
-            ],
-            constraint.native_ref.as_deref(),
-        );
-    }
-    losses
-}
-
-fn push_semantic_loss(
-    losses: &mut Vec<LossNote>,
-    code: FreecadLossCode,
-    message_parts: &[&str],
-    tag: Option<&str>,
-) {
-    let message = message_parts.join("");
-    let tag = tag.map(ToOwned::to_owned);
-    losses.push(
-        code.note(message).with_provenance(
-            cadmpeg_ir::SourceProvenance::in_stream(
-                "fcstd",
-                cadmpeg_ir::stream_name!("Document.xml"),
-                0,
-            )
-            .with_optional_tag(tag),
-        ),
-    );
 }
 
 #[cfg(test)]

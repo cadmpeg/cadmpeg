@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
+use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::pmi::{
     AngleSelection, DimensionModifier, FitStandard, FitZone, LimitsAndFits, MeasuredAlong,
     MeasuredIn, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
     PmiValue, PresentationForm,
 };
-use cadmpeg_ir::semantic_annotations::NumberFormat;
 use cadmpeg_ir::units::NonzeroVector;
 
 use super::{ValueFormat, Writer, SHAPE_ASPECT};

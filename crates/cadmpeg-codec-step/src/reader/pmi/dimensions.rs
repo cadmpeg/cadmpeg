@@ -7,12 +7,12 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{LimitSide, Tolerance};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::pmi::{
     AngleSelection, MeasuredAlong, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
     Presentation, PresentationForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::semantic_annotations::NumberFormat;
 use cadmpeg_ir::units::NonzeroVector;
 
 use super::super::geometry::GeometryData;

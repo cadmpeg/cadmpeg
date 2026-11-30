@@ -309,9 +309,7 @@ pub(super) fn decode(
                 bom_properties: BTreeMap::new(),
                 generated_from: None,
                 bodies,
-                native_ref: Some(
-                    definition.map_or_else(|| format!("#{step_id}"), |id| format!("#{id}")),
-                ),
+                native_ref: None,
                 storage: cadmpeg_ir::products::Storage::Embedded,
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
@@ -575,7 +573,6 @@ pub(super) fn decode(
             }
             let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
             occurrence.name = usage.name.as_deref().map(std::borrow::ToOwned::to_owned);
-            occurrence.native_ref = Some(format!("#{usage_id}"));
             ir.model.occurrences.push(occurrence);
             owned.entry(owner).or_default().push(id);
             ctx.admit_entities(

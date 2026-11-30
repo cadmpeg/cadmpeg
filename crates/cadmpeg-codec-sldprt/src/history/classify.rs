@@ -18,7 +18,7 @@ pub(super) fn is_custom_property(feature: &Feature) -> bool {
     feature.xml_tag.eq_ignore_ascii_case("CustomProperty")
 }
 
-pub(super) fn is_semantic_note(feature: &Feature) -> bool {
+pub(super) fn is_note(feature: &Feature) -> bool {
     feature.xml_tag.eq_ignore_ascii_case("Note")
         && feature.kind.eq_ignore_ascii_case("Note")
         && feature.text.as_ref().is_some_and(|text| !text.is_empty())
@@ -53,7 +53,7 @@ impl<'a> HistoryMetadata<'a> {
 
     pub(crate) fn contains(&self, feature: &Feature) -> bool {
         if is_custom_property(feature)
-            || is_semantic_note(feature)
+            || is_note(feature)
             || is_attribute_definition(feature)
             || matches!(
                 feature.input_class.as_deref(),

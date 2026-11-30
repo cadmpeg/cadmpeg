@@ -2,6 +2,7 @@
 //! The sketch geometry a feature selects.
 
 use cadmpeg_core::json;
+use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use serde_json::Value;
 
@@ -19,11 +20,41 @@ pub(super) struct Entities {
 pub(super) enum Profile {
     Sketch(SketchId),
     Entities(Entities),
-    /// Trimmed regions of one sketch, as the arena states them.
+    /// Trimmed regions of one sketch.
     Regions {
         sketch: SketchId,
-        regions: Vec<Value>,
+        regions: Vec<TrimmedRegion>,
     },
+}
+
+/// A region of a sketch. It serializes as the feature arena's copy.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", rename = "trimmed")]
+pub(super) struct TrimmedRegion {
+    #[serde(rename = "outer_boundary")]
+    pub(super) outer: Vec<RingUse>,
+    #[serde(rename = "hole_boundaries")]
+    pub(super) holes: Vec<Vec<RingUse>>,
+}
+
+/// One use of a sketch curve in a ring of a region. The interval runs in the
+/// direction of the solved curve.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(super) struct RingUse {
+    pub(super) entity: SketchEntityId,
+    #[serde(rename = "parameter_range")]
+    pub(super) interval: [f64; 2],
+    pub(super) reversed: bool,
+}
+
+impl<'a> From<&'a RingUse> for TrimmedUse<'a> {
+    fn from(usage: &'a RingUse) -> Self {
+        Self {
+            entity: &usage.entity,
+            interval: usage.interval,
+            reversed: usage.reversed,
+        }
+    }
 }
 
 impl Profile {

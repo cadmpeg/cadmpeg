@@ -5791,15 +5791,6 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        if !self.ir.model.semantic_annotations.is_empty() {
-            self.loss(
-                StepLossCode::SemanticAnnotationOmitted,
-                format!(
-                    "{} semantic annotation(s) were not represented in STEP",
-                    self.ir.model.semantic_annotations.len()
-                ),
-            );
-        }
         if !self.ir.model.assets.is_empty() {
             self.loss(
                 StepLossCode::DocumentAssetOmitted,

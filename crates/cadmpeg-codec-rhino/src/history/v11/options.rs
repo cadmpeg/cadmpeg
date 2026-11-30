@@ -39,24 +39,24 @@ pub(super) enum Space {
 }
 
 /// The options of one feature under construction.
-pub(super) struct Options<'c, 'd> {
+pub(crate) struct Options<'c, 'd> {
     pub(super) ctx: &'c DecodeContext<'d>,
     map: NativeOptions,
 }
 
 impl<'c, 'd> Options<'c, 'd> {
-    pub(super) fn new(ctx: &'c DecodeContext<'d>) -> Self {
+    pub(crate) fn new(ctx: &'c DecodeContext<'d>) -> Self {
         Self {
             ctx,
             map: NativeOptions::default(),
         }
     }
 
-    pub(super) fn into_map(self) -> NativeOptions {
+    pub(crate) fn into_map(self) -> NativeOptions {
         self.map
     }
 
-    pub(super) fn set(&mut self, key: &str, value: NativeOption) -> Result<(), CodecError> {
+    pub(crate) fn set(&mut self, key: &str, value: NativeOption) -> Result<(), CodecError> {
         self.ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(value_count(&value)),
             "project Rhino v11 native option",
@@ -65,11 +65,11 @@ impl<'c, 'd> Options<'c, 'd> {
         Ok(())
     }
 
-    pub(super) fn bool(&mut self, key: &str, value: bool) -> Result<(), CodecError> {
+    pub(crate) fn bool(&mut self, key: &str, value: bool) -> Result<(), CodecError> {
         self.set(key, boolean(value))
     }
 
-    pub(super) fn integer(&mut self, key: &str, value: i32) -> Result<(), CodecError> {
+    pub(crate) fn integer(&mut self, key: &str, value: i32) -> Result<(), CodecError> {
         self.set(key, integer(i64::from(value)))
     }
 
@@ -77,11 +77,11 @@ impl<'c, 'd> Options<'c, 'd> {
         self.set(key, index(value)?)
     }
 
-    pub(super) fn text(&mut self, key: &str, value: &str) -> Result<(), CodecError> {
+    pub(crate) fn text(&mut self, key: &str, value: &str) -> Result<(), CodecError> {
         self.set(key, text_or_blank(value.to_owned()))
     }
 
-    pub(super) fn length(&mut self, key: &str, value: FiniteReal) -> Result<(), CodecError> {
+    pub(crate) fn length(&mut self, key: &str, value: FiniteReal) -> Result<(), CodecError> {
         self.set(key, length(value))
     }
 
@@ -93,7 +93,7 @@ impl<'c, 'd> Options<'c, 'd> {
     }
 
     /// A real. An unset value states no key.
-    pub(super) fn scalar(&mut self, key: &str, value: f64) -> Result<(), CodecError> {
+    pub(crate) fn scalar(&mut self, key: &str, value: f64) -> Result<(), CodecError> {
         match scalar(value) {
             Some(option) => self.set(key, option),
             None => Ok(()),
@@ -462,7 +462,7 @@ pub(super) fn weighted(point: NativeOption, weight: FiniteReal) -> NativeOption 
     NativeOption::List(vec![point, real(weight)])
 }
 
-pub(super) fn boolean(value: bool) -> NativeOption {
+pub(crate) fn boolean(value: bool) -> NativeOption {
     NativeOption::Bool(Dimension::Literal(value))
 }
 
@@ -480,7 +480,7 @@ pub(super) fn real(value: FiniteReal) -> NativeOption {
     NativeOption::Real(Dimension::Literal(value))
 }
 
-pub(super) fn length(value: FiniteReal) -> NativeOption {
+pub(crate) fn length(value: FiniteReal) -> NativeOption {
     NativeOption::Length(Dimension::Literal(Length::from_assigned_real(value)))
 }
 
@@ -499,7 +499,7 @@ fn reals<const N: usize>(values: [f64; N]) -> NativeOption {
     real_list(&values)
 }
 
-pub(super) fn real_list(values: &[f64]) -> NativeOption {
+pub(crate) fn real_list(values: &[f64]) -> NativeOption {
     NativeOption::List(
         values
             .iter()
