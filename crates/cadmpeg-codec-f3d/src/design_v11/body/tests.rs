@@ -18,14 +18,15 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::shared::{InstanceOrientation, PatternLayout, RunSides, Spacing};
-use cadmpeg_ir::design::ops::swept::{SectionShape, SweepOrientation, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, Boolean};
+use cadmpeg_ir::design::ops::swept::{PathExtent, SectionShape, SweepOrientation, SweepSection};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, Thickness, WallSide};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::features::evaluation::{FeatureInputTopology, HistoricalEdgeGeometry};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::Fraction;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -936,6 +937,68 @@ fn pipe_of_unread_section_shape_keeps_its_size() {
             if kind.as_str() == "f3d:pipe-section"
     ));
     assert_eq!(names(&sweep.path), [101]);
+}
+
+/// A Pipe scope holds no sweep orientation, so a Pipe whose records are all
+/// read holds no operand that its sweep does not state.
+#[test]
+fn pipe_whose_records_are_all_read_is_complete() {
+    use crate::test_support::pipe::{Config, Fixture, SectionFrame};
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for hollow in [false, true] {
+        let native = Fixture::new(Config {
+            hollow,
+            values: [0.25, 0.75, 0.6, 0.15],
+            section: Some(SectionFrame::of(0)),
+            ..Config::default()
+        })
+        .decode(&ctx)
+        .unwrap();
+        let stated = Document {
+            records: native.into(),
+            ..Document::default()
+        }
+        .stated();
+        assert!(!stated.marked);
+        assert!(stated.losses.is_empty());
+        let FeatureOperation::Sweep(sweep) = stated.operation else {
+            panic!("expected a sweep")
+        };
+        assert_eq!(names(&sweep.path), [410]);
+        assert_eq!(sweep.controls.orientation, None);
+        let fraction = |value| Some(Dimension::Literal(Fraction::new(value).unwrap()));
+        assert_eq!(
+            sweep.extent,
+            Some(PathExtent {
+                along: fraction(0.25),
+                against: fraction(0.75),
+            })
+        );
+        let length = |value| Some(Dimension::Literal(PositiveLength::new(value).unwrap()));
+        assert_eq!(
+            sweep.section,
+            SweepSection::Generated {
+                shape: SectionShape::Circle {
+                    diameter: length(6.0),
+                    inner_diameter: None,
+                },
+                turn: None,
+            }
+        );
+        let wall = match &sweep.output.body {
+            Some(BodyForm::Thin(wall)) => Some(&wall.thickness),
+            _ => None,
+        };
+        assert_eq!(
+            wall,
+            hollow
+                .then(|| Thickness::OneSide {
+                    value: length(1.5),
+                    side: Some(WallSide::Inside),
+                })
+                .as_ref()
+        );
+    }
 }
 
 #[test]

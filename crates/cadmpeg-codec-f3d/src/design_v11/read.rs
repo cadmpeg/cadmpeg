@@ -24,6 +24,7 @@ use super::records::Records;
 use super::{selections, sketch};
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::parameters::DesignParameterOwner;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -55,6 +56,7 @@ pub(super) struct Read<'a> {
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
+    scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
@@ -203,6 +205,13 @@ impl<'a> Read<'a> {
                             }),
                     ),
             ),
+            scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
+                let stream = native_stream(owner.id())?;
+                Some((
+                    (stream, owner.scope_record_index(), owner.record_index()),
+                    owner,
+                ))
+            })),
             placements: unique(
                 records
                     .design_sketch_placements
@@ -290,6 +299,16 @@ impl<'a> Read<'a> {
     ) -> Option<&'a DesignEntitySelectionOperand> {
         let key = (native_stream(&scope.id)?, scope.record_index, record);
         *self.entities.get(&key)?
+    }
+
+    /// The scalar owner of `scope` at `record`.
+    pub(super) fn scalar_owner(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignParameterOwner> {
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        *self.scalar_owners.get(&key)?
     }
 
     /// The face operand of `scope` at `record`.
