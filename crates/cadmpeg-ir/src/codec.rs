@@ -480,7 +480,7 @@ impl DecodeResult {
                     copies.get(seed).copied().unwrap_or_default(),
                     seed.arena,
                     retained.stub,
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -666,7 +666,7 @@ impl DecodeResult {
                     seed.id,
                     seed.arena,
                     bounds.get(seed).map_or("", String::as_str),
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
