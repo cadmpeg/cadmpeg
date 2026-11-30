@@ -22,6 +22,7 @@ use crate::AlibreCodec;
 mod history;
 
 pub(crate) mod assembly;
+mod mates;
 mod synthetic;
 
 /// Allowance of a measured value beyond its stated numeric error, relative to

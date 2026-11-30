@@ -631,7 +631,7 @@ These gaps remain:
 - Feature families without a decoded record, the loft settings, the selection of edges and faces by topology signature, and the logicals of the operation entities stay unread (ALB-02, ALB-06, ALB-07, ALB-08, `alibre/history.operation-unmapped`, `alibre/history.edge-selection-unresolved`, `alibre/history.face-selection-unresolved`).
 - Every stream other than `SAB_DATA` and `STEP_DATA` does not transfer (ALB-03, `alibre/source.streams-undecoded`).
 - A sheet-metal part (`.AD_SMP`) decodes as a part, and its sheet-metal settings transfer as one sheet-metal rule; the relief type code stays a native option (`alibre/history.sheet-metal-settings-unmapped`); its flat pattern and flange features are not read (ALB-04).
-- Assembly constraints, the configurations of an assembly, and flexible subassemblies do not transfer (ALB-09, ALB-11, ALB-12, `alibre/assembly.entities-unread`, `alibre/assembly.configuration-unmapped`).
+- A constraint on origin datums transfers as a joint; a constraint on a face or an edge, and every angle, does not (ALB-09, `alibre/assembly.constraint-unresolved`). The configurations of an assembly transfer as design configurations; the configuration of a component that an inclusion selects, and flexible subassemblies, do not (ALB-11, ALB-12, `alibre/assembly.configuration-unmapped`).
 
 ### Read profile
 - **Container and versions: Partial.** The codec admits the compound file and requires one of two stream pairs: `SAB_DATA` and `STEP_DATA` for a part, `CONSTITUENTS` and `STEP_DATA` without `SAB_DATA` for an assembly. It classifies the ACIS save format of a part on the kernel layer; an assembly has no kernel layer and runs no admission gate.

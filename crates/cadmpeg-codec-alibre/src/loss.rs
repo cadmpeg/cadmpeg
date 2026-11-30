@@ -98,7 +98,7 @@ pub(crate) enum AlibreLossCode {
     AssemblyNestedStateUnread,
     /// The assembly feature model holds entity families that are not read.
     AssemblyEntitiesUnread,
-    /// An occurrence names a component configuration, or the assembly holds more than one configuration, and the IR carries neither.
+    /// An occurrence names a component configuration, or the assembly holds configurations and the active one is unknown, and the IR carries neither.
     AssemblyConfigurationUnmapped,
     /// A component file declares an ACIS save format outside the verified bands.
     AssemblyMemberDialectUnverified,
@@ -114,6 +114,10 @@ pub(crate) enum AlibreLossCode {
     AssemblyDatumsUnread,
     /// A component states document tolerances that differ from those of the assembly, which keeps its own.
     AssemblyMemberToleranceUnmerged,
+    /// An assembly constraint states a joint that the decode cannot place: an operand names no frame that the decode establishes, or the mate has no joint family.
+    AssemblyConstraintUnresolved,
+    /// An assembly constraint states attributes that its joint does not carry.
+    AssemblyConstraintFieldUnmapped,
 }
 }
 
@@ -168,6 +172,8 @@ impl AlibreLossCode {
             Self::AssemblyUnitUnverified => "assembly.unit-unverified",
             Self::AssemblyDatumsUnread => "assembly.datums-unread",
             Self::AssemblyMemberToleranceUnmerged => "assembly.member-tolerance-unmerged",
+            Self::AssemblyConstraintUnresolved => "assembly.constraint-unresolved",
+            Self::AssemblyConstraintFieldUnmapped => "assembly.constraint-field-unmapped",
         }
     }
 
@@ -219,7 +225,9 @@ impl AlibreLossCode {
             | Self::AssemblyMemberGuidUnmapped
             | Self::AssemblyUnitUnverified
             | Self::AssemblyDatumsUnread
-            | Self::AssemblyMemberToleranceUnmerged => Severity::Warning,
+            | Self::AssemblyMemberToleranceUnmerged
+            | Self::AssemblyConstraintUnresolved
+            | Self::AssemblyConstraintFieldUnmapped => Severity::Warning,
         }
     }
 
@@ -271,7 +279,9 @@ impl AlibreLossCode {
             | Self::AssemblyEntitiesUnread
             | Self::AssemblyRecordUnreadable
             | Self::AssemblyMemberGuidUnmapped
-            | Self::AssemblyDatumsUnread => LossTaxonomy::ObjectRecordsUntransferred,
+            | Self::AssemblyDatumsUnread
+            | Self::AssemblyConstraintUnresolved
+            | Self::AssemblyConstraintFieldUnmapped => LossTaxonomy::ObjectRecordsUntransferred,
             Self::AssemblyConfigurationUnmapped
             | Self::AssemblyUnitUnverified
             | Self::AssemblyMemberToleranceUnmerged => LossTaxonomy::MetadataNotTransferred,
@@ -350,6 +360,8 @@ mod tests {
                 "assembly.unit-unverified",
                 "assembly.datums-unread",
                 "assembly.member-tolerance-unmerged",
+                "assembly.constraint-unresolved",
+                "assembly.constraint-field-unmapped",
             ]
         );
     }

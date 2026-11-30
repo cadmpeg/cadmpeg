@@ -88,11 +88,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-09. Assembly constraints
 
-**Question.** How does an assembly store its constraints (mates)?
+**Question.** What does a bracketed `TOPOLOGYSIGNATURE` name, and what do the logicals of a mate operation state?
 
-**Known.** `alibre.md` §5.2 lists the assembly entities. The `DESIGNASSEMBLY` entity has three lists, at attributes 21 to 23, that hold the empty list when the assembly has no constraint. The anchor of an occurrence is the logical at attribute 7 of its `DESIGNINCLUSION`. The decoder reports a non-empty list and every entity name that it does not know as `alibre/assembly.entities-unread`.
+**Known.** `alibre.md` §5.2.1 lists the entities of a constraint. The specimens `M01a` to `M05a` hold a coincident, a distance (7.5 and 20 mm), a concentric, and an angle (30 and 60 degrees) mate, and an Insert as two constraints. The decoder reads the datum GUIDs of an operand (`M02a`) and states `AxisCoincidence` for it. It reports every operand with a bracketed signature, and the angle mates, as `alibre/assembly.constraint-unresolved`, and the logicals as `alibre/assembly.constraint-field-unmapped`.
 
-**Need.** Assemblies with one constraint of each kind (coincident, parallel, distance, angle, concentric), with the new entities and the three lists compared.
+**Need.** A part with a known face (a box with one marked face) whose face the signatures of a mate name, with the tails `FF`, `BF`, and `LF,<k>` compared against the solved placements; a coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance.
 
 ### ALB-10. Component references and document streams of an assembly
 
@@ -106,9 +106,9 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** How do the configurations of an assembly differ in the state they give to each occurrence, and what does the configuration name of an inclusion select?
 
-**Known.** `alibre.md` §5.2 gives the suppressed and hidden lists of the `DESIGNASSEMBLYCONFIGURATION`. A new assembly holds one configuration, `Config<1>`, and an inclusion names the component configuration `Config<1>`. The decoder states the state of the active configuration on the occurrences and reports `alibre/assembly.configuration-unmapped` only when an inclusion names a configuration other than `Config<1>` or the assembly holds a configuration besides the active one.
+**Known.** `alibre.md` §5.2 gives the suppressed and hidden lists of the `DESIGNASSEMBLYCONFIGURATION`. A new assembly holds one configuration, `Config<1>`, and an inclusion names the component configuration `Config<1>`. The specimen `M05a` holds a second configuration, `Alt`, whose attributes differ from `Config<1>` only in attribute 1 (1 instead of 0); its lists are empty. The decoder states the state of the active configuration on the occurrences, states every other configuration as a design configuration that overrides the occurrences whose suppressed or visible state differs, and reports `alibre/assembly.configuration-unmapped` when an inclusion names a configuration other than `Config<1>`.
 
-**Need.** An assembly with a second configuration that suppresses and moves one occurrence, and a component with a second configuration that an inclusion selects, with the entities compared.
+**Need.** An assembly with a second configuration that suppresses and moves one occurrence, with the lists and the placement compared; a component with a second configuration that an inclusion selects.
 
 ### ALB-12. Flexible subassemblies and the state of nested occurrences
 

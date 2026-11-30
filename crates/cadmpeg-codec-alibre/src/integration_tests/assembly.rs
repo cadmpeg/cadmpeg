@@ -31,18 +31,37 @@ pub(crate) const ASM_REPEAT: &[u8] = include_bytes!("../../../../corpus/alibre/a
 pub(crate) const ASM_NESTED: &[u8] = include_bytes!("../../../../corpus/alibre/asm_nested.AD_ASM");
 pub(crate) const ASM_ROTATED: &[u8] =
     include_bytes!("../../../../corpus/alibre/asm_rotated.AD_ASM");
+pub(crate) const P01A: &[u8] = include_bytes!("../../../../corpus/alibre/P01a.AD_PRT");
+pub(crate) const P03A: &[u8] = include_bytes!("../../../../corpus/alibre/P03a.AD_PRT");
+pub(crate) const P16A: &[u8] = include_bytes!("../../../../corpus/alibre/P16a.AD_PRT");
+pub(crate) const M01A: &[u8] = include_bytes!("../../../../corpus/alibre/M01a.AD_ASM");
+pub(crate) const M02A: &[u8] = include_bytes!("../../../../corpus/alibre/M02a.AD_ASM");
+pub(crate) const M02B: &[u8] = include_bytes!("../../../../corpus/alibre/M02b.AD_ASM");
+pub(crate) const M03A: &[u8] = include_bytes!("../../../../corpus/alibre/M03a.AD_ASM");
+pub(crate) const M03B: &[u8] = include_bytes!("../../../../corpus/alibre/M03b.AD_ASM");
+pub(crate) const M04A: &[u8] = include_bytes!("../../../../corpus/alibre/M04a.AD_ASM");
+pub(crate) const M04B: &[u8] = include_bytes!("../../../../corpus/alibre/M04b.AD_ASM");
+pub(crate) const M05A: &[u8] = include_bytes!("../../../../corpus/alibre/M05a.AD_ASM");
 const TWO_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_two.stp");
 const REPEAT_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_repeat.stp");
 const NESTED_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_nested.stp");
 const ROTATED_TWIN: &[u8] = include_bytes!("../../../../corpus/alibre/asm_rotated.stp");
 
 /// The assemblies, by name.
-pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 4] {
+pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 12] {
     [
         ("asm_two", ASM_TWO),
         ("asm_repeat", ASM_REPEAT),
         ("asm_nested", ASM_NESTED),
         ("asm_rotated", ASM_ROTATED),
+        ("M01a", M01A),
+        ("M02a", M02A),
+        ("M02b", M02B),
+        ("M03a", M03A),
+        ("M03b", M03B),
+        ("M04a", M04A),
+        ("M04b", M04B),
+        ("M05a", M05A),
     ]
 }
 
@@ -51,7 +70,8 @@ pub(crate) fn assembly_specimens() -> [(&'static str, &'static [u8]); 4] {
 pub(crate) struct Files(Vec<(&'static str, &'static [u8])>);
 
 impl Files {
-    /// The five committed files of the specimens.
+    /// The committed files of the specimens: the parts and the assemblies that
+    /// other assemblies place.
     pub(crate) fn corpus() -> Self {
         Self(vec![
             ("asm_box.AD_PRT", ASM_BOX),
@@ -59,6 +79,9 @@ impl Files {
             ("asm_two.AD_ASM", ASM_TWO),
             ("asm_repeat.AD_ASM", ASM_REPEAT),
             ("asm_nested.AD_ASM", ASM_NESTED),
+            ("P01a.AD_PRT", P01A),
+            ("P03a.AD_PRT", P03A),
+            ("P16a.AD_PRT", P16A),
         ])
     }
 }
@@ -221,11 +244,11 @@ pub(super) fn assert_valid(result: &DecodeResult, name: &str) {
     assert!(errors.is_empty(), "{name}: {errors:?}");
 }
 
-type Extent = ([f64; 3], [f64; 3]);
+pub(super) type Extent = ([f64; 3], [f64; 3]);
 
 /// The box of the bodies one occurrence places, in the instance space of the
 /// occurrence.
-fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option<Extent> {
+pub(super) fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option<Extent> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
@@ -260,7 +283,7 @@ fn occurrence_extent(ir: &CadIr, occurrence: &OccurrenceId) -> Option<Extent> {
 
 /// The box of the placed components: the union of the extents of the
 /// occurrences of the top definition that `keep` admits.
-fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -> Extent {
+pub(super) fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -> Extent {
     let placed: std::collections::BTreeSet<_> = ir
         .model
         .occurrences
@@ -293,7 +316,7 @@ fn assembled_extent(ir: &CadIr, keep: impl Fn(&Occurrence) -> bool) -> Extent {
     union.expect("an occurrence with geometry")
 }
 
-fn assert_extent(actual: Extent, expected: Extent, what: &str) {
+pub(super) fn assert_extent(actual: Extent, expected: Extent, what: &str) {
     for axis in 0..3 {
         assert!(
             (actual.0[axis] - expected.0[axis]).abs() < 1e-6
@@ -303,7 +326,7 @@ fn assert_extent(actual: Extent, expected: Extent, what: &str) {
     }
 }
 
-fn twin_extent(bytes: &[u8], keep: impl Fn(&Occurrence) -> bool) -> Extent {
+pub(super) fn twin_extent(bytes: &[u8], keep: impl Fn(&Occurrence) -> bool) -> Extent {
     let result = cadmpeg_codec_step::StepCodec::default()
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
