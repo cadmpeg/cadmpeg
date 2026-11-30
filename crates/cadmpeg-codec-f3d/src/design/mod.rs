@@ -21,6 +21,7 @@ pub(crate) mod owners;
 pub(crate) mod patch;
 pub(crate) mod position;
 pub(crate) mod presentation;
+pub(crate) mod primitive;
 pub(crate) mod profile_select;
 mod relation_kinds;
 pub(crate) mod sketch_names;

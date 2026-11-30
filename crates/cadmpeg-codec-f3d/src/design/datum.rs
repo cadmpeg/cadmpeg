@@ -4,6 +4,7 @@
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::records::feature::work_geometry::DesignWorkPointConstruction;
@@ -26,14 +27,22 @@ pub(crate) struct Frame {
 
 impl From<SketchPlacementMatrix> for Frame {
     fn from(matrix: SketchPlacementMatrix) -> Self {
-        let rows = matrix.rows();
+        let [x, y, z, _] = matrix.rows();
+        Self::from([x, y, z].map(|[x, y, z, origin]| [x, y, z, origin * MM_PER_CM]))
+    }
+}
+
+impl From<Transform> for Frame {
+    fn from(transform: Transform) -> Self {
+        Self::from(transform.affine_rows())
+    }
+}
+
+impl From<[[f64; 4]; 3]> for Frame {
+    fn from(rows: [[f64; 4]; 3]) -> Self {
         let axis = |column: usize| Vector3::new(rows[0][column], rows[1][column], rows[2][column]);
         Self {
-            origin: Point3::new(
-                rows[0][3] * MM_PER_CM,
-                rows[1][3] * MM_PER_CM,
-                rows[2][3] * MM_PER_CM,
-            ),
+            origin: Point3::new(rows[0][3], rows[1][3], rows[2][3]),
             x: axis(0),
             y: axis(1),
             z: axis(2),

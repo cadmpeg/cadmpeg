@@ -12,6 +12,7 @@ use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::joint_motion::DesignJointMotion;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
+use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
 use crate::records::sketch_placement::DesignSketchPlacement;
@@ -80,6 +81,7 @@ declare_records! {
     design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;
     design_edge_identity_operands: DesignEdgeIdentityOperand, |record| &record.id;
     design_edge_operands: DesignEdgeOperand, |record| &record.id;
+    design_placement_constructions: DesignPlacementConstruction, |record| &record.id;
     design_sketch_placements: DesignSketchPlacement, |record| &record.id;
     sketch_curve_identities: SketchCurveIdentity, |record| &record.id;
     sketch_points: SketchPoint, |record| &record.id;

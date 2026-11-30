@@ -7,25 +7,32 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{
-    MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Selection, Witness,
+    MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, PrincipalEntity, Selection,
+    Witness,
 };
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::FeatureInputTopologyId;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
 use super::records::Records;
 use super::{selections, sketch};
+use crate::design::decode::meta::{sole_origin, OriginEntity};
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::DesignParameterOwner;
-use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::placement_construction::DesignPlacementConstruction;
+use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::entity_selection::{
@@ -57,8 +64,11 @@ pub(super) struct Read<'a> {
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
-    placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
+    pub(super) placements: &'a [DesignPlacementConstruction],
+    sketch_placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
+    points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
+    origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     sketches: BTreeSet<&'a SketchId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
@@ -212,18 +222,34 @@ impl<'a> Read<'a> {
                     owner,
                 ))
             })),
-            placements: unique(
-                records
-                    .design_sketch_placements
-                    .iter()
-                    .filter_map(|placement| {
-                        Some((
-                            (native_stream(&placement.id)?, placement.entity_id.suffix()),
-                            placement,
-                        ))
-                    }),
-            ),
+            placements: &records.design_placement_constructions,
+            sketch_placements: unique(records.design_sketch_placements.iter().filter_map(
+                |placement| {
+                    Some((
+                        (native_stream(&placement.id)?, placement.entity_id.suffix()),
+                        placement,
+                    ))
+                },
+            )),
             curves: by_owner,
+            points: unique(records.sketch_points.iter().filter_map(|point| {
+                Some((
+                    (
+                        native_stream(&point.id)?,
+                        u64::from(point.owner_reference?),
+                        point.persistent_id()?,
+                    ),
+                    point,
+                ))
+            })),
+            origins: records
+                .design_parameter_scopes
+                .iter()
+                .filter_map(|scope| native_stream(&scope.id))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|stream| (stream, sole_origin(&records.design_types, stream)))
+                .collect(),
             sketch_entities: unique(planar.chain(spatial)),
             sketches: held_sketches,
             spatial_sketches: held_spatial,
@@ -413,14 +439,25 @@ impl<'a> Read<'a> {
             return self.within(stream, selection.owner_text.parse().ok()?);
         }
         let selection = self.entity(scope, record)?;
+        if let Some((owner, point)) = selection.sketch_point() {
+            let point = (*self.points.get(&(stream, owner, point))?)?;
+            return self.sketch_entity(&point.id);
+        }
         let Some(secondary) = selection.secondary() else {
-            let plane = u32::try_from(selection.primary_identity)
-                .ok()?
-                .checked_add(1)?;
-            let plane = self
-                .scope(scope, plane)
-                .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
-            return self.datum(plane).map(|pick| pick.target);
+            return match self.work_plane(scope, selection) {
+                Some(plane) => self.datum(plane).map(|pick| pick.target),
+                None => Some(PickTarget::Principal {
+                    entity: match self.origin(scope, selection)? {
+                        OriginEntity::Axis(0) => PrincipalEntity::XAxis,
+                        OriginEntity::Axis(1) => PrincipalEntity::YAxis,
+                        OriginEntity::Axis(_) => PrincipalEntity::ZAxis,
+                        OriginEntity::Plane(0) => PrincipalEntity::XyPlane,
+                        OriginEntity::Plane(1) => PrincipalEntity::XzPlane,
+                        OriginEntity::Plane(_) => PrincipalEntity::YzPlane,
+                    },
+                    container: None,
+                }),
+            };
         };
         let owner = u32::try_from(selection.primary_identity).ok()?;
         let mut curves = self
@@ -440,10 +477,73 @@ impl<'a> Read<'a> {
         .or_else(|| self.within(stream, selection.primary_identity))
     }
 
+    /// The work plane whose entity `selection` names alone.
+    fn work_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignEntitySelectionOperand,
+    ) -> Option<&'a DesignParameterScope> {
+        let record = u32::try_from(selection.primary_identity)
+            .ok()?
+            .checked_add(1)?;
+        self.scope(scope, record)
+            .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)
+    }
+
+    /// The origin entity that `selection` names, where the stream stores one
+    /// component.
+    fn origin(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignEntitySelectionOperand,
+    ) -> Option<OriginEntity> {
+        self.origins
+            .get(native_stream(&scope.id)?)?
+            .get(&selection.primary_identity)
+            .copied()
+    }
+
+    /// The plane that the operand at `record` names: a work plane, or an
+    /// origin plane in the frame of its component.
+    pub(super) fn plane(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PlaneValue> {
+        let selection = self
+            .entity(scope, record)
+            .filter(|selection| selection.secondary().is_none())?;
+        if let Some(plane) = self.work_plane(scope, selection) {
+            return super::datum::work_plane(plane);
+        }
+        let OriginEntity::Plane(ordinal) = self.origin(scope, selection)? else {
+            return None;
+        };
+        let [x, y, z] = [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ];
+        let (normal, x_axis) = [(z, x), (y, z), (x, y)][ordinal];
+        Some(PlaneValue {
+            origin: FinitePoint3::ZERO,
+            normal: UnitVector3::normalized(normal)?,
+            x_axis: UnitVector3::normalized(x_axis)?,
+        })
+    }
+
+    /// The scalar owner of `scope` at `ordinal` of its local order.
+    pub(super) fn local_owner(
+        &self,
+        scope: &'a DesignParameterScope,
+        ordinal: u32,
+    ) -> Option<&'a DesignParameterOwner> {
+        scope.reference_members().values().find_map(|record| {
+            self.scalar_owner(scope, *record)
+                .filter(|owner| owner.local_ordinal() == ordinal)
+        })
+    }
+
     /// A pick of an unnamed part of the sketch whose entity id ends in
     /// `suffix`.
     fn within(&self, stream: &str, suffix: u64) -> Option<PickTarget> {
-        let placement = (*self.placements.get(&(stream, suffix))?)?;
+        let placement = (*self.sketch_placements.get(&(stream, suffix))?)?;
         let planar = crate::ids::neutral_sketch_id(placement);
         let spatial = crate::ids::neutral_spatial_sketch_id(placement);
         let within = if self.sketches.contains(&planar) {

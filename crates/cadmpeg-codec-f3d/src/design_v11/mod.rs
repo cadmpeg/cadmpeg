@@ -30,17 +30,23 @@
 //! parameters and configuration rows of a referenced design without a scope
 //! of its own belong to no scope here, and a loss names each of them.
 
+mod bodies;
 mod body;
+mod boundary_fill;
+mod coil;
 pub(crate) mod configurations;
 mod datum;
+mod draft;
 mod hole;
 pub(crate) mod joint;
+mod loft;
 mod native_values;
 mod operation;
 pub(crate) mod parameters;
 mod patch;
 pub(crate) mod pattern;
 mod pattern_layouts;
+mod primitive;
 mod read;
 pub(crate) mod records;
 mod revolve;

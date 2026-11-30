@@ -20,11 +20,13 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
 use cadmpeg_ir::design::ops::shared::{OffsetJoin, ToolDisposition};
 use cadmpeg_ir::design::options::{
-    BooleanOp, NativeOption, NativeOptions, ProjectionDirection, Thickness, WallSide,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, ProjectionDirection, SolidOutput,
+    Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, OrderedSelection, Picked, Selection, SetSelection, Unordered,
+    Continuity, MemberOrder, OrderedSelection, Picked, Picks, Propagation, RuleTerm, Selection,
+    SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::features::operation_settings::BooleanKind;
@@ -36,8 +38,9 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
-use super::{pattern, selections, swept};
+use super::{bodies, pattern, selections, swept};
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -104,6 +107,53 @@ impl<'a> Source<'a> {
     ) -> Selection<O> {
         let picks = group.map_or_else(Vec::new, |group| self.read.members(self.scope, group));
         self.selection(picks, operand)
+    }
+
+    /// The selection of the members of the groups at `records`, in that order.
+    /// A record that is no group of the scope is a pick of its own.
+    pub(super) fn listed<O: MemberOrder>(
+        &mut self,
+        records: impl IntoIterator<Item = u32>,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let groups = self.read.groups(self.scope);
+        let mut picks = Vec::new();
+        for record in records {
+            let group = groups.iter().find(|group| group.record_index == record);
+            match group.filter(|group| !group.members().is_empty()) {
+                Some(group) => picks.extend(self.read.members(self.scope, group)),
+                None => picks.push(self.read.pick(self.scope, record)),
+            }
+        }
+        self.selection(picks, operand)
+    }
+
+    /// The selection of the members of every group whose role `admits`.
+    pub(super) fn role_members<O: MemberOrder>(
+        &mut self,
+        admits: impl Fn(DesignOperandRole) -> bool,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let picks = self
+            .read
+            .groups(self.scope)
+            .iter()
+            .filter(|group| admits(group.role()))
+            .flat_map(|group| self.read.members(self.scope, group))
+            .collect();
+        self.selection(picks, operand)
+    }
+
+    /// The form of the bodies that the feature makes or changes.
+    pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
+        let form = self
+            .read
+            .form(self.feature)
+            .or_else(|| (operation != DesignExtrudeOperation::NewBody).then_some(BodyForm::Solid));
+        if form.is_none() {
+            self.unstated("the body form");
+        }
+        form
     }
 
     /// The one group of the scope that has members and `role`.
@@ -250,10 +300,19 @@ pub(super) fn project(
         let Some(mut operation) = operation else {
             continue;
         };
-        if let FeatureOperation::Sweep(sweep) = &mut operation {
-            if first.contains(&feature.id) {
-                swept::first_solid(&mut sweep.output, &mut sweep.source_settings);
+        let solid = match &mut operation {
+            FeatureOperation::Sweep(sweep) => Some((&mut sweep.output, &mut sweep.source_settings)),
+            FeatureOperation::HelicalSweep(sweep) => {
+                Some((&mut sweep.output, &mut sweep.source_settings))
             }
+            FeatureOperation::Loft(loft) => Some((&mut loft.output, &mut loft.source_settings)),
+            FeatureOperation::Primitive(primitive) => {
+                Some((&mut primitive.output, &mut primitive.source_settings))
+            }
+            _ => None,
+        };
+        if let Some((output, settings)) = solid.filter(|_| first.contains(&feature.id)) {
+            swept::first_solid(output, settings);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -301,6 +360,43 @@ fn operation(
             super::datum::joint_origin(stored.as_ref(), source, losses)
         }
         DesignScopePayload::SurfacePatch(_) => Some(super::patch::patch(ctx, source)?),
+        DesignScopePayload::BoxPrimitive(Some(_))
+        | DesignScopePayload::CylinderPrimitive(Some(_))
+        | DesignScopePayload::SpherePrimitive(Some(_))
+        | DesignScopePayload::TorusPrimitive(Some(_)) => super::primitive::primitive(source),
+        DesignScopePayload::SpirePrimitive(Some(stored))
+        | DesignScopePayload::CoilPrimitive(Some(stored)) => {
+            Some(super::coil::coil(stored, source))
+        }
+        DesignScopePayload::Thicken(stored) => Some(bodies::thicken(stored.as_ref(), source)),
+        DesignScopePayload::Move(Some(stored)) => Some(bodies::move_bodies(stored, source)),
+        DesignScopePayload::Modify(Some(stored)) => Some(bodies::move_groups(
+            &stored.motion,
+            &stored.body_group_record_indices,
+            source,
+        )),
+        DesignScopePayload::Align(Some(stored)) => stored
+            .motion
+            .as_ref()
+            .map(|motion| bodies::move_groups(motion, &[stored.second_reference.value], source)),
+        DesignScopePayload::MoveFace(Some(stored)) => Some(bodies::move_faces(stored, source)),
+        DesignScopePayload::Scale(Some(stored)) => Some(bodies::scale(stored, source)),
+        DesignScopePayload::RemoveBody => Some(bodies::remove_bodies(source)),
+        DesignScopePayload::OffsetFaces(stored) => {
+            Some(bodies::offset_faces(stored.as_ref(), source))
+        }
+        DesignScopePayload::SurfaceOffset(Some(stored)) => {
+            Some(bodies::offset_surface(stored, source))
+        }
+        DesignScopePayload::ReplaceFace(stored) => {
+            Some(bodies::replace_faces(stored.as_ref(), source))
+        }
+        DesignScopePayload::Draft(stored) => Some(super::draft::draft(stored.as_ref(), source)),
+        DesignScopePayload::Loft(Some(stored)) => super::loft::loft(stored, source),
+        DesignScopePayload::BoundaryFill(stored) => Some(super::boundary_fill::boundary_fill(
+            stored.prefix.as_ref(),
+            source,
+        )),
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
@@ -318,6 +414,56 @@ pub(super) fn input(
         reference: Some(InputReference::Picks(selection)),
         value: None,
         reversed: None,
+    }
+}
+
+/// The selection of the picks of `selection` that the source stores with its
+/// tangent chain on or off.
+pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
+    let Picks::Named(seeds) = selection.picks else {
+        return selection;
+    };
+    let propagation = if chain {
+        Propagation::Connected {
+            continuity: Some(Continuity::G1),
+            angle: None,
+            gap: None,
+        }
+    } else {
+        Propagation::Off
+    };
+    Selection {
+        picks: Picks::Rule {
+            terms: vec![RuleTerm {
+                rule: SelectionRule::Explicit,
+                seeds,
+                propagation: Some(propagation),
+            }],
+            excluded: Vec::new(),
+            resolved: None,
+        },
+        ..selection
+    }
+}
+
+/// The result of a solid operation that stores `operation`.
+pub(super) fn output(
+    operation: DesignExtrudeOperation,
+    body: Option<BodyForm>,
+    targets: Targets,
+) -> SolidOutput {
+    let op = match operation {
+        DesignExtrudeOperation::Join => Some(BooleanOp::Join),
+        DesignExtrudeOperation::Cut => Some(BooleanOp::Cut),
+        DesignExtrudeOperation::Intersect => Some(BooleanOp::Intersect),
+        DesignExtrudeOperation::NewBody => None,
+    };
+    SolidOutput {
+        body,
+        boolean: Some(op.map_or(Boolean::NewBody, |op| Boolean::Apply {
+            op,
+            targets: Some(targets),
+        })),
     }
 }
 
@@ -609,7 +755,13 @@ fn shell(
         None if bodies.is_some() => {
             selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread_empty())
         }
-        removed => source.members(removed, "the removed faces"),
+        removed => {
+            let removed = source.members(removed, "the removed faces");
+            match slots {
+                Some(slots) => chained(removed, slots.tangent_chain),
+                None => removed,
+            }
+        }
     };
     Some(FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
