@@ -29,7 +29,7 @@ use crate::feature::operation::Operation;
 /// State the restatement of each input and result topology record that a
 /// design feature of `ir` restates. `properties` holds the identities of the
 /// native feature property records.
-pub(super) fn restate(ir: &mut CadIr, nodes: Nodes<'_>, properties: &BTreeSet<String>) {
+pub(crate) fn restate(ir: &mut CadIr, nodes: Nodes<'_>, properties: &BTreeSet<String>) {
     let typed = nodes
         .stated()
         .filter_map(|(node, recorded)| {
@@ -303,7 +303,7 @@ fn generated_edges(operation: &Operation) -> impl Iterator<Item = (&str, &str)> 
 /// The witness of an edge as a feature's stored input state samples it: its
 /// interior point, the carrier tangent there, and its two end points where
 /// both are stored.
-pub(super) fn edge_witness(sample: &HistoricalEdgeGeometry) -> Witness {
+pub(crate) fn edge_witness(sample: &HistoricalEdgeGeometry) -> Witness {
     Witness {
         point: Some(sample.interior),
         direction: sample.tangent,

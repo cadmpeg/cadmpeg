@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Thread annotations and native face selections.
 
+use super::copies::project_thread;
 use super::*;
 use crate::feature::{
-    parse_face_collection, parse_face_item, project_thread, thread_face_collection,
-    FeatureInventory, ProjectedSketches, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, THREAD_CLASS_ID,
+    parse_face_collection, parse_face_item, thread_face_collection, FeatureInventory,
+    ProjectedSketches, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, THREAD_CLASS_ID,
 };
 use cadmpeg_core::serde_erase::json;
 
@@ -265,7 +266,7 @@ fn thread_projects_native_faces_without_size_or_result_bodies() -> TestResult {
     };
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())?;
-    let projection = crate::feature::project(
+    let projection = copies::project(
         &ctx,
         &inventory,
         &design,

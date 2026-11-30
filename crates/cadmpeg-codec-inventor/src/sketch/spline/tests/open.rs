@@ -4,6 +4,7 @@ use super::super::*;
 use crate::pmdc::{PmDcListMetadata, PmDcReference};
 use crate::test_support::sketch_curves::{edit_entity, open_cubic_bytes, open_cubic_entities};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::sketches::{SketchEntity, SketchGeometryDefinition};
 
 fn index(entities: &[PmDcSketchEntity]) -> HashMap<(&str, u32), Option<&PmDcSketchEntity>> {
     cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
