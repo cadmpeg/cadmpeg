@@ -2350,6 +2350,16 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
+### DR-1095. Third and fourth flags of the compact owned expression trailer
+
+**Question.** What do the third flag and the fourth flag of the compact owned expression trailer state?
+
+**Known.** A dimension parameter in the ordinary compact owned form can store the trailer `00 00 01 00 00` or `00 00 01 01 00`, and a feature-input parameter can store `00 00 00 01 00`. The driven flag at byte 1 aligns with byte 6 of the wide expression trailer; under that alignment, the fourth flag is at the position of the wide favorite flag and the third flag is at the position of a wide zero byte. The decoder retains each of these parameters with its owner, keeps the favorite flag clear, and reports `parameter.trailer-flag-uninterpreted` for each stream with such a parameter.
+
+**Need.** A controlled save of an ordinary compact owned parameter that changes the third flag or the fourth flag, with Fusion's reading of its favorite state.
+
+**Conflict.** None.
+
 ### DR-175. Ownerless fixed Fillet lanes across several operand groups
 
 **Question.** How do ownerless fixed scalar lanes assign radius laws to several role-`0x0000000800000000` Fillet groups?

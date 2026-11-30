@@ -545,7 +545,9 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `opaque_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
 | 1 | 1 | `driven` | `u8` | little | spec | The compact owned expression trailer is five bytes |
-| 2 | 3 | `zero_run_3` | `bytes[3]` | little | spec | The compact owned expression trailer is five bytes |
+| 2 | 1 | `third_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
+| 3 | 1 | `fourth_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
+| 4 | 1 | `zero` | `u8` | little | spec | The compact owned expression trailer is five bytes |
 
 ## `design_parameter_owner_prefix`
 

@@ -83,6 +83,38 @@ fn wide_document_trailer_states_the_favorite_flag() {
 }
 
 #[test]
+fn compact_owned_trailer_reads_the_third_and_fourth_flags() {
+    let expression = "1.8150388199 mm";
+    let read = |trailer: [u8; 5]| {
+        let mut frame = compact_owned_parameter_record(
+            0x454,
+            0x0f,
+            expression,
+            "Linear Dimension-2",
+            Some("mm"),
+            "d15",
+            0.181_503_881_99,
+        );
+        let expression_end = 41 + 4 + 2 * expression.len();
+        frame[expression_end..expression_end + 5].copy_from_slice(&trailer);
+        parse_design_parameter_record(&frame)
+    };
+    for trailer in [[0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 0, 1, 1, 0]] {
+        let parameter = read(trailer).expect("compact owned parameter");
+        assert_eq!(parameter.owner_record_index(), Some(0x454), "{trailer:?}");
+        assert_eq!(parameter.expression(), expression);
+        assert_eq!(parameter.source_kind(), "Linear Dimension-2");
+        assert_eq!(parameter.name(), "d15");
+        assert!(!parameter.flags().driven);
+        assert!(!parameter.flags().favorite);
+    }
+    let driven = read([0, 1, 1, 1, 0]).expect("driven compact owned parameter");
+    assert!(driven.flags().driven);
+    assert!(!driven.flags().favorite);
+    assert!(read([0, 0, 1, 1, 1]).is_none());
+}
+
+#[test]
 fn compact_owned_trailer_states_the_driven_flag() {
     let read = |trailer: [u8; 5]| {
         let mut frame = compact_owned_parameter_record(
@@ -107,7 +139,8 @@ fn compact_owned_trailer_states_the_driven_flag() {
     for refused in [
         [1, 0, 0, 0, 0],
         [0, 2, 0, 0, 0],
-        [0, 0, 1, 0, 0],
+        [0, 0, 2, 0, 0],
+        [0, 0, 0, 2, 0],
         [0, 0, 0, 0, 1],
     ] {
         assert!(read(refused).is_none(), "{refused:?}");
