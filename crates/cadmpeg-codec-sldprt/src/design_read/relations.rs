@@ -22,7 +22,7 @@ pub(crate) struct SketchConstraint {
 }
 
 /// An entity, or a point of one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum SketchLocus {
     Entity(SketchEntityId),
     Start(SketchEntityId),
