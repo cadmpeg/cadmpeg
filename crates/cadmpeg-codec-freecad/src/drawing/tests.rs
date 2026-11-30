@@ -5,6 +5,7 @@
 
 use cadmpeg_core::serde_erase::json;
 
+use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -28,12 +29,12 @@ fn definition(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_jso
     json::to_value(&drawing(result, name).definition).expect("definition")
 }
 
-fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: &str, text: &str) -> bool {
+fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: FreecadLossCode, text: &str) -> bool {
     result
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code.local_code() == code && loss.message.contains(text))
+        .any(|loss| loss.code == code.note(String::new()).code && loss.message.contains(text))
 }
 
 #[test]
@@ -205,7 +206,7 @@ fn a_page_names_the_links_it_cannot_state() {
             Some(cadmpeg_ir::topology::Unstated::Members)
         );
         assert!(
-            has_loss(&result, "drawing.fact-unstated", unstated),
+            has_loss(&result, FreecadLossCode::DrawingFactUnstated, unstated),
             "{name}: {:?}",
             result.report().losses
         );
@@ -332,7 +333,7 @@ fn every_lister_places_its_items_and_an_unlisted_position_is_an_option() {
     assert_eq!(result.ir().model.drawings.len(), 7);
     assert!(has_loss(
         &result,
-        "drawing.fact-unstated",
+        FreecadLossCode::DrawingFactUnstated,
         "the listed Balloon"
     ));
     assert_valid_document(result.ir());
@@ -449,7 +450,7 @@ fn local_links_name_the_records_their_members_hold() {
     );
     assert!(has_loss(
         &result,
-        "drawing.fact-unstated",
+        FreecadLossCode::DrawingFactUnstated,
         "does not state Template Front, the listed Other, Dimension"
     ));
     assert_eq!(
@@ -481,7 +482,7 @@ fn local_links_name_the_records_their_members_hold() {
     );
     assert!(has_loss(
         &result,
-        "drawing.fact-unstated",
+        FreecadLossCode::DrawingFactUnstated,
         "does not state BaseView Dimension"
     ));
 
@@ -882,7 +883,7 @@ fn techdraw_sheet_units_title_block_and_dimension_fields() {
             ])
         );
         assert_eq!(
-            has_loss(&result, "drawing.sheet-not-transferred", ""),
+            has_loss(&result, FreecadLossCode::DrawingSheetNotTransferred, ""),
             expected.is_none()
         );
         let annotation = &result.ir().model.semantic_annotations[0];
