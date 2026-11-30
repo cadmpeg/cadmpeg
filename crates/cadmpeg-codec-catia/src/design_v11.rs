@@ -18,20 +18,23 @@ use crate::decode::ModelingGraphScope;
 use crate::formula::record::Parameter;
 use crate::loss::CatiaLossCode;
 use crate::native::CatiaNative;
-use crate::sketch::record::{ConstraintRecord, SketchRecord};
+use crate::operation::Record as OperationRecord;
+use crate::sketch::record::ConstraintRecord;
 
 pub(crate) mod classes;
 mod datums;
 mod history;
+mod operations;
 mod parameters;
+mod selections;
 mod sketches;
 mod tree;
 
 /// The codec records a part's design layer is built from.
 pub(crate) struct Records<'a> {
     pub(crate) parameters: &'a [Parameter],
-    pub(crate) sketches: &'a [SketchRecord],
     pub(crate) constraints: &'a [ConstraintRecord],
+    pub(crate) operations: &'a [OperationRecord],
 }
 
 /// Project the decoded design records of `ir` into its v11 design layer, and
@@ -54,7 +57,7 @@ pub(crate) fn project(
         )));
         None
     });
-    if tree.is_none() && ir.model.features.is_empty() && records.parameters.is_empty() {
+    if tree.is_none() && records.operations.is_empty() && records.parameters.is_empty() {
         return Ok(());
     }
     let definition = root_definition(ctx, ir)?;
@@ -63,8 +66,8 @@ pub(crate) fn project(
         ctx,
         ir,
         tree.as_ref(),
-        records.sketches,
         records.constraints,
+        records.operations,
         losses,
     )?;
     if roots.is_empty() && ir.design.parameters.is_empty() {
@@ -118,6 +121,23 @@ pub(crate) fn mark_parameter_exactness(
         annotations.field_exactness(key, "definition", cadmpeg_ir::Exactness::Derived)?;
         if parameter.value.is_some() {
             annotations.field_exactness(key, "value", cadmpeg_ir::Exactness::Derived)?;
+        }
+    }
+    Ok(())
+}
+
+/// Marks the Boolean the projection infers for a body's first solid feature.
+///
+/// # Errors
+///
+/// A resource refusal while the overrides are stated.
+pub(crate) fn mark_inferred_booleans(
+    ir: &CadIr,
+    annotations: &mut AnnotationBuilder,
+) -> Result<(), CodecError> {
+    for feature in &ir.design.features {
+        if let Some(field) = operations::inferred_boolean(&feature.definition.operation) {
+            annotations.field_exactness(&feature.id, field, cadmpeg_ir::Exactness::Inferred)?;
         }
     }
     Ok(())

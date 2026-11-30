@@ -30,7 +30,7 @@ pub(crate) struct SketchFrame {
 
 impl SketchFrame {
     /// The sketch arena's placement of this frame.
-    pub(crate) fn arena(self) -> Option<SketchPlacement> {
+    fn arena(self) -> Option<SketchPlacement> {
         SketchPlacement::try_resolved(self.origin, self.normal, self.u_axis).ok()
     }
 
@@ -58,7 +58,8 @@ pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
     /// The feature that owns the sketch.
     pub(crate) feature: FeatureId,
-    pub(crate) native_ref: Option<String>,
+    /// The design object.
+    pub(crate) native_ref: String,
     pub(crate) frame: Option<SketchFrame>,
 }
 
@@ -76,7 +77,7 @@ impl SketchRecord {
                 .and_then(SketchFrame::arena)
                 .unwrap_or(SketchPlacement::Unresolved {}),
             profiles: SketchProfiles::default(),
-            native_ref: self.native_ref.clone(),
+            native_ref: Some(self.native_ref.clone()),
         }
     }
 }
