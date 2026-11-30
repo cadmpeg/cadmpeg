@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_ir::products::ProductDefinitionId;
+use cadmpeg_ir::ids::ProductDefinitionId;
 
 fn occurrence(name: &str) -> Occurrence {
     Occurrence::new(
