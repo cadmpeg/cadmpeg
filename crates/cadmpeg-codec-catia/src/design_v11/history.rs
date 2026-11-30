@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
@@ -20,7 +19,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::features::{Feature as LegacyFeature, FeatureId, FeatureOperation as Legacy};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchConstraint as LegacyConstraint, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::CadIr;
 
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
@@ -28,6 +27,7 @@ use super::{classes, datums, sketches};
 use crate::ids::neutral_history_id;
 use crate::loss::{identity_statement, CatiaLossCode};
 use crate::native::feature_tree::CatiaFeatureContainer;
+use crate::sketch::record::{ConstraintRecord, SketchFrame, SketchRecord};
 
 /// Push the part's containers and their member features, and return the
 /// scope's roots: the part's group first, then its sets in list order.
@@ -35,6 +35,8 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     tree: Option<&Tree<'_>>,
+    sketches: &[SketchRecord],
+    constraints: &[ConstraintRecord],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ContainerId>, CodecError> {
     let legacy = ir
@@ -43,17 +45,15 @@ pub(super) fn project(
         .iter()
         .map(|feature| (&feature.id, feature))
         .collect::<BTreeMap<_, _>>();
-    let model_sketches = ir
-        .model
-        .sketches
+    let sketch_records = sketches
         .iter()
-        .map(|sketch| (&sketch.id, (&sketch.native_ref, sketches::frame(sketch))))
+        .map(|sketch| (&sketch.id, sketch))
         .collect::<BTreeMap<_, _>>();
     let mut stated = Statements {
         ctx,
         legacy: &legacy,
-        model_sketches: &model_sketches,
-        model_constraints: &ir.model.sketch_constraints,
+        sketch_records: &sketch_records,
+        constraint_records: constraints,
         current: tree.and_then(|tree| tree.current.value()),
         tools: tree.map(|tree| &tree.tools),
         rollback_stated: false,
@@ -180,8 +180,6 @@ struct Charges {
     rollbacks: Vec<String>,
     /// Sketches stated without their entities.
     sketches: Vec<String>,
-    /// Sketch constraints of a kind the projection does not restate.
-    constraints: Vec<String>,
 }
 
 impl Charges {
@@ -212,11 +210,6 @@ impl Charges {
                 CatiaLossCode::DesignSketchEntitiesUnread,
                 "sketch(es) are stated without their entities, which the decoder does not read",
             ),
-            (
-                self.constraints,
-                CatiaLossCode::DesignSketchConstraintsUnstated,
-                "sketch constraint(s) of a kind other than native are not restated",
-            ),
         ] {
             if !records.is_empty() {
                 losses.push(code.note(format!(
@@ -232,10 +225,10 @@ impl Charges {
 struct Statements<'c, 'l> {
     ctx: &'c DecodeContext<'c>,
     legacy: &'l BTreeMap<&'l FeatureId, &'l LegacyFeature>,
-    /// The native reference and the resolved frame of each sketch the
-    /// decoder reads.
-    model_sketches: &'l BTreeMap<&'l SketchId, (&'l Option<String>, Option<FrameValue>)>,
-    model_constraints: &'l [LegacyConstraint],
+    /// Sketches the decoder admitted, by id.
+    sketch_records: &'l BTreeMap<&'l SketchId, &'l SketchRecord>,
+    /// Constraints the decoder admitted for those sketches.
+    constraint_records: &'l [ConstraintRecord],
     /// The in-work object's entity.
     current: Option<u32>,
     /// The tool set of each Boolean feature, by the Boolean's entity.
@@ -252,7 +245,7 @@ struct Statements<'c, 'l> {
 
 impl Statements<'_, '_> {
     fn set(&mut self, graph_offset: u64, set: &Set<'_>) -> Result<ContainerId, CodecError> {
-        let id = ContainerId::mint(set.container.id.clone()).map_err(CodecError::malformed)?;
+        let id = design_container_id(&set.container.id)?;
         if set.kind == SetKind::KindUnread {
             let mut members = BTreeSet::new();
             for item in &set.members {
@@ -345,13 +338,11 @@ impl Statements<'_, '_> {
                         self.charges
                             .boolean_tools
                             .push(format!("entity {} ({reason})", member.entity_id));
-                        FeatureOperation::Unresolved {
-                            family: OperationFamily::Combine,
-                        }
+                        FeatureOperation::unresolved(OperationFamily::Combine)
                     }
                 }
             }
-            Some((_, Some(family))) => FeatureOperation::Unresolved { family },
+            Some((_, Some(family))) => FeatureOperation::unresolved(family),
             Some((class, None)) => native_operation(class)?,
             None => {
                 if let Item::Unread { reason, .. } = item {
@@ -393,33 +384,30 @@ impl Statements<'_, '_> {
     ) -> Result<FeatureOperation, CodecError> {
         let family = match feature.evaluation.definition().operation() {
             Legacy::Sketch { sketch } => {
-                if let Some((id, (native_ref, frame))) = sketch
+                if let Some(record) = sketch
                     .id()
-                    .and_then(|id| self.model_sketches.get_key_value(id))
+                    .and_then(|id| self.sketch_records.get(id))
+                    .copied()
                 {
-                    let id = (*id).clone();
+                    let id = record.id.clone();
                     self.ctx.charge_entities(1, "project a CATIA sketch")?;
                     self.sketches.push(sketches::sketch(
                         id.clone(),
-                        feature.id.clone(),
-                        (*native_ref).clone(),
-                        frame.clone(),
-                        at,
+                        record.feature.clone(),
+                        record.native_ref.clone(),
+                        record.frame.and_then(SketchFrame::design),
+                        at.clone(),
                     ));
                     self.charges.sketches.push(id.as_str().to_owned());
-                    for legacy in self
-                        .model_constraints
+                    for record in self
+                        .constraint_records
                         .iter()
                         .filter(|item| item.sketch == id)
                     {
-                        match sketches::constraint(legacy)? {
-                            Some(constraint) => {
-                                self.ctx
-                                    .charge_entities(1, "project a CATIA sketch constraint")?;
-                                self.constraints.push(constraint);
-                            }
-                            None => self.charges.constraints.push(legacy.id.as_str().to_owned()),
-                        }
+                        self.ctx
+                            .charge_entities(1, "project a CATIA sketch constraint")?;
+                        self.constraints
+                            .push(sketches::constraint(record, at.clone())?);
                     }
                     return Ok(FeatureOperation::Sketch(id));
                 }
@@ -433,7 +421,7 @@ impl Statements<'_, '_> {
             }
             _ => OperationFamily::Datum,
         };
-        Ok(FeatureOperation::Unresolved { family })
+        Ok(FeatureOperation::unresolved(family))
     }
 }
 
@@ -441,7 +429,7 @@ impl Statements<'_, '_> {
 /// it targets the body it sits in, and picks the tool's result at the
 /// tool's rollback position.
 fn combine(op: BooleanOp, tool: &CatiaFeatureContainer) -> Result<FeatureOperation, CodecError> {
-    let tool_id = ContainerId::mint(tool.id.clone()).map_err(CodecError::malformed)?;
+    let tool_id = design_container_id(&tool.id)?;
     let pick = Picked {
         target: PickTarget::Native { within: None },
         context: None,
@@ -490,6 +478,7 @@ fn native_operation(class: &str) -> Result<FeatureOperation, CodecError> {
 
 fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String>) -> Feature {
     Feature {
+        unstated: None,
         id,
         name: None,
         suppressed: None,
@@ -503,6 +492,17 @@ fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String
         component: None,
         native_ref,
     }
+}
+
+/// The design identity of a native feature container.
+///
+/// The kind is `container` and the key is the native record's, so
+/// `catia:outer:feature-container#{key}` and `catia:outer:container#{key}`
+/// name different records. `Container` has no `native_ref`; the shared key
+/// is how the native record is named.
+fn design_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
+    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
+        .map(ContainerId::from)
 }
 
 /// The feature identity of a listed record: the identity the decoder gives

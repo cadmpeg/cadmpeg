@@ -31,7 +31,39 @@
                   "limits": [],
                   "transitions": []
                 },
-                "native_options": {},
+                "native_options": {
+                  "creo:affected_edge_ids": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 10
+                        }
+                      },
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 11
+                        }
+                      }
+                    ]
+                  },
+                  "creo:affected_geometry_ids": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "integer",
+                        "value": {
+                          "kind": "literal",
+                          "value": 99
+                        }
+                      }
+                    ]
+                  }
+                },
                 "sets": [
                   {
                     "edges": {
@@ -90,7 +122,8 @@
             }
           },
           "id": "creo:model:feature#4",
-          "name": "Round id 4"
+          "name": "Round id 4",
+          "unstated": "members"
         }
       ],
       "names": [
@@ -432,6 +465,8 @@
         ]
       ],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -3547,22 +3582,29 @@
         ]
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
-        "section.0.name": "VisibGeom",
         "section.0.raw_name": "VisibGeom",
-        "section.0.role": "psb-geometry",
-        "section.1.name": "AllFeatur",
         "section.1.raw_name": "AllFeatur",
-        "section.1.role": "model-data",
-        "section.2.name": "MdlStatus",
         "section.2.raw_name": "MdlStatus",
-        "section.2.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {
@@ -4084,6 +4126,18 @@
         },
         "message": "1 recognized non-sweep history feature(s) retain incomplete required construction operands (fillet=1).",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -4094,7 +4148,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

@@ -623,7 +623,7 @@ fn append_joined_ids(value: &mut String, ids: impl Iterator<Item = impl std::fmt
     }
 }
 
-pub(super) fn compact_edge_path_value(selection: &FeatureInputEdgeSelection) -> String {
+pub(crate) fn compact_edge_path_value(selection: &FeatureInputEdgeSelection) -> String {
     let mut value = String::new();
     append_compact_edge_path(&mut value, selection);
     value
@@ -660,10 +660,6 @@ pub(crate) fn compact_body_selection_value(local_body_ids: &[u32]) -> String {
     let mut value = String::from("sldprt:feature-input:body-ids:");
     append_joined_ids(&mut value, local_body_ids.iter());
     value
-}
-
-pub(crate) fn is_compact_body_selection_value(value: &str) -> bool {
-    value.starts_with("sldprt:feature-input:body-ids:")
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::TAU;
 
+use crate::design::stored::StoredParameter;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, FrameAxis, InputReference, InputRole, PostStep, Relation,
@@ -29,7 +30,6 @@ use cadmpeg_ir::design::selection::{
     StepRef,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::DesignParameter as LegacyParameter;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
@@ -56,7 +56,7 @@ pub(super) struct Joints {
     pub(super) grounded: BTreeMap<OccurrenceId, OccurrenceDesign>,
     /// One parameter, owned by the joint feature, for each length or angle
     /// property of a joint that an `ExpressionEngine` entry drives.
-    pub(super) parameters: Vec<LegacyParameter>,
+    pub(super) parameters: Vec<StoredParameter>,
 }
 
 /// The design records of the joint records of `assembly` in the scope of
@@ -268,6 +268,7 @@ pub(super) fn project(
                     }
                 }
                 joints.features.push(Feature {
+                    unstated: None,
                     id,
                     name: products
                         .names
@@ -526,7 +527,7 @@ fn mint(
     owner: &FeatureId,
     held: &[&PropertyRecord],
     parameters: &JointParameters,
-) -> Vec<LegacyParameter> {
+) -> Vec<StoredParameter> {
     held.iter()
         .copied()
         .filter(|property| {

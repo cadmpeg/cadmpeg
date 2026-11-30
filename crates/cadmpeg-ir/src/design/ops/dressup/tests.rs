@@ -256,11 +256,11 @@ fn station_ats() -> Vec<StationAt> {
     vec![
         StationAt::Parameter {
             along: Along::Chain {},
-            fraction: literal(fraction(0.5)),
+            fraction: Some(literal(fraction(0.5))),
         },
         StationAt::Parameter {
             along: Along::Edge(selection(2)),
-            fraction: parameter(1),
+            fraction: Some(parameter(1)),
         },
         StationAt::Point(point_construction()),
         StationAt::Native(text("nx:arc_length")),
@@ -272,7 +272,7 @@ fn value_stations<Q: Clone>(value: Q) -> Vec<ValueStation<Q>> {
         .into_iter()
         .map(|at| ValueStation {
             at,
-            value: literal(value.clone()),
+            value: Some(literal(value.clone())),
         })
         .collect()
 }
@@ -297,8 +297,8 @@ fn fillet_sizes() -> Vec<FilletSize> {
         FilletSize::Radius(literal(positive(2.0))),
         FilletSize::Chord(parameter(2)),
         FilletSize::Offsets {
-            first: literal(positive(1.0)),
-            second: literal(positive(1.5)),
+            first: Some(literal(positive(1.0))),
+            second: Some(literal(positive(1.5))),
         },
         FilletSize::Variable(stations(non_negative(1.0)).remove(0)),
         FilletSize::Held,
@@ -314,11 +314,11 @@ fn conic_shapes() -> Vec<ConicShape> {
         },
         ConicShape::Rho { rho: None },
         ConicShape::BoundaryAndCenter {
-            center: literal(positive(1.0)),
+            center: Some(literal(positive(1.0))),
         },
         ConicShape::CenterAndRho {
-            center: literal(positive(1.0)),
-            rho: literal(fraction(0.4)),
+            center: Some(literal(positive(1.0))),
+            rho: Some(literal(fraction(0.4))),
         },
         ConicShape::ShoulderRadius(literal(positive(3.0))),
         ConicShape::Native(text("nx:conic")),
@@ -412,7 +412,7 @@ fn fillet_sets() -> Vec<FilletSet> {
 fn edge_setbacks() -> Vec<EdgeSetback> {
     vec![EdgeSetback {
         edge: selection(1),
-        distance: literal(non_negative(0.5)),
+        distance: Some(literal(non_negative(0.5))),
     }]
 }
 
@@ -472,7 +472,7 @@ fn transition_kinds() -> Vec<TransitionKind> {
         TransitionKind::StopAt(LimitAt::Element(selection(2))),
         TransitionKind::CornerSphere {
             radius: Some(literal(positive(2.0))),
-            lengths: vec![literal(non_negative(1.0)), parameter(3)],
+            lengths: vec![Some(literal(non_negative(1.0))), Some(parameter(3))],
         },
         TransitionKind::CornerSphere {
             radius: None,
@@ -567,20 +567,20 @@ fn chamfer_sizes() -> Vec<ChamferSize> {
     vec![
         ChamferSize::Distance(literal(positive(1.0))),
         ChamferSize::Distances {
-            first: literal(positive(1.0)),
-            second: parameter(1),
+            first: Some(literal(positive(1.0))),
+            second: Some(parameter(1)),
         },
         ChamferSize::DistanceAngle {
-            distance: literal(positive(1.0)),
-            angle: literal(interior(0.785)),
+            distance: Some(literal(positive(1.0))),
+            angle: Some(literal(interior(0.785))),
         },
         ChamferSize::WidthAngle {
-            width: literal(positive(1.4)),
-            angle: literal(interior(0.785)),
+            width: Some(literal(positive(1.4))),
+            angle: Some(literal(interior(0.785))),
         },
         ChamferSize::HeightAngle {
-            height: literal(positive(0.7)),
-            angle: parameter(2),
+            height: Some(literal(positive(0.7))),
+            angle: Some(parameter(2)),
         },
         ChamferSize::Vertex(edge_setbacks()),
         ChamferSize::Native(text("sldprt:face_face")),
@@ -647,7 +647,7 @@ fn face_meetings() -> Vec<FaceMeeting> {
 fn face_thicknesses() -> Vec<FaceThickness> {
     vec![FaceThickness {
         faces: selection(5),
-        thickness: literal(positive(2.0)),
+        thickness: Some(literal(positive(2.0))),
     }]
 }
 
@@ -657,7 +657,7 @@ fn shells() -> Vec<ShellFeature> {
             bodies: Some(selection(1)),
             removed: selection(2),
             thickness: Some(Thickness::OneSide {
-                value: literal(positive(1.0)),
+                value: Some(literal(positive(1.0))),
                 side: Some(WallSide::Inside),
             }),
             faces: face_thicknesses(),
@@ -688,8 +688,8 @@ fn thickens() -> Vec<Thicken> {
         Thicken {
             faces: selection(1),
             thickness: Some(Thickness::Offsets {
-                outside: literal(length(1.0)),
-                inside: literal(length(-0.5)),
+                outside: Some(literal(length(1.0))),
+                inside: Some(literal(length(-0.5))),
             }),
             boolean: Some(Boolean::NewBody {}),
             native_options: options(),
@@ -753,8 +753,8 @@ fn draft_angles() -> Vec<DraftAngle> {
     vec![
         DraftAngle::One(literal(slope(0.05))),
         DraftAngle::Two {
-            first: literal(slope(0.05)),
-            second: literal(slope(-0.1)),
+            first: Some(literal(slope(0.05))),
+            second: Some(literal(slope(-0.1))),
         },
         DraftAngle::Symmetric(parameter(1)),
         DraftAngle::Variable(stations(slope(0.1)).remove(0)),
@@ -900,13 +900,13 @@ fn hole_shapes() -> Vec<HoleShape> {
         HoleShape::Revolved(selection(1)),
         HoleShape::Slot {
             bore,
-            length: literal(positive(20.0)),
+            length: Some(literal(positive(20.0))),
             measure: Some(SlotLength::CenterToCenter),
             direction: Box::new(direction_construction()),
         },
         HoleShape::Slot {
             bore: bare,
-            length: parameter(1),
+            length: Some(parameter(1)),
             measure: None,
             direction: Box::new(direction_construction()),
         },
@@ -1157,15 +1157,15 @@ fn decal_placements() -> Vec<DecalPlacement> {
     vec![
         DecalPlacement {
             frame: frame_construction(),
-            width: literal(positive(40.0)),
-            height: parameter(1),
-            mirrored: true,
+            width: Some(literal(positive(40.0))),
+            height: Some(parameter(1)),
+            mirrored: Some(true),
         },
         DecalPlacement {
             frame: construction(None),
-            width: literal(positive(10.0)),
-            height: literal(positive(5.0)),
-            mirrored: false,
+            width: Some(literal(positive(10.0))),
+            height: Some(literal(positive(5.0))),
+            mirrored: Some(false),
         },
     ]
 }

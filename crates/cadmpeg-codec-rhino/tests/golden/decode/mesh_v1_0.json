@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -80,18 +82,16 @@
                 "kind": "vertex"
               },
               "data": "AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8=",
-              "flags": 0,
               "item_size": 8,
-              "kind": 1380450305
+              "kind": "rhino:uv"
             },
             {
               "addressing": {
                 "kind": "vertex"
               },
               "data": "/wAA//8AAP//AAD//wAA/w==",
-              "flags": 0,
               "item_size": 4,
-              "kind": 1380450306
+              "kind": "rhino:color"
             }
           ],
           "feature_edges": [],
@@ -237,9 +237,23 @@
         "windows_bitmaps": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -352,7 +366,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

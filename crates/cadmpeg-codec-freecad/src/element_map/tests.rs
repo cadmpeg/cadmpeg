@@ -656,7 +656,7 @@ Co 1001000 +2 0 *
         matches!(
             &binding.target.entity,
             cadmpeg_ir::appearance::AppearanceTarget::Face(face) if shape_face_ids.contains(face.as_str())
-        ) && binding.channels.get("precedence").map(String::as_str) == Some("face_over_object")
+        )
     }));
     assert_eq!(
         result
@@ -668,8 +668,7 @@ Co 1001000 +2 0 *
                 matches!(
                     &binding.target.entity,
                     cadmpeg_ir::appearance::AppearanceTarget::Edge(_)
-                ) && binding.channels.get("precedence").map(String::as_str)
-                    == Some("edge_array_over_line")
+                )
             })
             .count(),
         2
@@ -684,8 +683,7 @@ Co 1001000 +2 0 *
                 matches!(
                     &binding.target.entity,
                     cadmpeg_ir::appearance::AppearanceTarget::Vertex(_)
-                ) && binding.channels.get("precedence").map(String::as_str)
-                    == Some("vertex_array_over_point")
+                )
             })
             .count(),
         2

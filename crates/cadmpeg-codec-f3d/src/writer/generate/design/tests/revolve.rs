@@ -265,6 +265,7 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir
 }
@@ -699,7 +700,7 @@ fn each_row_outside_the_slice_names_its_reason() {
         with(|revolve| {
             revolve.output.boolean = Some(Boolean::Apply {
                 op: BooleanOp::Cut,
-                targets: None,
+                targets: Some(cadmpeg_ir::design::options::Targets::All),
             });
         }),
         reason("it does not make one new solid")

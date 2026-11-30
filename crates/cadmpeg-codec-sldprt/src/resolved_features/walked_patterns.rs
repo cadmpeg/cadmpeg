@@ -297,3 +297,16 @@ fn walked_properties(
         ),
     ])
 }
+
+mod selections;
+
+/// Bind complete archive rosters within their assigned configurations.
+pub(crate) fn bind_seeds(
+    ir: &mut cadmpeg_ir::CadIr,
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+    walked: &WalkedPatterns,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    selections::bind_walked(ir, histories, lanes, walked, losses);
+}

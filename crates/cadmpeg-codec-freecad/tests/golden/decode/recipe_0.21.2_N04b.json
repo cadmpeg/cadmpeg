@@ -291,6 +291,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -428,7 +430,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#Sketch",
-          "name": "Sketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#Sketch",
           "owner": "fcstd:design:feature#Sketch",
@@ -1369,7 +1370,6 @@
           "attachments": 9,
           "byte_coverage": 1,
           "carrier_census": 4,
-          "design_census": 3,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -1394,7 +1394,6 @@
           "applications": "9ff48d2e72758937a2a2efd28db60d04146a5fbbfe859f57ce0bcb9c433d9c25",
           "byte_coverage": "d228d6e7881fa9776a71c8c02d0b040c3cefee09b2a8d74ef6e06fa5026682fe",
           "carrier_census": "04f4407f5d4dedf95d2254ca7bc30492c065220c71229e694ec67fc1a99473c3",
-          "design_census": "59e7da2094937f39b4c389045509dbf5c66d8174d5249ebd119dec2559b97b44",
           "document": "e7a11c2bd14657ab340b916f1ef389f9a6cb78da8d37faed9e08e56382a0cc42",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -1977,9 +1976,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2048,7 +2061,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

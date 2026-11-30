@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -186,20 +188,29 @@
       "tessellations": []
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
         "model_name": "TOP_ASSY",
-        "section.0.name": "BasBasData",
         "section.0.raw_name": "BasBasData",
-        "section.0.role": "model-data",
-        "section.1.name": "NeuAsmSld",
         "section.1.raw_name": "NeuAsmSld",
-        "section.1.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 ASSEMBLY 2562 2120"
       },
       "identity": {
@@ -694,6 +705,18 @@
         },
         "message": "component placement constraints are not decoded; 3 occurrence(s) carry their stored placements",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -705,7 +728,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

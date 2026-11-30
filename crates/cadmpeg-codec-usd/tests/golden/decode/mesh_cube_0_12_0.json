@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -497,9 +499,9 @@
           "of": {
             "color": {
               "a": 1.0,
-              "b": 0.10000000149011612,
-              "g": 0.20000000298023224,
-              "r": 0.800000011920929
+              "b": 0.34919021513783693,
+              "g": 0.48452920783154513,
+              "r": 0.9063317593127924
             },
             "definition": "usd:stage:definition#/Cube/Box",
             "kind": "definition"
@@ -662,9 +664,23 @@
       ]
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -720,7 +736,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

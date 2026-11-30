@@ -79,13 +79,94 @@ fn add_entity(ir: &mut CadIr, name: &str, geometry: Geometry, construction: bool
     );
 }
 
+fn read_entity(entity: &cadmpeg_ir::sketches::SketchEntity) -> crate::sketch::read::ReadEntity {
+    use cadmpeg_ir::sketches::SketchGeometryDefinition as Definition;
+    let curve = match entity.geometry.definition() {
+        Definition::Point { position } => {
+            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(*position))
+        }
+        Definition::Line { start, end } => {
+            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Line {
+                start: *start,
+                end: *end,
+            })
+        }
+        Definition::Circle { center, radius } => {
+            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Circle {
+                center: *center,
+                radius: *radius,
+            })
+        }
+        Definition::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => crate::sketch::read::ReadCurve::geometric(PlanarCurve::Arc {
+            center: *center,
+            radius: *radius,
+            start: *start_angle,
+            end: *end_angle,
+        }),
+        Definition::Nurbs { curve } => {
+            crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(curve.clone()))
+        }
+        Definition::Native { native_kind } => {
+            crate::sketch::read::ReadCurve::native(native_kind.clone())
+        }
+        _ => panic!("fixture geometry has no planar curve"),
+    };
+    crate::sketch::read::ReadEntity {
+        id: entity.id().clone(),
+        sketch: entity.sketch.clone(),
+        curve,
+        construction: entity.construction,
+        native_ref: entity.native_ref.clone(),
+        endpoint_refs: entity.endpoint_refs.clone(),
+    }
+}
+
+fn reads_of(
+    sketches: &[cadmpeg_ir::sketches::Sketch],
+    entities: &[cadmpeg_ir::sketches::SketchEntity],
+    constraints: Vec<crate::sketch::read::ReadConstraint>,
+    owner: &cadmpeg_ir::features::FeatureId,
+) -> crate::sketch::read::SketchReads {
+    crate::sketch::read::SketchReads {
+        sketches: sketches
+            .iter()
+            .map(|sketch| crate::sketch::read::ReadSketch {
+                id: sketch.id.clone(),
+                owner: owner.clone(),
+                name: sketch.name.clone(),
+                frame: sketch
+                    .placement
+                    .resolved()
+                    .and_then(|(origin, normal, u_axis)| {
+                        crate::sketch::read::frame_value(origin, normal, u_axis)
+                    }),
+                native_ref: sketch.native_ref.clone(),
+            })
+            .collect(),
+        entities: entities.iter().map(read_entity).collect(),
+        constraints,
+    }
+}
+
 fn run(ir: &mut CadIr) {
+    project_reads(ir, Vec::new());
+}
+
+fn project_reads(ir: &mut CadIr, constraints: Vec<crate::sketch::read::ReadConstraint>) {
     let model = ir.model.clone();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let owner = model.features[0].id.clone();
+    let reads = reads_of(&model.sketches, &model.sketch_entities, constraints, &owner);
     crate::design_v11::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
-    project(&ctx, ir).expect("sketches");
+    project(&ctx, ir, &reads).expect("sketches");
+    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
     crate::design_v11::datums::project(&ctx, ir).expect("datums");
     assert_eq!(ir.model, model);
     assert_eq!(
@@ -102,44 +183,6 @@ fn run(ir: &mut CadIr) {
     assert_eq!(
         ir.design.sketches[0].native_ref,
         model.sketches[0].native_ref
-    );
-}
-
-#[test]
-fn native_relation_states_each_record_once_in_stored_order() {
-    let mut ir = fixture();
-    for name in ["first", "second"] {
-        add_entity(
-            &mut ir,
-            name,
-            Geometry::Point {
-                position: Point2::new(0.0, 0.0),
-            },
-            false,
-        );
-    }
-    ir.model.sketch_constraints.push(
-        json::from_value(cadmpeg_core::json!({
-            "id":"inventor:design:constraint#native", "sketch":sketch_id(),
-            "definition":{"kind":"native", "native_kind":"spline_point", "native_properties":{},
-                "entities":[entity_id("first"),entity_id("second")],
-                "operands":[
-                    {"native_kind":"record_reference", "native_ref":"inventor:pmdc:entity#second"},
-                    {"native_kind":"record_reference", "native_ref":"inventor:pmdc:entity#first"}
-                ]}
-        }))
-        .expect("constraint"),
-    );
-    run(&mut ir);
-    let SketchRelation::Native { operands, .. } = &ir.design.sketch_constraints[0].relation else {
-        panic!("native relation");
-    };
-    assert_eq!(
-        operands,
-        &vec![
-            cadmpeg_ir::design::ops::sketch::Operand::Entity(entity_id("second")),
-            cadmpeg_ir::design::ops::sketch::Operand::Entity(entity_id("first")),
-        ]
     );
 }
 
@@ -162,19 +205,24 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
             name == "d",
         );
     }
-    ir.model.sketch_constraints.push(
-        json::from_value(cadmpeg_core::json!({
-            "id":"inventor:design:constraint#horizontal", "sketch":sketch_id(),
-            "definition":{"kind":"horizontal", "entity":entity_id("a")}
-        }))
-        .expect("constraint"),
+    let constraint = crate::sketch::read::design_constraint(
+        &crate::sketch::read::PendingConstraint {
+            decision: crate::sketch::read::RelationDecision::Horizontal(entity_id("a")),
+            orientation: None,
+            id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+                "inventor:design:sketch-constraint#horizontal",
+            )
+            .expect("id"),
+            sketch: sketch_id(),
+            native_ref: "inventor:pmdc:constraint#horizontal".into(),
+        },
+        &[],
+        &BTreeMap::new(),
     );
-    run(&mut ir);
+    let constraint_id = constraint.design.id.clone();
+    project_reads(&mut ir, vec![constraint]);
     assert_eq!(ir.design.sketch_constraints.len(), 1);
-    assert_eq!(
-        ir.design.sketch_constraints[0].id,
-        ir.model.sketch_constraints[0].id
-    );
+    assert_eq!(ir.design.sketch_constraints[0].id, constraint_id);
     assert_eq!(ir.design.sketch_constraints[0].sketch, sketch_id());
     assert_eq!(
         ir.design.sketch_constraints[0].relation,
@@ -487,6 +535,12 @@ fn shared_endpoint_roles_survive_legacy_arena_sorting() {
         ]
     );
     ir.model.finalize();
+    assert_check_accepts(&mut ir);
+}
+
+/// Asserts that the check finds the design of `ir` to be the projection of
+/// its records.
+fn assert_check_accepts(ir: &mut CadIr) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -498,9 +552,19 @@ fn shared_endpoint_roles_survive_legacy_arena_sorting() {
             Vec::<crate::feature::PmDcFeature>::new().as_slice(),
         )
         .expect("native arena");
-    assert!(crate::design_v11::tests::validate_from_native(&ctx, &ir)
+    assert!(crate::design_v11::tests::validate_from_native(&ctx, ir)
         .expect("validation")
         .is_empty());
+}
+
+#[test]
+fn the_check_accepts_a_feature_that_took_the_name_of_its_sketch() {
+    let mut ir = fixture();
+    ir.model.features[0].name = None;
+    run(&mut ir);
+    assert_eq!(ir.design.features[0].name.as_deref(), Some("Profile"));
+    assert_eq!(ir.design.sketches[0].name, None);
+    assert_check_accepts(&mut ir);
 }
 
 #[test]
@@ -526,7 +590,8 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
             .with_endpoint_refs(vec!["shared-start".into(), "shared-end".into()])
         })
         .collect::<Vec<_>>();
-    let roles = endpoint_roles(&entities);
+    let reads = entities.iter().map(read_entity).collect::<Vec<_>>();
+    let roles = endpoint_roles(&reads);
     for (index, sketch) in sketches.iter().enumerate() {
         assert_eq!(
             roles_at(
@@ -667,7 +732,8 @@ fn decoded_open_spline_carries_both_endpoint_records() {
     let curve = entity_id("spline");
     let mut ir = fixture();
     ir.model.sketch_entities.push(
-        LegacyEntity::new(curve.clone(), sketch_id(), geometry).with_endpoint_refs(refs.clone()),
+        cadmpeg_ir::sketches::SketchEntity::new(curve.clone(), sketch_id(), geometry)
+            .with_endpoint_refs(refs.clone()),
     );
     run(&mut ir);
     for (reference, role, position) in [

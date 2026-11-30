@@ -42,6 +42,8 @@
       ],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -2539,11 +2541,8 @@
       "appearance_bindings": [
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:12%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2554,11 +2553,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:14%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2569,11 +2565,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:15%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2584,11 +2577,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:19%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2599,11 +2589,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:20%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2614,11 +2601,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:23%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2629,11 +2613,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:27%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2644,11 +2625,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:28%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2659,11 +2637,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:3%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2674,11 +2649,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:31%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2689,11 +2661,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:37%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2704,11 +2673,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:38%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2719,11 +2685,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:5%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2734,11 +2697,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:7%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2749,11 +2709,8 @@
         },
         {
           "appearance": "fcstd:appearance:edge#ColoredModel:1",
-          "channels": {
-            "precedence": "edge_array_over_line"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#edge:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:8%40location1",
-          "object_type": "ViewProvider Edge",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2764,11 +2721,8 @@
         },
         {
           "appearance": "fcstd:appearance:shape-material#ColoredModel:1",
-          "channels": {
-            "precedence": "face_over_object"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#shape-material:ColoredModel:25",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2779,11 +2733,8 @@
         },
         {
           "appearance": "fcstd:appearance:shape-material#ColoredModel:2",
-          "channels": {
-            "precedence": "face_over_object"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#shape-material:ColoredModel:26",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2794,11 +2745,8 @@
         },
         {
           "appearance": "fcstd:appearance:shape-material#ColoredModel:3",
-          "channels": {
-            "precedence": "face_over_object"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#shape-material:ColoredModel:27",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2809,11 +2757,8 @@
         },
         {
           "appearance": "fcstd:appearance:shape-material#ColoredModel:4",
-          "channels": {
-            "precedence": "face_over_object"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#shape-material:ColoredModel:28",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2824,11 +2769,8 @@
         },
         {
           "appearance": "fcstd:appearance:shape-material#ColoredModel:5",
-          "channels": {
-            "precedence": "face_over_object"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#shape-material:ColoredModel:29",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2839,11 +2781,8 @@
         },
         {
           "appearance": "fcstd:appearance:shape-material#ColoredModel:6",
-          "channels": {
-            "precedence": "face_over_object"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#shape-material:ColoredModel:30",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2854,11 +2793,8 @@
         },
         {
           "appearance": "fcstd:appearance:shape-material#ColoredModel:7",
-          "channels": {
-            "precedence": "face_over_object"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#shape-material:ColoredModel:31",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2869,11 +2805,8 @@
         },
         {
           "appearance": "fcstd:appearance:shape-material#ColoredModel:8",
-          "channels": {
-            "precedence": "face_over_object"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#shape-material:ColoredModel:32",
-          "object_type": "ViewProvider ShapeAppearance",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2884,11 +2817,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:1%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2899,11 +2829,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:11%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2914,11 +2841,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:13%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2929,11 +2853,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:18%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2944,11 +2865,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:2%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2959,11 +2877,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:22%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2974,11 +2889,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:26%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -2989,11 +2901,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:36%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -3004,11 +2913,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:4%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -3019,11 +2925,8 @@
         },
         {
           "appearance": "fcstd:appearance:vertex#ColoredModel:1",
-          "channels": {
-            "precedence": "vertex_array_over_point"
-          },
+          "channels": {},
           "id": "fcstd:appearance:binding#vertex:ColoredModel:1:ColoredModel:Shape:ColoredModel.Shape.brp:6%40location1",
-          "object_type": "ViewProvider Vertex",
           "source_entity_id": "fcstd:native:object#ColoredModel",
           "target": {
             "entity": {
@@ -3288,7 +3191,6 @@
           "attachments": 1,
           "byte_coverage": 1,
           "carrier_census": 1,
-          "design_census": 1,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -3314,7 +3216,6 @@
           "applications": "af1be499fd25c4c3e60c37d29e41d131472ff142d426a666e35ad6ec3dc930df",
           "byte_coverage": "963677d0144fbbfe803fd1fe2cccb44d08a36ab8030c299d7f3c9e030c33f695",
           "carrier_census": "b7d143ad9ea3b5f6ac00e7113b090c37f165613c34a2648de64b58cc46a2397c",
-          "design_census": "699ff265d2ca4311832377922e689e40f4f68515cbb493c94b6725b21c405b90",
           "document": "7cfb1eb06c9f334c540c5a686f2da950a097b17e083b388910a4efd0b2f4d8e8",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -3401,9 +3302,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -3472,7 +3387,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

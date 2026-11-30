@@ -480,7 +480,7 @@ impl DecodeResult {
                     copies.get(seed).copied().unwrap_or_default(),
                     seed.arena,
                     retained.stub,
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -666,7 +666,7 @@ impl DecodeResult {
                     seed.id,
                     seed.arena,
                     bounds.get(seed).map_or("", String::as_str),
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -934,7 +934,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.inspect_impl(&ctx, root);
         ctx.finish_session()?;
         let result = result?;
@@ -957,7 +957,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.classify_impl(&ctx, root);
         ctx.finish_session()?;
         result

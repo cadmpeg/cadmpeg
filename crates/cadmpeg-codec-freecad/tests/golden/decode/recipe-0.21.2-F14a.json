@@ -181,6 +181,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -1448,7 +1450,6 @@
           "attachments": 8,
           "byte_coverage": 1,
           "carrier_census": 3,
-          "design_census": 2,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -1473,7 +1474,6 @@
           "applications": "902cfe8714fd80db4bed0bf5e9e788ad129d457a5237d8470d9806391b5884a8",
           "byte_coverage": "0fe056fe5f453dd441b17df732e8dcf534933e845ae5bba646ef4aad4bfa8d27",
           "carrier_census": "fe4f9c79bd7923900478bc231a58f64616ab4ec3e61a249712c9f5b887d5d186",
-          "design_census": "31fc41df69c2df5c5503bc192db1464804fddb50bbaaa9cd92253f091f176da0",
           "document": "109068a11cb4418acaf363ac1c5ed8a7aa9a2e5ff06e9153c38e9a59fadf952e",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -1997,9 +1997,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2068,7 +2082,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

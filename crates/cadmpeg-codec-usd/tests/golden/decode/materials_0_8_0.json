@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -71,9 +73,9 @@
         {
           "base_color": {
             "a": 1.0,
-            "b": 0.10000000149011612,
-            "g": 0.10000000149011612,
-            "r": 0.8999999761581421
+            "b": 0.34919021513783693,
+            "g": 0.34919021513783693,
+            "r": 0.9546871607410429
           },
           "id": "usd:stage:appearance#/Root/Looks/Red",
           "name": "Red",
@@ -90,9 +92,9 @@
         {
           "base_color": {
             "a": 0.5,
-            "b": 0.18000000715255737,
-            "g": 0.18000000715255737,
-            "r": 0.18000000715255737
+            "b": 0.4613561380496703,
+            "g": 0.4613561380496703,
+            "r": 0.4613561380496703
           },
           "id": "usd:stage:appearance#/Root/Looks/Textured",
           "name": "Textured",
@@ -102,19 +104,16 @@
           "schema": "UsdPreviewSurface",
           "textures": [
             {
-              "asset_guid": "usd:stage:asset#./wood.png",
+              "asset_guid": {
+                "kind": "asset",
+                "value": "usd:stage:asset#./wood.png"
+              },
               "mapping": {
-                "map_channel": 0,
-                "real_world_offset_x": 0.0,
-                "real_world_offset_y": 0.0,
-                "real_world_scale_x": 0.0,
-                "real_world_scale_y": 0.0,
                 "repeat_u": true,
                 "repeat_v": true,
                 "rotation": 0.0,
                 "u_offset": 0.0,
                 "u_scale": 1.0,
-                "uvw_source": 0,
                 "v_offset": 0.0,
                 "v_scale": 1.0
               },
@@ -461,9 +460,23 @@
       ]
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -544,7 +557,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

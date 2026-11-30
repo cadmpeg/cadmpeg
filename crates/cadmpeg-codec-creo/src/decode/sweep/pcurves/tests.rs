@@ -3,9 +3,9 @@
 use super::{
     add_extrusion_pcurve, nurbs_sense_sample, revolution_boundary_pcurve, PcurveAdmission,
 };
+use crate::decode::operation::RevolutionAxis;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::revolve::RevolutionAxis;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
@@ -70,7 +70,6 @@ fn spindle_torus_boundary_pcurve_retains_the_signed_ring_branch() {
             0.0, 0.0, 1.0,
         ))
         .expect("valid direction fixture"),
-        reference: None,
     };
     let pcurve = revolution_boundary_pcurve(
         &surface,

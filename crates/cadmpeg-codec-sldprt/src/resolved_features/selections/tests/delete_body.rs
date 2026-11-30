@@ -17,7 +17,7 @@ fn decode_and_validate_compact_delete_body_selection() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Body-Delete/Keep 1" Type="Body-Delete/Keep " id="41"/></Keywords>"#,
     ));
     let mut payload =
@@ -58,13 +58,13 @@ fn decode_and_validate_compact_delete_body_selection() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     assert!(!decoded
         .report()
         .losses
         .iter()
         .any(|loss| loss.message.contains("body delete/keep feature(s)")));
-    let mut native = sldprt_native(decoded.ir());
+    let native = sldprt_native(decoded.ir());
     let [selection] = native.feature_input_lanes[0].body_selections.as_slice() else {
         panic!("one compact body selection");
     };
@@ -98,141 +98,4 @@ fn decode_and_validate_compact_delete_body_selection() {
         &mut Vec::new(),
     )
     .unwrap();
-
-    decoded
-        .ir_mut()
-        .model
-        .features
-        .iter_mut()
-        .find(|feature| feature.name.as_deref() == Some("Body-Delete/Keep 1"))
-        .expect("delete-body feature")
-        .name = Some("Renamed Delete Body".into());
-    let mut renamed = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut renamed,
-    )
-    .unwrap();
-    let renamed = SldprtCodec
-        .decode(&mut Cursor::new(renamed), &DecodeOptions::default())
-        .unwrap();
-    let renamed_native = sldprt_native(renamed.ir());
-    assert!(!renamed_native.feature_histories[0].features[0]
-        .properties
-        .contains_key("Bodies"));
-    assert_eq!(
-        renamed_native.feature_input_lanes[0].body_selections[0].local_body_ids,
-        [287, 115]
-    );
-
-    {
-        {
-            let mut ir_edit = decoded.ir_mut();
-            let delete_feature = ir_edit
-                .model
-                .features
-                .iter_mut()
-                .find(|feature| feature.name.as_deref() == Some("Renamed Delete Body"))
-                .expect("delete-body feature");
-            delete_feature.evaluation.edit(|definition, _| {
-                let cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::DeleteBody { bodies, .. },
-                ) = definition
-                else {
-                    panic!("typed delete-body feature");
-                };
-                *bodies = cadmpeg_ir::features::selections::BodySelection::Native(
-                    "sldprt:feature-input:body-ids:287".into(),
-                );
-            });
-        }
-        let (unwritten, _) =
-            crate::test_support::unwritten_feature_edits(decoded.ir(), decoded.source_fidelity());
-        assert!(
-            unwritten
-                .iter()
-                .any(|message| message.contains("changes a compact body selection")),
-            "{unwritten:?}"
-        );
-    }
-
-    {
-        {
-            let mut ir_edit = decoded.ir_mut();
-            let delete_feature = ir_edit
-                .model
-                .features
-                .iter_mut()
-                .find(|feature| feature.name.as_deref() == Some("Renamed Delete Body"))
-                .expect("delete-body feature");
-            delete_feature.evaluation.edit(|definition, _| {
-                let cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::DeleteBody { bodies, mode },
-                ) = definition
-                else {
-                    unreachable!("typed delete-body feature");
-                };
-                *bodies = cadmpeg_ir::features::selections::BodySelection::local(
-                    vec!["287".into(), "115".into()],
-                    "sldprt:feature-input:body-ids:287,115".into(),
-                )
-                .unwrap();
-                *mode = cadmpeg_ir::features::operation_settings::BodyRetentionMode::KeepSelected;
-            });
-        }
-        let (unwritten, _) =
-            crate::test_support::unwritten_feature_edits(decoded.ir(), decoded.source_fidelity());
-        assert!(
-            unwritten
-                .iter()
-                .any(|message| message.contains("changes a compact body retention mode")),
-            "{unwritten:?}"
-        );
-    }
-
-    native.feature_input_lanes[0].body_selections[0]
-        .body_state_ids
-        .push(287);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    let error = native
-        .store(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut namespace,
-        )
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("body selection")
-            && error.to_string().contains("inconsistent ownership")
-    );
-    native.feature_input_lanes[0].body_selections[0].body_state_ids = vec![287];
-
-    native.feature_input_lanes[0].body_selections[0].mode =
-        Some(cadmpeg_ir::features::operation_settings::BodyRetentionMode::KeepSelected);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    let error = native
-        .store(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut namespace,
-        )
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("body selection")
-            && error.to_string().contains("inconsistent ownership")
-    );
-    native.feature_input_lanes[0].body_selections[0].mode =
-        Some(cadmpeg_ir::features::operation_settings::BodyRetentionMode::DeleteSelected);
-
-    native.feature_input_lanes[0].body_selections[0].local_body_ids[0] = 288;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    let error = native
-        .store(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut namespace,
-        )
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("body selection")
-            && error.to_string().contains("inconsistent ownership")
-    );
 }

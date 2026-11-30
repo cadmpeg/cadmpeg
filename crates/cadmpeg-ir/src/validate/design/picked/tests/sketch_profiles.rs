@@ -138,7 +138,7 @@ fn revolve(
 ) -> FeatureOperation {
     let wall = ThinWall {
         thickness: Thickness::OneSide {
-            value: positive(1.0),
+            value: Some(positive(1.0)),
             side: Some(side),
         },
         ends: None,

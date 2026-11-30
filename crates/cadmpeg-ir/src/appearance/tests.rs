@@ -28,14 +28,16 @@ fn appearance_asset_and_binding_round_trip() {
         base_color: Some(crate::topology::Color::new(0.1, 0.2, 0.3, 1.0).expect("valid color")),
         properties: std::collections::BTreeMap::new(),
         textures: vec![TextureRef {
-            asset_guid: "texture-guid".into(),
+            asset_guid: crate::appearance::TextureAssetId::Guid(
+                cadmpeg_core::text::NonBlankString::new("texture-guid".to_owned()).expect("guid"),
+            ),
             slot: "generic_bump_map".into(),
             schema: "BumpMapSchema".into(),
             paths: vec!["cloud/resource/texture.png".into()],
             urn: Some("adsk.raas:asset.name:texture".into()),
             mapping: TextureMap2d {
-                map_channel: 1,
-                uvw_source: 0,
+                map_channel: Some(1),
+                uvw_source: Some(0),
                 u_offset: real(0.25),
                 v_offset: real(-0.5),
                 u_scale: real(2.0),
@@ -43,16 +45,16 @@ fn appearance_asset_and_binding_round_trip() {
                 rotation: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
                 repeat_u: true,
                 repeat_v: false,
-                real_world_offset_x: length(12.7),
-                real_world_offset_y: length(25.4),
-                real_world_scale_x: length(304.8),
-                real_world_scale_y: length(609.6),
+                real_world_offset_x: Some(length(12.7)),
+                real_world_offset_y: Some(length(25.4)),
+                real_world_scale_x: Some(length(304.8)),
+                real_world_scale_y: Some(length(609.6)),
                 coordinates: None,
             },
             bump: Some(BumpMap {
-                normal_map: true,
-                depth: length(2.54),
-                normal_scale: real(0.75),
+                normal_map: Some(true),
+                depth: Some(length(2.54)),
+                normal_scale: Some(real(0.75)),
             }),
         }],
         native_ref: None,
@@ -66,7 +68,6 @@ fn appearance_asset_and_binding_round_trip() {
             .expect("valid identity"),
         precedence: None,
         source_entity_id: Some("0_1".into()),
-        object_type: Some("Body".into()),
         visible: Some(false),
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -80,7 +81,6 @@ fn appearance_asset_and_binding_round_trip() {
             .expect("valid identity"),
         precedence: None,
         source_entity_id: Some("0_1".into()),
-        object_type: Some("Edge".into()),
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -94,7 +94,6 @@ fn appearance_asset_and_binding_round_trip() {
             .expect("valid identity"),
         precedence: None,
         source_entity_id: Some("0_1".into()),
-        object_type: Some("Vertex".into()),
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -169,7 +168,6 @@ fn a_triangle_group_binding_names_a_group_of_its_tessellation() {
         appearance: appearance.clone(),
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -314,4 +312,36 @@ fn an_arrangement_appearance_states_its_precedence_with_its_appearance() {
     assert!(json::from_value::<ArrangementAppearance>(bare).is_err());
     let unordered = cadmpeg_core::json!({"path": path, "appearance": {"appearance": "test:model:appearance#1"}});
     assert!(json::from_value::<ArrangementAppearance>(unordered).is_err());
+}
+
+#[test]
+fn unstated_texture_controls_are_omitted_and_null_is_refused() {
+    use crate::appearance::{BumpMap, TextureMap2d};
+
+    let mapping = cadmpeg_core::json!({
+        "u_offset": 0.0, "v_offset": 0.0, "u_scale": 1.0, "v_scale": 1.0,
+        "rotation": 0.0, "repeat_u": true, "repeat_v": true
+    });
+    let read = json::from_value::<TextureMap2d>(mapping.clone()).unwrap();
+    assert_eq!(json::to_value(read).unwrap(), mapping);
+    for key in [
+        "map_channel",
+        "uvw_source",
+        "real_world_offset_x",
+        "real_world_offset_y",
+        "real_world_scale_x",
+        "real_world_scale_y",
+    ] {
+        let mut invalid = mapping.clone();
+        invalid[key] = serde_json::Value::Null;
+        assert!(json::from_value::<TextureMap2d>(invalid).is_err(), "{key}");
+    }
+    let bump = cadmpeg_core::json!({"normal_map": true});
+    let read = json::from_value::<BumpMap>(bump.clone()).unwrap();
+    assert_eq!(json::to_value(read).unwrap(), bump);
+    for key in ["normal_map", "depth", "normal_scale"] {
+        let mut invalid = bump.clone();
+        invalid[key] = serde_json::Value::Null;
+        assert!(json::from_value::<BumpMap>(invalid).is_err(), "{key}");
+    }
 }

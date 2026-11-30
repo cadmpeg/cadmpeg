@@ -211,6 +211,11 @@ fn every_name<'a>(
             found.extend(entry.name.iter().map(|name| (name, evaluation.id.as_str())));
         }
     }
+    for publication in &ir.design.publications {
+        if let PickTarget::Entity(name) = &publication.target.target {
+            found.push((name, publication.id.as_str()));
+        }
+    }
     for record in held {
         for selection in &record.selections {
             for pick in selection.picks() {
@@ -344,7 +349,11 @@ fn check_instance(index: &DesignIndex<'_>, name: &TopoName, at: &str, findings: 
         Some(FeatureOperation::TransformBodies(transform)) => match &transform.mode {
             Some(TransformMode::Copy { count, .. }) => Some(match instance.0.as_slice() {
                 [k] => {
-                    *k >= 1 && literal(count).is_none_or(|count| i64::from(*k) <= i64::from(count))
+                    *k >= 1
+                        && count
+                            .as_ref()
+                            .and_then(literal)
+                            .is_none_or(|count| i64::from(*k) <= i64::from(count))
                 }
                 _ => false,
             }),
@@ -490,7 +499,11 @@ impl LayoutCoordinates<'_> {
     }
 
     fn scale(&mut self, layout: &ScaleLayout) {
-        let last = literal(&layout.count).map(|count| i64::from(count) - 1);
+        let last = layout
+            .count
+            .as_ref()
+            .and_then(literal)
+            .map(|count| i64::from(count) - 1);
         self.coordinates.push(Coordinate::Range(Some(0), last));
     }
 }
@@ -515,9 +528,12 @@ fn layout_coordinates(layout: &PatternLayout) -> Option<LayoutCoordinates<'_>> {
         }
         PatternLayout::Dimensions(runs) => {
             found.coordinates.extend(runs.iter().map(|run| {
-                literal(&run.count).map_or(Coordinate::ANY, |count| {
-                    Coordinate::between(0, i64::from(count) - 1)
-                })
+                run.count
+                    .as_ref()
+                    .and_then(literal)
+                    .map_or(Coordinate::ANY, |count| {
+                        Coordinate::between(0, i64::from(count) - 1)
+                    })
             }));
         }
         PatternLayout::Table(table) => found.coordinates.push(Coordinate::Row(table)),
@@ -605,17 +621,17 @@ fn sided_coordinate<'a, Q>(
 /// A spacing's count, the seed included, where it is literal.
 fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
     match spacing {
-        Spacing::Pitch { count, .. }
-        | Spacing::Span { count, .. }
-        | Spacing::Fit { count }
-        | Spacing::UpTo {
-            fill: UpToFill::Count(count),
+        Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
+            count.as_ref().and_then(literal)
+        }
+        Spacing::UpTo {
+            fill: Some(UpToFill::Count(count)),
             ..
         } => literal(count),
         Spacing::List(spacings) => u32::try_from(spacings.len()).ok()?.checked_add(1),
         Spacing::PitchSpan { .. }
         | Spacing::UpTo {
-            fill: UpToFill::Pitch(_),
+            fill: None | Some(UpToFill::Pitch(_)),
             ..
         }
         | Spacing::Native(_) => None,
@@ -643,7 +659,7 @@ fn check_hole_role(
     let of_hole = match index.operation(feature.as_str()) {
         None => return,
         Some(FeatureOperation::Hole(_) | FeatureOperation::Native { .. }) => true,
-        Some(FeatureOperation::Unresolved { family }) => {
+        Some(FeatureOperation::Unresolved { family, .. }) => {
             *family == crate::design::feature::OperationFamily::Hole
         }
         Some(_) => false,

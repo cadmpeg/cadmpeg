@@ -74,10 +74,10 @@ pub(super) fn check_spacing<Q>(
 fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<&Dimension<u32>> {
     match spacing {
         Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
-            Some(count)
+            count.as_ref()
         }
         Spacing::UpTo {
-            fill: UpToFill::Count(count),
+            fill: Some(UpToFill::Count(count)),
             ..
         } => Some(count),
         _ => None,
@@ -290,7 +290,7 @@ fn check_member_containers(
     };
     if matches!(
         index.containers.get(container),
-        Some(Container::Ordered { .. })
+        Some(Container::Ordered { .. } | Container::Unstated { .. })
     ) {
         return;
     }
@@ -580,7 +580,7 @@ pub(super) fn check_layout(
                     );
                 }
                 site.bound(findings, |values| {
-                    (values.get(&run.count)? == 0)
+                    (values.get(run.count.as_ref()?)? == 0)
                         .then(|| "a Dimensions run has a count of 0".to_owned())
                 });
                 check_increments(site, &run.increments, bound, findings);
@@ -640,7 +640,7 @@ pub(super) fn check_layout(
             let mut made: Option<u64> = Some(1);
             for (at, stage) in stages.iter().enumerate() {
                 if let CompositeStage::Scale(ScaleLayout {
-                    count: Dimension::Literal(count),
+                    count: Some(Dimension::Literal(count)),
                     ..
                 }) = stage
                 {
@@ -773,7 +773,8 @@ fn check_circular(
 
 fn check_scale(site: Site<'_, '_>, layout: &ScaleLayout, findings: &mut Vec<Finding>) {
     site.bound(findings, |values| {
-        (values.get(&layout.count)? < 2).then(|| "a Scale layout's count is below 2".to_owned())
+        (values.get(layout.count.as_ref()?)? < 2)
+            .then(|| "a Scale layout's count is below 2".to_owned())
     });
 }
 
@@ -798,7 +799,7 @@ fn instances(stage: &CompositeStage) -> Option<u64> {
             }
         }
         CompositeStage::Scale(ScaleLayout {
-            count: Dimension::Literal(count),
+            count: Some(Dimension::Literal(count)),
             ..
         }) => Some(u64::from(*count)),
         CompositeStage::Scale(_) | CompositeStage::Mirror(_) | CompositeStage::Native(_) => None,
@@ -955,6 +956,7 @@ fn check_follow(
             Some(
                 FeatureOperation::Unresolved {
                     family: OperationFamily::Pattern | OperationFamily::ComponentPattern,
+                    ..
                 }
                 | FeatureOperation::Native { .. },
             ) => return,
@@ -1302,7 +1304,8 @@ pub(super) fn check_transform_bodies(
     check_transformation(site, &transform.transformation, findings);
     if let Some(TransformMode::Copy { count, divisions }) = &transform.mode {
         site.bound(findings, |values| {
-            (values.get(count)? == 0).then(|| "Copy.count is 0; it is at least 1".to_owned())
+            (values.get(count.as_ref()?)? == 0)
+                .then(|| "Copy.count is 0; it is at least 1".to_owned())
         });
         if let Some(divisions) = divisions {
             site.bound(findings, |values| {

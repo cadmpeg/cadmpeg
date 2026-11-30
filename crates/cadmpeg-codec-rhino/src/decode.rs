@@ -3016,7 +3016,8 @@ impl<'a> DecodeContext<'a> {
         Ok(Decoded {
             ir,
             body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(
+                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
                     self.geometry_transferred,
                 ),
                 coverage: cadmpeg_ir::report::decode::Coverage::default(),
@@ -5670,7 +5671,7 @@ fn stage_curve_tree_indexed(
     Ok(id)
 }
 
-/// One piece of a polycurve as a composite segment, entered by `transition`
+/// One piece of a polycurve as a composite segment, followed by `transition`
 /// ([`crate::curves::polycurve_transitions`]).
 fn polycurve_segment(
     curve: cadmpeg_ir::ids::CurveId,
@@ -6748,7 +6749,7 @@ pub(crate) fn seal_for_test(
             depth: if container_only {
                 cadmpeg_core::decode::DecodeDepth::Container
             } else {
-                cadmpeg_core::decode::DecodeDepth::Full
+                cadmpeg_core::decode::DecodeDepth::Design
             },
             ..DecodeOptions::default()
         },

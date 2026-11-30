@@ -870,7 +870,6 @@ pub(crate) fn decode_with_body_bindings<'a>(
     out.dedup_by(|a, b| a.id == b.id);
     let assignments = decode_design_assignments(scan)?;
     let act_channels = decode_act_channels(scan)?;
-    let object_types = decode_design_object_types(scan)?;
     for assignment in &assignments {
         if appearance_for_assignment(&out, assignment)?.is_none() {
             out.push(Appearance {
@@ -911,13 +910,7 @@ pub(crate) fn decode_with_body_bindings<'a>(
             .map(std::borrow::ToOwned::to_owned);
         }
     }
-    let mut bindings = bind_bodies(
-        &out,
-        &assignments,
-        &act_channels,
-        &object_types,
-        body_bindings,
-    )?;
+    let mut bindings = bind_bodies(&out, &assignments, &act_channels, body_bindings)?;
     let body_overrides = decode_body_appearance_overrides(ctx, scan, body_bindings)?;
     let mut overridden = BTreeSet::new();
     let mut losses = Vec::new();
@@ -942,8 +935,6 @@ pub(crate) fn decode_with_body_bindings<'a>(
                 appearance: appearance.id.clone(),
                 precedence: None,
                 source_entity_id: None,
-                object_type: (object_types.get(&over.entity_suffix).map(String::as_str))
-                    .map(std::borrow::ToOwned::to_owned),
                 visible: None,
                 channels: named_act_channels(
                     format_args!(
@@ -1718,7 +1709,6 @@ fn bind_bodies(
     appearances: &[Appearance],
     assignments: &[DesignMaterialAssignment],
     act_channels: &std::collections::HashMap<u64, BTreeMap<String, String>>,
-    object_types: &std::collections::HashMap<u64, String>,
     body_bindings: &[DesignBodyBinding],
 ) -> Result<Vec<AppearanceBinding>, CodecError> {
     let mut out = Vec::new();
@@ -1751,10 +1741,6 @@ fn bind_bodies(
             appearance: appearance.id.clone(),
             precedence: None,
             source_entity_id: Some(assignment.entity_id.as_str().to_owned()),
-            object_type: (object_types
-                .get(&assignment.entity_id.suffix())
-                .map(String::as_str))
-            .map(std::borrow::ToOwned::to_owned),
             visible: None,
             channels: named_act_channels(
                 format_args!(
@@ -1867,51 +1853,6 @@ fn resolved_body_for_map_pair(
         )));
     }
     Ok(binding.body.clone())
-}
-
-fn decode_design_object_types(
-    scan: &ContainerScan,
-) -> Result<std::collections::HashMap<u64, String>, CodecError> {
-    let mut out = std::collections::HashMap::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let mut position = 0usize;
-        while position + 8 <= bytes.len() {
-            let Some((object_type, after_type)) = lp_ascii_printable(bytes, position)? else {
-                position += 1;
-                continue;
-            };
-            if !object_type.chars().all(char::is_alphabetic) {
-                position += 1;
-                continue;
-            }
-            let mut view = View::over_retained(&bytes[after_type..]);
-            let Some(count) = view.u32_le() else {
-                break;
-            };
-            if count > 200 {
-                position += 1;
-                continue;
-            }
-            if view.counted(u64::from(count), 8).is_none() {
-                position += 1;
-                continue;
-            }
-            for _ in 0..count {
-                let Some(id) = view.u64_le() else {
-                    break;
-                };
-                let value = object_type.clone();
-                out.insert(id, value);
-            }
-            position = after_type + view.position();
-        }
-    }
-    Ok(out)
 }
 
 fn decode_act_channels(

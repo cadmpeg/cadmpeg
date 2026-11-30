@@ -241,8 +241,10 @@ impl ExportLossCode {
             | EntityKind::DesignParameter
             | EntityKind::DesignSpreadsheet
             | EntityKind::DesignSheetMetalRule
+            | EntityKind::DesignProgram
             | EntityKind::DesignConfiguration
             | EntityKind::DesignArrangement
+            | EntityKind::DesignPublication
             | EntityKind::DesignEvaluation => LossTaxonomy::ParametricRecordOmitted,
             EntityKind::Appearance | EntityKind::AppearanceBinding => {
                 LossTaxonomy::MaterialNotTransferred
@@ -257,6 +259,17 @@ impl ExportLossCode {
             | EntityKind::Articulation
             | EntityKind::PhysicsScene
             | EntityKind::SolverSettings => LossTaxonomy::PhysicsNotTransferred,
+            EntityKind::ProcessSetup
+            | EntityKind::ProcessOperation
+            | EntityKind::ProcessFeature
+            | EntityKind::ProcessGroup
+            | EntityKind::ProcessTool
+            | EntityKind::ProcessPreset
+            | EntityKind::ProcessMachine
+            | EntityKind::ProcessProgram
+            | EntityKind::ProcessParameter
+            | EntityKind::ProcessToolpath
+            | EntityKind::ProcessState => LossTaxonomy::ProcessRecordOmitted,
         }
     }
 
@@ -632,7 +645,10 @@ fn untyped_records(fidelity: Option<&SourceFidelity>) -> Vec<String> {
     fidelity
         .into_iter()
         .flat_map(SourceFidelity::retained_records)
-        .filter(|(_, record)| !record.untyped().is_empty())
+        .filter(|(id, record)| {
+            !record.untyped().is_empty()
+                && !fidelity.is_some_and(|source| source.cadir_stubs.contains(id.as_str()))
+        })
         .map(|(id, record)| format!("{id} ({})", class_list(record.untyped())))
         .collect()
 }

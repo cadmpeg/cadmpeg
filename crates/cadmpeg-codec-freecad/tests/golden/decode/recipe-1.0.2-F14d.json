@@ -135,7 +135,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -380,6 +382,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -541,7 +545,6 @@
       "sketches": [
         {
           "id": "fcstd:design:sketch#Sketch",
-          "name": "Sketch",
           "native_options": {},
           "native_ref": "fcstd:native:object#Sketch",
           "owner": "fcstd:design:feature#Sketch",
@@ -1382,7 +1385,6 @@
           "attachments": 10,
           "byte_coverage": 1,
           "carrier_census": 5,
-          "design_census": 4,
           "document": 1,
           "drawings": 0,
           "element_maps": 2,
@@ -1407,7 +1409,6 @@
           "applications": "e5e8b805a10c37cf634ebb0219bbee7947ecd8f937f2621e2e29ca9bc2147e13",
           "byte_coverage": "b7dd7016e48a6724a425be202fcfd10e320cc4fb37aeaa3db2373547f94694f2",
           "carrier_census": "5afae8c684e31b6415c6ced00bbbaaa03ca87fbaea243fc37af514d558e056be",
-          "design_census": "4ee6fefd59d3b487fdb1c4ebf4366863a06c2e844e02d1a61b23a97963ef2195",
           "document": "1f0e9b8118a59026eaa2412c8d82c4741e420003ce9a535a2c5284a0c3bd5452",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "8a5382b927497722d5cad098dcb030d9a5f0bf9bbae7af33efe3f3fd1adfea29",
@@ -2126,9 +2127,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2210,7 +2225,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

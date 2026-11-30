@@ -23,9 +23,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub(crate) struct BoundFeatureOutputs {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) sweep_kinds: crate::design::feature_project::sweep_fallback::OutputFacts,
-    /// Pattern features, their result states, and the generated body slots
-    /// that no model body joins.
-    pub(crate) omitted_copies: Vec<(cadmpeg_ir::features::FeatureId, i64, Vec<i64>)>,
     /// The placed result state of each feature, in input slice order.
     pub(crate) placements: Vec<Option<PlacedState>>,
 }
@@ -42,7 +39,6 @@ pub(crate) fn bind_feature_outputs(
     use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
     let mut losses = Vec::new();
-    let mut omitted_copies_out = Vec::new();
     let mut sweep_kinds = crate::design::feature_project::sweep_fallback::OutputFacts::default();
     let mut datum_plane_frames = HashMap::<
         cadmpeg_ir::features::FeatureId,
@@ -605,6 +601,7 @@ pub(crate) fn bind_feature_outputs(
         }
     }
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
+    let merging_patterns = super::output_properties::patterns_merging_seed_copies(features, scopes);
     let mut ordered_indices: Vec<usize> = (0..features.len()).collect();
     ordered_indices.sort_by_key(|&i| features[i].ordinal);
     let mut prev_feature_solid = HashMap::<usize, &BTreeSet<i64>>::new();
@@ -769,6 +766,38 @@ pub(crate) fn bind_feature_outputs(
                     }
                 }
             }
+        }
+        if let (Some(scope), Some(h)) = (feature_scope, bound_history) {
+            newly_absorbed.extend(
+                super::output_properties::join_consumed_participant_slots(
+                    scope,
+                    scopes,
+                    (&*histories, h),
+                    scope_histories,
+                    state_id,
+                )
+                .into_iter()
+                .filter(|slot| !history_absorbed.is_some_and(|absorbed| absorbed.contains(slot))),
+            );
+        }
+        if let (true, Some(h), Some(after)) = (
+            merging_patterns.contains(&idx),
+            bound_history,
+            cur_key.and_then(|k| state_solid_bodies.get(&k)),
+        ) {
+            let before = prev_key
+                .and_then(|k| state_solid_bodies.get(&k))
+                .or(prev_feat_solid);
+            let states = histories[h].states();
+            newly_absorbed.extend(after.iter().copied().filter(|slot| {
+                !before.is_some_and(|before| before.contains(slot))
+                    && !stored_active.contains_in_source(*slot, history_source)
+                    && !states.iter().any(|state| {
+                        state.transition.as_ref().is_some_and(|transition| {
+                            transition.topology.bodies.deleted.contains(slot)
+                        })
+                    })
+            }));
         }
         let split_body_plane = if let FeatureOperation::SplitBody { targets, tool, .. } = op_ref {
             resolve_split_tool_plane(
@@ -1037,21 +1066,6 @@ pub(crate) fn bind_feature_outputs(
                 saved_edges.push(slot.to_string());
             }
         }
-        let bound_states = histories[history_index].states();
-        let omitted_copies =
-            omitted_pattern_copies(feature, &outputs, (before_solid, after_solid), |slot| {
-                !stored_active.contains_in_source(slot, source)
-                    && !bound_states.iter().any(|state| {
-                        state.state_id != state_id
-                            && state
-                                .transition
-                                .as_ref()
-                                .is_some_and(|t| t.topology.bodies.deleted.contains(&slot))
-                    })
-            });
-        if !omitted_copies.is_empty() {
-            omitted_copies_out.push((feature.id.clone(), state_id, omitted_copies));
-        }
         if resolved.len() + saved_edges.len() != outputs.len() {
             losses.push(crate::loss::F3dLossCode::FeatureOutputBodyUnbound.note(format!(
                 "{} has {} affected body slot(s) without a unique active body in its BREP namespace.",
@@ -1103,7 +1117,6 @@ pub(crate) fn bind_feature_outputs(
     Ok(BoundFeatureOutputs {
         losses,
         sweep_kinds,
-        omitted_copies: omitted_copies_out,
         placements: placements
             .into_iter()
             .zip(feature_sources)
@@ -1120,102 +1133,6 @@ pub(crate) fn bind_feature_outputs(
             })
             .collect(),
     })
-}
-
-/// The solid body slots that a pattern's result state adds to its input state
-/// and that `omitted` accepts, in increasing order.
-pub(super) fn omitted_pattern_copies(
-    feature: &cadmpeg_ir::features::Feature,
-    outputs: &[i64],
-    (before, after): (Option<&BTreeSet<i64>>, Option<&BTreeSet<i64>>),
-    omitted: impl Fn(i64) -> bool,
-) -> Vec<i64> {
-    let is_pattern = matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Pattern { .. }
-        )
-    );
-    let (true, Some(before), Some(after)) = (is_pattern, before, after) else {
-        return Vec::new();
-    };
-    let mut slots = outputs
-        .iter()
-        .copied()
-        .filter(|slot| after.contains(slot) && !before.contains(slot) && omitted(*slot))
-        .collect::<Vec<_>>();
-    slots.sort_unstable();
-    slots.dedup();
-    slots
-}
-
-/// Whether a Combine selects generated bodies of `producer` as its target or tools.
-pub(crate) fn combine_consumes_generated_bodies(
-    features: &[cadmpeg_ir::features::Feature],
-    producer: &cadmpeg_ir::features::FeatureId,
-) -> bool {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    features.iter().any(|feature| {
-        let (FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. })
-        | FeatureDefinition::PostProcess {
-            operation: FeatureOperation::Combine { operands, .. },
-            ..
-        }) = feature.evaluation.definition()
-        else {
-            return false;
-        };
-        [operands.target(), operands.tools()]
-            .into_iter()
-            .any(|selection| {
-                matches!(selection, BodySelection::Generated { bodies, .. }
-                if bodies.iter().any(|body| &body.feature == producer))
-            })
-    })
-}
-
-/// The loss note and the result state of a pattern whose generated bodies at
-/// `slots` the model omits.
-pub(crate) fn omitted_copy_outputs(
-    feature: &cadmpeg_ir::features::Feature,
-    state_id: i64,
-    slots: &[i64],
-) -> (
-    cadmpeg_ir::report::loss::LossNote,
-    Option<cadmpeg_ir::features::evaluation::FeatureResultTopology>,
-) {
-    let note = crate::loss::F3dLossCode::FeaturePatternCopyBodyOmitted.note(format!(
-        "{} generates separate body slot(s) {} that its history keeps and no Combine selects; the Design body map names no body at them, so the model omits them.",
-        feature.id,
-        slots.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
-    ));
-    (note, omitted_copy_result(feature, state_id, slots))
-}
-
-fn omitted_copy_result(
-    feature: &cadmpeg_ir::features::Feature,
-    state_id: i64,
-    slots: &[i64],
-) -> Option<cadmpeg_ir::features::evaluation::FeatureResultTopology> {
-    let bodies = slots
-        .iter()
-        .map(|slot| cadmpeg_core::text::NonBlankString::new(slot.to_string()))
-        .collect::<Option<Vec<_>>>()?;
-    let members = cadmpeg_ir::features::evaluation::FeatureResultMembers::new(
-        bodies,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-    )
-    .ok()?;
-    Some(
-        cadmpeg_ir::features::evaluation::FeatureResultTopology::new(
-            crate::ids::history_result_state_id(&feature.id, state_id),
-            feature.id.clone(),
-            members,
-            None,
-        ),
-    )
 }
 
 pub(super) fn combine_states_applied_operation(

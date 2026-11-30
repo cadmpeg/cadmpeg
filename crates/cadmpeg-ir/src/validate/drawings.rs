@@ -293,13 +293,14 @@ mod tests {
             .design
             .features
             .push(crate::design::feature::Feature {
+                unstated: None,
                 id,
                 name: None,
                 suppressed: None,
                 definition: crate::design::feature::FeatureDefinition {
-                    operation: crate::design::feature::FeatureOperation::Unresolved {
-                        family: crate::design::feature::OperationFamily::Extrude,
-                    },
+                    operation: crate::design::feature::FeatureOperation::unresolved(
+                        crate::design::feature::OperationFamily::Extrude,
+                    ),
                     assembly: None,
                     refine: None,
                     fuzzy_tolerance: None,
@@ -503,11 +504,11 @@ mod tests {
         ir.model.pmi.push(crate::pmi::PmiAnnotation::new(
             pmi.clone(),
             Vec::new(),
-            crate::pmi::PmiDefinition::Presentation {
-                text: None,
-                placement: None,
-                semantics: Vec::new(),
-            },
+            crate::pmi::PmiDefinition::Presentation(crate::pmi::Presentation::new(
+                None,
+                None,
+                Vec::new(),
+            )),
         ));
         assert!(with_target(&ir, ReferenceTarget::Pmi(pmi)).is_empty());
     }

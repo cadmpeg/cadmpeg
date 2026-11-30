@@ -49,6 +49,8 @@ pub(crate) enum CreoLossCode {
     LegacyStringContinuationUndefined,
     /// Legacy type-10 string element retains non-UTF-8 source bytes.
     LegacyStringEncodingRetained,
+    /// Geometry uses millimetres when the source length unit is unread.
+    GeometryLengthUnitAssumed,
     /// PMI datum or target associations remain unresolved.
     PmiAssociationsUnresolved,
     /// A PMI type, value, or owner join is unresolved.
@@ -238,10 +240,13 @@ pub(crate) enum CreoLossCode {
     /// and leaves the features of a dependency cycle in storage order; the
     /// edge is dropped.
     FeatureRegenerationParentDropped,
+    /// A feature builds on a feature that the stored order puts after it; the
+    /// design states the order and not the dependency.
+    FeatureParentAfterFeature,
     /// Typed history features retain an explicitly unresolved construction.
     FeatureConstructionUnresolved,
-    /// Parameters that hold a parameter the decoder resolved as their
-    /// dependency as text, or omit it, and state no dependency on it.
+    /// Parameters whose text names a parameter that closes a cycle of their
+    /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
     /// Declared section segment rows did not decode.
     SectionSegmentMissing,
@@ -265,6 +270,8 @@ pub(crate) enum CreoLossCode {
     SectionDimensionValueUnresolved,
     /// A native radius cannot form a finite neutral diameter value.
     SectionDiameterValueUnresolved,
+    /// A section distance parameter disagrees with its solved operand distance.
+    SectionDimensionBindingContradiction,
     /// Referenced configuration driver tables retain unresolved traversal.
     ConfigurationDriverUnresolved,
     /// Active curve-equation records with prohibited constructs were not evaluated.
@@ -316,6 +323,7 @@ impl CreoLossCode {
             Self::LegacyStringArrayIncomplete => "legacy.string-array-incomplete",
             Self::LegacyStringContinuationUndefined => "legacy.string-continuation-undefined",
             Self::LegacyStringEncodingRetained => "legacy.string-encoding-retained",
+            Self::GeometryLengthUnitAssumed => "geometry.length-unit-assumed",
             Self::PmiAssociationsUnresolved => "pmi.associations-unresolved",
             Self::PmiRecordUnresolved => "pmi.record-unresolved",
             Self::PmiModifiersUnresolved => "pmi.modifiers-unresolved",
@@ -432,6 +440,7 @@ impl CreoLossCode {
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
             Self::FeatureRegenerationParentDropped => "feature.regeneration-parent-dropped",
+            Self::FeatureParentAfterFeature => "feature.parent-after-feature",
             Self::FeatureConstructionUnresolved => "feature.construction-unresolved",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::SectionSegmentMissing => "section.segment-missing",
@@ -444,6 +453,7 @@ impl CreoLossCode {
             Self::SectionVariableScalarOpaque => "section.variable-scalar-opaque",
             Self::SectionSolverVariableMissing => "section.solver-variable-missing",
             Self::SectionDimensionValueUnresolved => "section.dimension-value-unresolved",
+            Self::SectionDimensionBindingContradiction => "section.dimension-binding-contradiction",
             Self::SectionDiameterValueUnresolved => "section.diameter-value-unresolved",
             Self::ConfigurationDriverUnresolved => "configuration.driver-unresolved",
             Self::CurveExpressionProhibited => "curve-expression.prohibited",
@@ -505,7 +515,8 @@ impl CreoLossCode {
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
-            Self::PmiAssociationsUnresolved
+            Self::GeometryLengthUnitAssumed
+            | Self::PmiAssociationsUnresolved
             | Self::PmiRecordUnresolved
             | Self::PmiModifiersUnresolved
             | Self::PmiLengthUnitAssumed
@@ -577,6 +588,7 @@ impl CreoLossCode {
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureRegenerationParentDropped
+            | Self::FeatureParentAfterFeature
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -588,6 +600,7 @@ impl CreoLossCode {
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
+            | Self::SectionDimensionBindingContradiction
             | Self::SectionDiameterValueUnresolved
             | Self::ConfigurationDriverUnresolved
             | Self::CurveExpressionProhibited
@@ -640,7 +653,8 @@ impl CreoLossCode {
             | Self::PmiDatumLabelUnresolved
             | Self::PmiDatumTargetUnresolved
             | Self::PmiTargetNamespaceAmbiguous => LossTaxonomy::PmiOmitted,
-            Self::PmiDimensionLimitFormAssumed
+            Self::GeometryLengthUnitAssumed
+            | Self::PmiDimensionLimitFormAssumed
             | Self::PmiLengthUnitAssumed
             | Self::PmiAttributeUnitAssumed
             | Self::PmiTextMagnitudeInferred
@@ -722,6 +736,7 @@ impl CreoLossCode {
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
             | Self::FeatureRegenerationParentDropped
+            | Self::FeatureParentAfterFeature
             | Self::FeatureConstructionUnresolved
             | Self::SectionSegmentMissing
             | Self::SectionRelationMissing
@@ -733,6 +748,7 @@ impl CreoLossCode {
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
+            | Self::SectionDimensionBindingContradiction
             | Self::SectionDiameterValueUnresolved
             | Self::ConfigurationDriverUnresolved
             | Self::CurveExpressionProhibited
@@ -820,6 +836,7 @@ mod tests {
                 "legacy.string-array-incomplete",
                 "legacy.string-continuation-undefined",
                 "legacy.string-encoding-retained",
+                "geometry.length-unit-assumed",
                 "pmi.associations-unresolved",
                 "pmi.record-unresolved",
                 "pmi.modifiers-unresolved",
@@ -918,6 +935,7 @@ mod tests {
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
                 "feature.regeneration-parent-dropped",
+                "feature.parent-after-feature",
                 "feature.construction-unresolved",
                 "design.parameter-reference-as-text",
                 "section.segment-missing",
@@ -931,6 +949,7 @@ mod tests {
                 "section.solver-variable-missing",
                 "section.dimension-value-unresolved",
                 "section.diameter-value-unresolved",
+                "section.dimension-binding-contradiction",
                 "configuration.driver-unresolved",
                 "curve-expression.prohibited",
                 "curve-expression.solve-unresolved",

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The walk over design records, configurations, parameters, and shared option types.
+//! The walk over the design root records, configurations, parameters, programs, and the shared option types.
 
 use cadmpeg_core::CodecError;
 
 use crate::design::configuration::{
     Arrangement, ArrangementMove, DesignConfiguration, FeatureStateOverride, MaterialOverride,
-    Overrides, ParameterOverride,
+    Overrides, ParameterOverride, Publication,
 };
 use crate::design::construction::SourceMode;
 use crate::design::container::Container;
@@ -15,6 +15,7 @@ use crate::design::options::{
     Support, Targets,
 };
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
+use crate::design::program::{ParameterProgram, ProgramBody, Statement};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 
 use super::{Visit, Walk};
@@ -32,6 +33,7 @@ impl Walk for Arrangement {
             moves,
             nested: _,
             native_ref: _,
+            unstated: _,
         } = self;
         overrides.walk(into)?;
         moves.walk(into)?;
@@ -63,6 +65,7 @@ impl Walk for DesignConfiguration {
             active_arrangements: _,
             materials,
             native_ref: _,
+            unstated: _,
         } = self;
         overrides.walk(into)?;
         materials.walk(into)?;
@@ -117,6 +120,19 @@ impl Walk for ParameterOverride {
     }
 }
 
+impl Walk for Publication {
+    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
+        let Self {
+            id: _,
+            scope: _,
+            name: _,
+            target,
+        } = self;
+        target.walk(into)?;
+        Ok(())
+    }
+}
+
 impl Walk for SourceMode {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
         let Self {
@@ -146,7 +162,8 @@ impl Walk for Container {
                 id: _,
                 kind: _,
                 members: _,
-            } => Ok(()),
+            }
+            | Self::Unstated { id: _, members: _ } => Ok(()),
         }
     }
 }
@@ -160,6 +177,7 @@ impl Walk for Feature {
             definition,
             placement,
             component: _,
+            unstated: _,
             native_ref: _,
         } = self;
         definition.walk(into)?;
@@ -239,7 +257,12 @@ impl Walk for FeatureOperation {
                 tessellations: _,
                 origin,
             } => origin.walk(into),
-            Self::Native {
+            Self::Unresolved {
+                family: _,
+                native_options,
+                source_settings,
+            }
+            | Self::Native {
                 kind: _,
                 native_options,
                 source_settings,
@@ -251,7 +274,7 @@ impl Walk for FeatureOperation {
             Self::Sketch(_)
             | Self::SpatialSketch(_)
             | Self::Spreadsheet(_)
-            | Self::Unresolved { family: _ } => Ok(()),
+            | Self::MaterialRemoval => Ok(()),
         }
     }
 }
@@ -292,17 +315,25 @@ impl Walk for Boolean {
 
 impl Walk for NativeOption {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selection(f0) => f0.walk(into),
-            Self::OrderedSelection(f0) => f0.walk(into),
-            Self::Bool(_)
-            | Self::Integer(_)
-            | Self::Real(_)
-            | Self::Length(_)
-            | Self::Angle(_)
-            | Self::Text(_)
-            | Self::Blank(_) => Ok(()),
+        let mut pending = vec![self];
+        while let Some(value) = pending.pop() {
+            match value {
+                Self::Selection(f0) => f0.walk(into)?,
+                Self::OrderedSelection(f0) => f0.walk(into)?,
+                Self::List(values) => pending.extend(values.iter_mut().rev()),
+                Self::Bool(_)
+                | Self::Integer(_)
+                | Self::Real(_)
+                | Self::Length(_)
+                | Self::Angle(_)
+                | Self::Text(_)
+                | Self::Blank(_)
+                | Self::Point(_)
+                | Self::Vector(_)
+                | Self::Frame(_) => {}
+            }
         }
+        Ok(())
     }
 }
 
@@ -408,7 +439,54 @@ impl Walk for ParameterDefinition {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
         match self {
             Self::Expression(f0) => f0.walk(into),
-            Self::Driven | Self::Unset => Ok(()),
+            Self::Driven | Self::Assigned(_) | Self::Unset => Ok(()),
+        }
+    }
+}
+
+impl Walk for ParameterProgram {
+    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
+        let Self {
+            id: _,
+            scope: _,
+            owner: _,
+            stage: _,
+            name: _,
+            body,
+            native_ref: _,
+        } = self;
+        body.walk(into)?;
+        Ok(())
+    }
+}
+
+impl Walk for ProgramBody {
+    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
+        match self {
+            Self::Neutral(f0) => f0.walk(into),
+            Self::Source {
+                dialect: _,
+                tokens: _,
+            } => Ok(()),
+        }
+    }
+}
+
+impl Walk for Statement {
+    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
+        let _depth = into.enter("Statement")?;
+        match self {
+            Self::Assign { target: _, value } => value.walk(into),
+            Self::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                condition.walk(into)?;
+                then.walk(into)?;
+                otherwise.walk(into)?;
+                Ok(())
+            }
         }
     }
 }
@@ -423,6 +501,7 @@ impl Walk for DesignScope {
             occurrences,
             current: _,
             unproduced: _,
+            unstated: _,
         } = self;
         occurrences.walk(into)?;
         Ok(())

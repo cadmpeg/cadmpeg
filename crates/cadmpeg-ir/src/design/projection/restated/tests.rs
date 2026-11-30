@@ -724,7 +724,7 @@ fn a_configuration_position_carries_the_same_model_ordinal() {
     ir.design.configurations.push(DesignConfiguration {
         id: id.clone(),
         scope: ProductDefinitionId::mint(SCOPE).unwrap(),
-        name: "Variant".to_owned(),
+        name: cadmpeg_core::text::NonBlankString::new("Variant".to_owned()),
         position: Some(4),
         parent: None,
         comment: None,
@@ -732,6 +732,7 @@ fn a_configuration_position_carries_the_same_model_ordinal() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     assert_eq!(cuts(&ir)[id.as_str()], fields(["active"]));
 
@@ -797,13 +798,12 @@ fn a_parameter_definition_is_carried_by_its_owner_feature_component() {
     let mut design = design_parameter("depth", "depth");
     design.owner = Some(ParameterOwner::Feature(owner.clone()));
     let feature = |component: Option<&str>| Feature {
+        unstated: None,
         id: owner.clone(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,

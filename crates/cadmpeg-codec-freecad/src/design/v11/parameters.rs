@@ -17,9 +17,6 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::features::parameters::{
-    DesignParameter as LegacyParameter, ParameterValue as LegacyValue,
-};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -31,6 +28,7 @@ use crate::design::cell_content::formula::{
     self, Kind, Origin, Path, Python, Reference, Scope, Unparsed, Value,
 };
 use crate::design::cell_content::{self, CellContent, CellKind};
+use crate::design::stored::{StoredParameter, StoredValue};
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 
@@ -62,11 +60,11 @@ enum List {
 }
 
 /// Each parameter of `parameters` that one of `features` or a Body owns, in
-/// the scope of `definition`. `parameters` holds the model's parameters and
-/// the minted parameters of features that have no model record.
-/// `containers` maps a Body's feature to its container.
+/// the scope of `definition`. `parameters` holds the parameters read from the
+/// document and the parameters joint records mint. `containers` maps a Body's
+/// feature to its container.
 pub(super) fn project(
-    parameters: [&[LegacyParameter]; 2],
+    parameters: [&[StoredParameter]; 2],
     definition: &ProductDefinitionId,
     containers: &BTreeMap<FeatureId, ContainerId>,
     features: &[Feature],
@@ -116,7 +114,7 @@ pub(super) fn project(
         .filter(|parameter| owners.contains_key(&parameter.id))
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
-    let is_cell = |parameter: &LegacyParameter| {
+    let is_cell = |parameter: &StoredParameter| {
         parameter
             .native_ref
             .as_deref()
@@ -124,10 +122,6 @@ pub(super) fn project(
             == Some(SHEET)
     };
     let catalog = Catalog::new(&by_id, objects, properties);
-    let minted = minted
-        .iter()
-        .map(|parameter| &parameter.id)
-        .collect::<BTreeSet<_>>();
     let mut lists = BTreeMap::<&FeatureId, BTreeSet<List>>::new();
     let listed = by_id
         .values()
@@ -168,13 +162,12 @@ pub(super) fn project(
             .as_ref()
             .and_then(|owner| lists.get(owner))
             .is_some_and(|kinds| kinds.len() == 1);
-        let position = (one_list && listed.contains(&parameter.id)).then_some(parameter.ordinal);
+        let position = (one_list && listed.contains(&parameter.id)).then_some(parameter.position);
         let sheet = carrier == Some(SHEET);
         let context = Context {
             catalog: &catalog,
             values: &values,
             assumed: &assumed,
-            minted: &minted,
         };
         let (kind, value, parameter_definition) = if sheet {
             let (kind, value, expression) =
@@ -233,7 +226,7 @@ pub(super) fn project(
 
 /// The objects, properties, and parameters that a formula's paths name.
 struct Catalog<'a> {
-    parameters: &'a BTreeMap<&'a ParameterId, &'a LegacyParameter>,
+    parameters: &'a BTreeMap<&'a ParameterId, &'a StoredParameter>,
     /// Each object by its name.
     names: HashMap<&'a str, &'a ObjectRecord>,
     /// Each object by its label, where no other object has the label.
@@ -269,7 +262,7 @@ enum Target<'a> {
 
 impl<'a> Catalog<'a> {
     fn new(
-        parameters: &'a BTreeMap<&'a ParameterId, &'a LegacyParameter>,
+        parameters: &'a BTreeMap<&'a ParameterId, &'a StoredParameter>,
         objects: &'a [ObjectRecord],
         properties: &'a [PropertyRecord],
     ) -> Self {
@@ -609,10 +602,10 @@ fn property_quantity(name: &str) -> Option<Quantity> {
 /// unstated value as an `int`. A value cell's number is an `int` where it is
 /// whole. A formula in a cycle has no kind the file determines.
 fn cell_values<'a>(
-    parameters: &BTreeMap<&'a ParameterId, &'a LegacyParameter>,
+    parameters: &BTreeMap<&'a ParameterId, &'a StoredParameter>,
     formulas: &BTreeMap<&'a ParameterId, Result<formula::Node<'a>, Unparsed>>,
     catalog: &Catalog<'a>,
-    is_cell: &dyn Fn(&LegacyParameter) -> bool,
+    is_cell: &dyn Fn(&StoredParameter) -> bool,
 ) -> (HashMap<&'a ParameterId, Value>, BTreeSet<&'a ParameterId>) {
     let text = Value::new(Kind::Text, Python::Object);
     let mut values = HashMap::new();
@@ -736,12 +729,11 @@ impl Lookup<'_, '_> {
             return Value::new(Kind::Unknown, Python::Object);
         };
         let (kind, python) = match &parameter.value {
-            Some(LegacyValue::Length(_)) => (Kind::Quantity(Quantity::LENGTH), Python::Object),
-            Some(LegacyValue::Angle(_)) => (Kind::Quantity(Quantity::ANGLE), Python::Object),
-            Some(LegacyValue::Real(_)) => (Kind::Quantity(Quantity::REAL), Python::Unsettled),
-            Some(LegacyValue::Integer(_)) => (Kind::Quantity(Quantity::REAL), Python::Int),
-            Some(LegacyValue::Boolean(_)) => (Kind::Boolean, Python::Int),
-            Some(LegacyValue::String(_)) => (Kind::Text, Python::Object),
+            Some(StoredValue::Length(_)) => (Kind::Quantity(Quantity::LENGTH), Python::Object),
+            Some(StoredValue::Angle(_)) => (Kind::Quantity(Quantity::ANGLE), Python::Object),
+            Some(StoredValue::Real(_)) => (Kind::Quantity(Quantity::REAL), Python::Unsettled),
+            Some(StoredValue::Integer(_)) => (Kind::Quantity(Quantity::REAL), Python::Int),
+            Some(StoredValue::String(_)) => (Kind::Text, Python::Object),
             None => (Kind::Unknown, Python::Object),
         };
         Value::new(kind, typed.unwrap_or(python))
@@ -774,16 +766,13 @@ struct Context<'c, 'a> {
     /// The formula cells whose kind takes a plain number of unstated value
     /// as an `int`.
     assumed: &'c BTreeSet<&'a ParameterId>,
-    /// The parameters that have no model record, and so no stored
-    /// dependencies: their references, and each reference to them, bind.
-    minted: &'c BTreeSet<&'a ParameterId>,
 }
 
 /// The list `parameter`'s ordinal places it in: a sketch's constraint list,
 /// or its object's property list for a property the source stores. A
 /// placement's base component is generated, and a spreadsheet cell is placed
 /// by its sheet, so neither has one.
-fn list(parameter: &LegacyParameter, carriers: &HashMap<&str, &str>) -> Option<List> {
+fn list(parameter: &StoredParameter, carriers: &HashMap<&str, &str>) -> Option<List> {
     match carriers.get(parameter.native_ref.as_deref()?).copied()? {
         CONSTRAINT_LIST => Some(List::Constraints),
         PLACEMENT | SHEET => None,
@@ -791,7 +780,7 @@ fn list(parameter: &LegacyParameter, carriers: &HashMap<&str, &str>) -> Option<L
     }
 }
 
-fn property<'a>(parameter: &'a LegacyParameter, key: &str) -> Option<&'a str> {
+fn property<'a>(parameter: &'a StoredParameter, key: &str) -> Option<&'a str> {
     parameter
         .properties
         .iter()
@@ -802,7 +791,7 @@ fn property<'a>(parameter: &'a LegacyParameter, key: &str) -> Option<&'a str> {
 /// The source's name of the parameter: the name of a sketch constraint
 /// (`constraint`) that `FreeCAD` resolves it by, or the property's name
 /// (§5.12).
-fn name(parameter: &LegacyParameter, constraint: bool) -> Option<NonBlankString> {
+fn name(parameter: &StoredParameter, constraint: bool) -> Option<NonBlankString> {
     let name = property(parameter, "source_name");
     let name = if constraint {
         name?
@@ -815,7 +804,7 @@ fn name(parameter: &LegacyParameter, constraint: bool) -> Option<NonBlankString>
 /// The `Name` of a sketch constraint that an earlier constraint of its
 /// sketch also stores, as the native option `fcstd:constraint_name`
 /// (§5.12).
-fn shadowed_name(parameter: &LegacyParameter) -> BTreeMap<CodecName, NativeOption> {
+fn shadowed_name(parameter: &StoredParameter) -> BTreeMap<CodecName, NativeOption> {
     property(parameter, "shadowed_name")
         .and_then(|name| NonBlankString::new(name.to_owned()))
         .map(|name| {
@@ -835,7 +824,7 @@ fn shadowed_name(parameter: &LegacyParameter) -> BTreeMap<CodecName, NativeOptio
 /// its result, and where the file does not determine that kind it is a real,
 /// with a loss.
 fn cell(
-    parameter: &LegacyParameter,
+    parameter: &StoredParameter,
     formula: Option<&Result<formula::Node<'_>, Unparsed>>,
     context: &Context<'_, '_>,
     losses: &mut Vec<LossNote>,
@@ -918,7 +907,7 @@ fn text_cell(text: &str) -> (ValueKind, Option<ParameterValue>, Expression) {
     )
 }
 
-fn assumed(parameter: &LegacyParameter, losses: &mut Vec<LossNote>) {
+fn assumed(parameter: &StoredParameter, losses: &mut Vec<LossNote>) {
     losses.push(FreecadLossCode::ParameterQuantityAssumed.note(format!(
         "FCStd cell {} has a formula whose kind the file does not determine; its kind is \
          a dimensionless real",
@@ -926,7 +915,7 @@ fn assumed(parameter: &LegacyParameter, losses: &mut Vec<LossNote>) {
     )));
 }
 
-fn integer_assumed(parameter: &LegacyParameter, losses: &mut Vec<LossNote>) {
+fn integer_assumed(parameter: &StoredParameter, losses: &mut Vec<LossNote>) {
     losses.push(FreecadLossCode::ParameterIntegerAssumed.note(format!(
         "FCStd parameter {} repeats a string by a plain number whose value the file does not \
          store; its kind takes that number as an integer",
@@ -936,7 +925,7 @@ fn integer_assumed(parameter: &LegacyParameter, losses: &mut Vec<LossNote>) {
 
 /// The unit of a cell's display unit, where it has the cell's quantity and
 /// each of its words has a symbol (§5.12, Unit).
-fn display_unit(parameter: &LegacyParameter, kind: &ValueKind) -> Option<Unit> {
+fn display_unit(parameter: &StoredParameter, kind: &ValueKind) -> Option<Unit> {
     let ValueKind::Quantity(quantity) = kind else {
         return None;
     };
@@ -949,7 +938,7 @@ fn display_unit(parameter: &LegacyParameter, kind: &ValueKind) -> Option<Unit> {
 /// option of a number, which another writer charges, and a source setting
 /// of a text. The first map holds the native options.
 fn cell_settings(
-    parameter: &LegacyParameter,
+    parameter: &StoredParameter,
     kind: &ValueKind,
     display_unit: bool,
 ) -> (NativeOptions, NativeOptions) {
@@ -973,7 +962,7 @@ fn cell_settings(
     (native, settings)
 }
 
-fn kind_and_value(value: Option<&LegacyValue>) -> (ValueKind, Option<ParameterValue>) {
+fn kind_and_value(value: Option<&StoredValue>) -> (ValueKind, Option<ParameterValue>) {
     let quantity = |quantity, number: f64| {
         (
             ValueKind::Quantity(quantity),
@@ -981,28 +970,25 @@ fn kind_and_value(value: Option<&LegacyValue>) -> (ValueKind, Option<ParameterVa
         )
     };
     match value {
-        Some(LegacyValue::Length(value)) => quantity(Quantity::LENGTH, value.get()),
-        Some(LegacyValue::Angle(value)) => quantity(Quantity::ANGLE, value.get()),
-        Some(LegacyValue::Real(value)) => quantity(Quantity::REAL, value.get()),
-        Some(LegacyValue::Integer(value)) => {
+        Some(StoredValue::Length(value)) => quantity(Quantity::LENGTH, value.get()),
+        Some(StoredValue::Angle(value)) => quantity(Quantity::ANGLE, value.get()),
+        Some(StoredValue::Real(value)) => quantity(Quantity::REAL, value.get()),
+        Some(StoredValue::Integer(value)) => {
             (ValueKind::Integer, Some(ParameterValue::Integer(*value)))
         }
-        Some(LegacyValue::Boolean(value)) => {
-            (ValueKind::Boolean, Some(ParameterValue::Boolean(*value)))
-        }
-        Some(LegacyValue::String(value)) => {
+        Some(StoredValue::String(value)) => {
             (ValueKind::Text, Some(ParameterValue::Text(value.clone())))
         }
         None => (ValueKind::Quantity(Quantity::REAL), None),
     }
 }
 
-/// The parameter's expression. A stored value is a one-literal expression in
-/// the property's unit; a bound property holds the expression `FreeCAD` binds
-/// to it. A parameter whose expression text is empty is stated with its
-/// stored value and charged a loss.
+/// The parameter's expression. A text that is one finite number is a literal
+/// in the property's unit. Any other text is the expression `FreeCAD` binds,
+/// and each path it resolves to a parameter is a reference. A parameter whose
+/// expression text is empty is stated with its stored value and charged a loss.
 fn expression(
-    parameter: &LegacyParameter,
+    parameter: &StoredParameter,
     context: &Context<'_, '_>,
     kind: &ValueKind,
     carrier: Option<&str>,
@@ -1012,10 +998,8 @@ fn expression(
     if text.trim().is_empty() {
         return empty_expression(parameter, carrier, losses);
     }
-    if parameter.dependencies.is_empty() {
-        if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
-            return Expression::Neutral(Neutral(literal));
-        }
+    if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
+        return Expression::Neutral(Neutral(literal));
     }
     let Ok(node) = formula::parse(text) else {
         return source(text, Vec::new());
@@ -1039,7 +1023,7 @@ fn expression(
 /// carrier unit, and otherwise a source expression with no token, the
 /// spelling of a text the decoder did not read (interim, gap 20261119-X3-1).
 fn empty_expression(
-    parameter: &LegacyParameter,
+    parameter: &StoredParameter,
     carrier: Option<&str>,
     losses: &mut Vec<LossNote>,
 ) -> Expression {
@@ -1060,6 +1044,7 @@ fn empty_expression(
         || Expression::Source {
             dialect: ExpressionDialect::FreeCad,
             tokens: Vec::new(),
+            unplaced: Vec::new(),
         },
         |literal| Expression::Neutral(Neutral(literal)),
     )
@@ -1077,42 +1062,39 @@ struct CarrierUnit {
     from_canonical: fn(f64) -> f64,
 }
 
-fn carrier_unit(value: &LegacyValue, carrier: Option<&str>) -> Option<CarrierUnit> {
+fn carrier_unit(value: &StoredValue, carrier: Option<&str>) -> Option<CarrierUnit> {
     let same = |value| value;
     match value {
-        LegacyValue::Length(_) => Some(CarrierUnit {
+        StoredValue::Length(_) => Some(CarrierUnit {
             symbol: "mm",
             to_canonical: same,
             from_canonical: same,
         }),
-        LegacyValue::Angle(_) if carrier == Some(CONSTRAINT_LIST) => Some(CarrierUnit {
+        StoredValue::Angle(_) if carrier == Some(CONSTRAINT_LIST) => Some(CarrierUnit {
             symbol: "rad",
             to_canonical: same,
             from_canonical: same,
         }),
-        LegacyValue::Angle(_) if carrier.is_some_and(|carrier| carrier.contains("Angle")) => {
+        StoredValue::Angle(_) if carrier.is_some_and(|carrier| carrier.contains("Angle")) => {
             Some(CarrierUnit {
                 symbol: "deg",
                 to_canonical: f64::to_radians,
                 from_canonical: f64::to_degrees,
             })
         }
-        LegacyValue::Real(_) => Some(CarrierUnit {
+        StoredValue::Real(_) => Some(CarrierUnit {
             symbol: "",
             to_canonical: same,
             from_canonical: same,
         }),
-        LegacyValue::Angle(_)
-        | LegacyValue::Integer(_)
-        | LegacyValue::Boolean(_)
-        | LegacyValue::String(_) => None,
+        StoredValue::Angle(_) | StoredValue::Integer(_) | StoredValue::String(_) => None,
     }
 }
 
 /// A stored value's text as a literal in the unit its carrier stores it in.
 fn literal(
     text: &str,
-    value: Option<&LegacyValue>,
+    value: Option<&StoredValue>,
     carrier: Option<&str>,
 ) -> Option<Node<ParameterRef>> {
     let stored = text
@@ -1124,13 +1106,13 @@ fn literal(
 }
 
 /// A decoded value as a literal in the unit its carrier stores it in.
-fn stored_literal(value: &LegacyValue, carrier: Option<&str>) -> Option<Node<ParameterRef>> {
+fn stored_literal(value: &StoredValue, carrier: Option<&str>) -> Option<Node<ParameterRef>> {
     let unit = carrier_unit(value, carrier)?;
     let canonical = match value {
-        LegacyValue::Length(value) => value.get(),
-        LegacyValue::Angle(value) => value.get(),
-        LegacyValue::Real(value) => value.get(),
-        LegacyValue::Integer(_) | LegacyValue::Boolean(_) | LegacyValue::String(_) => return None,
+        StoredValue::Length(value) => value.get(),
+        StoredValue::Angle(value) => value.get(),
+        StoredValue::Real(value) => value.get(),
+        StoredValue::Integer(_) | StoredValue::String(_) => return None,
     };
     literal_in((unit.from_canonical)(canonical), &unit)
 }
@@ -1159,11 +1141,11 @@ fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
 
 /// A `FreeCAD` formula of the kind `stated` as a neutral tree where every
 /// construct translates and its quantity is `kind`, or any quantity where
-/// `kind` is `None`, and as the source's tokens with each reference to a
-/// parameter it depends on otherwise. A reference to a property that is no
-/// parameter stays the source's text, with a loss.
+/// `kind` is `None`, and as the source's tokens with each path that resolves
+/// to a parameter otherwise. A reference to a property that is no parameter
+/// stays the source's text, with a loss.
 fn translated(
-    parameter: &LegacyParameter,
+    parameter: &StoredParameter,
     text: &str,
     node: &formula::Node<'_>,
     context: &Context<'_, '_>,
@@ -1189,17 +1171,13 @@ fn translated(
     for reference in node.references() {
         match reference {
             Reference::Path(path) => match context.catalog.resolve(owner, path) {
-                Target::Parameter(id, _)
-                    if context.minted.contains(&parameter.id)
-                        || context.minted.contains(id)
-                        || parameter.dependencies.contains(id) =>
-                {
+                Target::Parameter(id, _) => {
                     bind(&mut spans, &path.span, id);
                 }
                 Target::Property(_) | Target::Outside => {
                     dropped.push(&text[path.span.clone()]);
                 }
-                Target::Parameter(..) | Target::Unresolved => {}
+                Target::Unresolved => {}
             },
             Reference::Range(range) => {
                 let addresses = range
@@ -1351,6 +1329,7 @@ fn source(text: &str, mut tokens: Vec<ExpressionToken<ParameterRef>>) -> Express
     Expression::Source {
         dialect: ExpressionDialect::FreeCad,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 

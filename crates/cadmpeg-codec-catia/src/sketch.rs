@@ -3,15 +3,16 @@
 
 pub(crate) mod frame;
 pub(crate) mod outer_sheet;
+pub(crate) mod record;
 
 use std::collections::{BTreeMap, HashSet};
 
 use crate::unique_index::UniqueIndex;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::sketches::{
-    NativeOperandField, SketchConstraint, SketchConstraintId, SketchId, SketchNativeOperand,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
+
+use record::{ConstraintOperand, ConstraintRecord};
 
 use crate::chain_walk::{ChainStep, ChainStops};
 use crate::design_feature::{owner_chain_step, DesignFeatureTransfer};
@@ -43,7 +44,7 @@ pub(crate) fn transfer_constraint_ranges(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     native: &CatiaNative,
-    feature_transfer: &DesignFeatureTransfer,
+    feature_transfer: &mut DesignFeatureTransfer,
     graph_scope: &crate::decode::ModelingGraphScope,
 ) -> Result<HashSet<String>, cadmpeg_core::CodecError> {
     let indexes = ConstraintIndexes::new(native, ir);
@@ -54,6 +55,7 @@ pub(crate) fn transfer_constraint_ranges(
     });
     let mut constraint_keys = SketchConstraintKeys::of(ir);
     let mut transferred = HashSet::new();
+    let mut records = Vec::new();
 
     for entity in &native.entity_records {
         let Some(range) = entity.constraint_range() else {
@@ -79,36 +81,29 @@ pub(crate) fn transfer_constraint_ranges(
             continue;
         }
         let constraint_kind = range.constraint.value.clone();
-        let definition = cadmpeg_ir::sketches::SketchConstraintDefinition::native_with_operand(
-            cadmpeg_core::text::NonBlankString::new(constraint_kind).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("empty native sketch constraint kind")
-            })?,
-            constraint_properties(range),
-            Vec::new(),
-            binding.operand,
-        );
-        ctx.charge_entities(1, "admit CATIA sketch constraint")?;
-        let native_ref = entity.id.clone();
-        constraint_keys.insert(constraint_id.clone(), native_ref.clone());
-        ir.model.sketch_constraints.push(SketchConstraint {
+        let record = ConstraintRecord {
             id: constraint_id,
             sketch: binding.sketch,
-            definition,
-            name: None,
-            driving: None,
-            active: None,
-            virtual_space: None,
-            visible: None,
-            orientation: None,
-            label_distance: None,
-            label_position: None,
-            metadata: None,
-            native_ref: Some(native_ref),
-        });
+            kind: cadmpeg_core::text::NonBlankString::new(constraint_kind).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("empty native sketch constraint kind")
+            })?,
+            properties: constraint_properties(range),
+            operand: binding.operand,
+            native_ref: Some(entity.id.clone()),
+        };
+        ctx.charge_entities(1, "admit CATIA sketch constraint")?;
+        constraint_keys.insert(
+            record.id.clone(),
+            record.native_ref.clone().unwrap_or_default(),
+        );
+        ir.model.sketch_constraints.push(record.arena());
+        records.push(record);
         let range_record = entity.object_record.clone();
         transferred.insert(range_record);
         transferred.insert(binding.source_object_record);
     }
+    drop(sketch_owners);
+    feature_transfer.constraints.extend(records);
 
     Ok(transferred)
 }
@@ -116,7 +111,7 @@ pub(crate) fn transfer_constraint_ranges(
 struct ConstraintBinding {
     sketch: SketchId,
     source_object_record: String,
-    operand: SketchNativeOperand,
+    operand: ConstraintOperand,
 }
 
 struct ConstraintIndexes<'a> {
@@ -214,12 +209,10 @@ fn constraint_binding<'a>(
     Some(ConstraintBinding {
         sketch,
         source_object_record,
-        operand: SketchNativeOperand {
+        operand: ConstraintOperand {
             native_kind,
-            field: Some(NativeOperandField {
-                name: field_name,
-                role: None,
-            }),
+            field: Some(field_name),
+            role: None,
             object_index: Some(object_index),
             native_ref: Some(native_ref),
         },
@@ -623,7 +616,7 @@ mod tests {
     #[test]
     fn blank_native_operand_fields_remain_unresolved() {
         for name in ["", " \t"] {
-            let (mut ir, mut native, transfer, graph_scope) = fixture(false);
+            let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
             native.object_graphs[0].records[1].id = name.to_owned();
             native.entity_records[1].object_record = name.to_owned();
             native.entity_records[0]
@@ -633,7 +626,7 @@ mod tests {
                 .object_record = name.to_owned();
 
             let transferred = crate::test_support::with_service_context(|ctx| {
-                transfer_constraint_ranges(ctx, &mut ir, &native, &transfer, &graph_scope)
+                transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
             })
             .expect("unresolved source operand");
             assert!(transferred.is_empty());
@@ -643,7 +636,7 @@ mod tests {
 
     #[test]
     fn blank_native_operand_classes_remain_unresolved() {
-        let (mut ir, mut native, transfer, graph_scope) = fixture(false);
+        let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
         native.object_graphs[0].records[1]
             .class
             .as_mut()
@@ -660,7 +653,7 @@ mod tests {
         ));
 
         let transferred = crate::test_support::with_service_context(|ctx| {
-            transfer_constraint_ranges(ctx, &mut ir, &native, &transfer, &graph_scope)
+            transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
         })
         .expect("unresolved source operand");
         assert!(transferred.is_empty());
@@ -669,14 +662,14 @@ mod tests {
 
     #[test]
     fn transfers_a_uniquely_owned_constraint_range_as_opaque_native_constraint() {
-        let (mut ir, native, transfer, graph_scope) = fixture(false);
+        let (mut ir, native, mut transfer, graph_scope) = fixture(false);
 
         assert_eq!(
             crate::test_support::with_service_context(|ctx| transfer_constraint_ranges(
                 ctx,
                 &mut ir,
                 &native,
-                &transfer,
+                &mut transfer,
                 &graph_scope
             ))
             .expect("valid sketch constraint transfer"),
@@ -727,9 +720,9 @@ mod tests {
 
     #[test]
     fn sketch_range_entity_limit_refuses_before_constraint_push() {
-        let (mut ir, native, transfer, graph_scope) = fixture(false);
+        let (mut ir, native, mut transfer, graph_scope) = fixture(false);
         let error = crate::test_support::with_entity_limit(0, |ctx| {
-            transfer_constraint_ranges(ctx, &mut ir, &native, &transfer, &graph_scope)
+            transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
         })
         .expect_err("one range constraint exceeds zero entities");
         assert!(
@@ -742,7 +735,7 @@ mod tests {
 
     #[test]
     fn sketch_dimension_scalar_remains_native_without_a_quantity() {
-        let (mut ir, mut native, transfer, graph_scope) = fixture(false);
+        let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
         native.entity_records[0].range_interval = Some(crate::native::CatiaRangeInterval {
             range: CatiaEntitySchemaValue {
                 offset: 0,
@@ -765,7 +758,7 @@ mod tests {
         });
 
         crate::test_support::with_service_context(|ctx| {
-            transfer_constraint_ranges(ctx, &mut ir, &native, &transfer, &graph_scope)
+            transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
         })
         .expect("valid sketch constraint transfer");
 
@@ -783,14 +776,14 @@ mod tests {
 
     #[test]
     fn transfers_a_unique_storage_owned_constraint_range() {
-        let (mut ir, native, transfer, graph_scope) = fixture(true);
+        let (mut ir, native, mut transfer, graph_scope) = fixture(true);
 
         assert_eq!(
             crate::test_support::with_service_context(|ctx| transfer_constraint_ranges(
                 ctx,
                 &mut ir,
                 &native,
-                &transfer,
+                &mut transfer,
                 &graph_scope
             ))
             .expect("valid sketch constraint transfer"),
@@ -801,7 +794,7 @@ mod tests {
 
     #[test]
     fn refuses_a_constraint_range_with_repeated_incidences() {
-        let (mut ir, mut native, transfer, graph_scope) = fixture(false);
+        let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
         let range = native.entity_records[0]
             .constraint_range_mut()
             .expect("constraint range");
@@ -814,7 +807,7 @@ mod tests {
                 ctx,
                 &mut ir,
                 &native,
-                &transfer,
+                &mut transfer,
                 &graph_scope
             ))
             .expect("valid sketch constraint transfer"),
@@ -828,7 +821,7 @@ mod tests {
         const CHAIN: usize = 4096;
         let link = |index: usize| format!("synthetic:test:object#link-{index}");
         let transferred = |closes: bool| {
-            let (mut ir, mut native, transfer, graph_scope) = fixture(false);
+            let (mut ir, mut native, mut transfer, graph_scope) = fixture(false);
             native.design_objects.truncate(1);
             native
                 .design_objects
@@ -847,7 +840,7 @@ mod tests {
                 .design_objects
                 .push(design_object(&link(CHAIN - 1), Some(&last)));
             crate::test_support::with_service_context(|ctx| {
-                transfer_constraint_ranges(ctx, &mut ir, &native, &transfer, &graph_scope)
+                transfer_constraint_ranges(ctx, &mut ir, &native, &mut transfer, &graph_scope)
             })
             .expect("valid sketch constraint transfer");
             ir.model.sketch_constraints.len()
@@ -872,7 +865,7 @@ mod tests {
                 ctx,
                 &mut ir,
                 &native,
-                &transfer,
+                &mut transfer,
                 &graph_scope
             ))
             .expect("valid sketch constraint transfer"),
@@ -915,9 +908,9 @@ mod tests {
     #[test]
     fn constraint_ranges_skip_identities_already_in_the_model() {
         let transfer_ranges = |ir: &mut CadIr| {
-            let (_, native, transfer, graph_scope) = fixture(false);
+            let (_, native, mut transfer, graph_scope) = fixture(false);
             crate::test_support::with_service_context(|ctx| {
-                transfer_constraint_ranges(ctx, ir, &native, &transfer, &graph_scope)
+                transfer_constraint_ranges(ctx, ir, &native, &mut transfer, &graph_scope)
             })
             .expect("valid sketch constraint transfer")
         };

@@ -336,7 +336,6 @@ mod tests {
             appearance: "test:state:appearance#1".try_into().unwrap(),
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: None,
             channels: std::collections::BTreeMap::default(),
             native_ref: None,
@@ -547,6 +546,7 @@ mod tests {
                 label: None,
                 description: None,
                 part_number: None,
+                title: None,
                 bom_properties: std::collections::BTreeMap::new(),
                 bodies: vec![target.try_into().unwrap(), target.try_into().unwrap()],
                 native_ref: None,
@@ -554,6 +554,7 @@ mod tests {
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
                 units: None,
+                unstated: None,
             });
         let identities = crate::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();

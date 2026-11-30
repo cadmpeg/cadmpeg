@@ -195,6 +195,7 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             label: Some("Group".into()),
             description: None,
             part_number: None,
+            title: None,
             bom_properties,
             bodies: Vec::new(),
             native_ref: None,
@@ -202,6 +203,7 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
 
     let report = write_step(
@@ -645,7 +647,6 @@ fn writer_reports_dangling_appearance_binding() {
         appearance: appearance.clone(),
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::default(),
         native_ref: None,
@@ -694,7 +695,6 @@ fn writer_reports_appearance_without_base_color() {
         appearance: appearance.clone(),
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::default(),
         native_ref: None,
@@ -764,7 +764,6 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
             appearance: red,
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: None,
             channels: std::collections::BTreeMap::new(),
             native_ref: None,
@@ -777,7 +776,6 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
             appearance: blue,
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: None,
             channels: std::collections::BTreeMap::new(),
             native_ref: None,
@@ -859,8 +857,8 @@ fn writer_reports_reduced_tessellation_metadata_and_body_links() {
             vec![cadmpeg_ir::tessellation::TessellationChannel::new(
                 cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                 2,
-                1,
-                0,
+                cadmpeg_ir::codec_name!("test:channel"),
+                None,
                 vec![0; 6],
             )
             .expect("valid channel")],
@@ -1179,7 +1177,6 @@ fn ap203e1_reports_hidden_appearance_visibility_loss() {
         appearance,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: Some(false),
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -1213,7 +1210,7 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
         parent: None,
         description: None,
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
     let mut output = Vec::new();

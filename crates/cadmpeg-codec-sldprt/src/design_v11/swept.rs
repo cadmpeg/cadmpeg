@@ -12,15 +12,20 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
+use super::names::Names;
 use super::parameters::Entries;
 use super::profile_check::{self, Difference, Unchecked};
+use super::read::Read;
 use super::sketch::{pick, selection};
 
 /// What the projections read besides the feature.
 pub(super) struct Context<'a> {
     pub(super) model: &'a cadmpeg_ir::document::Model,
-    pub(super) histories: &'a [crate::records::FeatureHistory],
+    pub(super) read: &'a Read<'a>,
     pub(super) entries: &'a Entries<'a>,
+    pub(super) names: &'a Names<'a>,
+    /// The feature each member's native record became.
+    pub(super) features: &'a HashMap<String, FeatureId>,
     /// The sketches the design states.
     pub(super) sketches: &'a HashSet<SketchId>,
     /// The entities of those sketches.
@@ -52,6 +57,7 @@ pub(super) fn walk(
             FeatureOperation::Sketch(sketch) => Some((feature.id.clone(), Some(sketch.clone()))),
             FeatureOperation::Unresolved {
                 family: OperationFamily::Sketch,
+                ..
             } => Some((feature.id.clone(), None)),
             _ => None,
         })
@@ -63,7 +69,7 @@ pub(super) fn walk(
             preceding.insert(sketch.clone());
         }
         let unresolved = match &feature.definition.operation {
-            FeatureOperation::Unresolved { family } => Some(*family),
+            FeatureOperation::Unresolved { family, .. } => Some(*family),
             FeatureOperation::Datum(_) | FeatureOperation::Sketch(_) => None,
             _ => {
                 body |= !suppressed(feature);

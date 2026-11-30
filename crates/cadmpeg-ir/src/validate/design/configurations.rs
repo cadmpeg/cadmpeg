@@ -4,8 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::text::NonBlankString;
-
 use super::records::DesignRecords;
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DefinitionOverride, FeatureStateOverride,
@@ -185,7 +183,7 @@ fn parent_cycle(index: &DesignRecords<'_>, id: &str) -> bool {
 fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Vec<Finding>) {
     let id = scope.definition.as_str();
     match (&scope.active_configuration, index.has_configurations(id)) {
-        (None, true) => super::error(
+        (None, true) if scope.unstated.is_none() => super::error(
             findings,
             id,
             crate::rule!(
@@ -219,10 +217,9 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                 );
             }
         }
-        (None, false) => {}
+        (None, _) => {}
     }
     check_active_arrangements(index, id, id, &scope.active_arrangements, findings);
-    let spanned = index.spanned_definitions(id);
     for (occurrence, design) in &scope.occurrences {
         let key = occurrence.as_str();
         if !index.occurrences.contains_key(key) {
@@ -236,7 +233,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
             );
             continue;
         }
-        check_spanned_owner(index, &spanned, id, key, findings);
+        check_spanned_owner(index, id, id, key, findings);
         let prototype = index.prototype(key);
         if let Some(configuration) = &design.configuration {
             check_configuration_ref(index, configuration, prototype, id, findings);
@@ -265,7 +262,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                     ),
                 );
             }
-            check_parameter_override_fields(value, parameter.as_str(), id, findings);
+            check_parameter_override_fields(index, value, parameter.as_str(), id, findings);
         }
     }
 }
@@ -300,7 +297,11 @@ pub(super) fn check_configuration_ref(
             let local = prototype
                 .and_then(|prototype| index.scope_configurations.get(prototype))
                 .is_some_and(|configurations| {
-                    configurations.iter().any(|c| c.name == name.as_str())
+                    configurations.iter().any(|c| {
+                        c.name
+                            .as_ref()
+                            .is_some_and(|stored| stored == name.as_str())
+                    })
                 });
             if local {
                 super::error(
@@ -332,7 +333,10 @@ fn check_arrangement_refs(
         };
         match index.arrangements.get(local.as_str()) {
             Some(record) if Some(record.scope.as_str()) == prototype => {
-                if kinds.contains(&&record.kind) {
+                let Some(kind) = record.kind.as_ref() else {
+                    continue;
+                };
+                if kinds.contains(&kind) {
                     super::error(
                         findings,
                         entity,
@@ -342,7 +346,7 @@ fn check_arrangement_refs(
                         ),
                     );
                 }
-                kinds.push(&record.kind);
+                kinds.push(kind);
             }
             _ => super::error(
                 findings,
@@ -370,7 +374,10 @@ fn check_active_arrangements(
     for arrangement in active {
         match index.arrangements.get(arrangement.as_str()) {
             Some(record) if record.scope.as_str() == scope => {
-                if kinds.contains(&&record.kind) {
+                let Some(kind) = record.kind.as_ref() else {
+                    continue;
+                };
+                if kinds.contains(&kind) {
                     super::error(
                         findings,
                         entity,
@@ -380,7 +387,7 @@ fn check_active_arrangements(
                         ),
                     );
                 }
-                kinds.push(&record.kind);
+                kinds.push(kind);
             }
             _ => super::error(
                 findings,
@@ -404,8 +411,13 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
             .scopes
             .get(configuration.scope.as_str())
             .map(|scope| &scope.active_arrangements);
-        let sets = index
-            .configuration_chain(Some(configuration.id.as_str()))
+        let Some(chain) = index.configuration_chain(
+            Some(configuration.scope.as_str()),
+            Some(configuration.id.as_str()),
+        ) else {
+            continue;
+        };
+        let sets = chain
             .into_iter()
             .map(|configuration| &configuration.active_arrangements)
             .chain(base);
@@ -414,7 +426,7 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 .iter()
                 .filter_map(|id| index.arrangements.get(id.as_str()))
             {
-                if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+                if !in_force.iter().any(|held| held.replaces(arrangement)) {
                     in_force.push(arrangement);
                 }
             }
@@ -480,7 +492,7 @@ fn check_arrangement(
         Holder::Arrangement,
         findings,
     );
-    if arrangement.kind == ArrangementKind::Explode
+    if arrangement.kind == Some(ArrangementKind::Explode)
         && !(arrangement.overrides.parameters.is_empty()
             && arrangement.overrides.features.is_empty())
     {
@@ -495,7 +507,7 @@ fn check_arrangement(
     }
     if matches!(
         arrangement.kind,
-        ArrangementKind::Positional | ArrangementKind::Display
+        Some(ArrangementKind::Positional | ArrangementKind::Display)
     ) && !arrangement.moves.is_empty()
     {
         super::error(
@@ -593,14 +605,13 @@ fn check_overrides(
             }
             Some(_) => {}
         }
-        check_parameter_override_fields(value, key, holder, findings);
+        check_parameter_override_fields(index, value, key, holder, findings);
     }
     for (feature, state) in &overrides.features {
         check_feature_override(index, holder, feature.as_str(), state, findings);
     }
-    let spanned = index.spanned_definitions(scope);
     for (occurrence, value) in &overrides.occurrences {
-        check_spanned_owner(index, &spanned, holder, occurrence.as_str(), findings);
+        check_spanned_owner(index, scope, holder, occurrence.as_str(), findings);
         check_occurrence_override(index, holder, occurrence.as_str(), value, kind, findings);
     }
     if matches!(kind, Holder::Arrangement) && !overrides.definitions.is_empty() {
@@ -617,7 +628,7 @@ fn check_overrides(
         check_definition_override(
             index,
             holder,
-            &spanned,
+            scope,
             definition.as_str(),
             value,
             kind,
@@ -627,11 +638,25 @@ fn check_overrides(
 }
 
 fn check_parameter_override_fields(
+    index: &DesignRecords<'_>,
     value: &ParameterOverride,
     parameter: &str,
     holder: &str,
     findings: &mut Vec<Finding>,
 ) {
+    if let (Some(record), Some(stated)) = (index.parameters.get(parameter), &value.value) {
+        if !super::parameter_records::follows_kind(&record.kind, stated) {
+            super::error(
+                findings,
+                holder,
+                crate::rule!(
+                    "design.override-value-does-not-follow-kind",
+                    "override of {parameter} states {stated:?}, which does not follow its kind {:?}",
+                    record.kind
+                ),
+            );
+        }
+    }
     if value.expression.is_none() && value.value.is_none() {
         super::error(
             findings,
@@ -725,13 +750,13 @@ fn check_feature_override(
 /// an occurrence owned by a definition the scope spans (§5.1).
 fn check_spanned_owner(
     index: &DesignRecords<'_>,
-    spanned: &BTreeSet<&str>,
+    scope: &str,
     holder: &str,
     occurrence: &str,
     findings: &mut Vec<Finding>,
 ) {
     if let Some(owner) = index.occurrence_owner(occurrence) {
-        if !spanned.contains(owner) {
+        if !index.may_span(scope, owner) {
             super::error(
                 findings,
                 holder,
@@ -821,14 +846,14 @@ fn check_occurrence_override(
 fn check_definition_override(
     index: &DesignRecords<'_>,
     holder: &str,
-    spanned: &BTreeSet<&str>,
+    scope: &str,
     definition: &str,
     value: &DefinitionOverride,
     kind: Holder,
     findings: &mut Vec<Finding>,
 ) {
     let record = index.definitions.get(definition).copied();
-    if record.is_none() || !spanned.contains(definition) {
+    if record.is_none() || !index.may_span(scope, definition) {
         super::error(
             findings,
             holder,
@@ -842,6 +867,7 @@ fn check_definition_override(
         || value.label.is_some()
         || value.description.is_some()
         || value.part_number.is_some()
+        || value.title.is_some()
         || !value.bom_properties.is_empty();
     if !states_field {
         super::error(
@@ -855,22 +881,15 @@ fn check_definition_override(
     }
     match (&value.part_number, kind) {
         (Some(PartNumber::DocumentName), _) => {
-            let title = NonBlankString::new("Title");
-            let has_title = |properties: &BTreeMap<NonBlankString, String>| {
-                title
-                    .as_ref()
-                    .is_some_and(|title| properties.contains_key(title))
-            };
             let named = value.source_name.is_some()
-                || has_title(&value.bom_properties)
-                || record.is_some_and(|record| {
-                    record.source_name.is_some() || has_title(&record.bom_properties)
-                });
+                || value.title.is_some()
+                || record
+                    .is_some_and(|record| record.source_name.is_some() || record.title.is_some());
             if !named {
                 super::error(
                     findings,
                     holder,
-                    crate::rule!("design.part-number-document-name-neither-definition", "part number of {definition} is the document name, but neither the definition nor the override states a `Title` or a source name"),
+                    crate::rule!("design.part-number-document-name-neither-definition", "part number of {definition} is the document name, but neither the definition nor the override states a `title` or a source name"),
                 );
             }
             let stored = record.is_some_and(|record| {

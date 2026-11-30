@@ -345,7 +345,7 @@ fn stateless(feature: &Feature) -> bool {
             matches!(pattern.instances, PatternInstances::Members(_))
         }
         FeatureOperation::Mesh(mesh) => matches!(mesh.kind, MeshKind::Section { .. }),
-        FeatureOperation::Unresolved { family } => matches!(
+        FeatureOperation::Unresolved { family, .. } => matches!(
             family,
             OperationFamily::Sketch
                 | OperationFamily::SpatialSketch

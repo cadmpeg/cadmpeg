@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use crate::codec::FormatId;
+use crate::design::container::Container;
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::products::{ProductDefinition, Storage};
@@ -60,7 +61,10 @@ pub mod subset_lowering;
 pub mod target;
 
 use carried::{EntityLocation, FindingLocator};
-pub use coverage::{ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions};
+pub use coverage::{
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,
+    ProcessArenaDispositions,
+};
 pub use native::{NativeDisposition, NativeDispositions};
 pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
@@ -225,7 +229,7 @@ impl<E: EncoderBackend> Encoder for E {
         let policy = DecodePolicy {
             limits: input.limits,
         };
-        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
         let planned = if let [_] = outputs.as_slice() {
             plan_output(self, &session, unchecked).map(|(report, coverage, bytes, annotations)| {
                 let census = report.census.clone();
@@ -313,6 +317,111 @@ fn plan_output<E: EncoderBackend>(
         .iter()
         .any(|loss| loss.code.local_code() == target::SOURCE_DIALECT_DISPLACED);
     losses.extend(body_losses);
+    if identity.is_some() {
+        let marked = input
+            .ir
+            .design
+            .features
+            .iter()
+            .filter(|feature| feature.unstated.is_some())
+            .map(|feature| feature.id.as_str());
+        losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
+            evaluation_missing(
+                E::NAME,
+                "does not state all operands of these features",
+                marked,
+            )
+        } else {
+            value_unwritable(
+                E::NAME,
+                "cannot state the unread operands of these features",
+                marked,
+            )
+        });
+        let process =
+            input
+                .ir
+                .process
+                .setups
+                .iter()
+                .filter_map(|setup| setup.unstated.is_some().then_some(setup.id.as_str()))
+                .chain(
+                    input
+                        .ir
+                        .process
+                        .tools
+                        .iter()
+                        .filter_map(|tool| tool.unstated.is_some().then_some(tool.id.as_str())),
+                )
+                .chain(input.ir.process.operations.iter().filter_map(|operation| {
+                    operation
+                        .unstated
+                        .is_some()
+                        .then_some(operation.id.as_str())
+                }))
+                .chain(
+                    input.ir.process.presets.iter().filter_map(|preset| {
+                        preset.unstated.is_some().then_some(preset.id.as_str())
+                    }),
+                )
+                .chain(input.ir.process.programs.iter().filter_map(|program| {
+                    program.unstated.is_some().then_some(program.id.as_str())
+                }));
+        losses.extend(if matches!(write_path, WritePath::Synthesized { .. }) {
+            evaluation_missing(
+                E::NAME,
+                "does not state all operands of these process records",
+                process,
+            )
+        } else {
+            value_unwritable(
+                E::NAME,
+                "cannot state the unread operands of these process records",
+                process,
+            )
+        });
+        let design = &input.ir.design;
+        let model = &input.ir.model;
+        let incomplete = design
+            .scopes
+            .iter()
+            .filter(|scope| scope.unstated.is_some())
+            .map(|scope| scope.definition.as_str())
+            .chain(
+                design
+                    .containers
+                    .iter()
+                    .filter(|container| matches!(container, Container::Unstated { .. }))
+                    .map(|container| container.id().as_str()),
+            )
+            .chain(
+                model
+                    .product_definitions
+                    .iter()
+                    .filter(|definition| definition.unstated.is_some())
+                    .map(|definition| definition.id.as_str()),
+            )
+            .chain(
+                design
+                    .configurations
+                    .iter()
+                    .filter(|configuration| configuration.unstated.is_some())
+                    .map(|configuration| configuration.id.as_str()),
+            )
+            .chain(
+                design
+                    .arrangements
+                    .iter()
+                    .filter(|arrangement| arrangement.unstated.is_some())
+                    .map(|arrangement| arrangement.id.as_str()),
+            )
+            .collect::<std::collections::BTreeSet<_>>();
+        losses.extend(value_unwritable(
+            E::NAME,
+            "cannot state that the document omits members of these records",
+            incomplete,
+        ));
+    }
     if E::REPORT_STALE_CURRENT {
         use crate::design::evaluation::EvaluationStatus;
         use crate::design::refs::{Member, Position};
@@ -1322,7 +1431,7 @@ impl EncoderBackend for CadirEncoder {
     const NAME: &'static str = "CADIR";
     /// The document states its own depth, so a container-only dump is a
     /// faithful CADIR document.
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     const REPORT_STALE_CURRENT: bool = false;
 
@@ -1341,18 +1450,44 @@ impl EncoderBackend for CadirEncoder {
         let malformed = |error: crate::hash::finite_json::CanonicalJsonError| {
             CodecError::Malformed(error.to_string())
         };
-        let (mut canonical, mut losses) = match canonical::canonical_form(ctx, input.ir)? {
+        let cleaned = input
+            .fidelity
+            .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
+            .map(|fidelity| {
+                let mut ir = input.ir.clone();
+                for id in &fidelity.cadir_stubs {
+                    ir.native.remove_records("cadir", "unknowns", id);
+                }
+                ir
+            });
+        let source_ir = cleaned.as_ref().unwrap_or(input.ir);
+        let (mut canonical, mut losses) = match canonical::canonical_form(ctx, source_ir)? {
             Some((ir, losses)) => (Some(ir), losses),
             None => (None, Vec::new()),
         };
+        if let Some(fidelity) = input.fidelity {
+            if fidelity.has_cadir_read_losses() {
+                let names = fidelity
+                    .cadir_dropped
+                    .iter()
+                    .chain(&fidelity.cadir_stubs)
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>();
+                losses.push(loss::ExportLossCode::SourceDropped.note(format!(
+                    "the CADIR write omits records given up or released by the read: {}; parts: {}",
+                    names.into_iter().collect::<Vec<_>>().join(", "),
+                    fidelity.cadir_parts.iter().cloned().collect::<Vec<_>>().join("; ")
+                )));
+            }
+        }
         let mut native = NativeDispositions::written();
         let (mut bytes, measured) =
-            match crate::hash::measured_canonical_json(canonical.as_ref().unwrap_or(input.ir)) {
+            match crate::hash::measured_canonical_json(canonical.as_ref().unwrap_or(source_ir)) {
                 Ok(measured) => measured,
                 Err(refusal) => {
                     let (ir, unwritable) = without_unwritable_records(
                         ctx,
-                        canonical.as_ref().unwrap_or(input.ir),
+                        canonical.as_ref().unwrap_or(source_ir),
                         &refusal,
                         &mut native,
                     )?;
@@ -1368,7 +1503,7 @@ impl EncoderBackend for CadirEncoder {
                     measured
                 }
             };
-        let source = canonical.as_ref().unwrap_or(input.ir);
+        let source = canonical.as_ref().unwrap_or(source_ir);
         let written;
         let ir = if measured.records.is_empty() && measured.outside.is_empty() {
             source
@@ -1679,7 +1814,7 @@ fn drop_records_past_the_bounds(
         .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
         .collect();
     let native_codec = native_record_codecs(ir);
-    let removed = crate::give_up::drop_records(ctx, ir, bounds.keys().cloned().collect())?;
+    let removed = crate::give_up::unstate_records(ctx, ir, bounds.keys().cloned().collect())?;
     let mut losses = Vec::new();
     for (seed, released) in removed {
         let bound = bounds
@@ -1703,12 +1838,23 @@ fn drop_records_past_the_bounds(
             );
         }
         let Some(codec) = native_codec.get(&seed.id) else {
+            let stood_in = released.marked.contains(&seed.id);
             losses.extend(value_unwritable(
                 CadirEncoder::NAME,
                 &format!(
-                    "drops record {} of arena {}, which {bound}, with each record that needs \
-                     it; marked=[{marked}]",
-                    seed.id, seed.arena
+                    "{} record {} of arena {}, which {bound}{}; marked=[{marked}]",
+                    if stood_in {
+                        "states only the stand-in of"
+                    } else {
+                        "drops"
+                    },
+                    seed.id,
+                    seed.arena,
+                    if stood_in {
+                        ""
+                    } else {
+                        ", with each record that needs it"
+                    },
                 ),
                 std::iter::once(seed.id).chain(others),
             ));

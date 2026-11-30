@@ -454,9 +454,9 @@ fn a_link_with_an_unreadable_element_list_is_given_up_with_its_elements() {
         .unwrap_or_else(|| panic!("{:?}", result.ir().design.features));
     assert_eq!(
         feature.definition.operation,
-        cadmpeg_ir::design::feature::FeatureOperation::Unresolved {
-            family: cadmpeg_ir::design::feature::OperationFamily::Place
-        }
+        cadmpeg_ir::design::feature::FeatureOperation::unresolved(
+            cadmpeg_ir::design::feature::OperationFamily::Place
+        )
     );
     assert_eq!(feature.placement, None);
     assert_valid_document(result.ir());

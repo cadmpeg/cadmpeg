@@ -94,8 +94,9 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
         {
             assert!(ir.model.pmi.iter().any(|presentation| {
                 matches!(&presentation.definition,
-                    PmiDefinition::Presentation { text: Some(text), semantics, .. }
-                    if text.contains("A↔B") && semantics.as_slice() == [pmi.id.clone()])
+                    PmiDefinition::Presentation(presentation)
+                    if presentation.text.as_ref().is_some_and(|text| text.contains("A↔B"))
+                        && presentation.semantics.as_slice() == [pmi.id.clone()])
             }));
         }
         match (tolerance, pmi.targets.as_slice()) {
@@ -154,7 +155,10 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
                     .iter()
                     .find(|item| item.id == reference.datum)
                     .expect("referenced datum");
-                let PmiDefinition::Datum { identification } = &datum.definition else {
+                let PmiDefinition::Datum {
+                    identification: Some(identification),
+                } = &datum.definition
+                else {
                     panic!("datum definition")
                 };
                 identification.as_str()
@@ -167,7 +171,7 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
             .pmi
             .iter()
             .find(|item| {
-                matches!(&item.definition, PmiDefinition::Datum { identification } if identification == label)
+                matches!(&item.definition, PmiDefinition::Datum { identification: Some(identification) } if identification == label)
             })
             .expect("datum")
     };
@@ -243,7 +247,7 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
     }
     for nominal in [85.0, 50.0] {
         assert!(dimensions.iter().any(|dimension| {
-            dimension.dimension == DimensionKind::Location
+            dimension.dimension == DimensionKind::Linear
                 && dimension.literal_nominal().is_some_and(|value| {
                     (value.value.get() - nominal).abs() < POSITION_NOMINAL_TOLERANCE
                 })
@@ -264,7 +268,7 @@ pub(super) fn nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(
             .value
             .get();
         match &dimension.dimension {
-            DimensionKind::Location => assert_slot_walls(ir, &item.targets),
+            DimensionKind::Linear => assert_slot_walls(ir, &item.targets),
             DimensionKind::Diameter => {
                 for target in &item.targets {
                     let radius = target_cylinder_radius(ir, target);
@@ -471,7 +475,10 @@ fn transfers_a_second_composite_segment_from_its_display_value() {
                 .iter()
                 .find(|item| item.id == reference.datum)
                 .expect("datum");
-            let PmiDefinition::Datum { identification } = &datum.definition else {
+            let PmiDefinition::Datum {
+                identification: Some(identification),
+            } = &datum.definition
+            else {
                 panic!("datum definition")
             };
             identification.as_str()
@@ -509,7 +516,7 @@ fn keeps_a_tag_separate_when_unparsed_rows_can_repeat_its_label() {
         .pmi
         .iter()
         .filter(|item| {
-            matches!(&item.definition, PmiDefinition::Datum { identification } if identification == "A")
+            matches!(&item.definition, PmiDefinition::Datum { identification: Some(identification) } if identification == "A")
         })
         .collect();
     assert_eq!(datum_a.len(), 2);

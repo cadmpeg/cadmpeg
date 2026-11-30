@@ -182,7 +182,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
     let (decoded, original) = shared_member();
     let native = sldprt_native(decoded.ir());
     let lane = &native.feature_input_lanes[0];
-    let renames = [crate::history::write::features::FeatureInputRename {
+    let renames = [crate::writer::patch::FeatureInputRename {
         lane: lane.id.clone(),
         name_index: 0,
         value: cadmpeg_core::nonblank_literal!("RenamedSketchLong1"),
@@ -251,7 +251,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
 fn identical_outputs_and_both_insertion_orders_reconcile_one_member() {
     for name in [
         MEMBER,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         "Contents/DisplayLists",
         "Contents/Config-0-Partition",
     ] {
@@ -499,7 +499,7 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     let opaque = crate::writer::opaque_blocks(
         decoded.ir(),
@@ -732,7 +732,7 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
 </Keywords>"#;
     let (mut decoded, _) = shared_member_with_sections(
         resolved_features_payload(&[0]),
-        &[("Contents/Keywords", history)],
+        &[("swXmlContents/KeyWords", history)],
     );
     let native = sldprt_native(decoded.ir());
     assert_eq!(native.feature_histories.len(), 1);
@@ -749,7 +749,7 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
     let blocks: Vec<_> = scan
         .blocks
         .iter()
-        .filter(|block| block.section.name() == Some("Contents/Keywords"))
+        .filter(|block| block.section.name() == Some("swXmlContents/KeyWords"))
         .collect();
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].payload, history);
@@ -758,10 +758,10 @@ fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates()
     let mut losses = Vec::new();
     let regenerated = crate::history::write::keywords::history_member(
         &changed,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         &[(
             &native.feature_histories[0],
-            "Contents/Keywords".into(),
+            "swXmlContents/KeyWords".into(),
             history.to_vec(),
         )],
         &[],
@@ -928,7 +928,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         let (mut decoded, _) = shared_member_with_partition(
             resolved_features_payload(&[0]),
             &[
-                ("Contents/Keywords", history),
+                ("swXmlContents/KeyWords", history),
                 ("swXmlContents/Features", xml),
             ],
             partition,
@@ -942,16 +942,9 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             .unwrap();
         assert_eq!(selected.name.as_deref(), Some("Saved"));
         assert_eq!(selected.source_index, indexed.then_some(0));
-        let source_intent = crate::writer::active_configuration_intent(&source);
-        let mut indexed = source.clone();
-        crate::writer::assign_configuration_indices(&mut indexed.model.configurations).unwrap();
         if selected.source_index.is_none() {
             assert!(selected.bodies.is_none());
         }
-        assert_eq!(
-            crate::writer::active_configuration_intent(&indexed),
-            source_intent
-        );
         edit_radius(&mut decoded.ir_mut());
         let mut unchanged = Vec::new();
         crate::test_support::plan_inherited_write(
@@ -979,18 +972,18 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
         let original_history = scan
             .blocks
             .iter()
-            .find(|block| block.section.name() == Some("Contents/Keywords"))
+            .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
             .unwrap();
         assert_eq!(original_history.payload, history);
         if rename {
             decoded
                 .ir_mut()
-                .model
+                .design
                 .configurations
                 .iter_mut()
-                .find(|configuration| configuration.active)
+                .find(|configuration| configuration.id == selected.id)
                 .unwrap()
-                .name = Some("RenamedSaved".into());
+                .name = Some(cadmpeg_core::nonblank_literal!("RenamedSaved"));
             let mut renamed = Vec::new();
             crate::test_support::plan_inherited_write(
                 decoded.ir(),
@@ -1014,7 +1007,7 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             let changed_history = scan
                 .blocks
                 .iter()
-                .find(|block| block.section.name() == Some("Contents/Keywords"))
+                .find(|block| block.section.name() == Some("swXmlContents/KeyWords"))
                 .unwrap();
             assert_ne!(changed_history.payload, history);
             let readback = SldprtCodec

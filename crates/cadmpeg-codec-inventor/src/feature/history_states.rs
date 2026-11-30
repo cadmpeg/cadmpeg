@@ -19,7 +19,6 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::selections::BodySelection;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::history_body::HistoryBody;
 use cadmpeg_ir::report::loss::LossNote;
@@ -491,6 +490,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) wrapper_links: &'a [WrapperLink],
     /// Feature property records, which include the surface-body wrappers.
     pub(crate) properties: &'a [PmDcFeatureProperty],
+    /// Operation records, keyed by the feature record id.
+    pub(crate) operations: &'a std::collections::BTreeMap<String, super::operation::Operation>,
 }
 
 /// Feature-label class whose wrappers a body-creating `kind` uses.
@@ -519,18 +520,13 @@ pub(crate) fn kind_of(feature: &Feature) -> String {
     }
 }
 
-fn target_wrapper(feature: &Feature) -> Option<&str> {
-    let FeatureDefinition::Operation(FeatureOperation::SplitBody { targets, .. }) =
-        feature.evaluation.definition()
-    else {
-        return None;
-    };
-    match targets {
-        BodySelection::Native(native) => Some(native.as_str()),
-        BodySelection::Resolved { native, .. } => Some(native.as_str()),
-        BodySelection::Local { native, .. } => Some(native.as_str()),
-        _ => None,
-    }
+fn target_wrapper<'a>(
+    feature: &Feature,
+    operations: &'a std::collections::BTreeMap<String, super::operation::Operation>,
+) -> Option<&'a str> {
+    operations
+        .get(feature.native_ref.as_deref()?)?
+        .split_target_native()
 }
 
 /// Join the features that the neutral model projects from `PmDc` feature
@@ -574,7 +570,10 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         };
         let kind = kind_of(model);
         let (check, wrapper) = match kind.as_str() {
-            SPLIT_TAG => (Check::Split, target_wrapper(model).map(str::to_owned)),
+            SPLIT_TAG => (
+                Check::Split,
+                target_wrapper(model, inputs.operations).map(str::to_owned),
+            ),
             _ if creates_body(&kind) => (
                 Check::Base,
                 super::base::wrappers(feature, class_of(&kind), |ordinal| {

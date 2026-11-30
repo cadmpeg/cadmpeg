@@ -4,6 +4,8 @@ use crate::decode::coverage::{
     constraint_kind_breakdown, curve_transfer_coverage, design_constraint_transfer_coverage,
     surface_transfer_coverage,
 };
+use crate::decode::section::relation::{SectionLocus, SectionRelation, SectionRelationKind};
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::profiles::{
     normalize_section_incidence_curve_family_evidence, IncidenceEvidence,
     SectionEntityIncidenceFamily,
@@ -16,10 +18,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchEntityId,
-    SketchGeometry, SketchId, SketchLocus,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::BTreeMap;
 
@@ -167,37 +166,27 @@ fn curve_coverage_excludes_unknown_carriers_and_ambiguous_ids() {
 
 #[test]
 fn design_constraint_coverage_separates_typed_and_native_constraints() {
-    let sketch =
-        SketchId::mint("synthetic:test:id#sketch".to_string()).expect("valid test fixture");
-    let constraint = |id: &str, definition| SketchConstraint {
-        id: SketchConstraintId::mint(format!("synthetic:test:id#{id}"))
-            .expect("valid test fixture"),
-        sketch: sketch.clone(),
-        definition: cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition)
-            .expect("valid test fixture"),
-        name: None,
-        driving: None,
-        active: None,
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
-        native_ref: None,
+    let constraint = |id: &str, definition| {
+        SectionRelation::new(
+            SketchConstraintId::mint(format!("synthetic:test:id#{id}"))
+                .expect("valid test fixture"),
+            definition,
+            None,
+        )
+        .expect("valid test fixture")
     };
     let entity =
         SketchEntityId::mint("synthetic:test:id#entity".to_string()).expect("valid test fixture");
-    let mut constraints = vec![
+    let mut constraints = [
         constraint(
             "sketch:relation:1",
-            SketchConstraintDefinitionInput::Fixed {
+            SectionRelationKind::Fixed {
                 entity: entity.clone(),
             },
         ),
         constraint(
             "sketch:relation:2",
-            SketchConstraintDefinitionInput::Native {
+            SectionRelationKind::Native {
                 native_kind: cadmpeg_core::text::NonBlankString::new("creo:relation:9")
                     .expect("nonempty native kind"),
                 entities: vec![entity.clone()],
@@ -208,10 +197,7 @@ fn design_constraint_coverage_separates_typed_and_native_constraints() {
                 native_properties: std::collections::BTreeMap::new(),
             },
         ),
-        constraint(
-            "sketch:skamp:3",
-            SketchConstraintDefinitionInput::Fixed { entity },
-        ),
+        constraint("sketch:skamp:3", SectionRelationKind::Fixed { entity }),
     ];
     constraints[0].active = Some(true);
     constraints[1].active = Some(true);
@@ -279,52 +265,57 @@ fn native_curve_families_accept_only_their_defined_loci() {
     let geometry = BTreeMap::from([
         (
             point.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             bounded.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("bounded_curve")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("bounded_curve")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
         (
             line.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("line").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("line")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             reference_line.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("reference_line")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("reference_line")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
         (
             circle.clone(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("circle")
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("circle")
                     .expect("nonempty source identity"),
-            ),
+            },
         ),
     ]);
-    let compatible = SketchConstraintDefinitionInput::CoincidentLoci {
-        loci: vec![
-            SketchLocus::Entity(point),
-            SketchLocus::Start(bounded),
-            SketchLocus::Center(circle.clone()),
-        ],
+    let compatible = SectionRelationKind::CoincidentLoci {
+        loci: [SectionLocus::Entity(point), SectionLocus::Start(bounded)],
     };
     assert!(sketch_constraint_loci_compatible(&compatible, &geometry));
-    let incompatible = SketchConstraintDefinitionInput::CoincidentLoci {
-        loci: vec![SketchLocus::Start(line), SketchLocus::Start(circle)],
+    let concentric = SectionRelationKind::CoincidentLoci {
+        loci: [
+            SectionLocus::Center(circle.clone()),
+            SectionLocus::Center(circle.clone()),
+        ],
+    };
+    assert!(sketch_constraint_loci_compatible(&concentric, &geometry));
+    let incompatible = SectionRelationKind::CoincidentLoci {
+        loci: [SectionLocus::Start(line), SectionLocus::Start(circle)],
     };
     assert!(!sketch_constraint_loci_compatible(&incompatible, &geometry));
-    let centered_midpoint = SketchConstraintDefinitionInput::Midpoint {
-        point: SketchLocus::Center(
+    let centered_midpoint = SectionRelationKind::Midpoint {
+        point: SectionLocus::Center(
             SketchEntityId::mint("synthetic:test:id#line".to_string()).expect("valid test fixture"),
         ),
         entity: SketchEntityId::mint("synthetic:test:id#bounded".to_string())
@@ -334,8 +325,8 @@ fn native_curve_families_accept_only_their_defined_loci() {
         &centered_midpoint,
         &geometry
     ));
-    let incompatible_midpoint = SketchConstraintDefinitionInput::Midpoint {
-        point: SketchLocus::Center(reference_line),
+    let incompatible_midpoint = SectionRelationKind::Midpoint {
+        point: SectionLocus::Center(reference_line),
         entity: SketchEntityId::mint("synthetic:test:id#bounded".to_string())
             .expect("valid test fixture"),
     };

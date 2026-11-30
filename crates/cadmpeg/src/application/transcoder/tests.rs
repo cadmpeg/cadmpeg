@@ -283,6 +283,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             label: None,
             description: None,
             part_number: None,
+            title: None,
             bom_properties: std::collections::BTreeMap::new(),
             bodies: Vec::new(),
             native_ref: None,
@@ -290,6 +291,7 @@ fn rhino_omitted_product_structure_is_rejected_by_the_shared_plan_gate() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
     let conversion = prepared(
         ir,
@@ -323,7 +325,7 @@ impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
     const FORMAT: cadmpeg_ir::codec::FormatId =
         cadmpeg_ir::codec::FormatId::new("notimplementedtest");
     const NAME: &'static str = "test";
-    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Full;
+    const REQUEST: cadmpeg_core::decode::DecodeDepth = cadmpeg_core::decode::DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = cadmpeg_ir::codec::write::target::DialectFree;
     const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
@@ -720,8 +722,10 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
         parameters,
         spreadsheets,
         sheet_metal_rules,
+        programs,
         configurations,
         arrangements,
+        publications,
         evaluations,
     );
     assert!(
@@ -1000,7 +1004,7 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
 fn empty_decode_report() -> cadmpeg_ir::report::decode::DecodeReport {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "test"},
-        "transfer": {"kind": "full", "geometry_transferred": false},
+        "transfer": {"kind": "design", "geometry_transferred": false},
         "coverage": {},
         "losses": [],
         "notes": [],
@@ -1033,6 +1037,8 @@ fn sidecar_keys_of_cadir_write(
     .unwrap();
     let mut keys: Vec<String> = sidecar
         .fidelity
+        .as_ref()
+        .unwrap()
         .annotations
         .provenance
         .keys()
@@ -1138,13 +1144,12 @@ fn the_sidecar_keeps_the_annotations_of_a_written_record_that_shares_an_omitted_
     ir.model.features.push(legacy(OMITTED));
     ir.model.features.push(legacy(SHARED));
     ir.design.features.push(Feature {
+        unstated: None,
         id: FeatureId::mint(SHARED).unwrap(),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Extrude,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,

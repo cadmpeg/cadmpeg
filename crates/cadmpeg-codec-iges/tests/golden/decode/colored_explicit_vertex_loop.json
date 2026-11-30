@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -143,7 +145,6 @@
           "appearance": "iges:appearance:standard#2",
           "channels": {},
           "id": "iges:model:appearance-binding#body-D11",
-          "object_type": "Body",
           "target": {
             "entity": {
               "kind": "body",
@@ -155,7 +156,6 @@
           "appearance": "iges:appearance:color#D13",
           "channels": {},
           "id": "iges:model:appearance-binding#face-D9",
-          "object_type": "Face",
           "target": {
             "entity": {
               "kind": "face",
@@ -1166,9 +1166,23 @@
         "views": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -1252,7 +1266,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": [

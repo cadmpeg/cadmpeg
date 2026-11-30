@@ -297,6 +297,7 @@ pub(in crate::feature) fn project_plate(
     let profile = index
         .profiles
         .whole_sketch(token, sketch_ordinal, sketch)
+        .and_then(|read| read.arena_planar())
         .refuse(PlateRefusal::Profile)?;
     let (_, normal, u_axis) = sketch.resolved_placement().refuse(PlateRefusal::Profile)?;
     let values = plate_values(source, normal, u_axis, index, inventory)?;

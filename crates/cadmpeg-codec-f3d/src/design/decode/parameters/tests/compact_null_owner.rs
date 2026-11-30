@@ -96,3 +96,105 @@ fn compact_null_owner_form_requires_class_372() {
     frame[4..7].copy_from_slice(b"373");
     assert!(parse_design_parameter_record(&frame).is_none());
 }
+
+/// A compact document parameter frame: the null owner, the document
+/// expression trailer, record index 901, and the tail naming collection 19.
+fn compact_document_parameter_record(class_tag: &[u8; 3], source_kind: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(class_tag);
+    out.extend_from_slice(&901u32.to_le_bytes());
+    out.extend_from_slice(&[0; 15]);
+    out.extend_from_slice(&6u32.to_le_bytes());
+    out.push(0);
+    lp_utf16(&mut out, "200 mm");
+    out.extend_from_slice(&[0, 0, 0, 0, 1]);
+    lp_utf16(&mut out, source_kind);
+    lp_utf16(&mut out, "mm");
+    lp_utf16(&mut out, "Ex");
+    out.extend_from_slice(&20f64.to_le_bytes());
+    out.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out
+}
+
+#[test]
+fn compact_document_parameter_reads_under_each_class_tag() {
+    for class_tag in [b"280", b"372"] {
+        let parameter = parse_design_parameter_record(&compact_document_parameter_record(
+            class_tag,
+            "User Parameter",
+        ))
+        .expect("compact document parameter");
+        assert!(matches!(
+            parameter.source(),
+            crate::records::parameters::DesignParameterSource::User {
+                family_discriminator: None,
+                ..
+            }
+        ));
+        assert_eq!(parameter.record_index, 901);
+        assert_eq!(parameter.source_ordinal, 6);
+        assert_eq!(parameter.owner_record_index(), None);
+        assert_eq!(parameter.expression(), "200 mm");
+        assert_eq!(parameter.expression_offset(), 35);
+        assert_eq!(parameter.source_kind(), "User Parameter");
+        assert_eq!(
+            parameter.unit().map(|field| field.value.as_str()),
+            Some("mm")
+        );
+        assert_eq!(parameter.name(), "Ex");
+        assert_eq!(parameter.evaluated_value().get(), 20.0);
+    }
+}
+
+#[test]
+fn compact_document_trailer_requires_a_document_source_kind() {
+    let frame = compact_document_parameter_record(b"280", "Linear Dimension-2");
+    assert!(parse_design_parameter_record(&frame).is_none());
+
+    let mut frame = compact_document_parameter_record(b"280", "User Parameter");
+    let trailer = 31 + 4 + 2 * "200 mm".len();
+    assert_eq!(frame[trailer..trailer + 5], [0, 0, 0, 0, 1]);
+    frame[trailer + 2] = 1;
+    assert!(parse_design_parameter_record(&frame).is_none());
+
+    let mut frame = compact_document_parameter_record(b"280", "User Parameter");
+    frame[trailer + 4] = 0;
+    assert!(parse_design_parameter_record(&frame).is_none());
+}
+
+#[test]
+fn decode_reads_a_compact_document_parameter_as_a_bound_parameter() {
+    use std::io::Write;
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let bulk = compact_document_parameter_record(b"280", "User Parameter");
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(stream, stored).unwrap();
+    zip.write_all(&bulk).unwrap();
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
+            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
+            3,
+            "CommonData",
+            &[19],
+        )],
+        &[],
+    );
+    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
+        .unwrap();
+    zip.write_all(&metadata).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let decoded =
+        crate::test_support::zip_fixture::with_scan(&archive, super::super::decode_parameters)
+            .unwrap();
+    let [parameter] = decoded.parameters.as_slice() else {
+        panic!("expected the document parameter");
+    };
+    assert_eq!(parameter.name(), "Ex");
+    assert!(decoded.unparsed.is_empty());
+    assert!(decoded.trailer_flags.is_empty());
+    assert!(decoded.null_owners.is_empty());
+}

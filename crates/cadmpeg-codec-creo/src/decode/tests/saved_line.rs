@@ -14,6 +14,8 @@ use crate::decode::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_missing_line_geometry,
 };
 
+use crate::decode::section::relation::SectionRelationKind;
+use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::radii::{resolved_section_radii, trim_segment_id};
 use crate::decode::sketch_transfer::constraints::{
     joined_relation_incidence_entities, relation_incidence_entities, section_dimension_constraints,
@@ -37,10 +39,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntityId, SketchGeometry, SketchGeometryDefinition,
-    SketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -106,10 +105,10 @@ fn saved_line_joins_through_order_table() {
     assert_eq!(
         saved_section_line_geometry(&definition, &segment),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(-8.0, -0.85),
-                end: cadmpeg_ir::math::Point2::new(8.0, -0.85),
-            })
+            SectionGeometry::line(
+                cadmpeg_ir::math::Point2::new(-8.0, -0.85),
+                cadmpeg_ir::math::Point2::new(8.0, -0.85)
+            )
             .expect("valid test fixture")
         )
     );
@@ -238,11 +237,11 @@ fn saved_line_joins_through_order_table() {
     .expect("valid test fixture");
     assert_eq!(offset, 20);
     assert_eq!(
-        native_entity.id().as_str(),
+        native_entity.id.as_str(),
         "creo:featdefs:sketch_entity#5:42"
     );
-    assert!(matches!(*native_entity.geometry.definition(),
-        SketchGeometryDefinition::Native { ref native_kind } if native_kind == "saved_line"
+    assert!(matches!(native_entity.geometry,
+        SectionGeometry::Native { ref native_kind } if native_kind == "saved_line"
     ));
     let mut duplicate_order_row = definition.clone();
     duplicate_order_row
@@ -375,15 +374,13 @@ fn saved_line_joins_through_order_table() {
         &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
     );
     assert!(matches!(
-        constraints[0].0.definition.kind(),
-        SketchConstraintDefinitionInput::Native { entities, .. }
+        &constraints[0].0.kind,
+        SectionRelationKind::Native { entities, .. }
             if entities == &[SketchEntityId::mint(
                 "creo:featdefs:sketch_entity#5:42".to_string()
             ).expect("valid test fixture")]
     ));
-    let SketchConstraintDefinitionInput::Native { operands, .. } =
-        constraints[0].0.definition.kind()
-    else {
+    let SectionRelationKind::Native { operands, .. } = &constraints[0].0.kind else {
         unreachable!();
     };
     assert!(operands.iter().any(|operand| {
@@ -394,7 +391,7 @@ fn saved_line_joins_through_order_table() {
                 .as_ref()
                 .and_then(|field| field.role)
                 .is_none()
-            && operand.object_index == Some(11)
+            && operand.object_index == 11
     }));
     let mut equation_only_incidence = constrained.clone();
     equation_only_incidence
@@ -410,14 +407,12 @@ fn saved_line_joins_through_order_table() {
         &equation_only_incidence,
         &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
     );
-    let SketchConstraintDefinitionInput::Native { operands, .. } =
-        equation_only_constraints[0].0.definition.kind()
-    else {
+    let SectionRelationKind::Native { operands, .. } = &equation_only_constraints[0].0.kind else {
         unreachable!();
     };
     assert!(operands.iter().any(|operand| {
         operand.field.as_ref().map(|field| field.name.as_str()) == Some("equation_id")
-            && operand.object_index == Some(11)
+            && operand.object_index == 11
     }));
     let mut missing_equation = equation_only_incidence.clone();
     missing_equation
@@ -433,8 +428,7 @@ fn saved_line_joins_through_order_table() {
         &missing_equation,
         &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
     );
-    let SketchConstraintDefinitionInput::Native { operands, .. } =
-        missing_equation_constraints[0].0.definition.kind()
+    let SectionRelationKind::Native { operands, .. } = &missing_equation_constraints[0].0.kind
     else {
         unreachable!();
     };
@@ -462,8 +456,7 @@ fn saved_line_joins_through_order_table() {
         &duplicate_equation,
         &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
     );
-    let SketchConstraintDefinitionInput::Native { operands, .. } =
-        duplicate_equation_constraints[0].0.definition.kind()
+    let SectionRelationKind::Native { operands, .. } = &duplicate_equation_constraints[0].0.kind
     else {
         unreachable!();
     };
@@ -493,15 +486,15 @@ fn saved_line_joins_through_order_table() {
     .expect("test section solve");
     assert!(
         matches!(
-            dimension_constraints[0].0.definition.kind(),
-            SketchConstraintDefinitionInput::Distance { entities, .. }
+            &dimension_constraints[0].0.kind,
+            SectionRelationKind::Distance { entities, .. }
                 if entities == &[
                     SketchEntityId::mint("creo:featdefs:sketch_entity#5:42".to_string()).expect("valid test fixture"),
                     SketchEntityId::mint("creo:featdefs:sketch_entity#5:99".to_string()).expect("valid test fixture"),
                 ]
         ),
         "{:?}",
-        dimension_constraints[0].0.definition
+        dimension_constraints[0].0.kind
     );
     let mut native_join = constrained.clone();
     native_join.relations.as_mut().expect("relations").rows[0].relation_type = 99;
@@ -513,21 +506,19 @@ fn saved_line_joins_through_order_table() {
         )
     })
     .expect("test section solve");
-    let SketchConstraintDefinitionInput::Native { operands, .. } =
-        native_join_constraints[0].0.definition.kind()
-    else {
+    let SectionRelationKind::Native { operands, .. } = &native_join_constraints[0].0.kind else {
         panic!("untyped relation must remain native");
     };
     assert!(operands.iter().any(|operand| {
         operand.native_kind == "skamp_ptr"
             && operand.field.as_ref().map(|field| field.name.as_str())
                 == Some("triples_ptr.skamp_id")
-            && operand.object_index == Some(5)
+            && operand.object_index == 5
     }));
     assert!(operands.iter().any(|operand| {
         operand.native_kind == "triples_ptr"
             && operand.field.as_ref().map(|field| field.name.as_str()) == Some("equation_id")
-            && operand.object_index == Some(11)
+            && operand.object_index == 11
     }));
     declared_solver_rows(&mut native_join.relations.as_mut().expect("relations").triples).push(
         crate::feature::definitions::FeatureRelationTriple {
@@ -555,9 +546,7 @@ fn saved_line_joins_through_order_table() {
         )
     })
     .expect("test section solve");
-    let SketchConstraintDefinitionInput::Native { operands, .. } =
-        ambiguous_join_constraints[0].0.definition.kind()
-    else {
+    let SectionRelationKind::Native { operands, .. } = &ambiguous_join_constraints[0].0.kind else {
         panic!("untyped relation must remain native");
     };
     assert!(!operands.iter().any(|operand| {
@@ -678,13 +667,13 @@ fn saved_line_joins_through_order_table() {
     let solver_geometry = BTreeMap::from([(
         SketchEntityId::mint("creo:featdefs:sketch_entity#5:99".to_string())
             .expect("valid test fixture"),
-        SketchGeometry::native(
-            cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
+        SectionGeometry::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new("solver_only_section_entity")
                 .expect("nonempty source identity"),
-        ),
+        },
     )]);
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &solver_families,
             &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
@@ -692,9 +681,8 @@ fn saved_line_joins_through_order_table() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Horizontal { .. }
+            .kind,
+        SectionRelationKind::Horizontal { .. }
     ));
     let unary = &mut solver_families
         .relations
@@ -707,7 +695,7 @@ fn saved_line_joins_through_order_table() {
     unary.kind = 2;
     unary.status = 1;
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
+        &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &solver_families,
             &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
@@ -715,9 +703,8 @@ fn saved_line_joins_through_order_table() {
         ))
         .expect("test section solve")[0]
             .0
-            .definition
-            .kind(),
-        SketchConstraintDefinitionInput::Vertical { .. }
+            .kind,
+        SectionRelationKind::Vertical { .. }
     ));
     let family_relations = solver_families.relations.as_mut().expect("relations");
     *declared_solver_rows(&mut family_relations.skamps) =
@@ -759,16 +746,18 @@ fn saved_line_joins_through_order_table() {
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#5:42".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("line").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("line")
+                    .expect("nonempty source identity"),
+            },
         ),
         (
             SketchEntityId::mint("creo:featdefs:sketch_entity#5:99".to_string())
                 .expect("valid test fixture"),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("point").expect("nonempty source identity"),
-            ),
+            SectionGeometry::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new("point")
+                    .expect("nonempty source identity"),
+            },
         ),
     ]);
     let solver_constraints = crate::decode::with_service_context(|ctx| {
@@ -807,11 +796,11 @@ fn saved_line_joins_through_order_table() {
     .is_some());
     assert!(
         matches!(
-            solver_constraints[0].0.definition.kind(),
-            SketchConstraintDefinitionInput::CoincidentLoci { .. }
+            &solver_constraints[0].0.kind,
+            SectionRelationKind::CoincidentLoci { .. }
         ),
         "{:?}",
-        solver_constraints[0].0.definition
+        solver_constraints[0].0.kind
     );
     let family_relations = solver_families.relations.as_mut().expect("relations");
     *declared_solver_rows(&mut family_relations.skamps) =
@@ -1016,8 +1005,8 @@ fn saved_line_joins_through_order_table() {
         &SketchId::mint("creo:model:sketch#5".to_string()).expect("valid test fixture"),
     );
     assert!(matches!(
-        constraints[0].0.definition.kind(),
-        SketchConstraintDefinitionInput::Native { entities, .. }
+        &constraints[0].0.kind,
+        SectionRelationKind::Native { entities, .. }
             if entities == &[SketchEntityId::mint(
                 "creo:featdefs:sketch_entity#5:42".to_string()
             ).expect("valid test fixture")]
@@ -1063,10 +1052,10 @@ fn saved_line_joins_through_order_table() {
     assert_eq!(
         saved_section_line_geometry(&completed, &segment),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(-8.0, -0.85),
-                end: cadmpeg_ir::math::Point2::new(8.0, -0.85),
-            })
+            SectionGeometry::line(
+                cadmpeg_ir::math::Point2::new(-8.0, -0.85),
+                cadmpeg_ir::math::Point2::new(8.0, -0.85)
+            )
             .expect("valid test fixture")
         )
     );
@@ -1091,10 +1080,10 @@ fn saved_line_joins_through_order_table() {
     assert_eq!(
         saved_section_line_geometry(&replay_mismatched, &segment),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(-8.0, -0.85),
-                end: cadmpeg_ir::math::Point2::new(8.0, -0.85),
-            })
+            SectionGeometry::line(
+                cadmpeg_ir::math::Point2::new(-8.0, -0.85),
+                cadmpeg_ir::math::Point2::new(8.0, -0.85)
+            )
             .expect("valid test fixture")
         )
     );
@@ -1189,20 +1178,20 @@ fn saved_line_joins_through_order_table() {
         saved_section_missing_line_geometry(&missing_line),
         Some((
             omitted_segment.offset,
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(-8.0, -0.85),
-                end: cadmpeg_ir::math::Point2::new(8.0, -0.85),
-            })
+            SectionGeometry::line(
+                cadmpeg_ir::math::Point2::new(-8.0, -0.85),
+                cadmpeg_ir::math::Point2::new(8.0, -0.85)
+            )
             .expect("valid test fixture"),
         ))
     );
     assert_eq!(
         resolved_section_segment_geometry(&missing_line, &BTreeMap::new(), &omitted_segment),
         Some(
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: cadmpeg_ir::math::Point2::new(-8.0, -0.85),
-                end: cadmpeg_ir::math::Point2::new(8.0, -0.85),
-            })
+            SectionGeometry::line(
+                cadmpeg_ir::math::Point2::new(-8.0, -0.85),
+                cadmpeg_ir::math::Point2::new(8.0, -0.85)
+            )
             .expect("valid test fixture")
         )
     );
@@ -1263,10 +1252,10 @@ fn saved_circle_defines_full_section_geometry_with_incomplete_segment_table() {
         saved_section_entity_geometry(&entity),
         Some((
             7,
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(2.0, -3.0),
-                radius: Length::new(4.5).expect("finite length fixture"),
-            })
+            SectionGeometry::circle(
+                Point2::new(2.0, -3.0),
+                Length::new(4.5).expect("finite length fixture")
+            )
             .expect("valid test fixture"),
             19,
         ))
@@ -1397,18 +1386,15 @@ fn generated_saved_geometry_forms_closed_profiles() {
     let line = |external_id: u32, start: (f64, f64), end: (f64, f64)| {
         (
             external_id,
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .expect("valid test fixture"),
+            SectionGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                .expect("valid test fixture"),
         )
     };
     let geometries = vec![
         line(12, (0.0, 1.0), (1.0, 1.0)),
         (
             10,
-            SketchGeometry::try_from(SketchGeometryDefinition::Nurbs {
+            SectionGeometry::Nurbs {
                 curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -1417,20 +1403,19 @@ fn generated_saved_geometry_forms_closed_profiles() {
                     false,
                 )
                 .expect("valid test pcurve"),
-            })
-            .expect("valid test fixture"),
+            },
         ),
         line(13, (0.0, 0.0), (0.0, 1.0)),
         line(11, (1.0, 1.0), (1.0, 0.0)),
         line(20, (5.0, 5.0), (6.0, 5.0)),
         (
             30,
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                center: Point2::new(8.0, 8.0),
-                radius: Length::new(2.0).expect("finite length fixture"),
-                start_angle: Angle::new(0.0).expect("finite angle fixture"),
-                end_angle: Angle::new(std::f64::consts::TAU).expect("finite angle fixture"),
-            })
+            SectionGeometry::arc(
+                Point2::new(8.0, 8.0),
+                Length::new(2.0).expect("finite length fixture"),
+                Angle::new(0.0).expect("finite angle fixture"),
+                Angle::new(std::f64::consts::TAU).expect("finite angle fixture"),
+            )
             .expect("valid test fixture"),
         ),
     ];

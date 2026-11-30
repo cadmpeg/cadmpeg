@@ -38,6 +38,7 @@ mod parameter_records;
 mod parameter_tests;
 mod parameters;
 mod picked;
+mod programs;
 pub(super) mod records;
 pub(crate) mod resolved;
 pub(super) mod selections;
@@ -109,7 +110,9 @@ struct Held<'a> {
     holder: Holder<'a>,
     selections: Vec<SelectionView<'a>>,
     constructions: Vec<ConstructionView<'a>>,
+    native_frames: Vec<&'a crate::design::construction::FrameValue>,
     dimensions: Vec<BoundDimension<'a>>,
+    unread: Vec<(Option<&'a str>, &'static str)>,
 }
 
 /// Check the design layer of `ir` against part 10's scope-and-linkage,
@@ -127,7 +130,10 @@ pub(super) fn check_design<'a>(
     let mut index = DesignIndex::with_records(records);
     if ir.design.is_empty() {
         linkage::check_scope(ir, findings);
-        linkage::check_identities(ir, findings);
+        linkage::check_identities(ir, ids, findings);
+        if !ir.process.parameters.is_empty() {
+            expressions::check_process_parameters(&index.records, findings);
+        }
         return Ok(index);
     }
     let records = &index.records;
@@ -141,6 +147,7 @@ pub(super) fn check_design<'a>(
     overrides::check(records, findings);
     target_states::check(ir, findings);
     parameter_records::check_parameter_records(records, findings);
+    programs::check_programs(records, findings);
     expressions::check_expressions(ctx, records, findings)?;
     dimensions::check_dimensions(records, findings);
     tolerances::check_tolerances(records, findings);
@@ -157,6 +164,7 @@ pub(super) fn check_design<'a>(
     selections::check(ctx, &index, matchers, &held, ids.native_view(), findings)?;
     selections::check_template_inputs(&index.records, &held, findings);
     constructions::check(&index, &held, findings);
+    ops::check_unread(&index.records, &held, findings);
     folds::check(&index, matchers, &held, findings);
     picked::check(&index, matchers, findings);
     sheets::check(&index, findings);
@@ -178,13 +186,17 @@ fn collect<'a>(
         record.walk(&mut into)?;
         if !into.selections.is_empty()
             || !into.constructions.is_empty()
+            || !into.native_frames.is_empty()
             || !into.dimensions.is_empty()
+            || !into.unread.is_empty()
         {
             held.push(Held {
                 holder,
                 selections: into.selections,
                 constructions: into.constructions,
+                native_frames: into.native_frames,
                 dimensions: into.dimensions,
+                unread: into.unread,
             });
         }
         Ok(())
@@ -264,6 +276,13 @@ fn collect<'a>(
             },
         };
         add(holder, parameter)?;
+    }
+    for program in &design.programs {
+        let holder = Holder::Record {
+            record: program.id.as_str(),
+            scope: Some(&program.scope),
+        };
+        add(holder, program)?;
     }
     for rule in &design.sheet_metal_rules {
         let holder = Holder::Record {

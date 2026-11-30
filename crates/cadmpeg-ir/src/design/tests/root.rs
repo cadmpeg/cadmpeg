@@ -32,6 +32,19 @@ fn check<T: Serialize + DeserializeOwned>(failures: &mut Vec<String>, name: &str
 }
 
 #[test]
+fn a_feature_marks_unstated_operands_and_refuses_null() {
+    let mut feature = root::features().remove(1);
+    assert!(to_value(&feature).get("unstated").is_none());
+    feature.unstated = Some(crate::topology::Unstated::Members);
+    let wire = to_value(&feature);
+    assert_eq!(wire["unstated"], json!("members"));
+    round_trip(&feature).unwrap();
+    let mut null = wire;
+    null["unstated"] = json!(null);
+    refuses::<crate::design::feature::Feature>(&null.to_string());
+}
+
+#[test]
 fn every_design_root_type_round_trips() {
     let mut failures = Vec::new();
     let f = &mut failures;
@@ -127,7 +140,7 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
     assert_eq!(
         wire,
         json!({
-            "operation": {"kind": "unresolved", "value": {"family": "hole"}},
+            "operation": {"kind": "unresolved", "value": {"family": "hole", "native_options": {}, "source_settings": {}}},
             "assembly": {"participants": [
                 [null, selections[0]],
                 [{"kind": "definitions"}, selections[1]],
@@ -153,13 +166,15 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
 
 #[test]
 fn the_operation_arms_take_the_adjacent_tag() {
-    assert!(serde_json::from_str::<FeatureOperation>(r#"{"kind":"material_removal"}"#).is_err());
-    assert!(serde_json::from_str::<OperationFamily>(r#""material_removal""#).is_err());
     assert_eq!(
-        to_value(&FeatureOperation::Unresolved {
-            family: OperationFamily::HelicalSweep
-        }),
-        json!({"kind": "unresolved", "value": {"family": "helical_sweep"}})
+        to_value(&FeatureOperation::MaterialRemoval),
+        json!({"kind": "material_removal"})
+    );
+    assert_eq!(
+        to_value(&FeatureOperation::unresolved(OperationFamily::HelicalSweep)),
+        json!({"kind": "unresolved", "value": {
+            "family": "helical_sweep", "native_options": {}, "source_settings": {},
+        }})
     );
     assert_eq!(
         to_value(&FeatureOperation::Stored {
@@ -282,7 +297,7 @@ fn the_design_root_writes_every_arena_in_order() {
     let text = json::to_string(&Design::default()).unwrap();
     assert_eq!(
         text,
-        r#"{"scopes":[],"containers":[],"features":[],"sketches":[],"sketch_entities":[],"sketch_constraints":[],"spatial_sketches":[],"spatial_sketch_entities":[],"spatial_sketch_constraints":[],"parameters":[],"spreadsheets":[],"sheet_metal_rules":[],"configurations":[],"arrangements":[],"evaluations":[],"names":[]}"#
+        r#"{"scopes":[],"containers":[],"features":[],"sketches":[],"sketch_entities":[],"sketch_constraints":[],"spatial_sketches":[],"spatial_sketch_entities":[],"spatial_sketch_constraints":[],"parameters":[],"spreadsheets":[],"sheet_metal_rules":[],"programs":[],"configurations":[],"arrangements":[],"publications":[],"evaluations":[],"names":[]}"#
     );
     refuses::<Design>(r#"{"scopes": []}"#);
     let mut extra = to_value(&Design::default());
