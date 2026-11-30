@@ -40695,7 +40695,7 @@
               "$ref": "#/$defs/NonBlankString"
             },
             "basis": {
-              "description": "Shape aspects that provide the datum-target basis.",
+              "description": "The faces, edges, curves, or points that give the region of the\ntarget. The annotation's targets are the feature on which it lies.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/PmiTargetInstanceTarget"

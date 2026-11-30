@@ -1155,7 +1155,8 @@ pub enum PmiDefinition {
             deserialize_with = "deserialize_identification"
         )]
         identification: Option<cadmpeg_core::text::NonBlankString>,
-        /// Shape aspects that provide the datum-target basis.
+        /// The faces, edges, curves, or points that give the region of the
+        /// target. The annotation's targets are the feature on which it lies.
         basis: Vec<InstanceTarget<PmiTarget>>,
     },
     /// Geometric tolerance, zone units, modifiers, and optional datum system.

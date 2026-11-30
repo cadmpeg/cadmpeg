@@ -8,7 +8,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
-use cadmpeg_ir::pmi::{PmiDefinition, PmiQuantity, PmiTarget};
+use cadmpeg_ir::pmi::{PmiDefinition, PmiQuantity};
+use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::unknown::part::Cause;
@@ -17,22 +18,12 @@ use cadmpeg_ir::CadIr;
 use super::super::geometry::GeometryData;
 use super::super::string_text;
 use super::super::{named_parameter, RecordExt, ValueExt};
-use super::{measure, measure_context, references, targets, Annotations, MeasureContext};
+use super::{
+    introduced, measure, measure_context, references, unresolved, Annotations, Aspects,
+    MeasureContext,
+};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
-
-fn introduced<'a>(
-    record: &'a RawRecord,
-    entity: &str,
-    inherited: usize,
-    index: usize,
-) -> Option<&'a Value> {
-    if record.simple_name() == Some(entity) {
-        record.parameter(inherited + index)
-    } else {
-        named_parameter(record, entity, index)
-    }
-}
 
 fn length(
     value: &Value,
@@ -95,10 +86,11 @@ pub(super) fn attach(
     geometry: &GeometryData,
     ir: &mut CadIr,
     annotations: &Annotations,
+    aspects: &mut Aspects<'_>,
     typed: &mut HashSet<u64>,
-    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let mut projections = BTreeMap::<u64, Vec<(u64, ToleranceProjection)>>::new();
     for id in exchange.matching_entity_ids(|name| {
         matches!(
@@ -109,7 +101,7 @@ pub(super) fn attach(
         let Some(record) = exchange.records().get(&id) else {
             continue;
         };
-        match projection(id, record, exchange, geometry, losses, ctx)? {
+        match projection(id, record, exchange, geometry, aspects, &mut losses, ctx)? {
             Ok((zone, projection)) => projections.entry(zone).or_default().push((id, projection)),
             Err(Untransferred::Needs(needs)) => exchange.lost().drop_with(id, needs),
             Err(Untransferred::GiveUp(cause, why)) => exchange.lost().give_up_for(
@@ -208,7 +200,7 @@ pub(super) fn attach(
             );
         }
     }
-    Ok(())
+    Ok(losses)
 }
 
 /// Why a zone record transfers no value: a lost instance that it needs, or
@@ -328,6 +320,7 @@ fn projection(
     record: &RawRecord,
     exchange: &Exchange,
     geometry: &GeometryData,
+    aspects: &mut Aspects<'_>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<(u64, ToleranceProjection), Untransferred>, CodecError> {
@@ -360,7 +353,6 @@ fn projection(
             return Ok(Err(untransferred));
         }
     }
-    let boundaries = targets(boundary_ids.into_iter().map(Ok))?;
     let Some(value) = parameter(3) else {
         return unreadable("has no projected length");
     };
@@ -393,18 +385,28 @@ fn projection(
             "has an offset that the reader does not read as a length".into(),
         )));
     }
+    let mut boundaries = Vec::new();
+    for boundary in boundary_ids {
+        for target in aspects.resolve(boundary, ctx)? {
+            if !boundaries.contains(&target) {
+                boundaries.push(target);
+            }
+        }
+    }
     Ok(Ok((
         zone,
         ToleranceProjection {
-            boundaries: boundaries
-                .into_iter()
-                .map(cadmpeg_ir::references::InstanceTarget::new)
-                .collect(),
-            end: PmiTarget::unresolved(
-                cadmpeg_ir::codec_id!("step"),
-                super::super::step_source_id(end),
-            )
-            .into(),
+            boundaries,
+            end: match <[_; 1]>::try_from(aspects.resolve(end, ctx)?) {
+                Ok([end]) => end,
+                Err(items) => {
+                    losses.push(StepLossCode::PmiZoneUnresolved.note(format!(
+                        "projected zone #{id} ends at shape aspect #{end}, which identifies {} items; the end stays unresolved",
+                        items.len()
+                    )));
+                    InstanceTarget::new(unresolved(end))
+                }
+            },
             length,
             offset: offset.flatten(),
         },

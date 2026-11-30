@@ -139,6 +139,9 @@ pub(super) struct GeometryData {
     pub(super) transformation_operators: BTreeMap<u64, Transform>,
     pub(super) units: UnitScales,
     pub(super) uncertainties: ContextUncertainties,
+    /// The tessellated curve sets whose curves stay in the coordinates of the
+    /// set, because its containers give it no one placement.
+    pub(super) unplaced_curve_sets: BTreeSet<u64>,
 }
 
 /// The linear uncertainties the representation contexts state, in
@@ -748,7 +751,6 @@ pub(super) fn decode(
             _ => {}
         }
     }
-    decode_tessellated_curve_sets(exchange, &unit_scales, ir, &mut typed, &mut losses);
     let mut point_carriers = BTreeSet::new();
     for record in exchange.records().values() {
         if record
@@ -947,6 +949,15 @@ pub(super) fn decode(
             }
         }
     }
+    let unplaced_curve_sets = decode_tessellated_curve_sets(
+        exchange,
+        &unit_scales,
+        &placements,
+        ir,
+        &mut typed,
+        &mut losses,
+        ctx,
+    )?;
     let mut transformation_operators = BTreeMap::new();
     for (id, record) in exchange.entities("CARTESIAN_TRANSFORMATION_OPERATOR_3D") {
         if let Some(transform) = cartesian_transformation_operator(record, &points, &directions) {
@@ -2666,6 +2677,7 @@ pub(super) fn decode(
                 transformation_operators,
                 units: unit_scales,
                 uncertainties,
+                unplaced_curve_sets,
             },
             claims: typed,
             losses,
@@ -2678,14 +2690,35 @@ pub(super) fn decode(
 fn decode_tessellated_curve_sets(
     exchange: &Exchange,
     unit_scales: &UnitScales,
+    placements: &BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
     ir: &mut CadIr,
     typed: &mut HashSet<u64>,
     losses: &mut Vec<LossNote>,
-) {
+    ctx: &DecodeContext<'_>,
+) -> Result<BTreeSet<u64>, CodecError> {
+    let mut containers = TessellatedContainers::of(exchange, placements);
+    let mut unplaced = BTreeSet::new();
     for (&id, record) in exchange.records() {
         if record.partial("TESSELLATED_CURVE_SET").is_none() {
             continue;
         }
+        let placement = match containers.placements(id, ctx)?[..] {
+            [Some(placement)] => placement,
+            [None] => {
+                unplaced.insert(id);
+                losses.push(StepLossCode::TessellationPlacementUnresolved.note(format!(
+                    "tessellated curve set #{id} is repositioned by no valid AXIS2_PLACEMENT_3D; its curves stay in the coordinates of the set, and no presentation holds them"
+                )));
+                Transform::identity()
+            }
+            _ => {
+                unplaced.insert(id);
+                losses.push(StepLossCode::TessellationPlacementAmbiguous.note(format!(
+                    "tessellated curve set #{id} has distinct repositioning placements; its curves stay in the coordinates of the set, and no presentation holds them"
+                )));
+                Transform::identity()
+            }
+        };
         let Some(coordinates_id) =
             tessellated_curve_parameter(record, 0).and_then(ValueExt::reference)
         else {
@@ -2753,7 +2786,8 @@ fn decode_tessellated_curve_sets(
             };
             let mut points = Vec::new();
             for index in indices {
-                points.push(vertices[index]);
+                let point = vertices[index];
+                points.push(placement.apply_point(point.get()).unwrap_or(point));
             }
             let Ok(points) = points.try_into() else {
                 continue;
@@ -2780,6 +2814,95 @@ fn decode_tessellated_curve_sets(
             typed.insert(source_id);
         }
     }
+    Ok(unplaced)
+}
+
+/// What holds each tessellated item, the sets and the occurrences that draw it
+/// directly, and the placements that a `REPOSITIONED_TESSELLATED_ITEM` gives to
+/// what it contains.
+struct TessellatedContainers<'a> {
+    exchange: &'a Exchange,
+    placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
+    of: BTreeMap<u64, Vec<u64>>,
+    found: BTreeMap<u64, Vec<Option<Transform>>>,
+}
+
+impl<'a> TessellatedContainers<'a> {
+    fn of(
+        exchange: &'a Exchange,
+        placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
+    ) -> Self {
+        let mut of = BTreeMap::<u64, Vec<u64>>::new();
+        for (id, record) in exchange.entities("TESSELLATED_GEOMETRIC_SET") {
+            let children = record
+                .partial("TESSELLATED_GEOMETRIC_SET")
+                .and_then(|partial| partial.parameters.last())
+                .and_then(ValueExt::list);
+            for child in children.unwrap_or_default() {
+                if let Some(child) = child.reference() {
+                    of.entry(child).or_default().push(id);
+                }
+            }
+        }
+        for (id, record) in exchange.entities("TESSELLATED_ANNOTATION_OCCURRENCE") {
+            if let Some(item) = super::pmi::occurrence_item(record) {
+                of.entry(item).or_default().push(id);
+            }
+        }
+        Self {
+            exchange,
+            placements,
+            of,
+            found: BTreeMap::new(),
+        }
+    }
+
+    /// At most two distinct placements of `id`, `None` for one that does not
+    /// resolve.
+    fn placements(
+        &mut self,
+        id: u64,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<Option<Transform>>, CodecError> {
+        if let Some(found) = self.found.get(&id) {
+            return Ok(found.clone());
+        }
+        let _depth = ctx.enter_nested("step_tessellated_container_walk")?;
+        let local = match self.exchange.records().get(&id) {
+            Some(record) if record.partial("REPOSITIONED_TESSELLATED_ITEM").is_some() => {
+                tessellation_placement(record)
+                    .and_then(|placement| self.placements.get(&placement))
+                    .and_then(|placement| placement_transform(*placement))
+            }
+            _ => Some(Transform::identity()),
+        };
+        // A container that contains itself places nothing.
+        self.found.insert(id, Vec::new());
+        let mut placements = Vec::new();
+        for container in self.of.get(&id).cloned().unwrap_or_default() {
+            for outer in self.placements(container, ctx)? {
+                let placement = outer
+                    .zip(local)
+                    .and_then(|(outer, local)| outer.compose(local).ok());
+                if placements.len() < 2 && !placements.contains(&placement) {
+                    placements.push(placement);
+                }
+            }
+        }
+        if placements.is_empty() {
+            placements.push(local);
+        }
+        self.found.insert(id, placements.clone());
+        Ok(placements)
+    }
+}
+
+fn tessellation_placement(record: &RawRecord) -> Option<u64> {
+    record
+        .partial("REPOSITIONED_TESSELLATED_ITEM")?
+        .parameters
+        .last()?
+        .reference()
 }
 
 fn tessellated_curve_parameter(record: &RawRecord, index: usize) -> Option<&Value> {
@@ -2967,7 +3090,9 @@ pub(super) fn associate_free_presentation_carriers(
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     for (style_id, target) in exchange.records().iter().filter_map(|(style_id, record)| {
-        super::presentation::styled_item_target(record).map(|target| (*style_id, target))
+        let target = super::presentation::styled_item_target(record)
+            .or_else(|| super::pmi::drawn_item(record));
+        target.map(|target| (*style_id, target))
     }) {
         associate_presentation_carrier(exchange, ir, index, owned, (target, style_id), losses);
     }
