@@ -20,6 +20,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::body::{construction, input, output, Source, MM_PER_CM};
+use super::pattern::has_role;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
@@ -30,7 +31,7 @@ use crate::records::feature::fixed_parameters::{
 };
 use crate::records::feature::scope::DesignExtrudeScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
 
 type Group = DesignConstructionOperandGroup;
 
@@ -60,28 +61,58 @@ impl Measure {
 }
 
 /// The parameter of the stored role `role`, else the value of its fixed lane.
+/// The two are equal where both are stored (f3d.md §3.1).
 fn measure(
-    role: &str,
+    role: &'static str,
     quantity: Quantity,
     lane: Option<f64>,
-    source: &Source<'_>,
+    source: &mut Source<'_>,
 ) -> Option<Measure> {
-    let parameter = source
-        .role(role, &ValueKind::Quantity(quantity))
-        .and_then(|parameter| match &parameter.value {
-            Some(ParameterValue::Number(value)) => Some(Measure {
-                value: value.get(),
-                parameter: Some(parameter.id.clone()),
-            }),
-            _ => None,
-        });
-    parameter.or_else(|| {
-        lane.map(|value| Measure {
-            value,
-            parameter: None,
-        })
-    })
+    const EPS_LANE_LENGTH: f64 = 1e-9;
+    const EPS_LANE_ANGLE: f64 = 1e-12;
+    let eps = if quantity == Quantity::ANGLE {
+        EPS_LANE_ANGLE
+    } else {
+        EPS_LANE_LENGTH
+    };
+    let parameter = match source.held(role).as_slice() {
+        [] => {
+            return lane.map(|value| Measure {
+                value,
+                parameter: None,
+            })
+        }
+        [parameter] if parameter.kind == ValueKind::Quantity(quantity) => Some(*parameter),
+        _ => None,
+    };
+    let number = parameter.and_then(|parameter| match &parameter.value {
+        Some(ParameterValue::Number(value)) => Some(Measure {
+            value: value.get(),
+            parameter: Some(parameter.id.clone()),
+        }),
+        _ => None,
+    });
+    let read = number.filter(|number| lane.is_none_or(|lane| (lane - number.value).abs() <= eps));
+    if read.is_none() {
+        source.unstated(role);
+    }
+    read
 }
+
+/// The roles of the parameters that an extrusion reads.
+const ROLES: [&str; 7] = [
+    "AlongDistance",
+    "AgainstDistance",
+    "ProfileOffset",
+    "Side1Offset",
+    "Side2Offset",
+    "TaperAngle",
+    "Side2TaperAngle",
+];
+
+const WALLS: [&str; 2] = ["Side1WallThickness", "Side2WallThickness"];
+
+const EPS_PARALLEL: f64 = 1e-9;
 
 /// The numbers that an extrusion stores.
 struct Measures {
@@ -96,9 +127,9 @@ struct Measures {
 }
 
 impl Measures {
-    fn read(stored: &DesignExtrudeScope, source: &Source<'_>) -> Self {
+    fn read(stored: &DesignExtrudeScope, source: &mut Source<'_>) -> Self {
         let fixed = stored.fixed_extrude_parameters.as_ref();
-        let length = |role, lane: Option<f64>| {
+        let mut length = |role, lane: Option<f64>| {
             measure(
                 role,
                 Quantity::LENGTH,
@@ -107,9 +138,6 @@ impl Measures {
             )
         };
         let scalar = |lane: Option<&DesignFixedExtrudeScalar>| lane.map(|lane| lane.value.get());
-        let taper = |role, lane| {
-            measure(role, Quantity::ANGLE, scalar(lane), source).filter(|taper| taper.value != 0.0)
-        };
         let distance = fixed.and_then(|fixed| fixed.along_distance.as_ref());
         let along = length(
             "AlongDistance",
@@ -118,6 +146,39 @@ impl Measures {
                 DesignFixedExtrudeDistance::DistanceConstruction(scalar) => scalar.value.get(),
             }),
         );
+        let against = length(
+            "AgainstDistance",
+            fixed
+                .and_then(|fixed| fixed.against_distance.as_ref())
+                .map(|lane| lane.value.get()),
+        );
+        let profile_offset = length(
+            "ProfileOffset",
+            scalar(fixed.and_then(|fixed| fixed.profile_offset.as_ref())),
+        );
+        let offsets = [
+            length(
+                "Side1Offset",
+                scalar(fixed.and_then(|fixed| fixed.side_one_offset.as_ref())),
+            ),
+            length(
+                "Side2Offset",
+                scalar(fixed.and_then(|fixed| fixed.side_two_offset.as_ref())),
+            ),
+        ];
+        let mut taper = |role, lane| {
+            measure(role, Quantity::ANGLE, scalar(lane), source).filter(|taper| taper.value != 0.0)
+        };
+        let tapers = [
+            taper(
+                "TaperAngle",
+                fixed.and_then(|fixed| fixed.taper_angle.as_ref()),
+            ),
+            taper(
+                "Side2TaperAngle",
+                fixed.and_then(|fixed| fixed.side_two_taper_angle.as_ref()),
+            ),
+        ];
         Self {
             unsigned: along
                 .as_ref()
@@ -127,36 +188,10 @@ impl Measures {
                     Some(DesignFixedExtrudeDistance::DistanceConstruction(_))
                 ),
             along,
-            against: length(
-                "AgainstDistance",
-                fixed
-                    .and_then(|fixed| fixed.against_distance.as_ref())
-                    .map(|lane| lane.value.get()),
-            ),
-            profile_offset: length(
-                "ProfileOffset",
-                scalar(fixed.and_then(|fixed| fixed.profile_offset.as_ref())),
-            ),
-            offsets: [
-                length(
-                    "Side1Offset",
-                    scalar(fixed.and_then(|fixed| fixed.side_one_offset.as_ref())),
-                ),
-                length(
-                    "Side2Offset",
-                    scalar(fixed.and_then(|fixed| fixed.side_two_offset.as_ref())),
-                ),
-            ],
-            tapers: [
-                taper(
-                    "TaperAngle",
-                    fixed.and_then(|fixed| fixed.taper_angle.as_ref()),
-                ),
-                taper(
-                    "Side2TaperAngle",
-                    fixed.and_then(|fixed| fixed.side_two_taper_angle.as_ref()),
-                ),
-            ],
+            against,
+            profile_offset,
+            offsets,
+            tapers,
         }
     }
 }
@@ -213,6 +248,7 @@ pub(super) fn extrude(
     }
     let sign = if reversed == Some(true) { -1.0 } else { 1.0 };
     let origin = origin(prologue, &measures, &faces, sign, source);
+    unused(prologue, &measures, &faces, source);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
@@ -235,16 +271,14 @@ pub(super) fn extrude(
         sides,
         origin == Some(ExtrudeOrigin::ProfilePlane),
         &mut native_options,
+        source,
     );
+    if WALLS.iter().any(|role| !source.held(role).is_empty()) {
+        source.unstated("the wall thickness");
+    }
     for (role, key) in [
-        (
-            "Side1WallThickness",
-            cadmpeg_ir::codec_name!("f3d:Side1WallThickness"),
-        ),
-        (
-            "Side2WallThickness",
-            cadmpeg_ir::codec_name!("f3d:Side2WallThickness"),
-        ),
+        (WALLS[0], cadmpeg_ir::codec_name!("f3d:Side1WallThickness")),
+        (WALLS[1], cadmpeg_ir::codec_name!("f3d:Side2WallThickness")),
     ] {
         if let Some(thickness) = source.role(role, &ValueKind::Quantity(Quantity::LENGTH)) {
             native_options.insert(
@@ -275,7 +309,13 @@ pub(super) fn extrude(
 
 /// The profile of an extrusion or a revolution.
 pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
-    let Some(profile) = source.read.swept_profile(source.scope) else {
+    if let Some((profile, shown)) = source.read.shown_profile(source.scope) {
+        if let Some(exactness) = shown {
+            source.mark("value.profile", exactness);
+        }
+        return profile;
+    }
+    let Some(profile) = source.read.stored_profile(source.scope) else {
         return source.unread("the profile selection");
     };
     let part_of_sketch = |picks: &Picks<Ordered>| {
@@ -303,7 +343,13 @@ pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>
         .groups(source.scope)
         .iter()
         .any(|group| bodies(group.role()));
-    if operation == DesignExtrudeOperation::NewBody || !held {
+    if operation == DesignExtrudeOperation::NewBody {
+        if held {
+            source.unstated("the bodies of a new body");
+        }
+        return Targets::unread(Anchor::Input);
+    }
+    if !held {
         return Targets::unread(Anchor::Input);
     }
     Targets::Selected(source.role_members(bodies, "the target bodies"))
@@ -569,7 +615,10 @@ fn to_group(
     }
     let target = source.members(Some(group), TARGET);
     let offset = offset.and_then(|offset| {
-        let turn = facing(group, source).map(|cosine| (cosine * sense).signum());
+        // The offset of an inclined target has two readings (DR-461).
+        let turn = facing(group, source)
+            .filter(|cosine| 1.0 - cosine.abs() <= EPS_PARALLEL)
+            .map(|cosine| (cosine * sense).signum());
         match turn.and_then(|turn| offset.length(turn)) {
             Some(distance) => {
                 losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
@@ -618,14 +667,13 @@ fn origin(
     source: &mut Source<'_>,
 ) -> Option<ExtrudeOrigin> {
     const START: &str = "the start faces";
-    const EPS_PARALLEL: f64 = 1e-9;
     let stored = measures.profile_offset.as_ref();
     let offset = match prologue.start() {
         DesignExtrudeStart::ProfilePlane => return Some(ExtrudeOrigin::ProfilePlane),
         DesignExtrudeStart::OffsetProfilePlane => true,
         DesignExtrudeStart::FromFace => {
             faces.start.is_empty()
-                && faces.ends.len() == 1
+                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
                 && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
         }
     };
@@ -661,6 +709,94 @@ fn origin(
     })
 }
 
+/// Charge each stored number and group that no limit and no start reads.
+fn unused(
+    prologue: DesignExtrudePrologue,
+    measures: &Measures,
+    faces: &LimitGroups<'_>,
+    source: &mut Source<'_>,
+) {
+    use DesignExtrudeExtent as Form;
+    let Some(extent) = prologue.extent() else {
+        return;
+    };
+    let start = prologue.start();
+    let along = matches!(
+        extent,
+        Form::OneSidedDistance
+            | Form::TwoSidedDistance
+            | Form::TwoSidedDistanceThroughAll
+            | Form::TwoSidedDistanceToFace
+            | Form::TwoSidedDistanceToFaceControlOne
+            | Form::TwoSidedTargetToDistanceOptionZero
+            | Form::SymmetricDistance
+    );
+    let against = match extent {
+        Form::TwoSidedDistance => true,
+        Form::TwoSidedTargetToDistanceOptionZero => measures.along.is_none(),
+        _ => false,
+    };
+    let both = matches!(
+        extent,
+        Form::TwoSidedToTargetsOptionZero
+            | Form::TwoSidedToTargetsOptionTwo
+            | Form::TwoSidedToFaces
+    );
+    let targets = [
+        both || matches!(
+            extent,
+            Form::TwoSidedTargetToDistanceOptionZero | Form::OneSidedToFace
+        ),
+        both || matches!(
+            extent,
+            Form::TwoSidedDistanceToFace
+                | Form::TwoSidedDistanceToFaceControlOne
+                | Form::TwoSidedThroughAllToFace
+        ),
+    ];
+    let nonzero =
+        |measure: &Option<Measure>| measure.as_ref().is_some_and(|measure| measure.value != 0.0);
+    let [first, second] = &measures.offsets;
+    let groups = source.read.groups(source.scope);
+    let ended = groups.iter().any(|group| {
+        group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+            && faces.ends.is_empty()
+    });
+    let body = matches!(
+        extent,
+        Form::TwoSidedDistanceToFace
+            | Form::TwoSidedDistanceToFaceControlOne
+            | Form::TwoSidedToFaces
+    ) && groups.iter().any(|group| LimitGroups::shape(group));
+    let unknown = source.own_parameters().any(|parameter| {
+        !ROLES
+            .iter()
+            .chain(&WALLS)
+            .any(|role| has_role(parameter, role))
+    });
+    for (held, operand) in [
+        (!along && nonzero(&measures.along), "AlongDistance"),
+        (!against && measures.against.is_some(), "AgainstDistance"),
+        (
+            start == DesignExtrudeStart::ProfilePlane && nonzero(&measures.profile_offset),
+            "ProfileOffset",
+        ),
+        (
+            start != DesignExtrudeStart::FromFace && !faces.start.is_empty(),
+            "the start faces",
+        ),
+        (!targets[0] && nonzero(first), "Side1Offset"),
+        (!targets[1] && nonzero(second), "Side2Offset"),
+        (ended, "the end faces"),
+        (body, "the bodies of the extent"),
+        (unknown, "a parameter of another role"),
+    ] {
+        if held {
+            source.unstated(operand);
+        }
+    }
+}
+
 /// The taper of an extrusion that adds material from its profile plane. The
 /// sign of other tapers is not established (part 11), so they are options.
 fn draft(
@@ -669,6 +805,7 @@ fn draft(
     sides: Sides,
     from_profile: bool,
     native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
 ) -> Option<ExtrudeDraft> {
     let [first, second] = measures.tapers.each_ref().map(Option::as_ref);
     first.or(second)?;
@@ -686,6 +823,9 @@ fn draft(
         Sides::Second => Some([second, None]),
         Sides::One | Sides::Symmetric | Sides::Same => None,
     };
+    if adds && ends.is_none() {
+        source.unstated("the taper");
+    }
     if let Some([end, start]) = ends.filter(|_| adds && from_profile) {
         let angle = |taper: Option<&Measure>| taper.and_then(|taper| taper.angle(-1.0));
         return Some(ExtrudeDraft {

@@ -8,6 +8,7 @@ use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
+use cadmpeg_ir::Exactness;
 
 use super::body::{construction, input, output, Source};
 use super::extrude::{body_form, plane, profile, targets};
@@ -31,8 +32,13 @@ pub(super) fn revolve(
         .swept_selection
         .as_ref()
         .and_then(|selected| selected.axis.clone());
-    if axis.is_none() {
-        source.unstated("the axis");
+    match axis {
+        None => source.unstated("the axis"),
+        // The side of the profile directs the axis.
+        Some(_) if !stored.turns_full() => {
+            source.mark("value.axis.resolved.direction", Exactness::Derived);
+        }
+        Some(_) => {}
     }
     let span = span(stored, source);
     let body = body_form(stored.solid);

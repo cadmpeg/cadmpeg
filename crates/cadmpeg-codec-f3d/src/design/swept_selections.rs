@@ -64,10 +64,12 @@ pub(crate) fn read(
         let selection = DesignSweptSelection {
             profile: planar.and_then(|planar| profile(planar, sources)),
             axis: None,
+            inferred: extrusion.inferred,
         };
         selected.scope(extrusion.scope, selection);
         if let Some((state, faces, native)) = planar.and_then(profile_faces) {
-            selected.faces(sources, extrusion.scope, (state, faces, native));
+            let faces = (state, faces, native);
+            selected.faces(sources, extrusion.scope, faces, extrusion.inferred);
         }
     }
     for revolution in revolutions {
@@ -75,6 +77,7 @@ pub(crate) fn read(
         let selection = DesignSweptSelection {
             profile: profile.and_then(|planar| self::profile(planar, sources)),
             axis: revolution.axis.clone(),
+            inferred: revolution.inferred,
         };
         selected.scope(revolution.scope, selection);
     }
@@ -86,7 +89,8 @@ pub(crate) fn read(
                 native,
             } = &limit
             {
-                selected.faces(sources, scope, (state, faces.as_slice(), native.as_str()));
+                let faces = (state, faces.as_slice(), native.as_str());
+                selected.faces(sources, scope, faces, false);
             }
         }
     }
@@ -95,7 +99,7 @@ pub(crate) fn read(
 
 impl Selected {
     fn scope(&mut self, scope: &DesignParameterScope, selection: DesignSweptSelection) {
-        if selection != DesignSweptSelection::default() {
+        if selection.profile.is_some() || selection.axis.is_some() {
             self.scopes.insert(scope.id.clone(), selection);
         }
     }
@@ -106,6 +110,7 @@ impl Selected {
         sources: &Sources<'_>,
         scope: &DesignParameterScope,
         (state, faces, native): Faces<'_>,
+        inferred: bool,
     ) {
         let slot = |id: &str| id.rsplit(':').next()?.parse::<i64>().ok();
         let feature = crate::ids::neutral_feature_id(scope);
@@ -119,7 +124,7 @@ impl Selected {
                 state_id,
                 member_slots: member_slots(group, sources.faces),
                 slots,
-                inferred: false,
+                inferred,
             };
             self.groups.insert(native.to_owned(), selection);
         }

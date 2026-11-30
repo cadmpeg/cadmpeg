@@ -26,6 +26,8 @@ pub(crate) struct Extrusion<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) feature: FeatureId,
     pub(crate) profile: ProfileRef,
+    /// Whether a resolver narrowed the profile under an assumption.
+    pub(crate) inferred: bool,
     pub(crate) travel: ExtrudeTravel,
     /// What the states show beside the profile.
     pub(crate) properties: BTreeMap<NonBlankString, String>,
@@ -94,6 +96,7 @@ pub(crate) fn read<'a>(
                 scope,
                 feature: crate::ids::neutral_feature_id(scope),
                 profile,
+                inferred: false,
                 travel,
                 properties: BTreeMap::new(),
             });

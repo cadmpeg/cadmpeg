@@ -519,9 +519,11 @@ fn bind_one_extrude_profile_selection(
         scope,
         feature: feature_id,
         profile,
+        inferred,
         travel,
         properties,
     } = extrusion;
+    let assumptions = resolution.profile_work.assumptions();
     let scope = *scope;
     let travel = &*travel;
     let cut = travel.operation == DesignExtrudeOperation::Cut;
@@ -665,6 +667,7 @@ fn bind_one_extrude_profile_selection(
                                 travel,
                             )? {
                                 *profile = ProfileRef::Planar(selection);
+                                *inferred |= !selection_losses.is_empty();
                                 for code in selection_losses {
                                     losses.push(code.note(format!(
                                             "{feature_id}: stored profile entries use their participating intervals on the certified cap boundary"
@@ -682,6 +685,7 @@ fn bind_one_extrude_profile_selection(
                                 )?
                             {
                                 *profile = ProfileRef::Planar(selection);
+                                *inferred |= !selection_losses.is_empty();
                                 for code in selection_losses {
                                     losses.push(code.note(format!(
                                             "Feature {feature_id} uses the closed boundary of its surviving typed profile members, certified by its stored transition, with stale curve identities retained in the native selection."
@@ -888,6 +892,7 @@ fn bind_one_extrude_profile_selection(
                     scoped_resolution,
                 )? {
                     *profile = ProfileRef::Planar(selected);
+                    *inferred = true;
                     losses.push(note);
                     break 'feature_edit;
                 }
@@ -957,6 +962,7 @@ fn bind_one_extrude_profile_selection(
                                 travel,
                             )? {
                                 *profile = ProfileRef::Planar(selected);
+                                *inferred = true;
                                 losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
                                         "Feature {feature_id} uses the atomic regions certified by its stored Cut transition because its region selection contains stale curve identities."
 )));
@@ -1284,6 +1290,7 @@ fn bind_one_extrude_profile_selection(
             resolution.profile_work.discard_island_assumptions();
         }
         resolution.profile_work.finish_selection();
+        *inferred |= resolution.profile_work.assumptions() != assumptions;
     }
     Ok(())
 }
@@ -6452,6 +6459,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         .map(|revolution| revolution.group.as_str())
         .collect();
     let mut resolved_revolve_profiles = HashMap::new();
+    let mut inferred = HashSet::new();
     for group in groups.iter().filter(|group| {
         matches!(
             group.role(),
@@ -6491,12 +6499,20 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             let path_resolution = resolution.path_resolution();
             let selected = match resolve_profile_curve_regions(group, &path_resolution) {
                 Some(selected) => Some(selected),
-                None => resolve_profile_curve_arrangement_regions_with_policy(
-                    group,
-                    &path_resolution,
-                    scoped,
-                    false,
-                )?,
+                None => {
+                    let (selected, assumed) = profile_work.assuming(|| {
+                        resolve_profile_curve_arrangement_regions_with_policy(
+                            group,
+                            &path_resolution,
+                            scoped,
+                            false,
+                        )
+                    });
+                    if assumed {
+                        inferred.insert(group.id.clone());
+                    }
+                    selected?
+                }
             };
             if let Some(selected) = selected {
                 resolved_revolve_profiles.insert(group.id.clone(), (selected, profile));
@@ -6583,15 +6599,23 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     .and_then(|regions| PlanarProfileRef::sketch_regions(sketch, regions).ok())
                     {
                         Some(selected) => Some(selected),
-                        None => region_members::resolve(
-                            stream,
-                            &profile,
-                            source,
-                            resolution.curve_identities,
-                            resolution.sketch_entities,
-                            scoped,
-                            false,
-                        )?,
+                        None => {
+                            let (selected, assumed) = profile_work.assuming(|| {
+                                region_members::resolve(
+                                    stream,
+                                    &profile,
+                                    source,
+                                    resolution.curve_identities,
+                                    resolution.sketch_entities,
+                                    scoped,
+                                    false,
+                                )
+                            });
+                            if assumed {
+                                inferred.insert(group.id.clone());
+                            }
+                            selected?
+                        }
                     }
                 } else {
                     None
@@ -6936,6 +6960,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             resolved_revolve_profiles.get(&revolution.group)
         {
             revolution.profile = Some(copy_bound_planar_profile(profile)?);
+            revolution.inferred = inferred.contains(&revolution.group);
         }
     }
     for group in groups {

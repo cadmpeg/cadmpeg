@@ -25,7 +25,7 @@ use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, Exactness};
 
 use super::joint::Places;
 use super::records::Records;
@@ -1063,19 +1063,28 @@ impl<'a> Read<'a> {
             .find(|held| held.entity == entity && held.slot == slot)
     }
 
-    /// The profile of an extrusion or a revolution: what its records and the
-    /// states of the design show together, else what its records store.
-    pub(super) fn swept_profile(
+    /// The profile of an extrusion or a revolution that its records and the
+    /// states of the design show together. A part of a sketch has an exactness
+    /// of its own.
+    pub(super) fn shown_profile(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<(OrderedSelection, Option<Exactness>)> {
+        let selected = scope.swept_selection.as_ref()?;
+        let profile = selected.profile.as_ref()?;
+        let exactness = match profile {
+            DesignSelectedProfile::Sketch(_) => None,
+            _ if selected.inferred => Some(Exactness::Inferred),
+            _ => Some(Exactness::Derived),
+        };
+        Some((self.selected_profile(profile)?, exactness))
+    }
+
+    /// The profile of an extrusion or a revolution that its records store.
+    pub(super) fn stored_profile(
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<OrderedSelection> {
-        if let Some(selection) = scope
-            .swept_selection
-            .as_ref()
-            .and_then(|selected| self.selected_profile(selected.profile.as_ref()?))
-        {
-            return Some(selection);
-        }
         let groups = self
             .groups(scope)
             .iter()

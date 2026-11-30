@@ -66,7 +66,7 @@ pub(super) struct Source<'a> {
     pub(super) component: Option<&'a ProductDefinitionId>,
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
-    derived: Vec<&'static str>,
+    marks: Vec<(&'static str, Exactness)>,
 }
 
 impl<'a> Source<'a> {
@@ -82,9 +82,9 @@ impl<'a> Source<'a> {
     }
 
     /// Other stored facts than the record of `field`, a path in the operation,
-    /// determine its value.
-    pub(super) fn derived(&mut self, field: &'static str) {
-        self.derived.push(field);
+    /// determine its value with `exactness`.
+    pub(super) fn mark(&mut self, field: &'static str, exactness: Exactness) {
+        self.marks.push((field, exactness));
     }
 
     /// The selection of `picks`, unread where there are none.
@@ -177,13 +177,27 @@ impl<'a> Source<'a> {
         self.read.group(self.scope, role)
     }
 
+    /// The parameters that the feature owns.
+    pub(super) fn own_parameters(&self) -> impl Iterator<Item = &'a DesignParameter> + '_ {
+        let owner = ParameterOwner::Feature(self.feature.clone());
+        self.parameters
+            .iter()
+            .copied()
+            .filter(move |parameter| parameter.owner.as_ref() == Some(&owner))
+    }
+
     /// The parameters of `kind` that the feature owns.
     fn owned_parameters(&self, kind: &ValueKind) -> impl Iterator<Item = &'a DesignParameter> + '_ {
-        let owner = ParameterOwner::Feature(self.feature.clone());
         let kind = kind.clone();
-        self.parameters.iter().copied().filter(move |parameter| {
-            parameter.owner.as_ref() == Some(&owner) && parameter.kind == kind
-        })
+        self.own_parameters()
+            .filter(move |parameter| parameter.kind == kind)
+    }
+
+    /// The parameters of any kind with the stored role `role`.
+    pub(super) fn held(&self, role: &str) -> Vec<&'a DesignParameter> {
+        self.own_parameters()
+            .filter(|parameter| pattern::has_role(parameter, role))
+            .collect()
     }
 
     /// The one parameter of `kind` that the feature owns and that `at` holds
@@ -330,7 +344,7 @@ pub(super) fn project(
             component: feature.component.as_ref(),
             unread: Vec::new(),
             unstated: Vec::new(),
-            derived: Vec::new(),
+            marks: Vec::new(),
         };
         let operation = operation(ctx, &mut source, losses)?;
         if let Some(operation) = &operation {
@@ -338,14 +352,14 @@ pub(super) fn project(
             if selected.omitted {
                 source.unread.push("the entities that a group selects");
             }
-            let derived = source.derived.iter().map(|field| (*field).to_owned());
-            let derived = derived.map(|field| (field, Exactness::Derived));
+            let marked = source.marks.iter();
+            let marked = marked.map(|(field, exactness)| ((*field).to_owned(), *exactness));
             let mark = |(field, exactness)| Mark {
                 feature: feature.id.clone(),
                 field,
                 exactness,
             };
-            marks.extend(selected.marks.into_iter().chain(derived).map(mark));
+            marks.extend(selected.marks.into_iter().chain(marked).map(mark));
         }
         let Source {
             unread, unstated, ..

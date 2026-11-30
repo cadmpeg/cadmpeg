@@ -125,9 +125,18 @@ impl<'a> LimitGroups<'a> {
         let role = |role| {
             move |group: &&DesignConstructionOperandGroup| group.extrude_face_role() == Some(role)
         };
+        let shaped = matches!(
+            prologue.extent(),
+            Some(
+                DesignExtrudeExtent::OneSidedToFace
+                    | DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero
+                    | DesignExtrudeExtent::TwoSidedToTargetsOptionZero
+                    | DesignExtrudeExtent::TwoSidedToTargetsOptionTwo
+            )
+        );
         let shape = move |group: &&DesignConstructionOperandGroup| {
-            group.role() == DesignOperandRole::ROLE_0X5
-                && group.extrude_role().is_none()
+            shaped
+                && Self::shape(group)
                 && ordinal.is_none_or(|ordinal| group.scope_reference_ordinal == ordinal)
         };
         let end = role(DesignExtrudeFaceRole::Termination);
@@ -153,6 +162,11 @@ impl<'a> LimitGroups<'a> {
                 .filter(|group| targeted && (end(group) || shape(group)))
                 .collect(),
         }
+    }
+
+    /// Whether `group` selects bodies that can end an extrusion.
+    pub(crate) fn shape(group: &DesignConstructionOperandGroup) -> bool {
+        group.role() == DesignOperandRole::ROLE_0X5 && group.extrude_role().is_none()
     }
 
     pub(crate) fn end(&self) -> Option<&'a DesignConstructionOperandGroup> {

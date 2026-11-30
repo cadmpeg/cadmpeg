@@ -32,6 +32,9 @@ pub(crate) struct DesignSweptSelection {
         deserialize_with = "deserialize_axis"
     )]
     pub(crate) axis: Option<AxisValue>,
+    /// Whether the history shows the profile under an assumption.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) inferred: bool,
 }
 
 /// The part of a sketch that a profile selects.
