@@ -165,22 +165,6 @@ fn canvas_keeps_its_asset_and_image_frame() {
 
 #[test]
 fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#200"),
-        crate::records::feature::scope::DesignFeatureKind::JointOrigin,
-        20,
-    );
-    scope.with_joint_origin_transform(
-        [
-            [0.0, -1.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0, -2.0],
-            [0.0, 0.0, 1.0, 3.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-        .try_into()
-        .unwrap(),
-    );
-    let frame = crate::design::feature_project::joint_origin_frame(&scope).unwrap();
     let features = [
         legacy(
             "joint-origin:10",
@@ -195,7 +179,9 @@ fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
             "joint-origin:20",
             1,
             Some(false),
-            LegacyOperation::DatumCoordinateSystem { frame },
+            LegacyOperation::Unresolved {
+                family: UnresolvedFamily::DatumCoordinateSystem,
+            },
         ),
     ];
     let mut losses = Vec::new();
@@ -220,28 +206,9 @@ fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
         projected.features[0].definition.operation,
         FeatureOperation::Native { .. }
     ));
-    let FeatureOperation::Datum(datum) = &projected.features[1].definition.operation else {
-        panic!("datum frame")
-    };
-    let cadmpeg_ir::design::ops::datum::DatumElement::Frame(construction) = &datum.element else {
-        panic!("coordinate frame")
-    };
-    let resolved = construction.resolved.as_ref().unwrap();
     assert_eq!(
-        resolved.origin.get(),
-        cadmpeg_ir::math::Point3::new(10.0, -20.0, 30.0)
-    );
-    assert_eq!(
-        *resolved.x_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-    );
-    assert_eq!(
-        *resolved.y_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)
-    );
-    assert_eq!(
-        *resolved.z_axis.as_raw(),
-        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+        projected.features[1].definition.operation,
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     assert_eq!(projected.features[1].native_ref, features[1].native_ref);
     assert_eq!(
@@ -253,11 +220,7 @@ fn an_unresolved_coordinate_frame_keeps_the_next_timeline_item() {
             .iter()
             .map(|loss| loss.code.local_code())
             .collect::<Vec<_>>(),
-        [
-            "feature.coordinate-system-frame-unresolved",
-            "feature.coordinate-system-construction-dropped",
-            "history.rollback-unread",
-        ]
+        ["history.rollback-unread"]
     );
 }
 

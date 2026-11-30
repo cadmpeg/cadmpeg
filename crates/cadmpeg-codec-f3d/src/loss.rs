@@ -747,8 +747,6 @@ pub(crate) enum F3dLossCode {
     HistoryMemberComponentUnstated,
     /// A coordinate frame retains its source construction references and expressions.
     CoordinateSystemConstructionNative,
-    /// A coordinate frame transfers without its source construction references and expressions.
-    CoordinateSystemConstructionDropped,
     /// A coordinate-system scope has an unresolved solved frame.
     CoordinateSystemFrameUnresolved,
     /// Feature history-state dependency links were not projected.
@@ -2161,9 +2159,6 @@ impl F3dLossCode {
             Self::CoordinateSystemConstructionNative => {
                 "feature.coordinate-system-construction-native"
             }
-            Self::CoordinateSystemConstructionDropped => {
-                "feature.coordinate-system-construction-dropped"
-            }
             Self::CoordinateSystemFrameUnresolved => "feature.coordinate-system-frame-unresolved",
             Self::HistoryDependencyUnprojected => "history.dependency-unprojected",
             Self::HistoricalFaceSelectionUnbound => "history.face-selection-unbound",
@@ -3263,7 +3258,6 @@ impl F3dLossCode {
             | Self::HistoryItemMatchedByPosition
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
-            | Self::CoordinateSystemConstructionDropped
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoryDependencyUnprojected
             | Self::HistoryDependencyAmbiguous
@@ -4069,7 +4063,6 @@ impl F3dLossCode {
             | Self::HistoryItemMatchedByPosition
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
-            | Self::CoordinateSystemConstructionDropped
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoryDependencyUnprojected
             | Self::HistoryDependencyAmbiguous
@@ -5009,7 +5002,6 @@ mod tests {
                 "history.item-matched-by-position",
                 "history.member-component-unstated",
                 "feature.coordinate-system-construction-native",
-                "feature.coordinate-system-construction-dropped",
                 "feature.coordinate-system-frame-unresolved",
                 "history.dependency-unprojected",
                 "history.dependency-ambiguous",

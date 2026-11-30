@@ -7,7 +7,7 @@ use crate::records::feature::work_axes::{
     DesignWorkAxisSource,
 };
 use cadmpeg_ir::design::construction::{
-    ConstructionInput, InputReference, InputRole, Relation, Subject,
+    AxisValue, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{Base64Bytes, NativeName, NativeNameValue};
@@ -15,16 +15,16 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Witness,
 };
-use cadmpeg_ir::features::datums::DatumAxisDraft;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureDefinition;
+use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 
+use super::MM_PER_CM;
+
 const EPS_ENDPOINT_CM: f64 = 1.0e-9;
-const CM_TO_MM: f64 = 10.0;
 
 fn values<const N: usize>(fields: &[ReadField<FiniteReal>; N]) -> Option<[f64; N]> {
     fields
@@ -37,9 +37,9 @@ fn values<const N: usize>(fields: &[ReadField<FiniteReal>; N]) -> Option<[f64; N
 
 fn point(values: [f64; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(
-        values[0] * CM_TO_MM,
-        values[1] * CM_TO_MM,
-        values[2] * CM_TO_MM,
+        values[0] * MM_PER_CM,
+        values[1] * MM_PER_CM,
+        values[2] * MM_PER_CM,
     ))
 }
 
@@ -205,28 +205,8 @@ fn integer_option(
 #[derive(Default)]
 pub(crate) struct Axis {
     pub(crate) inputs: Vec<ConstructionInput>,
-    pub(crate) origin: Option<FinitePoint3>,
-    pub(crate) direction: Option<FeatureDirection3>,
+    pub(crate) line: Option<AxisValue>,
     pub(crate) native_options: NativeOptions,
-}
-
-pub(in crate::design) fn project(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scope: &DesignParameterScope,
-    losses: &mut Vec<LossNote>,
-) -> Result<FeatureDefinition, cadmpeg_core::CodecError> {
-    let axis = read(ctx, scope, losses)?;
-    Ok(FeatureDefinition::Operation(
-        DatumAxisDraft {
-            inputs: axis.inputs,
-            origin: axis.origin,
-            direction: axis.direction,
-            native_options: axis.native_options,
-            ..DatumAxisDraft::default()
-        }
-        .into_operation()
-        .map_err(cadmpeg_core::CodecError::malformed)?,
-    ))
 }
 
 /// The axis that `scope` stores, empty where it stores no one reading.
@@ -347,7 +327,7 @@ pub(crate) fn read(
                 cadmpeg_ir::codec_name!("f3d:tangent_2"),
             ]) {
                 if let ReadField::Value(value) = value {
-                    if let Some(length) = Length::new(value.get() * CM_TO_MM) {
+                    if let Some(length) = Length::new(value.get() * MM_PER_CM) {
                         axis.native_options
                             .insert(key, NativeOption::Length(Dimension::Literal(length)));
                     } else {
@@ -455,11 +435,9 @@ pub(crate) fn read(
     if geometry {
         let line_origin = origin.and_then(point);
         let line_direction = displacement.and_then(|value| {
-            let vector = Vector3::new(value[0], value[1], value[2]);
             (value[0].hypot(value[1]).hypot(value[2]) > f64::EPSILON)
-                .then(|| cadmpeg_ir::units::UnitVector3::normalized(vector))
+                .then(|| UnitVector3::normalized(Vector3::new(value[0], value[1], value[2])))
                 .flatten()
-                .map(FeatureDirection3::from)
         });
         if origin.is_some() && line_origin.is_none()
             || displacement.is_some() && line_direction.is_none()
@@ -468,12 +446,11 @@ pub(crate) fn read(
         } else if origin.is_some() != displacement.is_some() {
             losses.push(F3dLossCode::FeatureWorkAxisPartialLineNative.note(format!("WorkAxis scope {} states no solved line because only its {} was read; the part read remains typed in the scope's native record.", scope.id, if origin.is_some() { "origin" } else { "direction" })));
         }
-        if let (Some(line_origin), Some(line_direction)) = (line_origin, line_direction) {
-            axis.origin = Some(line_origin);
-            axis.direction = Some(line_direction);
-        }
+        axis.line = line_origin
+            .zip(line_direction)
+            .map(|(origin, direction)| AxisValue { origin, direction });
     }
-    if axis.inputs.iter().all(is_unread) && axis.origin.is_none() {
+    if axis.inputs.iter().all(is_unread) && axis.line.is_none() {
         return Ok(Axis::default());
     }
     Ok(axis)
@@ -543,13 +520,9 @@ mod tests {
                 ..Default::default()
             });
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let definition = project(&ctx, &scope, &mut Vec::new()).unwrap();
-            let cadmpeg_ir::features::FeatureOperation::DatumAxis { axis } = definition.operation()
-            else {
-                panic!("datum axis")
-            };
-            assert_eq!(axis.inputs().len(), 4);
-            for (index, input) in axis.inputs().iter().enumerate() {
+            let axis = read(&ctx, &scope, &mut Vec::new()).unwrap();
+            assert_eq!(axis.inputs.len(), 4);
+            for (index, input) in axis.inputs.iter().enumerate() {
                 assert!(input.role.is_none() && input.value.is_none());
                 let Some(InputReference::Picks(selection)) = &input.reference else {
                     panic!("a selection")
@@ -608,7 +581,7 @@ mod tests {
             });
             let mut losses = Vec::new();
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let definition = project(&ctx, &scope, &mut losses).unwrap();
+            let axis = read(&ctx, &scope, &mut losses).unwrap();
             assert!(
                 losses
                     .iter()
@@ -617,23 +590,13 @@ mod tests {
             );
             assert_eq!(losses.len(), usize::from(origin != direction));
             if origin && direction {
-                let cadmpeg_ir::features::FeatureOperation::DatumAxis { axis } =
-                    definition.operation()
-                else {
-                    panic!("datum axis")
-                };
-                assert!(axis.origin().is_some() && axis.direction().is_some());
-                let [input] = axis.inputs() else {
+                assert!(axis.line.is_some());
+                let [input] = axis.inputs.as_slice() else {
                     panic!("one input for the unread references")
                 };
                 assert!(is_unread(input) && input.role.is_none());
             } else {
-                assert!(matches!(
-                    definition.operation(),
-                    cadmpeg_ir::features::FeatureOperation::Unresolved {
-                        family: cadmpeg_ir::features::UnresolvedFamily::DatumAxis
-                    }
-                ));
+                assert!(axis.line.is_none() && axis.inputs.is_empty());
             }
         }
     }
@@ -709,17 +672,13 @@ mod tests {
             };
             let mut losses = Vec::new();
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let definition = project(&ctx, &axis_scope(candidate), &mut losses).unwrap();
-            let cadmpeg_ir::features::FeatureOperation::DatumAxis { axis } = definition.operation()
-            else {
-                panic!("datum axis")
-            };
-            assert!(axis.geometry().is_some());
+            let axis = super::read(&ctx, &axis_scope(candidate), &mut losses).unwrap();
+            assert!(axis.line.is_some());
             assert!(losses
                 .iter()
                 .any(|loss| loss.code == F3dLossCode::FeatureWorkAxisInputNull.kind()));
             let named = axis
-                .inputs()
+                .inputs
                 .iter()
                 .filter_map(native_value)
                 .collect::<Vec<_>>();
@@ -730,14 +689,11 @@ mod tests {
             }
             assert_eq!(named, expected.iter().collect::<Vec<_>>());
             assert_eq!(
-                axis.inputs()
-                    .iter()
-                    .filter(|input| is_unread(input))
-                    .count(),
+                axis.inputs.iter().filter(|input| is_unread(input)).count(),
                 usize::from(unread)
             );
-            assert_eq!(axis.inputs().len(), expected.len() + usize::from(unread));
-            assert_eq!(axis.inputs().last().is_some_and(is_unread), unread);
+            assert_eq!(axis.inputs.len(), expected.len() + usize::from(unread));
+            assert_eq!(axis.inputs.last().is_some_and(is_unread), unread);
         }
     }
 
@@ -758,13 +714,9 @@ mod tests {
             ..Default::default()
         };
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let definition = project(&ctx, &axis_scope(candidate), &mut Vec::new()).unwrap();
-        let cadmpeg_ir::features::FeatureOperation::DatumAxis { axis } = definition.operation()
-        else {
-            panic!("datum axis")
-        };
-        assert!(axis.geometry().is_some());
-        let [input] = axis.inputs() else {
+        let axis = read(&ctx, &axis_scope(candidate), &mut Vec::new()).unwrap();
+        assert!(axis.line.is_some());
+        let [input] = axis.inputs.as_slice() else {
             panic!("one input")
         };
         assert!(is_unread(input) && input.role.is_none() && input.value.is_none());

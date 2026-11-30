@@ -502,8 +502,7 @@ fn resolved_item(
         flags.map(|flags| flags.suppressed()).or(companion)
     });
     let operation = feature.evaluation.definition().operation();
-    let operation = super::datum::project(feature, losses)
-        .or_else(|| stored(operation, bodies))
+    let operation = stored(operation, bodies)
         .or_else(|| {
             let projected = canvas(operation);
             if projected.is_none() && matches!(operation, LegacyOperation::ReferenceImage { .. }) {

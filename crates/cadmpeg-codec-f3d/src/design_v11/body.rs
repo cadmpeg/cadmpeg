@@ -235,7 +235,7 @@ pub(super) fn project(
             unread: Vec::new(),
             unstated: Vec::new(),
         };
-        let operation = operation(ctx, &mut source)?;
+        let operation = operation(ctx, &mut source, losses)?;
         let Source {
             unread, unstated, ..
         } = source;
@@ -266,6 +266,7 @@ pub(super) fn project(
 fn operation(
     ctx: &DecodeContext<'_>,
     source: &mut Source<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
     let scope = source.scope;
     Ok(match scope.payload() {
@@ -295,6 +296,9 @@ fn operation(
         }
         DesignScopePayload::PathPattern(stored) => {
             super::pattern_layouts::path(stored.as_ref(), source)
+        }
+        DesignScopePayload::JointOrigin(stored) => {
+            super::datum::joint_origin(stored.as_ref(), source, losses)
         }
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,

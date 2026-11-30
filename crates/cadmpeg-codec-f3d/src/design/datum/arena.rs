@@ -1,24 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Work point and work plane projection.
+//! The datums of a Design as the features of the model arena.
 
-use crate::design::feature_project::work_plane_datum_frame;
+use super::axis;
+use super::Frame;
 use crate::design::feature_project::work_plane_recipe_state_id;
 use crate::ids;
 use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::records::feature::work_geometry::{
+    DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
+    DesignWorkPointRuleForm,
+};
 use crate::records::parameters::DesignParameter;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::features::datums::{
+    DatumAxisDraft, DatumPlaneReference, DatumPointConstruction, SketchPointSelection,
+};
+use cadmpeg_ir::features::geometry::{
+    FeatureCoordinateFrame, FeatureDatumPlaneFrame, FeatureSupportPlaneFrame, FeatureUnitPlaneFrame,
+};
+use cadmpeg_ir::features::selections::{EdgeSelection, VertexSelection};
+use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation, UnresolvedFamily};
+use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
 pub(in crate::design) fn work_point_edge_operand<'a>(
     scope: &DesignParameterScope,
-    input: &crate::records::feature::work_geometry::DesignWorkPointInput,
+    input: &DesignWorkPointInput,
     edge_operands: &'a [DesignEdgeOperand],
 ) -> Option<&'a DesignEdgeOperand> {
-    let crate::records::feature::work_geometry::DesignWorkPointInputCarrier::EdgeRecipe {
-        operand_id,
-    } = input.carrier()?
-    else {
+    let DesignWorkPointInputCarrier::EdgeRecipe { operand_id } = input.carrier()? else {
         return None;
     };
     let stream = native_stream(&scope.id)?;
@@ -34,22 +47,18 @@ pub(in crate::design) fn work_point_edge_operand<'a>(
 
 pub(in crate::design) fn work_point_input_history_state_id(
     scope: &DesignParameterScope,
-    input: &crate::records::feature::work_geometry::DesignWorkPointInput,
+    input: &DesignWorkPointInput,
     edge_operands: &[DesignEdgeOperand],
 ) -> Option<i64> {
     match input.carrier()? {
-        crate::records::feature::work_geometry::DesignWorkPointInputCarrier::EdgeRecipe {
-            ..
-        } => work_point_edge_operand(scope, input, edge_operands)?.recipe_state_id,
-        crate::records::feature::work_geometry::DesignWorkPointInputCarrier::VertexRecipe {
-            recipe,
-        } => recipe.resolution.map(|resolution| resolution.state_id),
-        crate::records::feature::work_geometry::DesignWorkPointInputCarrier::WorkPlane {
-            ..
+        DesignWorkPointInputCarrier::EdgeRecipe { .. } => {
+            work_point_edge_operand(scope, input, edge_operands)?.recipe_state_id
         }
-        | crate::records::feature::work_geometry::DesignWorkPointInputCarrier::SketchPoint {
-            ..
-        } => None,
+        DesignWorkPointInputCarrier::VertexRecipe { recipe } => {
+            recipe.resolution.map(|resolution| resolution.state_id)
+        }
+        DesignWorkPointInputCarrier::WorkPlane { .. }
+        | DesignWorkPointInputCarrier::SketchPoint { .. } => None,
     }
 }
 
@@ -67,22 +76,14 @@ pub(crate) fn work_point_recipe_state_id(
     states.all(|candidate| candidate == state).then_some(state)
 }
 
-pub(in crate::design) fn project_work_point_construction(
+fn work_point_construction(
     scope: &DesignParameterScope,
-    construction: &crate::records::feature::work_geometry::DesignWorkPointConstruction,
-    parameters: &[(u32, &DesignParameter)],
-    edge_operands: &[DesignEdgeOperand],
-    scope_ids: &HashMap<(&str, u32), cadmpeg_ir::features::FeatureId>,
-) -> Option<cadmpeg_ir::features::datums::DatumPointConstruction> {
-    use crate::records::feature::work_geometry::{
-        DesignWorkPointInput, DesignWorkPointInputCarrier, DesignWorkPointRuleForm,
-    };
-    use cadmpeg_ir::features::datums::{DatumPlaneReference, DatumPointConstruction};
-    use cadmpeg_ir::features::selections::{EdgeSelection, VertexSelection};
-
+    construction: &DesignWorkPointConstruction,
+    operands: PointOperands<'_>,
+) -> Option<DatumPointConstruction> {
     let stream = native_stream(&scope.id)?;
     let edge = |input: &DesignWorkPointInput| -> Option<EdgeSelection> {
-        let operand = work_point_edge_operand(scope, input, edge_operands)?;
+        let operand = work_point_edge_operand(scope, input, operands.edges)?;
         let Some((state_id, edge_slot)) = operand
             .recipe_state_id
             .zip(crate::design::edge_resolve::resolved_edge_operand(operand))
@@ -92,7 +93,7 @@ pub(in crate::design) fn project_work_point_construction(
         let feature_id = crate::ids::neutral_feature_id(scope);
         let prefix = crate::ids::feature_input_prefix(&feature_id, state_id);
         Some(
-            match cadmpeg_ir::features::selections::EdgeSelection::historical(
+            match EdgeSelection::historical(
                 crate::ids::feature_input_topology_id(&feature_id, state_id),
                 vec![crate::ids::history_input_edge_id(&prefix, edge_slot)],
                 operand.id.clone(),
@@ -106,7 +107,8 @@ pub(in crate::design) fn project_work_point_construction(
         let Some(DesignWorkPointInputCarrier::WorkPlane { selection }) = input.carrier() else {
             return None;
         };
-        scope_ids
+        operands
+            .scopes
             .get(&(stream, selection.work_plane_scope_record_index))
             .map(|feature| DatumPlaneReference::Feature {
                 feature: feature.clone(),
@@ -174,7 +176,8 @@ pub(in crate::design) fn project_work_point_construction(
             }
         }
         DesignWorkPointRuleForm::DistanceOnEdge { input } => {
-            let mut distances = parameters
+            let mut distances = operands
+                .parameters
                 .iter()
                 .map(|(_, parameter)| *parameter)
                 .filter(|parameter| parameter.source_kind() == "PathDistance");
@@ -193,14 +196,66 @@ pub(in crate::design) fn project_work_point_construction(
     })
 }
 
-pub(in crate::design) fn project_work_plane(
-    scope: &DesignParameterScope,
-    transform: [[f64; 4]; 4],
-) -> cadmpeg_ir::features::FeatureDefinition {
-    use cadmpeg_ir::features::selections::VertexSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, UnresolvedFamily};
+impl Frame {
+    pub(in crate::design) fn support_plane(self) -> Option<FeatureSupportPlaneFrame> {
+        FeatureSupportPlaneFrame::new(self.origin, self.z, self.x)
+    }
+}
 
-    let Some(frame) = work_plane_datum_frame(transform) else {
+/// The records that the references of a work point name.
+#[derive(Clone, Copy)]
+pub(in crate::design) struct PointOperands<'a> {
+    pub(in crate::design) parameters: &'a [(u32, &'a DesignParameter)],
+    pub(in crate::design) edges: &'a [DesignEdgeOperand],
+    pub(in crate::design) scopes: &'a HashMap<(&'a str, u32), FeatureId>,
+}
+
+/// The datum that `scope` stores, absent where it stores none that the arena
+/// can hold.
+pub(in crate::design) fn definition(
+    ctx: &DecodeContext<'_>,
+    scope: &DesignParameterScope,
+    operands: PointOperands<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<FeatureDefinition>, CodecError> {
+    Ok(match scope.payload() {
+        DesignScopePayload::JointOrigin(Some(stored)) => Frame::from(stored.joint_origin_transform)
+            .coordinate_system()
+            .and_then(|value| {
+                let plane =
+                    FeatureUnitPlaneFrame::from_parts(value.origin, value.x_axis, value.y_axis)?;
+                let frame = FeatureCoordinateFrame::from_parts(plane, value.z_axis)?;
+                Some(FeatureDefinition::Operation(
+                    FeatureOperation::DatumCoordinateSystem { frame },
+                ))
+            }),
+        DesignScopePayload::WorkPlane(Some(stored)) => {
+            Some(work_plane(scope, stored.work_plane_transform.into()))
+        }
+        DesignScopePayload::WorkAxis(_) => {
+            let axis = axis::read(ctx, scope, losses)?;
+            let draft = DatumAxisDraft {
+                inputs: axis.inputs,
+                origin: axis.line.as_ref().map(|line| line.origin),
+                direction: axis.line.map(|line| line.direction.into()),
+                native_options: axis.native_options,
+                ..DatumAxisDraft::default()
+            };
+            let operation = draft.into_operation().map_err(CodecError::malformed)?;
+            Some(FeatureDefinition::Operation(operation))
+        }
+        DesignScopePayload::WorkPoint(Some(stored)) => super::position(stored).map(|position| {
+            FeatureDefinition::Operation(FeatureOperation::DatumPoint {
+                position,
+                construction: work_point_construction(scope, stored, operands).map(Box::new),
+            })
+        }),
+        _ => None,
+    })
+}
+
+fn work_plane(scope: &DesignParameterScope, frame: Frame) -> FeatureDefinition {
+    let Some(frame) = FeatureDatumPlaneFrame::new(frame.origin, frame.z, frame.x) else {
         return FeatureDefinition::Operation(FeatureOperation::Unresolved {
             family: UnresolvedFamily::DatumPlane,
         });
@@ -254,9 +309,6 @@ pub(crate) fn bind_work_point_sketch_point_constructions(
     sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
     spatial_sketch_entities: &[cadmpeg_ir::sketches::SpatialSketchEntity],
 ) {
-    use cadmpeg_ir::features::datums::{DatumPointConstruction, SketchPointSelection};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
     for feature in features.iter_mut() {
         feature.evaluation.edit(|definition, _| 'feature_edit: {
             let Some(scope) = feature
@@ -277,19 +329,14 @@ pub(crate) fn bind_work_point_sketch_point_constructions(
             let Some(point) = scope.work_point_construction() else {
                 break 'feature_edit;
             };
-            let crate::records::feature::work_geometry::DesignWorkPointRuleForm::Vertex { input } =
-                point.rule.form()
-            else {
+            let DesignWorkPointRuleForm::Vertex { input } = point.rule.form() else {
                 break 'feature_edit;
             };
             let Some(carrier) = input.carrier() else {
                 break 'feature_edit;
             };
             let record_index = input.record_index();
-            let crate::records::feature::work_geometry::DesignWorkPointInputCarrier::SketchPoint {
-                selection,
-            } = carrier
-            else {
+            let DesignWorkPointInputCarrier::SketchPoint { selection } = carrier else {
                 break 'feature_edit;
             };
             let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);

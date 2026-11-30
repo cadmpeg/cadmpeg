@@ -2,9 +2,10 @@
 //! `Extrude` scope projection.
 
 use super::{
-    design_length, selected_work_planes, unique_feature_match, work_plane_support_frame,
+    design_length, selected_work_planes, unique_feature_match,
     EPS_FEATURE_PROJECT_PROJECT_EXTRUDE_E12, EPS_FEATURE_PROJECT_PROJECT_EXTRUDE_E9,
 };
+use crate::design::datum::Frame;
 use crate::design::face_resolve::design_angle;
 use crate::design::face_resolve::extrude_omits_zero_side_one_offset;
 use crate::design::face_resolve::extrude_profile_group_roots;
@@ -60,7 +61,7 @@ pub(super) fn bind_extrude_work_plane_targets(
         let [plane] = planes.as_slice() else {
             return None;
         };
-        let frame = work_plane_support_frame(plane.work_plane_transform()?.into())?;
+        let frame = Frame::from(plane.work_plane_transform()?).support_plane()?;
         Some((
             frame,
             cadmpeg_core::text::NonBlankString::new(native.to_owned())?,

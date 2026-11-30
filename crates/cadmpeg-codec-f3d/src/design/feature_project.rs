@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project parameter-design features and dispatch per feature family.
 
-use crate::design::datum::arena::project_work_plane;
-use crate::design::datum::arena::project_work_point_construction;
 use crate::design::datum::arena::work_point_input_history_state_id;
 use crate::design::feature_project::body_ops::project_align;
 use crate::design::feature_project::body_ops::project_combine;
@@ -180,23 +178,6 @@ pub(crate) struct ProjectInputs<'a> {
     pub(crate) construction_recipes: &'a [crate::records::recipes::ConstructionRecipe],
     pub(crate) persistent_subentity_tags:
         &'a [crate::records::sketch_links::PersistentSubentityTag],
-}
-
-/// The millimetre coordinate frame that a `JointOrigin` scope solves.
-pub(crate) fn joint_origin_frame(
-    scope: &DesignParameterScope,
-) -> Option<cadmpeg_ir::features::geometry::FeatureCoordinateFrame> {
-    let transform = scope.joint_origin_transform()?;
-    cadmpeg_ir::features::geometry::FeatureCoordinateFrame::new(
-        Point3::new(
-            transform[0][3] * 10.0,
-            transform[1][3] * 10.0,
-            transform[2][3] * 10.0,
-        ),
-        Vector3::new(transform[0][0], transform[1][0], transform[2][0]),
-        Vector3::new(transform[0][1], transform[1][1], transform[2][1]),
-        Vector3::new(transform[0][2], transform[1][2], transform[2][2]),
-    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -970,59 +951,17 @@ pub(crate) fn project_parameter_design_with_edge_identities(
                     } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Align {
                         project_align(scope, construction_groups, &mut projection_losses)
                             .map_or_else(|| native_scope_definition(scope, &parameters), Ok)?
-                    } else if scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::JointOrigin
-                    {
-                        joint_origin_frame(scope).map_or_else(
-                            || native_scope_definition(scope, &parameters),
-                            |frame| {
-                                Ok(FeatureDefinition::Operation(
-                                    FeatureOperation::DatumCoordinateSystem { frame },
-                                ))
-                            },
-                        )?
-                    } else if scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                    {
-                        scope.work_plane_transform().map_or_else(
-                            || native_scope_definition(scope, &parameters),
-                            |transform| Ok(project_work_plane(scope, transform.into())),
-                        )?
-                    } else if scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::WorkAxis
-                    {
-                        crate::design::datum::axis::project(ctx, scope, &mut projection_losses)?
-                    } else if scope.kind()
-                        == crate::records::feature::scope::DesignFeatureKind::WorkPoint
-                    {
-                        scope
-                            .work_point_construction()
-                            .and_then(|construction| {
-                                Some((
-                                    construction,
-                                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                                        construction.position[0].get() * 10.0,
-                                        construction.position[1].get() * 10.0,
-                                        construction.position[2].get() * 10.0,
-                                    ))?,
-                                ))
-                            })
-                            .map_or_else(
-                                || native_scope_definition(scope, &parameters),
-                                |(construction, position)| {
-                                    Ok(FeatureDefinition::Operation(FeatureOperation::DatumPoint {
-                                        position,
-                                        construction: project_work_point_construction(
-                                            scope,
-                                            construction,
-                                            &parameters,
-                                            edge_operands,
-                                            &scope_ids,
-                                        )
-                                        .map(Box::new),
-                                    }))
-                                },
-                            )?
+                    } else if let Some(datum) = crate::design::datum::arena::definition(
+                        ctx,
+                        scope,
+                        crate::design::datum::arena::PointOperands {
+                            parameters: &parameters,
+                            edges: edge_operands,
+                            scopes: &scope_ids,
+                        },
+                        &mut projection_losses,
+                    )? {
+                        datum
                     } else if scope.kind()
                         == crate::records::feature::scope::DesignFeatureKind::BaseFlange
                     {
@@ -1897,38 +1836,6 @@ pub(crate) fn work_plane_recipe_state_id(scope: &DesignParameterScope) -> Option
     scope.work_plane_construction()?.inputs()[0]
         .resolution
         .map(|resolution| resolution.state_id)
-}
-
-/// Millimetres per Design length unit (centimetre).
-const DESIGN_LENGTH_TO_MM: f64 = 10.0;
-
-/// The millimetre datum frame of a solved `WorkPlane` matrix: column 0 is the
-/// u-axis, column 2 the normal, and column 3 the origin in centimetres.
-pub(crate) fn work_plane_datum_frame(
-    transform: [[f64; 4]; 4],
-) -> Option<cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame> {
-    let (origin, normal, u_axis) = work_plane_frame_columns(transform);
-    cadmpeg_ir::features::geometry::FeatureDatumPlaneFrame::new(origin, normal, u_axis)
-}
-
-/// The same `WorkPlane` frame as a feature support plane.
-fn work_plane_support_frame(
-    transform: [[f64; 4]; 4],
-) -> Option<cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame> {
-    let (origin, normal, u_axis) = work_plane_frame_columns(transform);
-    cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(origin, normal, u_axis)
-}
-
-fn work_plane_frame_columns(transform: [[f64; 4]; 4]) -> (Point3, Vector3, Vector3) {
-    (
-        Point3::new(
-            transform[0][3] * DESIGN_LENGTH_TO_MM,
-            transform[1][3] * DESIGN_LENGTH_TO_MM,
-            transform[2][3] * DESIGN_LENGTH_TO_MM,
-        ),
-        Vector3::new(transform[0][2], transform[1][2], transform[2][2]),
-        Vector3::new(transform[0][0], transform[1][0], transform[2][0]),
-    )
 }
 
 fn native_scope_definition(
