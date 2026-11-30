@@ -4,44 +4,39 @@
 //! A record states each stored property once: in the member whose meaning it
 //! has, or under its own name in `native_options` or `source_settings`. A
 //! property that no value there can state is named in the record's one
-//! `drawing.fact-unstated` loss. An annotation object is a semantic
-//! annotation and no drawing.
+//! `drawing.fact-unstated` loss. An annotation object is an annotation and no
+//! drawing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
-use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
     Clip, Drawing, DrawingDefinition, DrawingId, EdgeClass, HiddenLineMethod, Placed,
     ProjectionAngle, ProjectionGroup, ScaleFrom, Sheet, SheetSize, Template, View, ViewDerivation,
 };
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
 use super::{
-    neutral_drawing_id, role_of, scalar_property, source_links, vector_property, vector_value,
-    LinkTargets, Role,
+    neutral_drawing_id, role_of, scalar_property, source_links, vector_property, LinkTargets, Role,
 };
+use crate::annotation::hosts::Hosts;
 use crate::annotation::{
     bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
 };
 use crate::design::is_design_object;
+use crate::facts::{attribute, link_targets, link_text, point, Facts};
 use crate::loss::FreecadLossCode;
-use crate::native::{
-    id_key, sole_named_property, DrawingRecord, LinkTarget, ObjectRecord, PropertyRecord,
-};
+use crate::native::{id_key, sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord};
 
 /// The stored properties that change nothing the drawing shows or means: how
 /// the application edits, updates, and displays the record.
@@ -72,6 +67,7 @@ pub(crate) fn transfer(
     records: &[DrawingRecord],
     properties: &[PropertyRecord],
     targets: &LinkTargets,
+    hosts: &Hosts,
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in properties {
@@ -89,23 +85,23 @@ pub(crate) fn transfer(
     let mut losses = Vec::new();
     for record in records {
         let Some(role) = role_of(record.kind.as_str()) else {
-            losses.extend(annotation_losses(record, owned(&record.object))?);
             continue;
         };
         let mut reader = Reader {
-            ctx,
             record,
-            owned: owned(&record.object),
-            consumed: BTreeSet::new(),
-            unstated: Vec::new(),
+            facts: Facts::new(ctx, owned(&record.object)),
             members_left_out: false,
         };
         let id = neutral_drawing_id(&record.object)?;
         let definition = match role {
-            Role::Sheet => DrawingDefinition::Sheet(reader.sheet(targets, &graph, &placements)?),
+            Role::Sheet => {
+                DrawingDefinition::Sheet(reader.sheet(targets, hosts, &graph, &placements)?)
+            }
             Role::Template => DrawingDefinition::Template(reader.template()?),
-            Role::Group => DrawingDefinition::ProjectionGroup(reader.group(targets, &placements)?),
-            Role::Clip => DrawingDefinition::Clip(reader.clip(targets, &placements)?),
+            Role::Group => {
+                DrawingDefinition::ProjectionGroup(reader.group(targets, hosts, &placements)?)
+            }
+            Role::Clip => DrawingDefinition::Clip(reader.clip(targets, hosts, &placements)?),
             Role::View => {
                 if let Some(code) = geometry_loss(record.kind.as_str()) {
                     losses.push(code.note(format!(
@@ -121,26 +117,33 @@ pub(crate) fn transfer(
             },
         };
         if graph.listed.contains(record.object.as_str()) {
-            reader.consumed.extend(["X", "Y"]);
+            reader.facts.consumed.extend(["X", "Y"]);
             if role != Role::Group {
-                reader.consumed.insert("Rotation");
+                reader.facts.consumed.insert("Rotation");
             }
         }
         let mut drawing = Drawing::new(id, definition);
-        drawing.name = reader.text("Label")?.map(NonBlankString::into_string);
-        drawing.visible = reader.flag("Visibility")?;
+        drawing.name = reader.facts.text("Label")?.map(NonBlankString::into_string);
+        drawing.visible = reader.facts.flag("Visibility")?;
         drawing.assets = reader.assets()?;
         drawing.native_ref =
             Some(Identity::try_from(record.object.as_str()).map_err(CodecError::malformed)?);
-        reader.rest(&mut drawing);
+        reader.facts.rest(|name, key, value| {
+            let map = if SETTINGS.contains(&name) {
+                &mut drawing.source_settings
+            } else {
+                &mut drawing.native_options
+            };
+            map.insert(key, value);
+        });
         if reader.members_left_out {
             drawing.unstated = Some(Unstated::Members);
         }
-        if !reader.unstated.is_empty() {
+        if !reader.facts.unstated.is_empty() {
             losses.push(FreecadLossCode::DrawingFactUnstated.note(format!(
                 "drawing {} does not state {}",
                 drawing.id,
-                reader.unstated.join(", ")
+                reader.facts.unstated.join(", ")
             )));
         }
         model.drawings.push(drawing);
@@ -148,10 +151,11 @@ pub(crate) fn transfer(
     Ok(losses)
 }
 
-/// States the model object of each `shows` entry that names one object whole.
-/// A view draws an object where it stands, so that is the object's one
-/// occurrence, else its one product definition, else its one feature.
-pub(crate) fn resolve_shows(ir: &mut CadIr) {
+/// States the model object of each target of a view or an annotation that
+/// names one object whole. A drawing shows an object where it stands, so that
+/// is the object's one occurrence, else its one product definition, else its
+/// one feature.
+pub(crate) fn resolve_targets(ir: &mut CadIr) {
     fn claim<'a>(
         objects: &mut HashMap<String, Option<PmiTarget>>,
         stated: impl Iterator<Item = (Option<&'a str>, PmiTarget)>,
@@ -199,40 +203,48 @@ pub(crate) fn resolve_shows(ir: &mut CadIr) {
             (feature.native_ref.as_deref(), target)
         }),
     );
-    for drawing in &mut ir.model.drawings {
-        for target in drawing.shows_mut().into_iter().flatten() {
-            let PmiTarget::Unresolved { native } = &target.entity else {
-                continue;
-            };
-            let NativeNameValue::Text(name) = &native.value else {
-                continue;
-            };
-            if let Some(Some(resolved)) = objects.get(name.as_str()) {
-                target.entity = resolved.clone();
-            }
+    let shown = ir
+        .model
+        .drawings
+        .iter_mut()
+        .flat_map(|drawing| drawing.shows_mut().into_iter().flatten());
+    let annotated = ir
+        .model
+        .pmi
+        .iter_mut()
+        .flat_map(|annotation| &mut annotation.targets);
+    for target in shown.chain(annotated) {
+        if let Some(Some(resolved)) = target
+            .entity
+            .unresolved_text()
+            .and_then(|name| objects.get(name))
+        {
+            target.entity = resolved.clone();
         }
     }
 }
 
-/// Whether a view names, as a name that stays unresolved, an object that the
-/// design projection reads as a feature. A depth without the design class does
-/// not hold it.
-pub(crate) fn shows_feature(ir: &CadIr, objects: &[ObjectRecord]) -> bool {
+/// Whether a view or an annotation names, as a name that stays unresolved, an
+/// object that the design projection reads as a feature. A depth without the
+/// design class does not hold it.
+pub(crate) fn targets_feature(ir: &CadIr, objects: &[ObjectRecord]) -> bool {
     let names = objects
         .iter()
         .filter(|object| is_design_object(&object.type_name))
         .map(|object| id_key(object.id()))
         .collect::<BTreeSet<_>>();
-    ir.model
-        .drawings
+    let shown = ir.model.drawings.iter().flat_map(Drawing::shows);
+    let annotated = ir
+        .model
+        .pmi
         .iter()
-        .flat_map(Drawing::shows)
-        .any(|target| match &target.entity {
-            PmiTarget::Unresolved { native } => {
-                matches!(&native.value, NativeNameValue::Text(name) if names.contains(name.as_str()))
-            }
-            _ => false,
-        })
+        .flat_map(|annotation| &annotation.targets);
+    shown.chain(annotated).any(|target| {
+        target
+            .entity
+            .unresolved_text()
+            .is_some_and(|name| names.contains(name))
+    })
 }
 
 /// Where a lister places a record.
@@ -362,21 +374,17 @@ fn one_link(
 
 /// Reads one record's stored properties and keeps which of them it stated.
 struct Reader<'a, 'ctx> {
-    ctx: &'a DecodeContext<'ctx>,
     record: &'a DrawingRecord,
-    owned: &'a [&'a PropertyRecord],
-    /// The properties a typed member states, and those that state nothing.
-    consumed: BTreeSet<&'a str>,
-    /// What the record cannot state.
-    unstated: Vec<String>,
+    facts: Facts<'a, 'ctx>,
     /// A list or a link of the record names more than the record states.
     members_left_out: bool,
 }
 
-impl<'a> Reader<'a, '_> {
+impl Reader<'_, '_> {
     fn sheet(
         &mut self,
         targets: &LinkTargets,
+        hosts: &Hosts,
         graph: &Graph<'_>,
         placements: &HashMap<&str, Placement>,
     ) -> Result<Sheet, CodecError> {
@@ -384,14 +392,14 @@ impl<'a> Reader<'a, '_> {
             revision: None,
             size: None,
             template: self.link("Template", targets, Role::Template),
-            items: self.items(Role::Sheet, targets, &graph.inside, placements),
+            items: self.items(Role::Sheet, targets, hosts, &graph.inside, placements),
             scale: self.scale()?,
             projection: self.projection(&["First angle", "Third angle"])?,
         })
     }
 
     fn template(&mut self) -> Result<Template, CodecError> {
-        self.consumed.insert("EditableTexts");
+        self.facts.consumed.insert("EditableTexts");
         Ok(Template {
             size: self.size()?,
             ..Template::default()
@@ -401,9 +409,10 @@ impl<'a> Reader<'a, '_> {
     fn group(
         &mut self,
         targets: &LinkTargets,
+        hosts: &Hosts,
         placements: &HashMap<&str, Placement>,
     ) -> Result<ProjectionGroup, CodecError> {
-        let items = self.items(Role::Group, targets, &BTreeSet::new(), placements);
+        let items = self.items(Role::Group, targets, hosts, &BTreeSet::new(), placements);
         let mut anchor = self.link("Anchor", targets, Role::View);
         if let Some(named) = &anchor {
             if !items.iter().any(|item| &item.drawing == named) {
@@ -424,10 +433,11 @@ impl<'a> Reader<'a, '_> {
     fn clip(
         &mut self,
         targets: &LinkTargets,
+        hosts: &Hosts,
         placements: &HashMap<&str, Placement>,
     ) -> Result<Clip, CodecError> {
         Ok(Clip {
-            items: self.items(Role::Clip, targets, &BTreeSet::new(), placements),
+            items: self.items(Role::Clip, targets, hosts, &BTreeSet::new(), placements),
             size: self.size()?,
         })
     }
@@ -439,22 +449,23 @@ impl<'a> Reader<'a, '_> {
         graph: &Graph<'_>,
         losses: &mut Vec<LossNote>,
     ) -> Result<View, CodecError> {
-        self.consumed.extend(
-            self.owned
+        self.facts.consumed.extend(
+            self.facts
+                .owned
                 .iter()
                 .filter(|property| super::content::is_curve_list(property))
                 .map(|property| property.name.as_str()),
         );
-        let direction = vector_property(self.ctx, self.owned, "Direction")?
+        let direction = vector_property(self.facts.ctx, self.facts.owned, "Direction")?
             .and_then(NonzeroVector::from_finite);
         if direction.is_some() {
-            self.consumed.insert("Direction");
+            self.facts.consumed.insert("Direction");
         }
         let x_direction = self.normal("XDirection")?;
         if x_direction.is_none()
-            && sole_named_property("drawing", self.owned, "XDirection")?.is_some()
+            && sole_named_property("drawing", self.facts.owned, "XDirection")?.is_some()
         {
-            self.consumed.insert("XDirection");
+            self.facts.consumed.insert("XDirection");
             losses.push(FreecadLossCode::DrawingViewAxisNotTransferred.note(format!(
                 "{}: XDirection has no admitted finite nonzero model axis",
                 self.record.object
@@ -473,16 +484,17 @@ impl<'a> Reader<'a, '_> {
             ("SeamHidden", EdgeClass::HiddenSeam),
             ("IsoHidden", EdgeClass::HiddenIso),
         ] {
-            if let Some(drawn) = self.flag(name)? {
+            if let Some(drawn) = self.facts.flag(name)? {
                 edge_classes.insert(class, drawn);
             }
         }
         let iso_count = self
+            .facts
             .stored("IsoCount")?
             .and_then(|property| attribute(property, "Integer"))
             .and_then(|text| text.parse().ok());
         if iso_count.is_some() {
-            self.consumed.insert("IsoCount");
+            self.facts.consumed.insert("IsoCount");
         }
         let scale = self.scale()?;
         Ok(View {
@@ -494,7 +506,7 @@ impl<'a> Reader<'a, '_> {
             x_direction,
             origin: None,
             perspective: self.perspective(scale)?,
-            hidden_line: self.flag("CoarseView")?.map(|coarse| {
+            hidden_line: self.facts.flag("CoarseView")?.map(|coarse| {
                 if coarse {
                     HiddenLineMethod::Polygonal
                 } else {
@@ -503,7 +515,7 @@ impl<'a> Reader<'a, '_> {
             }),
             edge_classes,
             iso_count,
-            caption: self.text("Caption")?,
+            caption: self.facts.text("Caption")?,
             curves: Vec::new(),
         })
     }
@@ -523,8 +535,8 @@ impl<'a> Reader<'a, '_> {
             "TechDraw::DrawViewSection" | "TechDraw::DrawViewSectionPython" => {
                 Some(ViewDerivation::Section {
                     of: self.link("BaseView", targets, Role::View),
-                    mark: self.text("SectionSymbol")?,
-                    origin: self.vector("SectionOrigin")?.and_then(point),
+                    mark: self.facts.text("SectionSymbol")?,
+                    origin: self.facts.vector("SectionOrigin")?.and_then(point),
                     normal: self.normal("SectionNormal")?,
                 })
             }
@@ -532,25 +544,25 @@ impl<'a> Reader<'a, '_> {
             "TechDraw::DrawComplexSection" | "TechDraw::DrawComplexSectionPython" => {
                 Some(ViewDerivation::Section {
                     of: self.link("BaseView", targets, Role::View),
-                    mark: self.text("SectionSymbol")?,
+                    mark: self.facts.text("SectionSymbol")?,
                     origin: None,
                     normal: None,
                 })
             }
             "TechDraw::DrawViewDetail" | "TechDraw::DrawViewDetailPython" => {
-                let center = match self.vector("AnchorPoint")?.map(FiniteVector::get) {
+                let center = match self.facts.vector("AnchorPoint")?.map(FiniteVector::get) {
                     Some([x, y, 0.0]) => FiniteVector::new([x, y]),
                     Some(_) => {
-                        self.consumed.remove("AnchorPoint");
+                        self.facts.consumed.remove("AnchorPoint");
                         None
                     }
                     None => None,
                 };
                 Some(ViewDerivation::Detail {
                     of: self.link("BaseView", targets, Role::View),
-                    mark: self.text("Reference")?,
+                    mark: self.facts.text("Reference")?,
                     center,
-                    radius: self.length("Radius")?,
+                    radius: self.facts.length("Radius")?,
                 })
             }
             _ => None,
@@ -558,11 +570,12 @@ impl<'a> Reader<'a, '_> {
     }
 
     /// The listed records, each placed. A repeated link lists its record
-    /// once.
+    /// once. An annotation states its own place and is no item.
     fn items(
         &mut self,
         role: Role,
         targets: &LinkTargets,
+        hosts: &Hosts,
         inside: &BTreeSet<DrawingId>,
         placements: &HashMap<&str, Placement>,
     ) -> Vec<Placed> {
@@ -582,11 +595,12 @@ impl<'a> Reader<'a, '_> {
                         rotation: placed.and_then(|placed| placed.rotation),
                     });
                 }
+                _ if link.object().is_some_and(|object| hosts.places(object)) => {}
                 _ => left_out.push(link_text(link)),
             }
         }
         if links.is_some() {
-            self.consumed.insert("Views");
+            self.facts.consumed.insert("Views");
         }
         if !left_out.is_empty() {
             self.leave_out(format!("the listed {}", left_out.join(", ")));
@@ -598,7 +612,7 @@ impl<'a> Reader<'a, '_> {
     /// anything else is left out.
     fn link(&mut self, name: &'static str, targets: &LinkTargets, role: Role) -> Option<DrawingId> {
         let links = self.record.relationships.get(name)?;
-        self.consumed.insert(name);
+        self.facts.consumed.insert(name);
         let named = one_link(self.record, name, targets, role);
         if named.is_none() {
             let texts = links.iter().flatten().map(link_text).collect::<Vec<_>>();
@@ -611,45 +625,29 @@ impl<'a> Reader<'a, '_> {
 
     fn leave_out(&mut self, what: String) {
         self.members_left_out = true;
-        self.unstated.push(what);
+        self.facts.unstated.push(what);
     }
 
     fn shows(&mut self) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
         let mut shows = Vec::new();
         for name in ["Source", "XSource", "Sources"] {
-            for link in source_links(self.owned, name)?.iter().flatten() {
-                let target = match (link.document_name(), link.object()) {
-                    (Some(document), Some(object)) if link.subelements().is_empty() => {
-                        NonBlankString::new(document.to_owned())
-                            .zip(NonBlankString::new(object.to_owned()))
-                            .map(|(document, object)| {
-                                vec![PmiTarget::External { document, object }]
-                            })
-                    }
-                    (None, Some(_)) => Some(
-                        link_names(link)
-                            .into_iter()
-                            .filter_map(NonBlankString::new)
-                            .map(|name| PmiTarget::unresolved(cadmpeg_ir::codec_id!("fcstd"), name))
-                            .collect(),
-                    ),
-                    _ => None,
-                };
-                match target {
+            for link in source_links(self.facts.owned, name)?.iter().flatten() {
+                match link_targets(link) {
                     Some(targets) => shows.extend(targets.into_iter().map(InstanceTarget::new)),
                     None => self.leave_out(format!("{name} {}", link_text(link))),
                 }
             }
-            if self.stored(name)?.is_some() {
-                self.consumed.insert(name);
+            if self.facts.stored(name)?.is_some() {
+                self.facts.consumed.insert(name);
             }
         }
         Ok(shows)
     }
 
     fn assets(&mut self) -> Result<Vec<Identity>, CodecError> {
-        self.consumed.extend(
-            self.owned
+        self.facts.consumed.extend(
+            self.facts
+                .owned
                 .iter()
                 .filter(|property| {
                     property.type_name == "App::PropertyFileIncluded"
@@ -668,36 +666,36 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn scale(&mut self) -> Result<Option<PositiveReal>, CodecError> {
-        let scale = scale(self.ctx, self.owned)?;
+        let scale = scale(self.facts.ctx, self.facts.owned)?;
         if scale.is_some() {
-            self.consumed.insert("Scale");
+            self.facts.consumed.insert("Scale");
         }
         Ok(scale)
     }
 
     fn scale_from(&mut self) -> Result<Option<ScaleFrom>, CodecError> {
-        let selected = enumeration_property(self.ctx, self.owned, "ScaleType")?;
+        let selected = enumeration_property(self.facts.ctx, self.facts.owned, "ScaleType")?;
         let from = match enumeration_entry(selected.as_ref(), &["Page", "Automatic", "Custom"]) {
             Some("Page") => ScaleFrom::Sheet,
             Some("Automatic") => ScaleFrom::Fit,
             Some("Custom") => ScaleFrom::Own,
             _ => return Ok(None),
         };
-        self.consumed.insert("ScaleType");
+        self.facts.consumed.insert("ScaleType");
         Ok(Some(from))
     }
 
     /// The projection angle. `Default` is the page's, which a group states
     /// by stating none.
     fn projection(&mut self, built_in: &[&str]) -> Result<Option<ProjectionAngle>, CodecError> {
-        let selected = enumeration_property(self.ctx, self.owned, "ProjectionType")?;
+        let selected = enumeration_property(self.facts.ctx, self.facts.owned, "ProjectionType")?;
         let angle = match enumeration_entry(selected.as_ref(), built_in) {
             Some("First angle") => Some(ProjectionAngle::First),
             Some("Third angle") => Some(ProjectionAngle::Third),
             Some("Default") => None,
             _ => return Ok(None),
         };
-        self.consumed.insert("ProjectionType");
+        self.facts.consumed.insert("ProjectionType");
         Ok(angle)
     }
 
@@ -707,10 +705,10 @@ impl<'a> Reader<'a, '_> {
         &mut self,
         scale: Option<PositiveReal>,
     ) -> Result<Option<PositiveLength>, CodecError> {
-        let perspective = bool_property(self.ctx, self.owned, "Perspective")?;
+        let perspective = bool_property(self.facts.ctx, self.facts.owned, "Perspective")?;
         let focus = optional_scalar_property(
-            self.ctx,
-            self.owned,
+            self.facts.ctx,
+            self.facts.owned,
             "Focus",
             &[
                 "App::PropertyDistance",
@@ -723,11 +721,11 @@ impl<'a> Reader<'a, '_> {
             .and_then(|(focus, scale)| PositiveLength::new(focus / scale.get()));
         match (perspective, distance) {
             (Some(true), Some(distance)) => {
-                self.consumed.extend(["Perspective", "Focus"]);
+                self.facts.consumed.extend(["Perspective", "Focus"]);
                 Ok(Some(distance))
             }
             (Some(false), _) => {
-                self.consumed.insert("Perspective");
+                self.facts.consumed.insert("Perspective");
                 Ok(None)
             }
             _ => Ok(None),
@@ -736,238 +734,23 @@ impl<'a> Reader<'a, '_> {
 
     fn size(&mut self) -> Result<Option<SheetSize>, CodecError> {
         let size = self
+            .facts
             .peek_length("Width")?
-            .zip(self.peek_length("Height")?)
+            .zip(self.facts.peek_length("Height")?)
             .map(|(width, height)| SheetSize { width, height });
         if size.is_some() {
-            self.consumed.extend(["Width", "Height"]);
+            self.facts.consumed.extend(["Width", "Height"]);
         }
         Ok(size)
     }
 
-    fn stored(&self, name: &str) -> Result<Option<&'a PropertyRecord>, CodecError> {
-        sole_named_property("drawing", self.owned, name)
-    }
-
-    fn peek_length(&self, name: &str) -> Result<Option<PositiveLength>, CodecError> {
-        Ok(self
-            .stored(name)?
-            .and_then(|property| attribute(property, "Float"))
-            .and_then(|text| text.parse().ok())
-            .and_then(PositiveLength::new))
-    }
-
-    fn length(&mut self, name: &'static str) -> Result<Option<PositiveLength>, CodecError> {
-        let length = self.peek_length(name)?;
-        if length.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(length)
-    }
-
-    fn flag(&mut self, name: &'static str) -> Result<Option<bool>, CodecError> {
-        let flag = bool_property(self.ctx, self.owned, name)?;
-        if flag.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(flag)
-    }
-
-    /// A string property, where it states a text. An empty one states none.
-    fn text(&mut self, name: &'static str) -> Result<Option<NonBlankString>, CodecError> {
-        let Some(text) = self
-            .stored(name)?
-            .and_then(|property| attribute(property, "String"))
-        else {
-            return Ok(None);
-        };
-        let stated = NonBlankString::new(text.to_owned());
-        if stated.is_some() || text.is_empty() {
-            self.consumed.insert(name);
-        }
-        Ok(stated)
-    }
-
-    fn vector(&mut self, name: &'static str) -> Result<Option<FiniteVector<3>>, CodecError> {
-        let vector = self
-            .stored(name)?
-            .filter(|property| property.type_name == "App::PropertyVector")
-            .and_then(|property| property.values().first())
-            .and_then(vector_value);
-        if vector.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(vector)
-    }
-
     fn normal(&mut self, name: &'static str) -> Result<Option<NonzeroVector<3>>, CodecError> {
-        let vector = self.vector(name)?;
+        let vector = self.facts.vector(name)?;
         let nonzero = vector.and_then(NonzeroVector::from_finite);
         if nonzero.is_none() {
-            self.consumed.remove(name);
+            self.facts.consumed.remove(name);
         }
         Ok(nonzero)
-    }
-
-    /// States every property no member states under its own name, or names
-    /// it as unstated.
-    fn rest(&mut self, drawing: &mut Drawing) {
-        for property in self.owned {
-            let name = property.name.as_str();
-            if self.consumed.contains(name) || property.is_transient() || states_nothing(property) {
-                continue;
-            }
-            let key = CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name);
-            match key.zip(option(property)) {
-                Some((key, value)) => {
-                    let map = if SETTINGS.contains(&name) {
-                        &mut drawing.source_settings
-                    } else {
-                        &mut drawing.native_options
-                    };
-                    map.insert(key, value);
-                }
-                None => self.unstated.push(name.to_owned()),
-            }
-        }
-    }
-}
-
-/// An expression table with no expression.
-fn states_nothing(property: &PropertyRecord) -> bool {
-    property.type_name == "App::PropertyExpressionEngine"
-        && property
-            .values()
-            .iter()
-            .all(|value| value.tag != "Expression")
-}
-
-fn point(vector: FiniteVector<3>) -> Option<FinitePoint3> {
-    let [x, y, z] = vector.get();
-    FinitePoint3::new(cadmpeg_ir::math::Point3 { x, y, z })
-}
-
-/// The `value` attribute of a property's one value element `tag`.
-fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
-    property
-        .values()
-        .first()
-        .filter(|value| value.tag == tag)?
-        .attributes
-        .get("value")
-        .map(String::as_str)
-}
-
-/// The object a link names, then each sub-element it selects after it and a
-/// `.`.
-fn link_names(link: &LinkTarget) -> Vec<String> {
-    let object = id_key(link.object().unwrap_or_default());
-    if link.subelements().is_empty() {
-        return vec![object.to_owned()];
-    }
-    link.subelements()
-        .iter()
-        .map(|subelement| format!("{object}.{subelement}"))
-        .collect()
-}
-
-fn link_text(link: &LinkTarget) -> String {
-    let names = link_names(link).join(", ");
-    match link.document_name() {
-        Some(document) => format!("{document}#{names}"),
-        None => names,
-    }
-}
-
-fn text_option(text: &str) -> Option<NativeOption> {
-    match NonBlankString::new(text.to_owned()) {
-        Some(text) => Some(NativeOption::Text(Dimension::Literal(text))),
-        None => BlankText::new(text.to_owned()).map(NativeOption::Blank),
-    }
-}
-
-/// The value of a property whose meaning no member has. A length is in
-/// millimetres and an angle, which the source stores in degrees, in radians.
-/// A link is a list of object names. `Symbol` is a picture, not a text.
-fn option(property: &PropertyRecord) -> Option<NativeOption> {
-    let kind = property.type_name.as_str();
-    if kind.starts_with("App::PropertyLink") || kind.starts_with("App::PropertyXLink") {
-        let mut names = Vec::new();
-        for link in property.links().iter().flatten() {
-            if link.document_name().is_some() {
-                return None;
-            }
-            for name in link_names(link) {
-                names.push(text_option(&name)?);
-            }
-        }
-        return Some(NativeOption::List(names));
-    }
-    let integer = |text: &str| {
-        Some(NativeOption::Integer(Dimension::Literal(
-            text.parse().ok()?,
-        )))
-    };
-    let real = |text: &str| {
-        Some(NativeOption::Real(Dimension::Literal(FiniteReal::new(
-            text.parse().ok()?,
-        )?)))
-    };
-    let items = |tag: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
-        let (root, values) = property.values().split_first()?;
-        let count: usize = root.attributes.get("count")?.parse().ok()?;
-        let items = values
-            .iter()
-            .filter(|value| value.tag == tag)
-            .map(|value| of(value.attributes.get("value")?))
-            .collect::<Option<Vec<_>>>()?;
-        (items.len() == count).then_some(NativeOption::List(items))
-    };
-    match kind {
-        "App::PropertyBool" => Some(NativeOption::Bool(Dimension::Literal(
-            crate::native::parse_bool(attribute(property, "Bool")?)?,
-        ))),
-        "App::PropertyEnumeration"
-        | "App::PropertyInteger"
-        | "App::PropertyIntegerConstraint"
-        | "App::PropertyPercent" => integer(attribute(property, "Integer")?),
-        "App::PropertyLength" | "App::PropertyDistance" => Some(NativeOption::Length(
-            Dimension::Literal(Length::new(attribute(property, "Float")?.parse().ok()?)?),
-        )),
-        "App::PropertyAngle" => Some(NativeOption::Angle(Dimension::Literal(Angle::new(
-            attribute(property, "Float")?
-                .parse::<f64>()
-                .ok()?
-                .to_radians(),
-        )?))),
-        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
-            real(attribute(property, "Float")?)
-        }
-        "App::PropertyString" | "App::PropertyFont" | "App::PropertyUUID"
-            if property.name != "Symbol" =>
-        {
-            let tag = property.values().first()?.tag.as_str();
-            text_option(attribute(property, tag)?)
-        }
-        "App::PropertyFile" | "App::PropertyPath" => {
-            let tag = property.values().first()?.tag.as_str();
-            text_option(attribute(property, tag)?)
-        }
-        "App::PropertyVector" | "App::PropertyDirection" => {
-            let vector = vector_value(property.values().first()?)?;
-            let [x, y, z] = vector.get();
-            FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
-        }
-        "App::PropertyPosition" => {
-            point(vector_value(property.values().first()?)?).map(NativeOption::Point)
-        }
-        "App::PropertyColor" => {
-            let value = property.values().first()?;
-            integer(value.attributes.get("value")?)
-        }
-        "App::PropertyStringList" => items("String", &text_option),
-        "App::PropertyIntegerList" => items("I", &integer),
-        _ => None,
     }
 }
 
@@ -995,45 +778,4 @@ fn geometry_loss(runtime: &str) -> Option<FreecadLossCode> {
         }
         _ => None,
     }
-}
-
-/// What an annotation object loses. Its stored properties and links are on
-/// its semantic annotation; an image has none, so the loss names the object.
-fn annotation_losses(
-    record: &DrawingRecord,
-    owned: &[&PropertyRecord],
-) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = match record.kind.as_str() {
-        "TechDraw::DrawViewImage" | "TechDraw::DrawViewImagePython" => {
-            vec![FreecadLossCode::DrawingFactUnstated.note(format!(
-                "{} {} is a picture on a page, which no record states",
-                record.kind.as_str(),
-                record.object
-            ))]
-        }
-        "TechDraw::DrawViewAnnotation"
-        | "TechDraw::DrawViewAnnotationPython"
-        | "TechDraw::DrawRichAnno"
-        | "TechDraw::DrawRichAnnoPython"
-        | "TechDraw::DrawViewDimension"
-        | "TechDraw::DrawViewDimExtent"
-        | "TechDraw::LandmarkDimension"
-        | "TechDraw::DrawViewBalloon" => {
-            vec![FreecadLossCode::DrawingStyleNotTransferred.note(format!(
-                "{}: untyped font properties, alignment, colour, line spacing, rich text, captions and dimension presentation remain native",
-                record.object
-            ))]
-        }
-        _ => Vec::new(),
-    };
-    if sole_named_property("drawing", owned, "Caption")?
-        .and_then(|property| attribute(property, "String"))
-        .is_some_and(|text| !text.is_empty())
-    {
-        losses.push(FreecadLossCode::CaptionNotTransferred.note(format!(
-            "{}: caption has no normalized page position or physical style; text remains native",
-            record.object
-        )));
-    }
-    Ok(losses)
 }

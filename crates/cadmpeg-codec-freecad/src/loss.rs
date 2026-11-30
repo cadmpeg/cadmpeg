@@ -34,12 +34,8 @@ pub(crate) enum FreecadLossCode {
     ViewGeometryNotStored,
     /// The view family has no admitted projected geometry.
     ViewGeometryNotTransferred,
-    /// An exact dimension value has no admitted page reference anchors.
-    DimensionAnchorsNotTransferred,
     /// Drawing appearance has no complete physical style.
     DrawingStyleNotTransferred,
-    /// Caption text has no normalized page position.
-    CaptionNotTransferred,
     /// A stored drawing fact has no member of the drawing record.
     DrawingFactUnstated,
     /// Persisted drawing content remains native.
@@ -55,11 +51,7 @@ pub(crate) enum FreecadLossCode {
     /// Persisted drawing content remains native.
     DrawingGeometryFormatNotTransferred,
     /// Persisted drawing content remains native.
-    DrawingDimensionKindNotTransferred,
-    /// Persisted drawing content remains native.
     DrawingDimensionGeometryNotTransferred,
-    /// Persisted drawing content remains native.
-    DrawingDimensionToleranceNotTransferred,
     /// A mesh use has no complete neutral placement path.
     MeshPlacementNotTransferred,
     /// Mesh occurrence expansion reached its input-scaled local work cap.
@@ -213,9 +205,7 @@ impl FreecadLossCode {
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
-            Self::DimensionAnchorsNotTransferred => "annotation.dimension-anchors-not-transferred",
             Self::DrawingStyleNotTransferred => "drawing.style-not-transferred",
-            Self::CaptionNotTransferred => "drawing.caption-not-transferred",
             Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::DrawingSheetNotTransferred => "drawing.sheet-not-transferred",
             Self::DrawingTitleBlockNotTransferred => "drawing.title-block-not-transferred",
@@ -223,12 +213,8 @@ impl FreecadLossCode {
             Self::DrawingCosmeticVertexNotTransferred => "drawing.cosmetic-vertex-not-transferred",
             Self::DrawingCenterLineNotTransferred => "drawing.center-line-not-transferred",
             Self::DrawingGeometryFormatNotTransferred => "drawing.geometry-format-not-transferred",
-            Self::DrawingDimensionKindNotTransferred => "drawing.dimension-kind-not-transferred",
             Self::DrawingDimensionGeometryNotTransferred => {
                 "drawing.dimension-geometry-not-transferred"
-            }
-            Self::DrawingDimensionToleranceNotTransferred => {
-                "drawing.dimension-tolerance-not-transferred"
             }
             Self::MeshPlacementNotTransferred => "geometry.mesh-placement-not-transferred",
             Self::MeshPlacementBounded => "geometry.mesh-placement-bounded",
@@ -317,9 +303,7 @@ impl FreecadLossCode {
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
             | Self::ViewGeometryNotTransferred
-            | Self::DimensionAnchorsNotTransferred
             | Self::DrawingStyleNotTransferred
-            | Self::CaptionNotTransferred
             | Self::DrawingFactUnstated
             | Self::DrawingSheetNotTransferred
             | Self::DrawingTitleBlockNotTransferred
@@ -327,9 +311,7 @@ impl FreecadLossCode {
             | Self::DrawingCosmeticVertexNotTransferred
             | Self::DrawingCenterLineNotTransferred
             | Self::DrawingGeometryFormatNotTransferred
-            | Self::DrawingDimensionKindNotTransferred
             | Self::DrawingDimensionGeometryNotTransferred
-            | Self::DrawingDimensionToleranceNotTransferred
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchProfileMatchingBounded
@@ -386,9 +368,7 @@ impl FreecadLossCode {
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
             | Self::ViewGeometryNotTransferred
-            | Self::DimensionAnchorsNotTransferred
             | Self::DrawingStyleNotTransferred
-            | Self::CaptionNotTransferred
             | Self::DrawingFactUnstated
             | Self::DrawingSheetNotTransferred
             | Self::DrawingTitleBlockNotTransferred
@@ -396,9 +376,7 @@ impl FreecadLossCode {
             | Self::DrawingCosmeticVertexNotTransferred
             | Self::DrawingCenterLineNotTransferred
             | Self::DrawingGeometryFormatNotTransferred
-            | Self::DrawingDimensionKindNotTransferred
             | Self::DrawingDimensionGeometryNotTransferred
-            | Self::DrawingDimensionToleranceNotTransferred
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
             Self::FeatureCyclicHistory
@@ -507,9 +485,7 @@ mod tests {
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",
-                "annotation.dimension-anchors-not-transferred",
                 "drawing.style-not-transferred",
-                "drawing.caption-not-transferred",
                 "drawing.fact-unstated",
                 "drawing.sheet-not-transferred",
                 "drawing.title-block-not-transferred",
@@ -517,9 +493,7 @@ mod tests {
                 "drawing.cosmetic-vertex-not-transferred",
                 "drawing.center-line-not-transferred",
                 "drawing.geometry-format-not-transferred",
-                "drawing.dimension-kind-not-transferred",
                 "drawing.dimension-geometry-not-transferred",
-                "drawing.dimension-tolerance-not-transferred",
                 "geometry.mesh-placement-not-transferred",
                 "geometry.mesh-placement-bounded",
                 "metadata.persistence-payload-unresolved",

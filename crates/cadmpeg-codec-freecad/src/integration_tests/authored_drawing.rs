@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::FcstdCodec;
 use cadmpeg_ir::drawings::{DrawingCurveGeometry, DrawingDefinition};
-use cadmpeg_ir::semantic_annotations::{
-    AnnotationDimensionKind as DimensionKind, SemanticAnnotationKind,
-};
+use cadmpeg_ir::pmi::{Placement, PmiDimensionKind, PresentationForm};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 const LENGTH_TOLERANCE: f64 = 1.0e-12;
@@ -37,9 +35,8 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
     let [x, y] = placed.position.unwrap().get();
     assert!((x - 105.0).abs() < LENGTH_TOLERANCE);
     assert!((y - 148.5).abs() < LENGTH_TOLERANCE);
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code.local_code() == "drawing.fact-unstated"
-            && loss.message.contains("the listed Dimension, Note, Symbol")
+    assert!(!decoded.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "drawing.fact-unstated" && loss.message.contains("the listed")
     }));
     let template = drawing("Template");
     let DrawingDefinition::Template(stated) = &template.definition else {
@@ -107,34 +104,40 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
         &shown.entity,
         cadmpeg_ir::pmi::PmiTarget::Feature { feature } if feature == &model_box.id
     )));
-    let dim = model
-        .semantic_annotations
-        .iter()
-        .find(|a| a.object.as_str().ends_with("#Dimension"))
-        .unwrap();
-    assert_eq!(dim.kind, SemanticAnnotationKind::Dimension);
-    assert!(matches!(dim.dimension_kind, Some(DimensionKind::Distance)));
-    assert_eq!(dim.format.as_deref(), Some("%.2w"));
+    let (measured, dimension) = crate::test_support::dimension(decoded.ir(), "Dimension");
+    assert_eq!(dimension.dimension, PmiDimensionKind::Linear);
+    let view_id = drawing("View").id.clone();
+    assert!(matches!(
+        &measured.targets.as_slice(),
+        [target] if matches!(
+            &target.entity,
+            cadmpeg_ir::pmi::PmiTarget::ViewElement { view, element: Some(_) } if *view == view_id
+        )
+    ));
+    let (_, shown) = crate::test_support::presentation(decoded.ir(), "Dimension");
     assert_eq!(
-        dim.references["References2D"][0].native_text(),
-        Some("View.Edge1")
+        shown.placement,
+        Some(Placement::Drawing {
+            on: view_id,
+            at: cadmpeg_ir::units::FiniteVector::new([80.0, 125.0]),
+            rotation: None,
+        })
     );
+    let Some(PresentationForm::Dimension(display)) = &shown.form else {
+        panic!("dimension display")
+    };
+    assert_eq!(display.number_format.as_ref().unwrap().decimals, Some(2));
+    let (_, note) = crate::test_support::presentation(decoded.ir(), "Note");
+    assert_eq!(note.form, Some(PresentationForm::Note));
+    assert_eq!(note.text.as_deref(), Some("CC0 INSPECTION NOTE"));
     assert_eq!(
-        dim.references["References2D"][0].target,
-        cadmpeg_ir::ReferenceTarget::Drawing {
-            drawing: drawing("View").id.clone(),
-            part: Some(cadmpeg_ir::references::DrawingPart::Unread),
-        }
+        note.placement,
+        Some(Placement::Drawing {
+            on: drawing("Page").id.clone(),
+            at: cadmpeg_ir::units::FiniteVector::new([105.0, 148.5]),
+            rotation: cadmpeg_ir::scalar::Angle::new(0.0),
+        })
     );
-    assert!(dim.position.is_none());
-    let note = model
-        .semantic_annotations
-        .iter()
-        .find(|a| a.object.as_str().ends_with("#Note"))
-        .unwrap();
-    assert_eq!(note.kind, SemanticAnnotationKind::Text);
-    assert_eq!(note.text, ["CC0 INSPECTION NOTE"]);
-    assert!(note.position.is_none());
     let properties = decoded
         .ir()
         .native
