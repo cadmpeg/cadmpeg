@@ -194,7 +194,9 @@ fn chamfer(
             else {
                 return None;
             };
-            if groups[0].spec != group.spec || record.parameters.len() != 2 {
+            if !matches!(groups[0].spec, ChamferSpec::TwoDistances { .. })
+                || record.parameters.len() != 2
+            {
                 return None;
             }
             let names = if record.parameters.contains_key("Distance1")
@@ -206,14 +208,18 @@ fn chamfer(
             } else {
                 return None;
             };
-            for (name, value) in [(names[0], first), (names[1], second)] {
-                let parsed = record.parameters.get(name).and_then(|text| {
-                    crate::history::literals::parse_positive_dimension_length_mm(text)
-                })?;
-                if parsed != value {
-                    return None;
-                }
-            }
+            // The record carries the dimension's display text, which a part
+            // may round or state in another unit. A parameter is bound only
+            // where that text restates the stored value exactly.
+            let restates = |name: &str, value| {
+                record
+                    .parameters
+                    .get(name)
+                    .and_then(|text| {
+                        crate::history::literals::parse_positive_dimension_length_mm(text)
+                    })
+                    .is_some_and(|parsed| parsed == value)
+            };
             for (name, key, value) in [
                 (
                     names[0],
@@ -226,7 +232,10 @@ fn chamfer(
                     second,
                 ),
             ] {
-                let id = context.entries.owned(&feature.id, name).cloned();
+                let id = restates(name, value)
+                    .then(|| context.entries.owned(&feature.id, name))
+                    .flatten()
+                    .cloned();
                 if let Some(id) = &id {
                     bound.insert(id.clone(), Quantity::LENGTH);
                 }
@@ -247,7 +256,9 @@ fn chamfer(
             else {
                 return None;
             };
-            if groups[0].spec != group.spec || record.parameters.len() != 2 {
+            if !matches!(groups[0].spec, ChamferSpec::DistanceAngle { .. })
+                || record.parameters.len() != 2
+            {
                 return None;
             }
             let names = if record.parameters.contains_key("Distance")
@@ -259,18 +270,27 @@ fn chamfer(
             } else {
                 return None;
             };
-            let parsed_distance = record.parameters.get(names[0]).and_then(|text| {
-                crate::history::literals::parse_positive_dimension_length_mm(text)
-            })?;
-            let parsed_angle = record
+            // The record carries the dimension's display text, which a part
+            // may round or state in another unit. A parameter is bound only
+            // where that text restates the stored value exactly.
+            let distance_restated = record
+                .parameters
+                .get(names[0])
+                .and_then(|text| crate::history::literals::parse_positive_dimension_length_mm(text))
+                .is_some_and(|parsed| parsed == distance);
+            let angle_restated = record
                 .parameters
                 .get(names[1])
-                .and_then(|text| crate::history::literals::parse_bounded_angle_rad(text))?;
-            if parsed_distance != distance || parsed_angle != angle {
-                return None;
-            }
-            let distance_id = context.entries.owned(&feature.id, names[0]).cloned();
-            let angle_id = context.entries.owned(&feature.id, names[1]).cloned();
+                .and_then(|text| crate::history::literals::parse_bounded_angle_rad(text))
+                .is_some_and(|parsed| parsed == angle);
+            let distance_id = distance_restated
+                .then(|| context.entries.owned(&feature.id, names[0]))
+                .flatten()
+                .cloned();
+            let angle_id = angle_restated
+                .then(|| context.entries.owned(&feature.id, names[1]))
+                .flatten()
+                .cloned();
             if let Some(id) = &distance_id {
                 bound.insert(id.clone(), Quantity::LENGTH);
             }
