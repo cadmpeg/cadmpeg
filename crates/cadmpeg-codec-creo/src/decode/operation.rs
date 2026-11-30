@@ -288,6 +288,8 @@ pub(super) enum HelixAxis {
     Placed {
         origin: FinitePoint3,
         direction: FeatureDirection3,
+        /// The direction from which the start angle is measured.
+        reference: FeatureDirection3,
         radius: PositiveLength,
         pitch: NonZeroLength,
     },
@@ -313,6 +315,8 @@ pub(super) enum TreeNode {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Operation {
     Sketch(Option<SketchId>),
+    /// A section no feature lists. Its record is for the arena copy alone.
+    Section(SketchId),
     DatumPlane(Option<PlaneFrame>),
     CoordinateSystem(Option<CoordinateFrame>),
     /// A feature that geometry names and no row lists.
@@ -340,6 +344,8 @@ pub(super) enum Operation {
     Helix(Helix),
     /// A curve relation that states no curve of a known kind.
     CurveEquation {
+        /// The frame the relation's coordinates are in.
+        frame: Option<CoordinateFrame>,
         entity_id: u32,
         assignments: usize,
     },
@@ -360,7 +366,10 @@ impl Operation {
         };
         match &mut stored {
             Self::DatumPlane(Some(frame)) => scale_finite_point3(&mut frame.origin, scale)?,
-            Self::CoordinateSystem(Some(frame)) => scale_finite_point3(&mut frame.origin, scale)?,
+            Self::CoordinateSystem(Some(frame))
+            | Self::CurveEquation {
+                frame: Some(frame), ..
+            } => scale_finite_point3(&mut frame.origin, scale)?,
             Self::Extrude(extrude) => match &mut extrude.extent {
                 Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
                     scale_nonzero_length(length, scale)?;
@@ -432,6 +441,7 @@ impl Operation {
                 }
             },
             Self::Sketch(_)
+            | Self::Section(_)
             | Self::DatumPlane(None)
             | Self::CoordinateSystem(None)
             | Self::StoredGeometry

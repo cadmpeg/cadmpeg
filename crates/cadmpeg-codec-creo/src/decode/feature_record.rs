@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A feature of the model, as the decoder reads it from the rows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
@@ -11,6 +11,7 @@ use cadmpeg_ir::ids::BodyId;
 
 use super::feature_history::outputs::insert_feature_source_property;
 use super::operation::Operation;
+use crate::feature::schema::SchemaClass;
 
 /// A value a feature's rows store.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,8 +20,33 @@ pub(super) enum RowValue {
     Integer(u32),
     Integers(Vec<u32>),
     Reals(Vec<f64>),
-    Entity { id: u32, terminated: bool },
+    Entity {
+        id: u32,
+        terminated: bool,
+    },
     Text(String),
+    /// A revolution through a full turn.
+    FullTurn,
+    /// The entities a table of the feature generates from its section.
+    Generated(Vec<GeneratedEntity>),
+}
+
+/// An entity a feature generates from an entity of its section, with the
+/// class of its table entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct GeneratedEntity {
+    pub(super) entity: u32,
+    pub(super) source: u32,
+    pub(super) class: u32,
+}
+
+/// The schema class the rows give a feature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RowClass {
+    Unstated,
+    One(SchemaClass),
+    /// Rows that state classes which establish none.
+    Several(BTreeSet<SchemaClass>),
 }
 
 impl std::fmt::Display for RowValue {
@@ -48,6 +74,14 @@ impl std::fmt::Display for RowValue {
                 if *terminated { ":terminated" } else { "" }
             ),
             Self::Text(text) => formatter.write_str(text),
+            Self::FullTurn => formatter.write_str("full_turn"),
+            Self::Generated(entities) => list(
+                formatter,
+                &entities
+                    .iter()
+                    .map(|generated| generated.entity)
+                    .collect::<Vec<_>>(),
+            ),
         }
     }
 }
@@ -66,6 +100,12 @@ pub(super) struct FeatureRecord {
     /// The name the file stores.
     pub(super) name: Option<String>,
     pub(super) operation: Operation,
+    pub(super) class: RowClass,
+    /// The family in the display name the file stores for the operation.
+    pub(super) family: Option<String>,
+    /// Whether the rows hold choices of the feature, whose meaning the decoder
+    /// does not read.
+    pub(super) choices: bool,
     /// The values of the rows that name the feature, in row order.
     pub(super) parameters: Vec<RowParameter>,
     /// The features the rows state that the feature builds on.
@@ -98,6 +138,9 @@ impl FeatureRecord {
             id,
             name: None,
             operation,
+            class: RowClass::Unstated,
+            family: None,
+            choices: false,
             parameters: Vec::new(),
             dependencies: Vec::new(),
             outputs: Vec::new(),
@@ -151,13 +194,30 @@ fn parameter_texts<'a>(
 ) -> BTreeMap<String, String> {
     let mut texts = BTreeMap::new();
     for RowParameter { name, value } in parameters {
-        let mut key = name.clone();
-        let mut occurrence = 2usize;
-        while texts.contains_key(&key) {
-            key = format!("{name}#{occurrence}");
-            occurrence += 1;
+        let mut add = |name: &str, text: String| {
+            let mut key = name.to_owned();
+            let mut occurrence = 2usize;
+            while texts.contains_key(&key) {
+                key = format!("{name}#{occurrence}");
+                occurrence += 1;
+            }
+            texts.insert(key, text);
+        };
+        if let RowValue::Generated(entities) = value {
+            for generated in entities {
+                let entity = format!("generated_entity.{}", generated.entity);
+                add(
+                    &format!("{entity}.source_section_entity_id"),
+                    generated.source.to_string(),
+                );
+                add(
+                    &format!("{entity}.entry_class"),
+                    generated.class.to_string(),
+                );
+            }
+        } else {
+            add(name, value.to_string());
         }
-        texts.insert(key, value.to_string());
     }
     texts
 }
