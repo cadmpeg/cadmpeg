@@ -180,21 +180,6 @@ impl FeatureProjection {
         }
         Ok(())
     }
-
-    pub(super) fn into_model(
-        self,
-    ) -> Result<
-        (
-            cadmpeg_ir::document::Model,
-            Vec<cadmpeg_ir::report::loss::LossNote>,
-        ),
-        CodecError,
-    > {
-        let mut model = cadmpeg_ir::document::Model::default();
-        let mut losses = Vec::new();
-        self.install(&mut model, &mut losses)?;
-        Ok((model, losses))
-    }
 }
 
 struct FeatureOrdinal(Option<u64>);

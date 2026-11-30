@@ -215,18 +215,6 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
             .feature_states
             .get(&feature_id)
     );
-
-    let mut edited = decoded.ir().clone();
-    let replacement = edited.model.configurations[0].feature_states[&feature_id].clone();
-    edited.model.configurations[1]
-        .feature_states
-        .insert(feature_id, replacement);
-    let error =
-        crate::test_support::plan_inherited_write_declined(&edited, decoded.source_fidelity());
-    assert!(
-        error.contains("configuration design-state edit has no complete native lane encoding"),
-        "unexpected error: {error}"
-    );
 }
 
 #[test]

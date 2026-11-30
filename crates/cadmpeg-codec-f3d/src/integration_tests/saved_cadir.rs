@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A design saved as CADIR JSON, read back with its decode sidecar, edited,
-//! and written as F3D: the output is the one the document that holds its
-//! history arenas writes with the same edit.
+//! and written as F3D: the output is the one the decode writes with the same
+//! edit.
 
 use std::io::Cursor;
 use std::num::NonZeroI8;
@@ -10,19 +10,23 @@ use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::edit::Literal;
-use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::parameters::ParameterValue as HistoryValue;
 use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
 
-use crate::loss::F3dLossCode;
-use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
-use crate::test_support::zip_fixture::{f3d_with_smbh_and_manifest_version, with_manifest_version};
+use crate::test_support::smbh_geometry_fixture::{
+    synthetic_geometry_smbh, synthetic_geometry_with_history_smbh,
+};
+use crate::test_support::zip_fixture::{
+    f3d_with_smbh_and_manifest_version, f3d_with_smbh_and_protein, with_manifest_version,
+};
 use crate::F3dCodec;
 
 const SOURCE: &[u8] = include_bytes!("../../../../corpus/f3d/region_A.f3d");
@@ -37,15 +41,6 @@ fn saved(ir: &CadIr) -> CadIr {
     let read = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
     assert!(!read.model.omitted_arenas_held());
     read
-}
-
-/// The read-back document of `decoded` holding the history arenas of its
-/// decode.
-fn held(decoded: &DecodeResult) -> CadIr {
-    let mut held = saved(decoded.ir());
-    held.model.adopt_omitted_arenas(&decoded.ir().model);
-    assert!(held.model.omitted_arenas_held());
-    held
 }
 
 fn write(ir: &CadIr, decoded: &DecodeResult) -> (Vec<u8>, ExportReport) {
@@ -91,24 +86,17 @@ fn a_saved_design_writes_an_edited_dimension_as_its_decode_does() {
         .expect("editor")
         .set_dimension(&id, millimetres(3.0))
         .expect("edit");
-    let mut held = held(&decoded);
-    held.edit(&cadmpeg_ir::report::strictness::Strictness::default())
+    let mut direct = decoded.ir().clone();
+    direct
+        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
         .expect("editor")
         .set_dimension(&id, millimetres(3.0))
         .expect("edit");
-    let history = held
-        .model
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == id)
-        .expect("history parameter");
-    history.expression = "3 mm".into();
-    history.value = Some(HistoryValue::Length(Length::new(3.0).expect("length")));
 
     let (from_saved, report) = write(&read, &decoded);
-    let (from_held, held_report) = write(&held, &decoded);
-    assert_eq!(from_saved, from_held);
-    assert_eq!(report.losses, held_report.losses);
+    let (from_decode, direct_report) = write(&direct, &decoded);
+    assert_eq!(from_saved, from_decode);
+    assert_eq!(report.losses, direct_report.losses);
     let written = decode(&from_saved);
     let d1 = written
         .ir()
@@ -127,10 +115,7 @@ fn a_saved_design_writes_an_edited_dimension_as_its_decode_does() {
 
 #[test]
 fn a_saved_design_patches_an_edited_point() {
-    let source = crate::test_support::zip_fixture::f3d_with_smbh_and_manifest_version(
-        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        "3-3-0-0",
-    );
+    let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
     let decoded = decode(&source);
     let moved = |ir: &mut CadIr| {
         let at = ir.geometry.points[0].position().get();
@@ -140,8 +125,8 @@ fn a_saved_design_patches_an_edited_point() {
     };
     let mut read = saved(decoded.ir());
     moved(&mut read);
-    let mut held = held(&decoded);
-    moved(&mut held);
+    let mut direct = decoded.ir().clone();
+    moved(&mut direct);
 
     let (from_saved, report) = write(&read, &decoded);
     assert!(
@@ -149,18 +134,18 @@ fn a_saved_design_patches_an_edited_point() {
         "{:?}",
         report.losses
     );
-    assert_eq!(from_saved, write(&held, &decoded).0);
+    assert_eq!(from_saved, write(&direct, &decoded).0);
+    assert_eq!(
+        decode(&from_saved).ir().geometry.points,
+        read.geometry.points
+    );
 }
 
-/// The patch of a design read from CADIR compares it with the archive the
-/// restore decoded: the write reads the archive once, so an input ceiling
+/// The patch of a geometry edit reads the archive once, so an input ceiling
 /// that admits one decode of it admits the write.
 #[test]
-fn a_saved_design_patches_from_the_archive_its_restore_read() {
-    let source = crate::test_support::zip_fixture::f3d_with_smbh_and_manifest_version(
-        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        "3-3-0-0",
-    );
+fn a_saved_design_patches_from_one_read_of_the_archive() {
+    let source = f3d_with_smbh_and_manifest_version(&synthetic_geometry_smbh(), "3-3-0-0");
     let decoded = decode(&source);
     let mut read = saved(decoded.ir());
     let at = read.geometry.points[0].position().get();
@@ -185,7 +170,7 @@ fn a_saved_design_patches_from_the_archive_its_restore_read() {
 }
 
 #[test]
-fn a_design_edit_the_history_cannot_state_is_named() {
+fn a_design_edit_with_no_byte_patch_is_named_and_synthesized() {
     let decoded = decode(SOURCE);
     let id = parameter(decoded.ir(), "d1");
     let mut read = saved(decoded.ir());
@@ -198,21 +183,10 @@ fn a_design_edit_the_history_cannot_state_is_named() {
 
     let (_, report) = write(&read, &decoded);
     let comment = format!("design.parameters[{id}].comment");
+    let cause = report.synthesis_cause().map(ToString::to_string);
     assert!(
-        report.notes.iter().any(|note| note.contains(&comment)),
-        "{:?}",
-        report.notes
-    );
-    assert!(
-        report.synthesis_cause().is_some(),
-        "{:#?}",
-        report.write_path()
-    );
-    assert_eq!(
-        charged(&report, F3dLossCode::WriterHistoryUnrestored).len(),
-        1,
-        "{:#?}",
-        report.losses
+        cause.as_ref().is_some_and(|cause| cause.contains(&comment)),
+        "{cause:?}"
     );
 }
 
@@ -254,16 +228,6 @@ fn undecodable(decoded: &DecodeResult) -> SourceFidelity {
     fidelity
 }
 
-/// The losses of `report` with `code`.
-fn charged(report: &ExportReport, code: F3dLossCode) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
 /// The value of `d1` in the file `bytes`.
 fn d1(bytes: &[u8]) -> Option<ParameterValue> {
     decode(bytes)
@@ -293,80 +257,46 @@ fn three_millimetres() -> ParameterValue {
 }
 
 /// A saved design whose retained archive does not decode is written from its
-/// `design` records, and the restore charges the failure once, where the
-/// target patches the archive and on a catalog row. Where the target patches
-/// the archive, the synthesis cause states why the patch did not run, the
-/// arenas the document lacks, and not the decode failure the loss states.
+/// `design` records, and the synthesis cause states the decode failure.
 #[test]
-fn a_retained_archive_that_does_not_decode_is_charged_once() {
+fn a_retained_archive_that_does_not_decode_declines_the_patch() {
     let decoded = decode(SOURCE);
     let (bytes, report) = write_to(
         &with_d1_edited(&decoded),
         &undecodable(&decoded),
         TargetRequest::Unnamed,
     );
-    let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason: declined }) =
-        report.synthesis_cause()
-    else {
-        panic!("a synthesis cause: {:#?}", report.write_path());
-    };
-    let unrestored = charged(&report, F3dLossCode::WriterHistoryUnrestored);
-    let [unrestored] = unrestored.as_slice() else {
-        panic!("one unrestored charge: {:#?}", report.losses);
-    };
-    let failure = unrestored
-        .split_once("archive (")
-        .and_then(|(_, rest)| rest.rsplit_once("); the file"))
-        .map(|(failure, _)| failure)
-        .expect("the charge states the decode failure");
-    assert!(!declined.contains(failure), "{declined}");
-    assert!(declined.contains("read from CADIR"), "{declined}");
-    assert_eq!(d1(&bytes), Some(three_millimetres()));
-
-    let decoded = decode(&off_catalog_source());
-    let (bytes, report) = write_to(
-        &with_d1_edited(&decoded),
-        &undecodable(&decoded),
-        TargetRequest::Explicit(CATALOG_ROW),
-    );
-    assert!(matches!(report.write_path(), WritePath::Synthesized { .. }));
-    assert_eq!(
-        charged(&report, F3dLossCode::WriterHistoryUnrestored).len(),
-        1,
+    assert!(
+        matches!(
+            report.synthesis_cause(),
+            Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { .. })
+        ),
         "{:#?}",
-        report.losses
+        report.write_path()
     );
     assert_eq!(d1(&bytes), Some(three_millimetres()));
 }
 
-/// A design edit that the history arenas cannot state is charged on a
-/// catalog row, where no patch is tried.
+/// An edited design written to a catalog row other than its source's dialect
+/// is generated from the same `design` records on both routes.
 #[test]
-fn a_design_edit_the_history_cannot_state_is_charged_on_a_catalog_row() {
+fn an_edited_dimension_synthesizes_the_same_file_from_the_decode_and_from_cadir() {
     let decoded = decode(&off_catalog_source());
-    let id = parameter(decoded.ir(), "d1");
-    let mut read = saved(decoded.ir());
-    read.design
-        .parameters
-        .iter_mut()
-        .find(|parameter| parameter.id == id)
-        .expect("design parameter")
-        .comment = Some("edited".into());
-
-    let (_, report) = write_to(
-        &read,
-        decoded.source_fidelity(),
-        TargetRequest::Explicit(CATALOG_ROW),
+    let read = with_d1_edited(&decoded);
+    let mut direct = decoded.ir().clone();
+    direct.design = read.design.clone();
+    let request = TargetRequest::Explicit(CATALOG_ROW);
+    let (bytes, report) = write_to(&read, decoded.source_fidelity(), request);
+    assert!(matches!(report.write_path(), WritePath::Synthesized { .. }));
+    assert_eq!(
+        bytes,
+        write_to(&direct, decoded.source_fidelity(), request).0
     );
-    let comment = format!("design.parameters[{id}].comment");
-    let unrestored = charged(&report, F3dLossCode::WriterHistoryUnrestored);
-    assert_eq!(unrestored.len(), 1, "{:#?}", report.losses);
-    assert!(unrestored[0].contains(&comment), "{unrestored:?}");
+    assert_eq!(d1(&bytes), Some(three_millimetres()));
 }
 
 /// A saved design written to a catalog row other than its source's dialect
-/// is generated from the restored history arenas, as the document that holds
-/// them is.
+/// is generated as its decode is.
 #[test]
 fn a_saved_design_synthesizes_as_its_decode_does() {
     let decoded = decode(&f3d_with_smbh_and_manifest_version(
@@ -388,8 +318,187 @@ fn a_saved_design_synthesizes_as_its_decode_does() {
         let report = plan.write_to(&mut bytes).expect("write");
         (bytes, report.losses, report.notes)
     };
-    assert_eq!(
-        synthesized(&saved(decoded.ir())),
-        synthesized(&held(&decoded))
-    );
+    assert_eq!(synthesized(&saved(decoded.ir())), synthesized(decoded.ir()));
+}
+
+/// Whether a document, the first, states the edit of the second.
+type Stated = Box<dyn Fn(&CadIr, &CadIr) -> bool>;
+
+/// An edit's name, the decode it edits, the edit, and what it states.
+type Arm<'a> = (
+    &'a str,
+    &'a DecodeResult,
+    Box<dyn Fn(&mut CadIr) + 'a>,
+    Stated,
+);
+
+/// Each edit that the patch writes gives the same file from the decode, from
+/// its CADIR JSON, and from the CADIR JSON of the edited decode, and the file
+/// reads back with the edit.
+#[test]
+fn each_patched_edit_writes_the_same_file_from_the_decode_and_from_cadir() {
+    use super::configuration_wire as wire;
+
+    let (configured, fixture) = wire::fixture(true);
+    let width = &fixture.width;
+    let parameter = |ir: &mut CadIr, edit: &dyn Fn(&mut DesignParameter)| {
+        edit(
+            ir.design
+                .parameters
+                .iter_mut()
+                .find(|parameter| parameter.id == *width)
+                .expect("the length parameter"),
+        );
+    };
+    let (plain, _) = wire::fixture(false);
+    let solid = decode(SOURCE);
+    let carriers = decode(&f3d_with_smbh_and_protein(&synthetic_geometry_smbh()));
+    let expression = wire::length_override(15.5)
+        .expression
+        .map(ParameterDefinition::Expression)
+        .expect("an expression");
+    let value = wire::length_override(15.5).value;
+    let held = |id: &ParameterId, ir: &CadIr| {
+        ir.design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == *id)
+            .cloned()
+            .expect("the length parameter")
+    };
+    let arms: Vec<Arm<'_>> = vec![
+        (
+            "parameter expression",
+            &plain,
+            Box::new(|ir| parameter(ir, &|own| own.definition = expression.clone())),
+            Box::new({
+                let id = width.clone();
+                move |read, stated| held(&id, read).definition == held(&id, stated).definition
+            }),
+        ),
+        (
+            "cached value",
+            &plain,
+            Box::new(|ir| parameter(ir, &|own| own.value.clone_from(&value))),
+            Box::new({
+                let id = width.clone();
+                move |read, stated| held(&id, read).value == held(&id, stated).value
+            }),
+        ),
+        (
+            "configuration cell",
+            &configured,
+            Box::new(|ir| {
+                wire::named_mut(ir, "B")
+                    .overrides
+                    .parameters
+                    .insert(width.clone(), wire::length_override(9.0));
+            }),
+            Box::new(|read, stated| {
+                wire::named(read, "B").overrides == wire::named(stated, "B").overrides
+            }),
+        ),
+        (
+            "point",
+            &carriers,
+            Box::new(|ir| {
+                // CADIR JSON holds the negative zero as zero.
+                let at = ir.geometry.points[0].position().get();
+                ir.geometry.points[0].set_position(
+                    FinitePoint3::new(Point3::new(at.x + 1.0, at.y, -0.0)).expect("finite"),
+                );
+            }),
+            Box::new(|read, stated| read.geometry.points == stated.geometry.points),
+        ),
+        (
+            "curve geometry",
+            &solid,
+            Box::new(|ir| {
+                let line = ir
+                    .geometry
+                    .curves
+                    .iter_mut()
+                    .find_map(|curve| match &mut curve.geometry {
+                        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => Some(line),
+                        _ => None,
+                    })
+                    .expect("a line");
+                let origin = line.origin().get();
+                *line = LineCurve::try_new(
+                    Point3::new(origin.x, origin.y + 2.0, origin.z),
+                    *line.direction().as_raw(),
+                )
+                .expect("a line");
+            }),
+            Box::new(|read, stated| read.geometry.curves == stated.geometry.curves),
+        ),
+        (
+            "appearance",
+            &carriers,
+            Box::new(|ir| {
+                ir.model.appearances[0].base_color =
+                    Some(cadmpeg_ir::topology::Color::new(0.2, 0.3, 0.4, 1.0).expect("a color"));
+            }),
+            Box::new(|read, stated| read.model.appearances == stated.model.appearances),
+        ),
+    ];
+    for (name, decoded, edit, stated) in arms {
+        let mut direct = decoded.ir().clone();
+        edit(&mut direct);
+        let mut read = saved(decoded.ir());
+        edit(&mut read);
+        assert!(
+            !stated(decoded.ir(), &direct),
+            "{name}: the edit changes nothing"
+        );
+        let (from_decode, report) = write(&direct, decoded);
+        let (from_saved, saved_report) = write(&read, decoded);
+        let (from_edited, edited_report) = write(&saved(&direct), decoded);
+        for report in [&report, &saved_report, &edited_report] {
+            assert!(
+                matches!(report.write_path(), WritePath::Patched { .. }),
+                "{name}: {:?}",
+                report.synthesis_cause().map(ToString::to_string)
+            );
+        }
+        assert!(from_decode == from_saved, "{name}: the saved decode");
+        assert!(from_decode == from_edited, "{name}: the saved edit");
+        assert_eq!(report.losses, saved_report.losses, "{name}");
+        assert_eq!(report.losses, edited_report.losses, "{name}");
+        assert!(
+            stated(decode(&from_saved).ir(), &direct),
+            "{name} does not read back: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
+fn an_active_row_edit_patches_the_same_file_and_is_named_once() {
+    use super::configuration_wire as wire;
+
+    let (decoded, _) = wire::fixture(true);
+    let activate = |ir: &mut CadIr| {
+        let row = wire::named(ir, "B").id.clone();
+        for scope in &mut ir.design.scopes {
+            scope.active_configuration = Some(row.clone());
+        }
+    };
+    let mut direct = decoded.ir().clone();
+    activate(&mut direct);
+    let mut read = saved(decoded.ir());
+    activate(&mut read);
+    let (from_decode, report) = write(&direct, &decoded);
+    let (from_saved, saved_report) = write(&read, &decoded);
+    let (from_edited, edited_report) = write(&saved(&direct), &decoded);
+    assert!(from_decode == from_saved, "the saved decode");
+    assert!(from_decode == from_edited, "the saved edit");
+    assert_eq!(report.losses, saved_report.losses);
+    assert_eq!(report.losses, edited_report.losses);
+    let named = report
+        .losses
+        .iter()
+        .map(|loss| loss.message.matches(" active in place of ").count())
+        .sum::<usize>();
+    assert_eq!(named, 1, "{:#?}", report.losses);
 }
