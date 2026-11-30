@@ -30,21 +30,7 @@ pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Projected<Selecti
     })
 }
 
-pub(super) fn unread<O: MemberOrder>(native: Option<&str>) -> Projected<Selection<O>> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: native
-            .map(|text| {
-                vec![text.to_owned()]
-                    .try_into()
-                    .map_err(|_| "blank native selection")
-            })
-            .transpose()?,
-    })
-}
-
-pub(super) fn unread_empty<O: MemberOrder>() -> Selection<O> {
+pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
     Selection {
         at: Anchor::Input,
         picks: Picks::Unread,

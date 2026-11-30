@@ -9,7 +9,7 @@ use crate::records::feature::scope::{
 };
 use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks};
+use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::features::evaluation::HistoricalEdgeGeometry;
 use cadmpeg_ir::features::geometry::FinitePoint3;
@@ -297,10 +297,65 @@ fn one_fixed_radius_rounds_the_edge_group_and_the_edges_of_its_face_group() {
         .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
         .stated();
     assert!(unpaired.marked);
-    assert!(fillet(&unpaired)
+    let sizes = fillet(&unpaired)
         .sets
         .iter()
-        .all(|set| section(set).1.size.is_none()));
+        .map(|set| section(set).1.size.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(sizes, [Some(radius(5.0)), None, None]);
+}
+
+fn two_lanes() -> DesignParameterScope {
+    fixed_fillet(cadmpeg_core::json!({"groups": [
+        {"radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]},
+        {"radii": [0.7], "radius_record_indexes": [20], "radius_offsets": [8]}
+    ]}))
+}
+
+#[test]
+fn fixed_radii_without_a_group_are_sets_of_unread_edges() {
+    let stated = Document::new([two_lanes()]).stated();
+    assert!(stated.lost("the edges of a set"));
+    let held = fillet(&stated);
+    let sets = held.sets.iter().map(section).collect::<Vec<_>>();
+    assert!(sets
+        .iter()
+        .all(|(edges, _)| matches!(edges.picks, Picks::Unread)));
+    assert_eq!(
+        sets.iter()
+            .map(|(_, section)| section.size.clone())
+            .collect::<Vec<_>>(),
+        [Some(radius(5.0)), Some(radius(7.0))]
+    );
+}
+
+#[test]
+fn fixed_radii_are_not_paired_with_groups_by_their_order() {
+    let stated = Document::new([two_lanes()])
+        .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
+        .stated();
+    assert!(stated.marked && stated.lost("the size of a set"));
+    let sizes = fillet(&stated)
+        .sets
+        .iter()
+        .map(|set| {
+            let (edges, section) = section(set);
+            let edges = match &edges.picks {
+                Picks::Unread => Vec::new(),
+                _ => names(edges),
+            };
+            (edges, section.size.clone())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sizes,
+        [
+            (vec![], Some(radius(5.0))),
+            (vec![], Some(radius(7.0))),
+            (vec![101], None),
+            (vec![111], None)
+        ]
+    );
 }
 
 #[test]
@@ -484,6 +539,79 @@ fn a_face_group_takes_the_size_of_the_one_set() {
     assert_eq!(held.sets.len(), 2);
     assert_eq!(held.sets[0].size, held.sets[1].size);
     assert_eq!(seeds(&held.sets[1].edges), [111]);
+}
+
+/// The one term of `selection`: its rule, and whether it chains its edges.
+fn term<O: MemberOrder>(selection: &Selection<O>) -> (&SelectionRule, bool) {
+    let Picks::Rule { terms, .. } = &selection.picks else {
+        panic!("expected a rule")
+    };
+    let [term] = terms.as_slice() else {
+        panic!("expected one term")
+    };
+    let chained = matches!(term.propagation, Some(Propagation::Connected { .. }));
+    (&term.rule, chained)
+}
+
+#[test]
+fn a_tangent_chain_keeps_the_rule_of_the_picks_that_it_extends() {
+    let set = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    let chamfer_of = |group| {
+        Document::new([chamfer_scope(&cadmpeg_core::json!([bevel(200, 100, &set)]))])
+            .groups([group])
+            .owners([(20, 0.1)])
+            .stated()
+    };
+    let faces = chamfer_of(group(0, 100, &[101], DesignOperandRole::ROLE_0X10));
+    let of_faces = &chamfer(&faces).sets[0].edges;
+    let edges_of = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    assert_eq!(term(of_faces), (&edges_of, true));
+    let edges = chamfer_of(group(0, 100, &[101], EDGES));
+    let of_edges = &chamfer(&edges).sets[0].edges;
+    assert_eq!(term(of_edges), (&SelectionRule::Explicit, true));
+}
+
+#[test]
+fn a_chamfer_group_that_no_set_names_is_a_set_of_unread_size() {
+    let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        })
+    )]));
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
+        .owners([(20, 0.1)])
+        .stated();
+    assert!(stated.marked && stated.lost("the size of a set"));
+    let [named, other] = chamfer(&stated).sets.as_slice() else {
+        panic!("expected two sets")
+    };
+    assert!(named.size.is_some());
+    assert_eq!(names(&other.edges), [111]);
+    assert_eq!((&other.size, &other.flip), (&None, &None));
+}
+
+#[test]
+fn the_side_of_a_chamfer_without_sets_is_unread() {
+    let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let stated = Document::new([scope(DesignFeatureKind::Chamfer)])
+        .groups([group(0, 100, &[101], EDGES)])
+        .parameter("Distance 1", length.clone(), number(1.0))
+        .parameter("Distance 2", length, number(2.0))
+        .stated();
+    assert!(stated.marked && stated.lost("the side of a set"));
+    let [set] = chamfer(&stated).sets.as_slice() else {
+        panic!("expected one set")
+    };
+    assert!(matches!(set.size, Some(ChamferSize::Distances { .. })));
+    assert_eq!(set.flip, None);
 }
 
 #[test]

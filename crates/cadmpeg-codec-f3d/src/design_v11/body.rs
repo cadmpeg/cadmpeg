@@ -70,7 +70,7 @@ impl<'a> Source<'a> {
     /// The source holds `operand` and the selection of it is unread.
     pub(super) fn unread<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         self.unread.push(operand);
-        selections::unread_empty()
+        selections::unread()
     }
 
     /// The source holds `operand` and the operation does not state it.
@@ -544,11 +544,7 @@ pub(super) fn input(
 }
 
 /// The selection of what `rule` takes from the picks of `selection`.
-pub(super) fn ruled<O: MemberOrder>(
-    selection: Selection<O>,
-    rule: &SelectionRule,
-    propagation: Option<&Propagation>,
-) -> Selection<O> {
+pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRule) -> Selection<O> {
     let (terms, resolved) = match selection.picks {
         Picks::Unread => return selection,
         Picks::Named(seeds) => (vec![seeds], None),
@@ -563,7 +559,7 @@ pub(super) fn ruled<O: MemberOrder>(
                 .map(|seeds| RuleTerm {
                     rule: rule.clone(),
                     seeds,
-                    propagation: propagation.cloned(),
+                    propagation: None,
                 })
                 .collect(),
             excluded: Vec::new(),
@@ -573,10 +569,9 @@ pub(super) fn ruled<O: MemberOrder>(
     }
 }
 
-/// The selection of the picks of `selection` that the source stores with its
-/// tangent chain on or off.
+/// `selection` with its tangent chain on or off.
 pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
-    let propagation = if chain {
+    let propagation = Some(if chain {
         Propagation::Connected {
             continuity: Some(Continuity::G1),
             angle: None,
@@ -584,8 +579,76 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
         }
     } else {
         Propagation::Off
+    });
+    let picks = match selection.picks {
+        Picks::Named(seeds) if !seeds.as_slice().is_empty() => Picks::Rule {
+            terms: vec![RuleTerm {
+                rule: SelectionRule::Explicit,
+                seeds,
+                propagation,
+            }],
+            excluded: Vec::new(),
+            resolved: None,
+        },
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => Picks::Rule {
+            terms: terms
+                .into_iter()
+                .map(|term| RuleTerm {
+                    propagation: propagation.clone(),
+                    ..term
+                })
+                .collect(),
+            excluded,
+            resolved,
+        },
+        picks => picks,
     };
-    ruled(selection, &SelectionRule::Explicit, Some(&propagation))
+    Selection { picks, ..selection }
+}
+
+/// `selection`, whose stored members hold the result of its tangent chain
+/// where the chain is on. One stored member is the seed. Of more members the
+/// source does not store the seeds, so the chain is an option.
+pub(super) fn expanded<O: MemberOrder + Clone>(
+    selection: Selection<O>,
+    chain: bool,
+    native_options: &mut NativeOptions,
+) -> Selection<O> {
+    let stored = match &selection.picks {
+        Picks::Unread => None,
+        Picks::Named(seeds) => Some((seeds, seeds)),
+        Picks::Rule {
+            terms, resolved, ..
+        } => match terms.as_slice() {
+            [term] => Some((&term.seeds, resolved.as_ref().unwrap_or(&term.seeds))),
+            _ => None,
+        },
+    };
+    let set = stored
+        .filter(|_| chain)
+        .map(|(seeds, set)| (seeds.as_slice().len(), set.clone()));
+    let Some((seeds, set)) = set.filter(|(seeds, _)| *seeds > 0) else {
+        return chained(selection, chain);
+    };
+    let mut selection = chained(selection, chain);
+    if let Picks::Rule {
+        terms, resolved, ..
+    } = &mut selection.picks
+    {
+        *resolved = Some(set);
+        if seeds > 1 {
+            terms.clear();
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:tangent_chain"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            );
+        }
+    }
+    selection
 }
 
 /// The result of a solid operation that stores `operation`.
@@ -892,15 +955,16 @@ fn shell(
     };
     let bodies = source.group(DesignOperandRole::BODIES_A);
     let removed = source.group(DesignOperandRole::ROLE_0X10);
+    let mut native_options = NativeOptions::new();
     let bodies = bodies.map(|bodies| source.members(Some(bodies), "the shelled bodies"));
     let removed = match removed {
         None if bodies.is_some() => {
-            selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread_empty())
+            selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread())
         }
         removed => {
             let removed = source.members(removed, "the removed faces");
             match slots {
-                Some(slots) => chained(removed, slots.tangent_chain),
+                Some(slots) => expanded(removed, slots.tangent_chain, &mut native_options),
                 None => removed,
             }
         }
@@ -918,7 +982,7 @@ fn shell(
             }
         }),
         face_meeting: None,
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
 }

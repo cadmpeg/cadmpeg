@@ -8,7 +8,8 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, SheetOutput, Solidify, Targets, Thickness, WallSide,
+    Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, Solidify, Targets, Thickness,
+    WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Continuity, MemberOrder, Picks, Propagation, Selection, SelectionRule,
@@ -120,6 +121,65 @@ fn a_one_sided_thicken_states_the_side_of_its_signed_thickness() {
     }
 }
 
+/// The stored set of `selection`, whose tangent chain states no seed.
+fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOptions) -> Vec<i64> {
+    let Picks::Rule {
+        terms,
+        resolved: Some(resolved),
+        ..
+    } = &selection.picks
+    else {
+        panic!("expected a stored set")
+    };
+    assert!(terms.is_empty());
+    assert_eq!(
+        options[&cadmpeg_ir::codec_name!("f3d:tangent_chain")],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+    names(&Selection::<O> {
+        at: selection.at.clone(),
+        picks: Picks::Named(resolved.clone()),
+        native: None,
+    })
+}
+
+#[test]
+fn the_members_of_a_tangent_chain_are_its_stored_set() {
+    let mut document = thicken(Some(stored_thickness(0.2, false)));
+    let one = document.stated();
+    assert_eq!(seeds(&thickened(&one).faces), (vec![101], true));
+    assert!(thickened(&one).native_options.is_empty());
+    document.records.design_construction_operand_groups.clear();
+    let stated = document
+        .groups([group(0, 100, &[101, 102], SHEETS)])
+        .stated();
+    assert!(stated.complete());
+    let thicken = thickened(&stated);
+    assert_eq!(
+        expanded(&thicken.faces, &thicken.native_options),
+        [101, 102]
+    );
+
+    let scope = holding(DesignFeatureKind::ReplaceFace, |payload| {
+        if let DesignScopePayloadMut::ReplaceFace(payload) = payload {
+            *payload = Some(replacement(true));
+        }
+    });
+    let stated = Document::new([scope])
+        .groups([
+            group(0, 100, &[101, 102], FACES),
+            group(2, 110, &[111], SUPPORT),
+        ])
+        .stated();
+    let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
+        panic!("expected replaced faces")
+    };
+    assert_eq!(
+        expanded(&replace.faces, &replace.native_options),
+        [101, 102]
+    );
+}
+
 #[test]
 fn a_symmetric_thicken_states_the_thickness_of_each_side() {
     let stated = thicken(Some(stored_thickness(0.3, true))).stated();
@@ -171,7 +231,11 @@ fn a_listed_group_that_is_not_read_is_named_by_its_record() {
     stored.group_record_indices = vec![100, 130];
     let stated = thicken(Some(stored)).stated();
     assert!(stated.complete());
-    assert_eq!(seeds(&thickened(&stated).faces), (vec![101, 130], true));
+    let thicken = thickened(&stated);
+    assert_eq!(
+        expanded(&thicken.faces, &thicken.native_options),
+        [101, 130]
+    );
 }
 
 /// A translation by 10, 20 and 30 millimetres.
@@ -492,10 +556,9 @@ fn replace(stored: Option<DesignReplaceFaceOperation>) -> Stated {
         .stated()
 }
 
-#[test]
-fn a_replacement_states_its_listed_groups_and_its_chain() {
-    let stated = replace(Some(DesignReplaceFaceOperation {
-        tangent_chain: false,
+fn replacement(tangent_chain: bool) -> DesignReplaceFaceOperation {
+    DesignReplaceFaceOperation {
+        tangent_chain,
         flagged_prefix_word: None,
         replacement_group_record_indices: vec![110],
         target_group_record_indices: vec![100],
@@ -503,7 +566,12 @@ fn a_replacement_states_its_listed_groups_and_its_chain() {
             .to_owned()
             .try_into()
             .unwrap(),
-    }));
+    }
+}
+
+#[test]
+fn a_replacement_states_its_listed_groups_and_its_chain() {
+    let stated = replace(Some(replacement(false)));
     assert!(stated.complete());
     let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
         panic!("expected replaced faces")

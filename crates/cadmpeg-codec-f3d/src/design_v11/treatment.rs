@@ -148,7 +148,6 @@ fn edges<O: MemberOrder>(
             &SelectionRule::Of {
                 kind: NameKind::Edge,
             },
-            None,
         )
     } else {
         picks
@@ -399,7 +398,8 @@ fn assigned<'a>(
 }
 
 /// The sets of the scalar lanes: one law for an edge group and its face group,
-/// else one law per group in reference order.
+/// else one law per edge group in reference order. Lanes that no group is known
+/// to take keep their laws.
 fn lane_rounds<'a>(
     lanes: &'a [DesignFixedFilletGroup],
     groups: &[&'a Group],
@@ -421,11 +421,7 @@ fn lane_rounds<'a>(
             _ if edges.len() == lanes.len() => {
                 lanes.iter().zip(edges.into_iter().map(Some)).collect()
             }
-            _ if groups.len() == lanes.len() => {
-                lanes.iter().zip(groups.iter().copied().map(Some)).collect()
-            }
-            ([lane], None) if groups.is_empty() => vec![(lane, None)],
-            _ => Vec::new(),
+            _ => lanes.iter().map(|lane| (lane, None)).collect(),
         };
     let lane = |scalar: &DesignFixedFilletScalar| Scalar::Lane {
         record: scalar.record_index,
@@ -681,27 +677,24 @@ fn listed(
             .copied()
             .find(|group| group.record_index == set.group_record_index);
         let chain = equal.then_some(set.tangent_chain);
-        sets.push(bevel_set(
-            named,
-            bevel,
-            chain,
-            set.distance_reversed,
-            source,
-        ));
+        let reversed = Some(set.distance_reversed);
+        sets.push(bevel_set(named, bevel, chain, reversed, source));
         if let [_] = stored {
             for group in groups.iter().filter(|group| {
                 group.role() == DesignOperandRole::ROLE_0X10
                     && group.record_index != set.group_record_index
             }) {
-                sets.push(bevel_set(
-                    Some(group),
-                    bevel,
-                    chain,
-                    set.distance_reversed,
-                    source,
-                ));
+                sets.push(bevel_set(Some(group), bevel, chain, reversed, source));
             }
         }
+    }
+    for group in groups.iter().filter(|group| {
+        !stored
+            .iter()
+            .any(|set| set.group_record_index == group.record_index)
+            && (stored.len() != 1 || group.role() != DesignOperandRole::ROLE_0X10)
+    }) {
+        sets.push(bevel_set(Some(group), Bevel::Unread, None, None, source));
     }
     sets
 }
@@ -719,7 +712,7 @@ fn paired(bevels: &[Bevel<'_>], groups: &[&Group], source: &mut Source<'_>) -> V
     };
     if groups.is_empty() {
         let bevel = shared.unwrap_or(Bevel::Unread);
-        return vec![bevel_set(None, bevel, None, false, source)];
+        return vec![bevel_set(None, bevel, None, None, source)];
     }
     let matched = bevels.len() == groups.len();
     let mut sets = Vec::new();
@@ -729,7 +722,7 @@ fn paired(bevels: &[Bevel<'_>], groups: &[&Group], source: &mut Source<'_>) -> V
             None if matched => bevels[index],
             None => Bevel::Unread,
         };
-        sets.push(bevel_set(Some(group), bevel, None, false, source));
+        sets.push(bevel_set(Some(group), bevel, None, None, source));
     }
     sets
 }
@@ -777,7 +770,7 @@ fn bevel_set(
     group: Option<&Group>,
     bevel: Bevel<'_>,
     chain: Option<bool>,
-    reversed: bool,
+    reversed: Option<bool>,
     source: &mut Source<'_>,
 ) -> ChamferSet {
     let edges = edges(group, chain, source);
@@ -804,11 +797,14 @@ fn bevel_set(
         source.unstated("the size of a set");
     }
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
+    if sided && reversed.is_none() {
+        source.unstated("the side of a set");
+    }
     ChamferSet {
         edges,
         size,
         reference: None,
-        flip: sided.then_some(Dimension::Literal(reversed)),
+        flip: reversed.filter(|_| sided).map(Dimension::Literal),
         measure: None,
     }
 }

@@ -1311,5 +1311,5 @@ pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
 /// record index or a persistent identity.
 pub(super) fn record<O: MemberOrder>(name: impl Into<i64>) -> Selection<O> {
     let pick = named(PickTarget::Native { within: None }, name);
-    selections::selection(vec![pick]).unwrap_or_else(|_| selections::unread_empty())
+    selections::selection(vec![pick]).unwrap_or_else(|_| selections::unread())
 }

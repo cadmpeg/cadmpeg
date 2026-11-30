@@ -152,7 +152,20 @@ fn a_flipped_draft_of_two_angles_states_the_side_of_its_pull_first() {
             flipped
         );
         let faces = draft(&stated).sets[0].faces.as_ref().unwrap();
-        assert!(matches!(faces.picks, Picks::Rule { .. }));
+        let Picks::Rule {
+            terms,
+            resolved: Some(resolved),
+            ..
+        } = &faces.picks
+        else {
+            panic!("expected the stored set")
+        };
+        assert!(terms.is_empty());
+        assert_eq!(resolved.as_slice().len(), 2);
+        assert_eq!(
+            draft(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:tangent_chain")],
+            NativeOption::Bool(Dimension::Literal(true))
+        );
     }
 }
 

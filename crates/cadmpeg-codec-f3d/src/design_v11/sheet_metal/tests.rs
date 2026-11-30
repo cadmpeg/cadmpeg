@@ -408,7 +408,7 @@ fn a_resolved_bend_radius_replaces_the_stored_one() {
 }
 
 #[test]
-fn a_bend_radius_of_zero_has_no_typed_flange() {
+fn a_flange_whose_bend_radius_is_zero_keeps_its_operands() {
     let stated = flange_document(flange_scope(flange_operation("full_edge", 1, &[])))
         .parameter(
             "BendRadius",
@@ -417,14 +417,37 @@ fn a_bend_radius_of_zero_has_no_typed_flange() {
         )
         .stated();
     assert!(stated.complete());
-    let sheet = sheet(&stated);
-    assert!(
-        matches!(&sheet.kind, SheetMetalKind::Native(name) if name.as_str() == "f3d:EdgeFlange")
-    );
+    let flange = flange(&stated);
+    assert_eq!(names(&flange.edges), [101]);
+    assert_eq!(flange.bend.radius, None);
     assert!(matches!(
-        sheet.native_options[&cadmpeg_ir::codec_name!("f3d:bend_radius")],
+        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:bend_radius")],
         NativeOption::Length(Dimension::Parameter(_))
     ));
+}
+
+#[test]
+fn a_flange_with_an_unread_edge_is_marked() {
+    let located = |value| Some(Located { value, offset: 0 });
+    let edge = |group| DesignReferenceFlangeEdge {
+        group,
+        ..DesignReferenceFlangeEdge::default()
+    };
+    let stated = |groups: [Option<Located<u32>>; 2]| {
+        flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::ReferenceFramed(DesignReferenceEdgeFlange {
+                edges: groups.map(edge).to_vec(),
+                ..DesignReferenceEdgeFlange::default()
+            }),
+        ))
+        .stated()
+    };
+    let read = stated([located(100), located(110)]);
+    assert!(!read.lost("an edge of the flange"));
+    assert_eq!(names(&flange(&read).edges), [101, 111]);
+    let unread = stated([located(100), None]);
+    assert!(unread.marked && unread.lost("an edge of the flange"));
+    assert_eq!(names(&flange(&unread).edges), [101]);
 }
 
 #[test]

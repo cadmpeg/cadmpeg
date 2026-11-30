@@ -212,6 +212,8 @@ pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
 /// What an Edge Flange scope stores, whichever of its two frames holds it.
 struct EdgeFlange<'a> {
     edges: Vec<u32>,
+    /// Whether the scope stores an edge whose group is unread.
+    unread_edge: bool,
     height: Option<u32>,
     angle: Option<u32>,
     radius: Option<f64>,
@@ -232,6 +234,7 @@ impl<'a> EdgeFlange<'a> {
         match stored {
             DesignEdgeFlangeScope::Unresolved => Self {
                 edges: Vec::new(),
+                unread_edge: false,
                 height: None,
                 angle: None,
                 radius: None,
@@ -256,6 +259,7 @@ impl<'a> EdgeFlange<'a> {
         let corner = matches!(class, "361" | "362") && edges.len() > 1;
         Self {
             edges,
+            unread_edge: false,
             height: Some(stored.height_owner_record_index),
             angle: Some(stored.angle_owner_record_index),
             radius: match stored.resolved_bend_radius {
@@ -277,6 +281,7 @@ impl<'a> EdgeFlange<'a> {
                 .iter()
                 .filter_map(|edge| value(&edge.group))
                 .collect(),
+            unread_edge: stored.edges.iter().any(|edge| edge.group.is_none()),
             height: value(&stored.height_owner),
             angle: value(&stored.angle_owner),
             radius: stored
@@ -490,6 +495,9 @@ pub(super) fn edge_flange(
     let stored = EdgeFlange::read(stored, source.scope.class_tag.as_str());
     let mut native_options = NativeOptions::new();
     let edges = source.listed(stored.edges.iter().copied(), "the edges");
+    if stored.unread_edge && !stored.edges.is_empty() {
+        source.unstated("an edge of the flange");
+    }
     let height = stored.height(source);
     let angle = stored.angle(source);
     let width = stored.width(&mut native_options, source);
@@ -527,10 +535,7 @@ pub(super) fn edge_flange(
                 cadmpeg_ir::codec_name!("f3d:bend_radius"),
                 NativeOption::Length(Dimension::Parameter(radius)),
             );
-            return sheet_metal(
-                SheetMetalKind::Native(cadmpeg_core::nonblank_literal!("f3d:EdgeFlange")),
-                native_options,
-            );
+            None
         }
     };
     sheet_metal(
@@ -736,7 +741,10 @@ fn unread_group<O: MemberOrder>(
     });
     let name = group.map_or(source.scope.id.as_str(), |group| group.id.as_str());
     source.unread.push(operand);
-    selections::unread(Some(name)).unwrap_or_else(|_| selections::unread_empty())
+    Selection {
+        native: vec![name.to_owned()].try_into().ok(),
+        ..selections::unread()
+    }
 }
 
 /// An unfold. Which of its references are its bends and which its stationary

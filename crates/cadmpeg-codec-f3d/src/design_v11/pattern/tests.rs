@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{entity, group, names, reference, scope_at, Document};
+use crate::design_v11::body::tests::{
+    entity, group, names, occurrence, reference, scope_at, Document,
+};
 use crate::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
     DesignRectangularPatternDirection,
@@ -507,10 +509,8 @@ fn face_and_body_seed_groups_name_their_operand_records() {
     }
 }
 
-#[test]
-fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
-    use super::super::body::tests::{occurrence, picks};
-    use cadmpeg_ir::design::selection::{PickContext, PickTarget, StepRef};
+/// Three component instances on the x axis.
+fn component_instances(offsets: [f64; 3]) -> DesignRectangularPatternInstances {
     let x = |offset: f64| {
         cadmpeg_core::json!([
             [1.0, 0.0, 0.0, offset],
@@ -519,9 +519,9 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             [0.0, 0.0, 0.0, 1.0]
         ])
     };
-    let instances: DesignRectangularPatternInstances = json::from_value(cadmpeg_core::json!({
+    json::from_value(cadmpeg_core::json!({
         "record_indices": [41, 42, 43],
-        "transforms": [x(0.0), x(0.5), x(1.0)],
+        "transforms": offsets.map(x),
         "transform_offsets": [0, 128, 256],
         "component_occurrences": {
             "component_guid": "11111111-2222-4333-8444-555555555555",
@@ -532,11 +532,65 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             ]
         }
     }))
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
+    for (last, sided, second) in [
+        (1.0, RunSides::One, 2),
+        (
+            -0.5,
+            RunSides::Symmetric {
+                count: Some(SymmetricMeasure::Total),
+                extent: Some(SymmetricMeasure::PerSide),
+            },
+            -1,
+        ),
+    ] {
+        let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+        let construction = stored(&mut scope);
+        construction.set_distribution(None);
+        construction
+            .try_set_instances(Some(component_instances([0.0, 0.5, last])))
+            .unwrap();
+        scope.placed_occurrences = Some(
+            crate::records::feature::assembly_features::DesignPlacedOccurrences {
+                occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
+                unjoined: Vec::new(),
+            },
+        );
+        let stated = document(scope).occurrences(&["seed", "a", "b"]).stated();
+        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+            panic!("component pattern");
+        };
+        assert_eq!(
+            pattern
+                .instances
+                .iter()
+                .map(|instance| instance.index.0.clone())
+                .collect::<Vec<_>>(),
+            [vec![1, 0], vec![second, 0]]
+        );
+        let PatternLayout::Linear(layout) = &pattern.layout else {
+            panic!("linear layout");
+        };
+        assert_eq!(layout.first.run.sides, Some(sided));
+        assert_eq!(
+            layout.first.direction.resolved,
+            UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
+        );
+    }
+}
+
+#[test]
+fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
+    use super::super::body::tests::picks;
+    use cadmpeg_ir::design::selection::{PickContext, PickTarget, StepRef};
     for symmetric in [false, true] {
         let mut scope = scope([3, 1], [1.0, 0.0], 8, symmetric);
         stored(&mut scope)
-            .try_set_instances(Some(instances.clone()))
+            .try_set_instances(Some(component_instances([0.0, 0.5, 1.0])))
             .unwrap();
         scope.placed_occurrences = Some(
             crate::records::feature::assembly_features::DesignPlacedOccurrences {

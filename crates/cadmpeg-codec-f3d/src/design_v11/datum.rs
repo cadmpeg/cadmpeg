@@ -81,7 +81,7 @@ pub(super) fn joint_origin(
     losses.push(F3dLossCode::CoordinateSystemConstructionNative.note(format!(
         "feature {feature} transfers its solved coordinate frame; construction references and parameter expressions retain their source meanings"
     )));
-    let input = body::input(reference.unwrap_or_else(selections::unread_empty), None);
+    let input = body::input(reference.unwrap_or_else(selections::unread), None);
     Some(datum(
         DatumElement::Frame(built(vec![input], Some(resolved))),
         native_options,
@@ -106,7 +106,7 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
         None => vec![body::input(
             match scope.work_plane_reference() {
                 Some(record) => source.records([record], "the reference of the plane"),
-                None => selections::unread_empty(),
+                None => selections::unread(),
             },
             None,
         )],
@@ -170,7 +170,7 @@ pub(super) fn point(
         })
         .collect::<Vec<_>>();
     let inputs = if inputs.is_empty() {
-        vec![body::input(selections::unread_empty(), None)]
+        vec![body::input(selections::unread(), None)]
     } else {
         inputs
     };

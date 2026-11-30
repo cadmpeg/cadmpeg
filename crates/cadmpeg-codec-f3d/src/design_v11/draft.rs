@@ -13,7 +13,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::body::{chained, construction, input, Source};
+use super::body::{construction, expanded, input, Source};
 use crate::records::feature::direct_face::{
     DesignDraftOperation, DesignDraftParting, DesignDraftTwoSided,
 };
@@ -35,6 +35,7 @@ pub(super) fn draft(
 ) -> FeatureOperation {
     let flags = stored.and_then(|stored| stored.flags);
     let parting = flags.and_then(|flags| flags.parting);
+    let mut native_options = NativeOptions::new();
     let mut faces = match parting {
         Some(parting) => source.listed([parting.faces.value], "the drafted faces"),
         None => {
@@ -43,18 +44,17 @@ pub(super) fn draft(
         }
     };
     if let Some(flags) = flags {
-        faces = chained(faces, flags.tangent_chain);
+        faces = expanded(faces, flags.tangent_chain, &mut native_options);
     }
     let anchor = anchor(parting.as_ref(), source);
     let flipped = flags.is_some_and(|flags| flags.flipped);
-    let mut native_options = NativeOptions::new();
     let mut fixed = None;
     let angle = match (stored, &parting) {
         (Some(stored), Some(controls)) => {
             fixed = controls
                 .fixed_edges
                 .map(|group| source.listed([group.value], "the fixed edges"));
-            native_options = controls_of(stored, controls, source);
+            native_options.extend(controls_of(stored, controls, source));
             angle(stored.angle.get(), stored.angle_record_index, source).map(DraftAngle::One)
         }
         (Some(stored), None) => angles(stored, flipped, source),

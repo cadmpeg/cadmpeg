@@ -11,13 +11,25 @@ use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
 use super::body::Source;
-use crate::records::feature::assembly_features::DesignPlacedOccurrences;
 
 /// The occurrences that the scope places. A source whose record joins no
 /// occurrence is an insert member of its own.
 pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let placed = source.scope.placed_occurrences.as_ref()?;
-    let (occurrences, held) = held(placed, source);
+    let occurrences = placed
+        .occurrences
+        .iter()
+        .filter(|occurrence| source.read.places_occurrence(occurrence))
+        .cloned()
+        .collect::<Vec<_>>();
+    if occurrences.len() != placed.occurrences.len() {
+        const COMPONENT: &str = "a placed component";
+        if occurrences.is_empty() {
+            source.unread.push(COMPONENT);
+        } else {
+            source.unstated(COMPONENT);
+        }
+    }
     let source_settings = NativeOptions::from([(
         cadmpeg_ir::codec_name!("f3d:item_kind"),
         NativeOption::Text(Dimension::Literal(NonBlankString::new(
@@ -33,7 +45,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 OperationFamily::Place
             })
         }
-        [occurrence] if held && placed.complete() => FeatureOperation::Place(Box::new(Place {
+        [occurrence] if placed.complete() => FeatureOperation::Place(Box::new(Place {
             occurrence: occurrence.clone(),
             placement: None,
             scale: None,
@@ -45,7 +57,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
         })),
         _ => {
             let mut native_options = NativeOptions::new();
-            if !(held && placed.complete()) {
+            if !placed.complete() {
                 let records = placed
                     .unjoined
                     .iter()
@@ -64,22 +76,6 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             }))
         }
     })
-}
-
-/// The occurrences of `placed` that the scope of the design holds, and
-/// whether it holds each of them.
-fn held(
-    placed: &DesignPlacedOccurrences,
-    source: &Source<'_>,
-) -> (Vec<cadmpeg_ir::ids::OccurrenceId>, bool) {
-    let occurrences = placed
-        .occurrences
-        .iter()
-        .filter(|occurrence| source.read.places_occurrence(occurrence))
-        .cloned()
-        .collect::<Vec<_>>();
-    let held = occurrences.len() == placed.occurrences.len();
-    (occurrences, held)
 }
 
 /// A pattern whose seed and instances are component occurrences.

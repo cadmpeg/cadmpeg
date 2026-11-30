@@ -2,6 +2,7 @@
 
 use super::super::body::tests::{occurrence, scope, Document};
 use super::*;
+use crate::records::feature::assembly_features::DesignPlacedOccurrences;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::ids::OccurrenceId;
 
@@ -94,7 +95,25 @@ fn an_unjoined_item_is_of_the_family_that_its_source_count_states() {
 fn an_occurrence_that_no_spanned_definition_lists_is_no_member() {
     let scope = placing(DesignFeatureKind::DerivedInstance, &["a", "b"], &[]);
     let stated = Document::new([scope]).occurrences(&["b"]).stated();
+    assert!(stated.marked && stated.lost("a placed component"));
+    let FeatureOperation::Place(place) = stated.operation else {
+        panic!("expected a place")
+    };
+    assert_eq!(place.occurrence, occurrence("b"));
+    assert!(place.native_options.is_empty());
+
+    let scope = placing(DesignFeatureKind::DerivedInstance, &["a", "b", "c"], &[]);
+    let stated = Document::new([scope]).occurrences(&["b", "c"]).stated();
+    assert!(stated.marked && stated.lost("a placed component"));
     let (occurrences, options) = set(stated.operation);
-    assert_eq!(occurrences, [occurrence("b")]);
-    assert!(!options.is_empty());
+    assert_eq!(occurrences, [occurrence("b"), occurrence("c")]);
+    assert!(options.is_empty());
+
+    let scope = placing(DesignFeatureKind::DerivedInstance, &["a"], &[]);
+    let stated = Document::new([scope]).stated();
+    assert!(stated.lost("a placed component"));
+    assert_eq!(
+        stated.operation,
+        FeatureOperation::unresolved(OperationFamily::Place)
+    );
 }

@@ -55,8 +55,9 @@ pub(super) fn thicken(
     } else {
         source.listed(listed.iter().copied(), FACES)
     };
+    let mut native_options = NativeOptions::new();
     if let Some(stored) = stored {
-        faces = super::body::chained(faces, stored.tangent_chain);
+        faces = super::body::expanded(faces, stored.tangent_chain, &mut native_options);
     }
     let thickness = stored.and_then(|stored| thickness(stored, source));
     if thickness.is_none() {
@@ -79,7 +80,7 @@ pub(super) fn thicken(
         faces,
         thickness,
         boolean,
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }
@@ -337,11 +338,13 @@ pub(super) fn replace_faces(
 ) -> FeatureOperation {
     const FACES: &str = "the replaced faces";
     const REPLACEMENT: &str = "the replacement faces";
+    let mut native_options = NativeOptions::new();
     let (faces, replacement) = match stored {
         Some(stored) => (
-            super::body::chained(
+            super::body::expanded(
                 source.listed(stored.target_group_record_indices.iter().copied(), FACES),
                 stored.tangent_chain,
+                &mut native_options,
             ),
             source.listed(
                 stored.replacement_group_record_indices.iter().copied(),
@@ -367,7 +370,7 @@ pub(super) fn replace_faces(
     FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces {
         faces,
         replacement,
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }

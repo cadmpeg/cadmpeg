@@ -607,6 +607,18 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
         };
         shell
     };
+    let chained = |document: &mut Document| {
+        let DesignScopePayloadMut::Shell(Some(stored)) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("shell scope")
+        };
+        stored.wall_slots = Some(crate::records::feature::direct_face::DesignShellWallSlots {
+            tangent_chain: true,
+            rounded_corners: false,
+            outside: None,
+        });
+    };
     let closed = shell(&document);
     assert_eq!(names(closed.bodies.as_ref().unwrap()), [101]);
     assert!(picks(&closed.removed).is_empty());
@@ -617,8 +629,20 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
             side: Some(WallSide::Outside),
         })
     );
-    let open = shell(&document.groups([group(1, 102, &[103], DesignOperandRole::ROLE_0X10)]));
-    assert_eq!(names(&open.removed), [103]);
+    let mut document = document.groups([group(1, 102, &[103, 104], DesignOperandRole::ROLE_0X10)]);
+    assert_eq!(names(&shell(&document).removed), [103, 104]);
+    // The source does not store which of the faces of a chain are its seeds.
+    chained(&mut document);
+    let Picks::Rule {
+        terms,
+        resolved: Some(resolved),
+        ..
+    } = shell(&document).removed.picks
+    else {
+        panic!("expected the stored set")
+    };
+    assert!(terms.is_empty());
+    assert_eq!(resolved.as_slice().len(), 2);
 }
 
 fn circular(symmetric: bool) -> DesignParameterScope {
