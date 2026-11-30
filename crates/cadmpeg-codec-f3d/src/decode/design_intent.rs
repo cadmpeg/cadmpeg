@@ -853,16 +853,37 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     )?;
 
+    let timeline_scopes =
+        crate::design::features::scope_ids(&design.design_parameter_scopes, timelines);
     let mut forms = crate::design::feature_project::form_cages::FormProjection::new(scan);
-    forms.project(
-        ctx,
-        &design.design_parameter_scopes,
-        &mut model.features,
-        geometry.subds,
-        &mut losses,
-    )?;
+    let mut form_cages = std::collections::HashMap::new();
+    for scope in &design.design_parameter_scopes {
+        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Form
+            || !timeline_scopes.contains(&scope.id)
+        {
+            continue;
+        }
+        let form = forms.read(
+            ctx,
+            scope,
+            &design.design_parameter_scopes,
+            geometry.subds,
+            &mut losses,
+        )?;
+        let cages = form
+            .as_ref()
+            .and_then(crate::design::feature_project::form_cages::every_cage);
+        form_cages.extend(cages.map(|cages| (scope.id.clone(), cages)));
+        let feature = model
+            .features
+            .iter_mut()
+            .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()));
+        if let Some(feature) = feature {
+            forms.arena(ctx, scope, form.as_ref(), feature)?;
+        }
+    }
     for scope in &mut design.design_parameter_scopes {
-        scope.form_cages = forms.cages.remove(&scope.id).unwrap_or_default();
+        scope.form_cages = form_cages.remove(&scope.id).unwrap_or_default();
     }
     let canvas_assets = crate::design::decode::canvas::project_canvas_images(
         ctx,
