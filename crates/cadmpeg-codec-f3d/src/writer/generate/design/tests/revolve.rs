@@ -265,6 +265,7 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir
 }

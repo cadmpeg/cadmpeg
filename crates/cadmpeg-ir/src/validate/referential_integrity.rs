@@ -554,6 +554,7 @@ mod tests {
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
                 units: None,
+                unstated: None,
             });
         let identities = crate::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();

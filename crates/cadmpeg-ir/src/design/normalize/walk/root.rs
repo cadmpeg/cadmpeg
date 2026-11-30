@@ -32,6 +32,7 @@ impl Walk for Arrangement {
             moves,
             nested: _,
             native_ref: _,
+            unstated: _,
         } = self;
         overrides.walk(into)?;
         moves.walk(into)?;
@@ -63,6 +64,7 @@ impl Walk for DesignConfiguration {
             active_arrangements: _,
             materials,
             native_ref: _,
+            unstated: _,
         } = self;
         overrides.walk(into)?;
         materials.walk(into)?;
@@ -146,7 +148,8 @@ impl Walk for Container {
                 id: _,
                 kind: _,
                 members: _,
-            } => Ok(()),
+            }
+            | Self::Unstated { id: _, members: _ } => Ok(()),
         }
     }
 }
@@ -434,6 +437,7 @@ impl Walk for DesignScope {
             occurrences,
             current: _,
             unproduced: _,
+            unstated: _,
         } = self;
         occurrences.walk(into)?;
         Ok(())

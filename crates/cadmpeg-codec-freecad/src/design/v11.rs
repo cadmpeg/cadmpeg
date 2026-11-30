@@ -337,6 +337,7 @@ pub(crate) fn project(
         occurrences: joints.grounded,
         current,
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     name_sketch_owners(&mut ir.design, "fcstd");
     restate_tree_nodes(ir, nodes);

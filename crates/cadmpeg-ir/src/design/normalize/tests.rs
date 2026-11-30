@@ -324,6 +324,7 @@ fn document() -> CadIr {
             native_ref: None,
         }],
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     design.containers.push(Container::Ordered {
         id: id("container", "timeline"),
@@ -938,6 +939,7 @@ fn placed() -> CadIr {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
     for key in ["base", "large"] {
@@ -952,6 +954,7 @@ fn placed() -> CadIr {
             active_arrangements: BTreeSet::new(),
             materials: Vec::new(),
             native_ref: None,
+            unstated: None,
         });
     }
     ir
@@ -1043,6 +1046,7 @@ fn root_configured(
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     scope_of(ir, "root").active_configuration = Some(id("configuration", key));
 }
@@ -1256,6 +1260,7 @@ fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     entry(&mut ir, "root", "other", local("alt"));
     ir.model.pmi[0].targets = vec![in_base(steps(&[("other", None)]))];
@@ -1525,6 +1530,7 @@ fn define(ir: &mut CadIr, key: &str, scoped: bool) {
             occurrences: BTreeMap::new(),
             current: Vec::new(),
             unproduced: BTreeSet::new(),
+            unstated: None,
         });
     }
 }
@@ -1551,6 +1557,7 @@ fn arrangement(key: &str, scope: &str, overrides: Overrides) -> Arrangement {
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     }
 }
 

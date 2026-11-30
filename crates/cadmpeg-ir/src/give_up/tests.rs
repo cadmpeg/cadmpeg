@@ -18,6 +18,8 @@ use crate::topology::{FaceLoops, RegionUnstated, Shell, Unstated};
 use crate::unknown::part::record_unreadable_kind;
 use crate::NativeUnknownRecord;
 
+mod marks;
+
 const CODEC: &str = "test";
 
 /// What one give-up left: its stub, the records it dropped and marked, the
@@ -455,12 +457,13 @@ fn a_feature_whose_component_is_lost_keeps_its_operation() {
         BTreeSet::from([held.id.as_str().to_owned()])
     );
     held.component = None;
+    held.unstated = Some(Unstated::Members);
     assert_eq!(ir.design.features, [held]);
     assert_closed(&ir, definition.as_str(), &outcome);
 }
 
 #[test]
-fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_no_tolerance() {
+fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_its_members_unstated() {
     let mut ir = CadIr::empty();
     let parameter: crate::design::parameter::DesignParameter = json::from_value(json!({
         "id": "test:design:parameter#fuzzy",
@@ -483,6 +486,7 @@ fn a_feature_whose_fuzzy_tolerance_parameter_is_lost_states_no_tolerance() {
     let (outcome, _) = run(&mut ir, seed("design", "parameters", parameter.id.as_str()));
     assert!(outcome.dropped.is_empty(), "{outcome:?}");
     held.definition.fuzzy_tolerance = None;
+    held.unstated = Some(Unstated::Members);
     assert_eq!(ir.design.features, [held]);
     assert_closed(&ir, parameter.id.as_str(), &outcome);
 }
@@ -1148,6 +1152,7 @@ fn an_override_keyed_by_a_given_up_record_is_released() {
         moves: Vec::new(),
         nested: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     ir.design.parameters.push(length.clone());
     ir.finalize();
@@ -1245,78 +1250,6 @@ fn a_given_up_record_and_its_delta_records_take_their_annotations() {
 /// The path in a loss of the stored state `evaluation`.
 fn state_path(evaluation: &str) -> String {
     format!("design.evaluations/{evaluation}")
-}
-
-/// A scope that loses roots keeps its other roots in their order.
-#[test]
-fn a_scope_that_loses_a_root_keeps_its_other_roots() {
-    use crate::design::container::{Container, UnorderedKind};
-    use crate::design::scope::DesignScope;
-    use crate::validate::design::fixture::id;
-
-    let group = |key: &str| Container::Unordered {
-        id: id("container", key),
-        kind: UnorderedKind::Group,
-        members: BTreeSet::new(),
-    };
-    let mut ir = crate::validate::design::fixture::document();
-    let part: String = id("definition", "part");
-    let timeline: String = id("container", "timeline");
-    let shown: String = id("container", "shown");
-    let features = ir.design.features.clone();
-    ir.design.containers.push(group("shown"));
-    ir.design
-        .scopes
-        .iter_mut()
-        .find(|scope| scope.definition.as_str() == part)
-        .expect("the fixture's scope")
-        .roots
-        .push(id("container", "shown"));
-    ir.finalize();
-    assert_no_dangling_reference(&ir);
-
-    let (outcome, _) = run(&mut ir, seed("design", "containers", &shown));
-    assert!(outcome.dropped.is_empty(), "{outcome:?}");
-    assert_eq!(outcome.marked, BTreeSet::from([part.clone()]));
-    let scope = ir
-        .design
-        .scopes
-        .iter()
-        .find(|scope| scope.definition.as_str() == part)
-        .expect("the scope stays");
-    let roots: Vec<&str> = scope
-        .roots
-        .iter()
-        .map(crate::design::ids::ContainerId::as_str)
-        .collect();
-    assert_eq!(roots, [timeline.as_str()]);
-    assert_eq!(ir.design.features, features);
-    assert_no_dangling_reference(&ir);
-
-    let mut ir = crate::validate::design::fixture::document();
-    let other: String = id("definition", "other");
-    ir.design.containers.push(group("other"));
-    ir.design.scopes.push(DesignScope {
-        definition: id("definition", "other"),
-        roots: vec![id("container", "other")],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-    });
-    ir.finalize();
-    let (outcome, _) = run(
-        &mut ir,
-        seed("design", "containers", &id::<String>("container", "other")),
-    );
-    assert!(outcome.dropped.is_empty(), "{outcome:?}");
-    assert_eq!(outcome.marked, BTreeSet::from([other.clone()]));
-    assert!(ir
-        .design
-        .scopes
-        .iter()
-        .any(|scope| scope.definition.as_str() == other && scope.roots.is_empty()));
 }
 
 /// The edges of the loops of `face`.

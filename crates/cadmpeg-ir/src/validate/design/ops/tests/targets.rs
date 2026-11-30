@@ -21,6 +21,19 @@ fn a_member_of_a_body_and_an_assembly_feature_have_no_targets_and_others_have() 
         assert_no_finding_containing(&with(cutting(Some(targets))), unstated);
     }
 
+    let mut partly_read = timeline.clone();
+    partly_read.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&partly_read, unstated);
+    let mut of_unstated_kind = timeline.clone();
+    let Container::Ordered { id, members, .. } = &of_unstated_kind.design.containers[0] else {
+        panic!("an ordered container")
+    };
+    of_unstated_kind.design.containers[0] = Container::Unstated {
+        id: id.clone(),
+        members: members.iter().cloned().collect(),
+    };
+    assert_no_finding_containing(&of_unstated_kind, unstated);
+
     let mut member = timeline;
     let Container::Ordered { kind, .. } = &mut member.design.containers[0] else {
         panic!("an ordered container")

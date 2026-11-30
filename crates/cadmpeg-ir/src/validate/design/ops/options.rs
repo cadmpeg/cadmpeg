@@ -220,7 +220,11 @@ pub(super) fn check_targets(
 ) {
     let body_member = in_body_container(index, site.feature);
     let Some(targets) = targets else {
-        if !body_member && !site.assembly {
+        let partly_read = index
+            .features
+            .get(site.feature)
+            .is_some_and(|feature| feature.unstated.is_some());
+        if body_member == Some(false) && !site.assembly && !partly_read {
             error(
                 findings,
                 site.entity,
@@ -244,7 +248,7 @@ pub(super) fn check_targets(
             );
         }
     }
-    if body_member {
+    if body_member == Some(true) {
         error(
             findings,
             site.entity,
@@ -256,17 +260,15 @@ pub(super) fn check_targets(
     }
 }
 
-fn in_body_container(index: &DesignRecords<'_>, feature: &str) -> bool {
-    let Some(parent) = index.parents.get(&MemberKey::Feature(feature)) else {
-        return false;
-    };
-    matches!(
-        index.containers.get(parent),
-        Some(Container::Ordered {
-            kind: OrderedKind::Body,
-            ..
-        })
-    )
+/// Whether the feature is a member of a `Body` container. `None` where no
+/// container lists it, or its container does not state its kind.
+fn in_body_container(index: &DesignRecords<'_>, feature: &str) -> Option<bool> {
+    let parent = index.parents.get(&MemberKey::Feature(feature))?;
+    match index.containers.get(parent)? {
+        Container::Ordered { kind, .. } => Some(matches!(kind, OrderedKind::Body)),
+        Container::Unordered { .. } => Some(false),
+        Container::Unstated { .. } => None,
+    }
 }
 
 const fn op_name(op: &BooleanOp) -> &'static str {

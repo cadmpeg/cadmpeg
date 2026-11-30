@@ -290,7 +290,7 @@ fn check_member_containers(
     };
     if matches!(
         index.containers.get(container),
-        Some(Container::Ordered { .. })
+        Some(Container::Ordered { .. } | Container::Unstated { .. })
     ) {
         return;
     }

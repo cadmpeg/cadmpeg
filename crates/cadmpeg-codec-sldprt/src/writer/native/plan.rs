@@ -383,6 +383,12 @@ fn steps<'a>(ir: &'a CadIr, scope: &'a DesignScope) -> Vec<Step<'a>> {
                         self.member(member, &place);
                     }
                 }
+                Container::Unstated { members, .. } => {
+                    place.barred = Some("the order of its container is not stated");
+                    for member in members {
+                        self.member(member, &place);
+                    }
+                }
             }
         }
 

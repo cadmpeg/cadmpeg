@@ -145,6 +145,9 @@ impl CadIr {
         {
             return Err(EditError::UnknownConfiguration(configuration.clone()));
         }
+        if record.unstated.is_some() {
+            return Err(EditError::Unstated(scope.as_str().to_owned()));
+        }
         let outgoing = record.active_configuration.clone();
         if outgoing.as_ref() == Some(configuration) {
             return Ok(());

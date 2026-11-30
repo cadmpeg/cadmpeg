@@ -732,6 +732,7 @@ fn a_configuration_position_carries_the_same_model_ordinal() {
         active_arrangements: BTreeSet::new(),
         materials: Vec::new(),
         native_ref: None,
+        unstated: None,
     });
     assert_eq!(cuts(&ir)[id.as_str()], fields(["active"]));
 

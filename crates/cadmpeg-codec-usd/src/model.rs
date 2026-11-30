@@ -771,6 +771,7 @@ impl Builder<'_, '_, '_, '_> {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             units: None,
+            unstated: None,
         });
         self.admit("usd_definition")
     }

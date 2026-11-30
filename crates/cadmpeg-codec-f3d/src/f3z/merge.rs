@@ -870,84 +870,6 @@ fn rebind_joint_descent(
     Ok(())
 }
 
-/// Apply the standalone joint rebinding of decode to `joints`, projected from
-/// `native` over `occurrences`.
-pub(crate) fn rebind_standalone_projected_joints(
-    native: &crate::native::F3dNative,
-    definitions: &[cadmpeg_ir::products::ProductDefinition],
-    occurrences: &[cadmpeg_ir::products::Occurrence],
-    joints: &mut Vec<cadmpeg_ir::products::AssemblyJoint>,
-) {
-    if joints.is_empty() {
-        return;
-    }
-    let carriers = native
-        .design_component_occurrences
-        .iter()
-        .map(|carrier| {
-            (
-                carrier.id.clone(),
-                carrier.occurrence_guid.as_str().to_owned(),
-            )
-        })
-        .collect();
-    let external = native
-        .xref_references
-        .iter()
-        .filter_map(|reference| {
-            let guid = reference
-                .placement_source
-                .as_ref()?
-                .occurrence_guid
-                .as_ref()?;
-            Some((reference.id.clone(), guid.as_str().to_owned()))
-        })
-        .collect();
-    let mut complete_scopes = CompleteJointScopes::new(&native.design_types);
-    for scope in &native.design_parameter_scopes {
-        complete_scopes.add(scope.clone());
-    }
-    rebind_projected_joints(
-        &carriers,
-        &external,
-        &complete_scopes.ids,
-        definitions,
-        occurrences,
-        joints,
-    );
-}
-
-fn rebind_projected_joints(
-    carriers: &std::collections::BTreeMap<String, String>,
-    external: &std::collections::BTreeMap<String, String>,
-    complete_scopes: &std::collections::BTreeSet<String>,
-    definitions: &[cadmpeg_ir::products::ProductDefinition],
-    occurrences: &[cadmpeg_ir::products::Occurrence],
-    joints: &mut Vec<cadmpeg_ir::products::AssemblyJoint>,
-) {
-    let member_roots = std::collections::BTreeMap::new();
-    let children = joint_children(definitions, occurrences, carriers, &member_roots, None);
-    let complete_children = joint_children(
-        definitions,
-        occurrences,
-        external,
-        &member_roots,
-        Some(children.clone()),
-    );
-    rebind_joints(
-        &mut JointRows {
-            occurrences,
-            joints,
-            features: &mut Vec::new(),
-        },
-        &children,
-        &complete_children,
-        complete_scopes,
-        JointRebind::CompleteScopes,
-        &mut Vec::new(),
-    );
-}
-
 /// The scopes whose joints bind after decode.
 struct CompleteJointScopes<'t> {
     types: &'t [crate::records::entity_header::SegmentType],
@@ -2855,6 +2777,7 @@ mod tests {
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
                 units: None,
+                unstated: None,
             });
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
