@@ -5,7 +5,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
@@ -200,6 +201,19 @@ fn extrude_preserves_native_profile_and_output() {
     assert_eq!(feature.unstated, Some(Unstated::Members));
 }
 
+/// A Boolean whose target is `target`.
+fn combine_of(target: BodyOperand) -> Operation {
+    operation(
+        "combine",
+        "SUBTRACT",
+        Definition::Combine {
+            kind: FeatureBooleanKind::Subtract,
+            target,
+            tools: BodyOperand::Unread,
+        },
+    )
+}
+
 fn combine(tools: BodyOperand) -> Operation {
     operation(
         "combine",
@@ -257,7 +271,7 @@ fn combine_with_current_tool_leaves_disposition_unstated_and_charges_loss() {
     assert!(losses.iter().any(|loss| loss.code
         == NxLossCode::CombineToolDispositionUnresolved.kind()
         && loss.message.contains("nx:feature-history:feature#combine")));
-    assert_eq!(combine.tools.at, Anchor::Current);
+    assert_eq!(combine.tools.at, Anchor::Input);
     assert_eq!(
         combine.target.as_ref().map(|target| &target.at),
         Some(&Anchor::Input)
@@ -829,14 +843,15 @@ fn a_symbolic_thread_states_its_nominal_size() {
         diameter: Some(length(12.0)),
         pitch: Some(length(1.75)),
         standard: Some(standard.clone()),
+        mode: NonBlankString::new("Cut"),
         ..Default::default()
     };
-    let (operation, marked) = operation_of(operation(
+    let (stated, marked) = operation_of(operation(
         "thread",
         "SYMBOLIC_THREAD",
         Definition::SymbolicThread(record),
     ));
-    let FeatureOperation::Thread(thread) = operation else {
+    let FeatureOperation::Thread(thread) = stated else {
         panic!("a thread");
     };
     assert_eq!(thread.spec.standard, Some(standard));
@@ -846,7 +861,58 @@ fn a_symbolic_thread_states_its_nominal_size() {
     );
     assert_eq!(thread.spec.pitch, Some(Dimension::Literal(length(1.75))));
     assert_eq!(thread.spec.modeled, Some(Dimension::Literal(false)));
-    assert!(marked);
+    assert_eq!(
+        thread.native_options,
+        BTreeMap::from([(
+            cadmpeg_ir::codec_name!("nx:mode"),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("Cut")))
+        )])
+    );
+    assert!(!marked);
+    let (_, marked) = operation_of(operation(
+        "thread",
+        "SYMBOLIC_THREAD",
+        Definition::SymbolicThread(crate::native::operation::SymbolicThread::default()),
+    ));
+    assert!(marked, "an unread designation");
+}
+
+/// A Boolean that a later operation follows picks its bodies in the state
+/// that enters it, also where the decoder finds them in the current geometry.
+/// The current body holds the name that the pick holds.
+#[test]
+fn a_body_operand_is_of_the_state_that_enters_its_operation() {
+    let target = body("1");
+    let operand = BodyOperand::resolved(
+        vec![("nx:om-body-object#94".to_owned(), target.id.clone())],
+        "nx:om-object-index#94".to_owned(),
+    );
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies.push(target.clone());
+    let blend = operation("blend", "BLEND", Definition::EdgeBlend);
+    project_history(&mut ir, &history(vec![combine_of(operand), blend]));
+    let combine = ir
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Combine(combine) => Some(combine),
+            _ => None,
+        })
+        .expect("combine");
+    let target_selection = combine.target.as_ref().expect("target");
+    assert_eq!(target_selection.at, Anchor::Input);
+    let Picks::Named(picks) = &target_selection.picks else {
+        panic!("a named pick");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one pick");
+    };
+    assert_eq!(pick.resolved, None);
+    let entry = &ir.design.names.entries()[&EntityRef::Body(target.id)];
+    assert_eq!(entry.name, None);
+    assert_eq!(entry.native, pick.native);
+    assert_eq!(design_findings(&ir), Vec::<String>::new());
 }
 
 /// A hole whose axis line is read and whose entry is not lies on that line,

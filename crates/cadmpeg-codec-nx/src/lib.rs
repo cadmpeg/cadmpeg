@@ -64,9 +64,8 @@
 //!
 //! Ordered feature-operation records, body-write GROUP ownership, body
 //! dependencies, Boolean operations, sketch record lanes, and numeric
-//! expressions transfer from the NX object model. Current-body writers and
-//! their complete earlier dependency closure transfer as active; other
-//! operation suppression remains unresolved. Embedded
+//! expressions transfer from the NX object model. Operation suppression
+//! remains unresolved. Embedded
 //! JT coordinates and triangle connectivity transfer as canonical tessellations.
 //! Native assembly placement frames retain exact bytes and decoded matrices.
 //! Complete design history, binding placements to external child occurrences,

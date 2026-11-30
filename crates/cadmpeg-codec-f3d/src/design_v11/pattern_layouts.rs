@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Circular, mirror and path patterns in the v11 design layer (§6.5).
+
+use cadmpeg_ir::design::construction::{AxisValue, PlaneValue, Relation, Subject};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::InstanceIndex;
+use cadmpeg_ir::design::ops::body::{
+    InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternSeeds,
+};
+use cadmpeg_ir::design::ops::shared::{
+    CircularLayout, InstanceOrientation, MirrorLayout, PatternLayout, PatternRun, RunSides, Spacing,
+};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::selection::{PickTarget, Witness};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::UnitVector3;
+
+use super::body::{construction, input, Source, MM_PER_CM};
+use super::read;
+use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
+use crate::records::feature::patterns::{
+    DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
+};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::identity::Located;
+use crate::records::recipes::ConstructionRecipeKind;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::extrude_selection::DesignOperandRole;
+
+const SEEDS: &str = "the seeds";
+const MIRROR_PLANE: &str = "the mirror plane";
+
+pub(super) fn pattern(
+    seeds: PatternSeeds,
+    layout: PatternLayout,
+    instances: Vec<InstanceOverride>,
+    native_options: NativeOptions,
+) -> FeatureOperation {
+    FeatureOperation::Pattern(Box::new(Pattern {
+        seeds,
+        layout,
+        instances: PatternInstances::Implicit(instances),
+        native_options,
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// The seeds of a rectangular pattern, a circular pattern or a mirror: the one group of a body role,
+/// else the group of role 0x10 that follows the first reference.
+pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
+    let groups = source.read.groups(source.scope);
+    let sole = |roles: &[DesignOperandRole]| {
+        let mut groups = groups
+            .iter()
+            .copied()
+            .filter(|group| roles.contains(&group.role()) && !group.members().is_empty());
+        (groups.next(), groups.next().is_some())
+    };
+    let group = match sole(&[DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B]) {
+        (group, true) => group.filter(|_| false),
+        (None, false) => match sole(&[DesignOperandRole::ROLE_0X10]) {
+            (Some(group), false) if group.scope_reference_ordinal == 1 => Some(group),
+            _ => None,
+        },
+        (group, false) => group,
+    };
+    group_seeds(group, source)
+}
+
+/// Role 0x8 selects bodies, and role 0x10 selects faces where every member is
+/// the operand of a bounded face. Role 0x4 selects the features whose listed
+/// scopes its members name, else faces.
+fn group_seeds(
+    group: Option<&DesignConstructionOperandGroup>,
+    source: &mut Source<'_>,
+) -> PatternSeeds {
+    let Some(group) = group else {
+        source.unstated(SEEDS);
+        return PatternSeeds::Features {
+            features: source.unread(SEEDS),
+            method: None,
+        };
+    };
+    let scope = source.scope;
+    if group.role() == DesignOperandRole::BODIES_B {
+        return PatternSeeds::Bodies {
+            bodies: source.members(Some(group), SEEDS),
+            join: None,
+        };
+    }
+    let members = group.members().iter().map(|member| member.value);
+    let features = members
+        .clone()
+        .filter_map(|member| {
+            let identity = source.read.entity(scope, member)?.compact_identity()?;
+            let seed = source.read.scope(scope, u32::try_from(identity).ok()?)?;
+            (seed.record_index != scope.record_index && seed.history_state_id().is_some())
+                .then(|| source.read.feature(seed))?
+        })
+        .collect::<Vec<_>>();
+    let faces = if group.role() == DesignOperandRole::BODIES_A {
+        features.is_empty()
+    } else {
+        members.clone().all(|member| {
+            source
+                .read
+                .face(scope, member)
+                .is_some_and(|operand| operand.recipe_kind == ConstructionRecipeKind::BoundedFace)
+        })
+    };
+    if faces {
+        return PatternSeeds::Faces(source.members(Some(group), SEEDS));
+    }
+    let features = if group.role() == DesignOperandRole::BODIES_A && features.len() == members.len()
+    {
+        source.selection(features, SEEDS)
+    } else {
+        source.unstated("the kind of the seeds");
+        source.members(Some(group), SEEDS)
+    };
+    PatternSeeds::Features {
+        features,
+        method: None,
+    }
+}
+
+/// A rectangular pattern whose construction is not read.
+pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let seeds = read_seeds(source)?;
+    source.unstated("the runs");
+    let layout = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
+    Some(pattern(seeds, layout, Vec::new(), NativeOptions::new()))
+}
+
+/// The seeds of a pattern whose construction is not read, where it stores any.
+fn read_seeds(source: &mut Source<'_>) -> Option<PatternSeeds> {
+    source
+        .read
+        .groups(source.scope)
+        .iter()
+        .any(|group| !group.members().is_empty())
+        .then(|| seeds(source))
+}
+
+pub(super) fn circular(
+    stored: Option<&DesignCircularPatternConstruction>,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    let mut instances = Vec::new();
+    let (seeds, layout) = match stored {
+        Some(stored) => (seeds(source), circle(stored, &mut instances, source)),
+        None => {
+            let seeds = read_seeds(source)?;
+            let axis = source.unread("the axis");
+            source.unstated("the angular run");
+            (
+                seeds,
+                CircularLayout {
+                    axis: construction(vec![input(axis, None)], None),
+                    angular: PatternRun {
+                        spacing: Spacing::Span {
+                            count: None,
+                            span: None,
+                        },
+                        sides: None,
+                        seed: None,
+                        increments: Vec::new(),
+                    },
+                    radial: None,
+                    orientation: None,
+                },
+            )
+        }
+    };
+    Some(pattern(
+        seeds,
+        PatternLayout::Circular(layout),
+        instances,
+        NativeOptions::new(),
+    ))
+}
+
+pub(super) fn mirror(
+    stored: Option<&DesignMirrorConstruction>,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    let scope = source.scope;
+    let feature = stored
+        .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
+        .and_then(|reference| source.read.scope(scope, reference.value))
+        .and_then(|seed| source.read.feature(seed));
+    let seeds = match (feature, stored) {
+        (Some(feature), _) => PatternSeeds::Features {
+            features: source.selection(vec![feature], SEEDS),
+            method: None,
+        },
+        (None, Some(_)) => seeds(source),
+        (None, None) => read_seeds(source)?,
+    };
+    let layout = match stored {
+        Some(stored) => reflection(stored, source),
+        None => {
+            let plane = source.group(DesignOperandRole::ROLE_0X5);
+            let plane = source.members(plane, MIRROR_PLANE);
+            source.unstated("the stitch tolerance");
+            MirrorLayout {
+                plane: construction(
+                    vec![input(plane, Some((Subject::Whole, Relation::Coincident)))],
+                    None,
+                ),
+                stitch_tolerance: None,
+            }
+        }
+    };
+    Some(pattern(
+        seeds,
+        PatternLayout::Mirror(layout),
+        Vec::new(),
+        NativeOptions::new(),
+    ))
+}
+
+fn circle(
+    stored: &DesignCircularPatternConstruction,
+    instances: &mut Vec<InstanceOverride>,
+    source: &mut Source<'_>,
+) -> CircularLayout {
+    const EPS_FULL_TURN: f64 = 1e-9;
+    let angle = stored.angle.get();
+    let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
+    let symmetric = stored.symmetric.as_ref().map(|value| value.value);
+    let sides = match symmetric {
+        Some(true) => Some(RunSides::Symmetric {
+            count: None,
+            extent: None,
+        }),
+        Some(false) => Some(RunSides::One),
+        None => {
+            if !full {
+                source.unstated("the sides of the angular run");
+            }
+            None
+        }
+    };
+    if let Some(suppressed) = &stored.suppressed {
+        let one_sided = symmetric == Some(false) && stored.axis_separator_flag_offset.is_none();
+        for key in &suppressed.value {
+            let index = key.checked_sub(1).and_then(|key| i32::try_from(key).ok());
+            match index.filter(|_| one_sided) {
+                Some(index) => instances.push(InstanceOverride {
+                    index: InstanceIndex(vec![index]),
+                    change: InstanceChange::Skipped,
+                }),
+                None => source.unstated("a suppressed instance"),
+            }
+        }
+    }
+    let (inputs, resolved) = match &stored.axis {
+        DesignCircularPatternAxis::Inline {
+            origin, direction, ..
+        } => {
+            let [x, y, z] = origin.map(|value| value.get() * MM_PER_CM);
+            (
+                Vec::new(),
+                FinitePoint3::new(Point3::new(x, y, z)).map(|origin| AxisValue {
+                    origin,
+                    direction: *direction,
+                }),
+            )
+        }
+        DesignCircularPatternAxis::HistoricalEdge {
+            persistent_identity,
+            resolved,
+            ..
+        } => {
+            let edge = match i64::try_from(*persistent_identity) {
+                Ok(identity) => read::record(identity),
+                Err(_) => source.unread("the axis"),
+            };
+            (
+                vec![input(edge, Some((Subject::Whole, Relation::Coincident)))],
+                resolved.map(|axis| AxisValue {
+                    origin: axis.origin,
+                    direction: axis.direction,
+                }),
+            )
+        }
+    };
+    let inputs = if inputs.is_empty() && resolved.is_none() {
+        vec![input(source.unread("the axis"), None)]
+    } else {
+        inputs
+    };
+    let span = Angle::new(angle)
+        .map(|literal| source.owned(literal, angle, Quantity::ANGLE, stored.angle_record_index));
+    CircularLayout {
+        axis: construction(inputs, resolved),
+        angular: PatternRun {
+            spacing: Spacing::Span {
+                count: Some(
+                    source
+                        .owner(stored.count_record_index, &ValueKind::Integer)
+                        .filter(|parameter| {
+                            parameter.value
+                                == Some(ParameterValue::Integer(i64::from(stored.count.get())))
+                        })
+                        .map_or(Dimension::Literal(stored.count.get()), |parameter| {
+                            Dimension::Parameter(parameter.id.clone())
+                        }),
+                ),
+                span,
+            },
+            sides,
+            seed: None,
+            increments: Vec::new(),
+        },
+        radial: None,
+        orientation: None,
+    }
+}
+
+/// The frame of a work plane in model space.
+pub(super) fn work_plane(scope: &DesignParameterScope) -> Option<PlaneValue> {
+    let rows = scope.work_plane_transform()?.rows();
+    let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
+    Some(PlaneValue {
+        origin: FinitePoint3::new(Point3::new(
+            rows[0][3] * MM_PER_CM,
+            rows[1][3] * MM_PER_CM,
+            rows[2][3] * MM_PER_CM,
+        ))?,
+        normal: UnitVector3::normalized(column(2))?,
+        x_axis: UnitVector3::normalized(column(0))?,
+    })
+}
+
+fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> MirrorLayout {
+    let plane = stored
+        .plane_scope_record_index
+        .as_ref()
+        .map(|reference| reference.value)
+        .or(stored
+            .construction_plane_scope
+            .map(|selected| selected.scope_record_index))
+        .and_then(|record| source.read.scope(source.scope, record))
+        .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
+    let (pick, resolved) = match plane {
+        Some(plane) => (source.read.datum(plane), work_plane(plane)),
+        None => {
+            let record = stored
+                .plane_selection_record_index
+                .unwrap_or(stored.plane_group_record_index);
+            let mut pick = source.read.pick(source.scope, record);
+            if let Some(plane) = stored.plane {
+                pick.witness = Some(Witness {
+                    point: Some(plane.origin()),
+                    direction: Some(plane.normal()),
+                    ..Witness::default()
+                });
+            }
+            (Some(pick), None)
+        }
+    };
+    let selection = source.selection(pick.into_iter().collect(), MIRROR_PLANE);
+    let tolerance = stored.stitch_tolerance.get() * MM_PER_CM;
+    MirrorLayout {
+        plane: construction(
+            vec![input(
+                selection,
+                Some((Subject::Whole, Relation::Coincident)),
+            )],
+            resolved,
+        ),
+        stitch_tolerance: Length::new(tolerance).map(|literal| match stored.tolerance_source {
+            DesignMirrorToleranceSource::Owner { record_index } => {
+                source.owned(literal, tolerance, Quantity::LENGTH, record_index)
+            }
+            DesignMirrorToleranceSource::Scope(_) => Dimension::Literal(literal),
+        }),
+    }
+}
+
+/// A path pattern stores its path in its group of role 0x5 and its seeds in
+/// its other group. Its count and its distance are the parameters of roles
+/// `countU` and `PathPatternDelta`.
+pub(super) fn path(
+    stored: Option<&DesignPathPatternSettings>,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    let groups = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .copied()
+        .partition::<Vec<_>, _>(|group| group.role() == DesignOperandRole::ROLE_0X5);
+    let ([path], [seeds]) = (groups.0.as_slice(), groups.1.as_slice()) else {
+        return None;
+    };
+    let mut native_options = NativeOptions::new();
+    let count = source
+        .role("countU", &ValueKind::Integer)
+        .map(|parameter| parameter.id.clone());
+    let distance = source
+        .role("PathPatternDelta", &ValueKind::Quantity(Quantity::LENGTH))
+        .map(|parameter| parameter.id.clone());
+    let read = |value: fn(&DesignPathPatternSettings) -> &Option<Located<bool>>| {
+        stored
+            .and_then(|stored| value(stored).as_ref())
+            .map(|value| value.value)
+    };
+    let total = read(|stored| &stored.total_extent);
+    let flipped = read(|stored| &stored.flipped);
+    let oriented = read(|stored| &stored.path_oriented);
+    let reordered = stored.is_some_and(|stored| stored.reordered_owners);
+    let (spacing, sides, orientation) = match total.filter(|_| !reordered) {
+        Some(total) => {
+            for (held, operand) in [
+                (count.is_some(), "the count"),
+                (distance.is_some(), "the distance"),
+                (flipped.is_some(), "the side of the instances"),
+                (oriented.is_some(), "the orientation of the instances"),
+            ] {
+                if !held {
+                    source.unstated(operand);
+                }
+            }
+            let count = count.map(Dimension::Parameter);
+            let distance = distance.map(Dimension::Parameter);
+            (
+                if total {
+                    Spacing::Span {
+                        count,
+                        span: distance,
+                    }
+                } else {
+                    Spacing::Pitch {
+                        count,
+                        pitch: distance,
+                    }
+                },
+                flipped.map(|flipped| {
+                    if flipped {
+                        RunSides::Against
+                    } else {
+                        RunSides::One
+                    }
+                }),
+                oriented.map(|oriented| {
+                    if oriented {
+                        InstanceOrientation::Follow
+                    } else {
+                        InstanceOrientation::Fixed
+                    }
+                }),
+            )
+        }
+        None => {
+            let options = [
+                total.map(|total| {
+                    (
+                        cadmpeg_ir::codec_name!("f3d:path_total_extent"),
+                        NativeOption::Bool(Dimension::Literal(total)),
+                    )
+                }),
+                flipped.map(|flipped| {
+                    (
+                        cadmpeg_ir::codec_name!("f3d:path_flipped"),
+                        NativeOption::Bool(Dimension::Literal(flipped)),
+                    )
+                }),
+                oriented.map(|oriented| {
+                    (
+                        cadmpeg_ir::codec_name!("f3d:path_oriented"),
+                        NativeOption::Bool(Dimension::Literal(oriented)),
+                    )
+                }),
+                count.map(|count| {
+                    (
+                        cadmpeg_ir::codec_name!("f3d:path_count"),
+                        NativeOption::Integer(Dimension::Parameter(count)),
+                    )
+                }),
+                distance.map(|distance| {
+                    (
+                        cadmpeg_ir::codec_name!("f3d:path_distance"),
+                        NativeOption::Length(Dimension::Parameter(distance)),
+                    )
+                }),
+            ];
+            native_options.extend(options.into_iter().flatten());
+            (
+                Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing")),
+                None,
+                None,
+            )
+        }
+    };
+    if let Some(start) = stored.and_then(|stored| stored.start_parameter.as_ref()) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:path_start"),
+            NativeOption::Real(Dimension::Literal(start.value)),
+        );
+    }
+    let layout = PatternLayout::Path {
+        path: source.members(Some(path), "the path"),
+        run: PatternRun {
+            spacing,
+            sides,
+            seed: None,
+            increments: Vec::new(),
+        },
+        orientation,
+    };
+    // Whether a member of a role 0x4 group selects a feature here is assumed.
+    let identities = seeds
+        .members()
+        .iter()
+        .map(|member| {
+            let operand = source.read.entity(source.scope, member.value)?;
+            i64::try_from(operand.compact_identity()?).ok()
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
+    let seeds = match identities {
+        Some(identities) => PatternSeeds::Features {
+            features: source.selection(
+                identities
+                    .into_iter()
+                    .map(|identity| read::named(PickTarget::Native { within: None }, identity))
+                    .collect(),
+                SEEDS,
+            ),
+            method: None,
+        },
+        None => group_seeds(Some(seeds), source),
+    };
+    Some(pattern(seeds, layout, Vec::new(), native_options))
+}

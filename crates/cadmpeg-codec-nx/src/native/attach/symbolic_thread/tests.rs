@@ -3,6 +3,7 @@ use super::{nominal, threads};
 use crate::native::features::holes::FeatureSymbolicThread;
 use crate::native::operation::{FaceOperand, SymbolicThread};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -18,7 +19,7 @@ use cadmpeg_ir::topology::{
 fn thread() -> FeatureSymbolicThread {
     json::from_value(cadmpeg_core::json!({
         "id":"thread","operation_label":"operation","operation_record":"record","source_offset":0,
-        "text_frames":[{"id":"profile","symbolic_thread":"thread","ordinal":0,"marker":3,"value":"M Profile","source_offset":10},{"id":"designation","symbolic_thread":"thread","ordinal":1,"marker":3,"value":"M3_x_0.5","source_offset":22}],
+        "text_frames":[{"id":"profile","symbolic_thread":"thread","ordinal":0,"marker":3,"value":"M Profile","source_offset":10},{"id":"designation","symbolic_thread":"thread","ordinal":1,"marker":3,"value":"M3_x_0.5","source_offset":22},{"id":"mode","symbolic_thread":"thread","ordinal":2,"marker":3,"value":"Cut","source_offset":34}],
         "construction":{"parameter_class_index":3,"coordinates":[{"value":0.0,"raw":"00"},{"value":0.0,"raw":"00"},{"value":0.1,"raw":"2fb999999999999a"}],"tail_references":[{"object_index":0,"raw_object_index":"f000"},{"object_index":255,"raw_object_index":"f0ff"},{"object_index":256,"raw_object_index":"f10100"}],"tail_sentinel":true,"source_offset":100,"byte_len":30}
     })).unwrap()
 }
@@ -124,10 +125,15 @@ fn fixture(cylinders: &[(&str, &str, f64)]) -> CadIr {
 
 fn selected(ir: &CadIr) -> FaceOperand {
     crate::test_support::with_decode_context(|ctx| {
-        let SymbolicThread { face, diameter, .. } = threads(ctx, ir, &[thread()])
+        let record = threads(ctx, ir, &[thread()])
             .unwrap()
             .remove("operation")
             .unwrap();
+        assert_eq!(
+            record.mode.as_ref().map(NonBlankString::as_str),
+            Some("Cut")
+        );
+        let SymbolicThread { face, diameter, .. } = record;
         assert_eq!(diameter.unwrap().get(), 3.);
         face
     })

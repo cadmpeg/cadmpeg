@@ -9,7 +9,6 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::options::{BooleanOp, NativeOptions};
-use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection, SetSelection};
 
 use super::{pick, selected, sheet_output, unread, Operands, Stated};
@@ -22,15 +21,11 @@ pub(super) fn selection<O: MemberOrder>(operand: &BodyOperand) -> Selection<O> {
         BodyOperand::Unread => unread(),
         BodyOperand::Native(native) => selected(native, None),
         BodyOperand::Local { bodies, native } => {
-            selected(native, bodies.iter().map(|name| pick(name, None)).collect())
+            selected(native, bodies.iter().map(|name| pick(name)).collect())
         }
-        BodyOperand::Resolved { bodies, native } => selected(
-            native,
-            bodies
-                .iter()
-                .map(|(name, body)| pick(name, Some(vec![EntityRef::Body(body.clone())])))
-                .collect(),
-        ),
+        BodyOperand::Resolved { bodies, native } => {
+            selected(native, bodies.iter().map(|(name, _)| pick(name)).collect())
+        }
     }
 }
 

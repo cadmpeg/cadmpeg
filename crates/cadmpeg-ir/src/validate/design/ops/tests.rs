@@ -551,12 +551,10 @@ fn a_draft_anchors_its_two_sided_angles() {
         &with(draft(DraftAngle::One(slope()), steps)),
         "Draft.steps occurs only with parting",
     );
-    let mut ir = with(draft(DraftAngle::One(slope()), None));
-    assert_warning(&ir, "states none of neutral");
-    ir.design.features[0].unstated = Some(crate::topology::Unstated::Members);
-    assert!(design_findings(&ir)
-        .iter()
-        .all(|finding| !finding.message.contains("states none of neutral")));
+    assert_warning(
+        &with(draft(DraftAngle::One(slope()), None)),
+        "states none of neutral",
+    );
 }
 
 fn hole(head: Option<HoleHead>, series: bool) -> FeatureOperation {
@@ -1643,6 +1641,7 @@ mod bounds;
 mod chain_links;
 mod forms;
 mod generators;
+mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;

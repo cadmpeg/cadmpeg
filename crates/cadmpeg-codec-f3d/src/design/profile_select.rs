@@ -6120,7 +6120,7 @@ fn sketch_profile_member_entity<'a>(
 
 /// The regions of the counted selection whose loops are sketch profile loops:
 /// those that make up its selected regions, or the `whole` selected regions.
-fn resolved_sketch_profile_regions(
+pub(crate) fn resolved_sketch_profile_regions(
     stream: &str,
     profile: &DesignSketchProfileOperand,
     sketch: &cadmpeg_ir::sketches::Sketch,

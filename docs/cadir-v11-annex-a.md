@@ -1904,6 +1904,20 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 }
 ```
 
+### `FiniteCoordinates2`
+
+```json
+{
+  "type": "array",
+  "items": {
+    "type": "number",
+    "format": "double"
+  },
+  "minItems": 2,
+  "maxItems": 2
+}
+```
+
 ### `FinitePoint2`
 
 ```json
@@ -3832,6 +3846,20 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "discontinuities",
     "discontinuity_flag"
   ]
+}
+```
+
+### `NonzeroVector3`
+
+```json
+{
+  "type": "array",
+  "items": {
+    "type": "number",
+    "format": "double"
+  },
+  "minItems": 3,
+  "maxItems": 3
 }
 ```
 

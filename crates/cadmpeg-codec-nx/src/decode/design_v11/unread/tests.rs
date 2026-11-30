@@ -148,3 +148,46 @@ fn an_expression_of_unresolved_names_is_charged_by_id() {
         ["The decoder does not read the unit or a name of the formula of 1 NX expression(s): nx:om-entry-0:parameter#p2."]
     );
 }
+
+#[test]
+fn a_symbolic_thread_is_charged_for_an_unread_designation_or_face() {
+    use crate::native::operation::{FaceOperand, SymbolicThread};
+
+    let size = cadmpeg_ir::scalar::PositiveLength::new(3.0);
+    let read = SymbolicThread {
+        face: FaceOperand::Native("thread".to_owned()),
+        diameter: size,
+        pitch: size,
+        standard: Some(cadmpeg_ir::design::ops::dressup::StandardSize {
+            standard: cadmpeg_core::nonblank_literal!("UNC"),
+            kind: None,
+            size: None,
+            class: None,
+        }),
+        mode: None,
+    };
+    let charged = |thread| {
+        of(
+            vec![operation(
+                "a",
+                "SYMBOLIC_THREAD",
+                Definition::SymbolicThread(thread),
+            )],
+            NxLossCode::FeatureConstructionIncomplete,
+        )
+        .len()
+    };
+    assert_eq!(charged(read.clone()), 0);
+    let faceless = SymbolicThread {
+        face: FaceOperand::Unread,
+        ..read.clone()
+    };
+    assert_eq!(charged(faceless), 1);
+    assert_eq!(
+        charged(SymbolicThread {
+            pitch: None,
+            ..read
+        }),
+        1
+    );
+}

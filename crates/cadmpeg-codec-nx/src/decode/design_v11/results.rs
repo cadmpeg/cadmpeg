@@ -20,8 +20,9 @@ use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::operation::native_name;
 use crate::loss::NxLossCode;
-use crate::native::operation::{History, ResultState};
+use crate::native::operation::{BodyOperand, History, ResultState};
 
 #[cfg(test)]
 mod tests;
@@ -82,7 +83,7 @@ fn generated_by(name: &TopoName, feature: &FeatureId) -> bool {
 }
 
 /// Names each current entity of a feature result state that no record names
-/// yet.
+/// yet, and each current body that an operand names, by the operand's name.
 pub(super) fn state(
     ir: &CadIr,
     history: &History,
@@ -136,6 +137,21 @@ pub(super) fn state(
                 native: None,
             },
         );
+    }
+    for (name, body) in history
+        .operations
+        .iter()
+        .flat_map(|operation| operation.definition.bodies())
+        .flat_map(BodyOperand::current)
+    {
+        if let Some(native) = native_name(name) {
+            names
+                .entry(EntityRef::Body(body.clone()))
+                .or_insert_with(|| NameEntry {
+                    name: None,
+                    native: Some(native),
+                });
+        }
     }
     design.names = NameTable::from(names);
     if !merged.is_empty() {

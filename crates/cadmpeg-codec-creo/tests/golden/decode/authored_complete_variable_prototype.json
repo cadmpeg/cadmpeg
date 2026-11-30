@@ -5,11 +5,10 @@
       "configurations": [],
       "containers": [
         {
-          "kind": "ordered",
+          "kind": "unordered",
           "value": {
-            "folders": [],
-            "id": "creo:model:timeline#root",
-            "kind": "timeline",
+            "id": "creo:model:sections#root",
+            "kind": "group",
             "members": [
               {
                 "kind": "feature",
@@ -39,24 +38,11 @@
       "scopes": [
         {
           "active_arrangements": [],
-          "current": [
-            {
-              "at": {
-                "kind": "after",
-                "value": {
-                  "kind": "container",
-                  "value": "creo:model:timeline#root"
-                }
-              },
-              "bodies": [],
-              "poses": [],
-              "status": "current"
-            }
-          ],
+          "current": [],
           "definition": "creo:model:product_definition#root",
           "occurrences": {},
           "roots": [
-            "creo:model:timeline#root"
+            "creo:model:sections#root"
           ],
           "unproduced": []
         }
@@ -78,7 +64,7 @@
                   "kind": "picks",
                   "value": {
                     "at": {
-                      "kind": "input"
+                      "kind": "current"
                     },
                     "picks": {
                       "kind": "unread"

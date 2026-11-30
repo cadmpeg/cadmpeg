@@ -139,6 +139,20 @@ pub(crate) enum Definition {
     },
 }
 
+impl Definition {
+    /// The body operands.
+    pub(crate) fn bodies(&self) -> Vec<&BodyOperand> {
+        match self {
+            Self::Combine { target, tools, .. } | Self::TrimBody { target, tools } => {
+                vec![target, tools]
+            }
+            Self::DeleteBody { bodies } | Self::Sew { bodies } => vec![bodies],
+            Self::ExtractBody { source } => vec![source],
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// A rectangular block.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Block {
@@ -213,6 +227,8 @@ pub(crate) struct SymbolicThread {
     pub(crate) diameter: Option<PositiveLength>,
     pub(crate) pitch: Option<PositiveLength>,
     pub(crate) standard: Option<StandardSize>,
+    /// The text of the mode frame.
+    pub(crate) mode: Option<NonBlankString>,
 }
 
 /// The source a WAVE link's cache names.
@@ -329,6 +345,15 @@ impl BodyOperand {
             Self::Resolved { bodies, native }
         } else {
             Self::Native(native)
+        }
+    }
+
+    /// The bodies that the operand finds in the current geometry, each with
+    /// its object record.
+    pub(crate) fn current(&self) -> &[(String, BodyId)] {
+        match self {
+            Self::Unread | Self::Native(_) | Self::Local { .. } => &[],
+            Self::Resolved { bodies, .. } => bodies,
         }
     }
 

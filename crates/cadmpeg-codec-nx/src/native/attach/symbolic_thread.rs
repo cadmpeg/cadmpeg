@@ -295,6 +295,7 @@ pub(super) fn threads<'a>(
                 diameter: Some(diameter),
                 pitch: Some(pitch),
                 standard: standard(thread.profile(), designation),
+                mode: thread.mode().and_then(NonBlankString::new),
             },
         );
     }
