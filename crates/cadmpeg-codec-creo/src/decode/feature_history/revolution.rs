@@ -128,7 +128,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             source_carriers,
             feature_id,
             (definition, transform),
-            extent.as_ref(),
+            extent,
         )?
         else {
             continue;
@@ -523,7 +523,7 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
             source_carriers,
             feature_id,
             (definition, transform),
-            extent.as_ref(),
+            extent,
         )?
         else {
             continue;

@@ -47,11 +47,7 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
             }
         }
     }
-    let unstated = design.scopes.iter().any(|scope| scope.unstated.is_some())
-        || design
-            .containers
-            .iter()
-            .any(|container| matches!(container, Container::Unstated { .. }));
+    let unstated = index.members_unstated();
     let records = design
         .features
         .iter()

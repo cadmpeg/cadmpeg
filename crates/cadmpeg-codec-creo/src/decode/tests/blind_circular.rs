@@ -3,7 +3,7 @@
 
 use super::parameter_slot;
 use crate::decode::analytic::equations::PlaneEquation;
-use crate::decode::feature_history::draft::schema_feature_definition;
+use crate::decode::feature_history::draft::schema_operation;
 use crate::decode::feature_history::link::section_entity_is_generated_profile;
 use crate::decode::feature_history::round::{
     coordinate_pair_proves_torus_radii, differing_positive_lengths,
@@ -12,6 +12,8 @@ use crate::decode::feature_history::round::{
     round_observed_radii, round_placed_cylinder_radii, round_support_radius, slot_fillet_cylinder,
     unique_positive_length,
 };
+use crate::decode::operation::{ExtrudeExtent, Operation, Round};
+use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::decode::holes::sweep::{
     compact_simple_hole_cylinder_id, extrusion_extent_and_direction,
@@ -23,10 +25,6 @@ use crate::decode::surfaces::cylinders::{
 
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::edge_treatments::RadiusSpec;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::FeatureDefinition as IrFeatureDefinition;
-use cadmpeg_ir::features::FeatureOperation as IrFeatureOperation;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -276,15 +274,7 @@ fn two_cap_circular_sweep_joins_materialized_caps_and_one_cylinder() {
     assert_eq!(sweep.direction, [0.0, -1.0, 0.0]);
     assert_eq!(
         sweep.extent,
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(8.0)
-                        .expect("nonzero length fixture"),
-                },
-                draft: None,
-            },
-        }
+        ExtrudeExtent::OneSided(NonZeroLength::new(8.0).expect("nonzero length fixture"))
     );
     let cylinder_surface = sweep.geometry;
     assert!(
@@ -834,26 +824,17 @@ fn unequal_cylinder_samples_do_not_identify_a_radius_law() {
     }
 
     assert!(matches!(
-        crate::decode::with_service_context(
-            |ctx| schema_feature_definition(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                5,
-                Some(SchemaClass::Round),
-                "Round"
-            )
-        ).expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(
-            groups.as_slice(),
-            [cadmpeg_ir::features::edge_treatments::FilletGroup {
-                radius: RadiusSpec::Unresolved { form: None },
-                ..
-            }]
-        )
+        crate::decode::with_service_context(|ctx| schema_operation(
+            ctx,
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            5,
+            Some(SchemaClass::Round),
+            "Round"
+        ))
+        .expect("valid test fixture"),
+        Operation::Round(Round { radius: None, .. })
     ));
 }
 
@@ -994,26 +975,17 @@ fn unequal_round_samples_are_not_hidden_by_support_radius() {
         None
     );
     assert!(matches!(
-        crate::decode::with_service_context(
-            |ctx| schema_feature_definition(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                5,
-                Some(SchemaClass::Round),
-                "Round"
-            )
-        ).expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Fillet {
-            groups,
-        }) if matches!(
-            groups.as_slice(),
-            [cadmpeg_ir::features::edge_treatments::FilletGroup {
-                radius: RadiusSpec::Unresolved { form: None },
-                ..
-            }]
-        )
+        crate::decode::with_service_context(|ctx| schema_operation(
+            ctx,
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            5,
+            Some(SchemaClass::Round),
+            "Round"
+        ))
+        .expect("valid test fixture"),
+        Operation::Round(Round { radius: None, .. })
     ));
 }
 
@@ -1109,26 +1081,17 @@ fn unequal_placed_round_cylinders_are_not_hidden_by_support_radius() {
         None
     );
     assert!(matches!(
-        crate::decode::with_service_context(
-            |ctx| schema_feature_definition(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                5,
-                Some(SchemaClass::Round),
-                "Round"
-            )
-        ).expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Fillet {
-            groups,
-        }) if matches!(
-            groups.as_slice(),
-            [cadmpeg_ir::features::edge_treatments::FilletGroup {
-                radius: RadiusSpec::Unresolved { form: None },
-                ..
-            }]
-        )
+        crate::decode::with_service_context(|ctx| schema_operation(
+            ctx,
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            5,
+            Some(SchemaClass::Round),
+            "Round"
+        ))
+        .expect("valid test fixture"),
+        Operation::Round(Round { radius: None, .. })
     ));
 }
 
@@ -1228,26 +1191,17 @@ fn unequal_mixed_round_cylinders_are_not_hidden_by_unresolved_torus() {
         None
     );
     assert!(matches!(
-        crate::decode::with_service_context(
-            |ctx| schema_feature_definition(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                5,
-                Some(SchemaClass::Round),
-                "Round"
-            )
-        ).expect("valid test fixture"),
-        IrFeatureDefinition::Operation(IrFeatureOperation::Fillet {
-            groups,
-        }) if matches!(
-            groups.as_slice(),
-            [cadmpeg_ir::features::edge_treatments::FilletGroup {
-                radius: RadiusSpec::Unresolved { form: None },
-                ..
-            }]
-        )
+        crate::decode::with_service_context(|ctx| schema_operation(
+            ctx,
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            5,
+            Some(SchemaClass::Round),
+            "Round"
+        ))
+        .expect("valid test fixture"),
+        Operation::Round(Round { radius: None, .. })
     ));
 }
 
@@ -1393,20 +1347,8 @@ fn asymmetric_cap_planes_define_two_sided_extent() {
         ),
         Some((
             ExtrudeExtent::TwoSided {
-                first: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(3.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-                second: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(2.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
+                first: NonZeroLength::new(3.0).expect("nonzero length fixture"),
+                second: NonZeroLength::new(2.0).expect("nonzero length fixture"),
             },
             [0.0, 0.0, 1.0],
         ))
@@ -1422,15 +1364,7 @@ fn one_negative_cap_offset_reverses_blind_direction() {
             [([0.0, 48.0, 0.0], [0.0, 1.0, 0.0])],
         ),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(48.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(48.0).expect("nonzero length fixture")),
             [-0.0, 1.0, -0.0],
         ))
     );
@@ -1448,15 +1382,7 @@ fn zero_offset_support_plane_does_not_obscure_blind_cap() {
             ],
         ),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(48.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(48.0).expect("nonzero length fixture")),
             [0.0, 1.0, 0.0],
         ))
     );
@@ -1475,15 +1401,7 @@ fn interior_axis_normal_planes_do_not_shorten_blind_extent() {
             ],
         ),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(38.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(38.0).expect("nonzero length fixture")),
             [-0.0, 1.0, -0.0],
         ))
     );

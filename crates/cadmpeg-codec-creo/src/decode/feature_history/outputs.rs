@@ -3,10 +3,11 @@
 
 use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::{exactly_one, unique_feature_definition_for_transform};
-use super::dependencies::feature_generated_dependencies;
 use super::draft::feature_is_sheet_extrusion;
 use super::selections::{agreed_feature_geometry_ids, feature_edge_selection};
 use crate::container::ContainerScan;
+use crate::decode::feature_record::{FeatureRecord, RowParameter, RowValue};
+use crate::decode::operation::Edges;
 use crate::decode::sketch_transfer::recipe::{
     admitted_feature_recipe, current_feature_operation, feature_recipe, feature_row_schema_classes,
     unique_feature_revolution_extent, FeatureSchemaClasses,
@@ -15,8 +16,7 @@ use crate::feature::schema::SchemaClass;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
-use cadmpeg_ir::features::Feature;
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, EdgeId};
 use cadmpeg_ir::topology::BodyKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,11 +36,15 @@ pub(in super::super) struct FeatureOutputIndex<'a, 's> {
     /// surface and in face order.
     surface_bodies: BTreeMap<&'a str, Vec<&'a BodyId>>,
     /// `None` marks an identity that two or more features carry.
-    features: BTreeMap<&'a str, Option<&'a Feature>>,
+    features: BTreeMap<&'a str, Option<&'a FeatureRecord>>,
 }
 
 impl<'a, 's> FeatureOutputIndex<'a, 's> {
-    pub(in super::super) fn new(scan: &'a ContainerScan<'s>, ir: &'a CadIr) -> Self {
+    pub(in super::super) fn new(
+        scan: &'a ContainerScan<'s>,
+        ir: &'a CadIr,
+        features: &'a [FeatureRecord],
+    ) -> Self {
         let mut surface_rows = BTreeMap::<u32, Vec<u32>>::new();
         for row in &scan.surfaces.rows {
             surface_rows.entry(row.feature_id).or_default().push(row.id);
@@ -73,7 +77,7 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
             surface_rows,
             entity_tables,
             surface_bodies,
-            features: unique_by_identity(&ir.model.features, |feature| feature.id.as_str()),
+            features: unique_by_identity(features, |feature| feature.id.as_str()),
         }
     }
 
@@ -139,9 +143,9 @@ fn feature_output_bodies_with_history(
         .chain(affected_geometry.into_iter().flatten().copied());
     let mut outputs = evaluated_sweep_output_bodies(ir, feature_id)?;
     let edge_outputs = match feature_edge_selection(scan, ir, feature_id)? {
-        Some(EdgeSelection::Resolved { edges, .. }) => bodies_containing_edges(ir, &edges)?,
-        Some(EdgeSelection::Generated { edges, .. }) => {
-            generated_edge_output_bodies(ctx, index, &edges, visiting)?
+        Some(Edges::Current { entities, .. }) => bodies_containing_edges(ir, &entities)?,
+        Some(Edges::Generated { entities, .. }) => {
+            generated_edge_output_bodies(ctx, index, &entities, visiting)?
         }
         _ => Vec::new(),
     };
@@ -187,7 +191,7 @@ fn generated_input_output_bodies(
     };
     drop(feature_id_text);
     let mut outputs = Vec::new();
-    for producer in feature_generated_dependencies(feature.evaluation.definition())? {
+    for producer in feature.operation.producers() {
         let Some(producer_id) = producer
             .as_str()
             .strip_prefix("creo:model:feature#")
@@ -207,13 +211,12 @@ fn generated_input_output_bodies(
 fn generated_edge_output_bodies(
     ctx: &DecodeContext<'_>,
     index: &FeatureOutputIndex<'_, '_>,
-    edges: &[GeneratedEdgeRef],
+    edges: &[(FeatureId, u32)],
     visiting: &mut BTreeSet<u32>,
 ) -> Result<Vec<BodyId>, CodecError> {
     let mut outputs = Vec::new();
-    for edge in edges {
-        let Some(producer_id) = edge
-            .feature
+    for (feature, _) in edges {
+        let Some(producer_id) = feature
             .as_str()
             .strip_prefix("creo:model:feature#")
             .and_then(|value| value.parse::<u32>().ok())
@@ -422,49 +425,26 @@ impl<T: std::fmt::Display> std::fmt::Display for CommaList<'_, T> {
     }
 }
 
-enum FeatureFieldText<'a> {
-    Empty,
-    CompactInt(u32),
-    CompactIntArray(&'a [u32]),
-    EntityReference(u32, bool),
-    ScalarArray(&'a [f64]),
-}
-
-impl std::fmt::Display for FeatureFieldText<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Empty => formatter.write_str("empty"),
-            Self::CompactInt(value) => write!(formatter, "{value}"),
-            Self::CompactIntArray(values) => std::fmt::Display::fmt(&CommaList(values), formatter),
-            Self::EntityReference(entity_id, terminated) => write!(
-                formatter,
-                "entity:{entity_id}{}",
-                if *terminated { ":terminated" } else { "" }
-            ),
-            Self::ScalarArray(values) => std::fmt::Display::fmt(&CommaList(values), formatter),
-        }
-    }
-}
-
-fn feature_field_text(
-    value: &crate::feature::rows::FeatureFieldValue,
-) -> Option<FeatureFieldText<'_>> {
+fn row_value(value: &crate::feature::rows::FeatureFieldValue) -> Option<RowValue> {
     match value {
-        crate::feature::rows::FeatureFieldValue::Empty => Some(FeatureFieldText::Empty),
+        crate::feature::rows::FeatureFieldValue::Empty => Some(RowValue::Blank),
         crate::feature::rows::FeatureFieldValue::CompactInt(value) => {
-            Some(FeatureFieldText::CompactInt(*value))
+            Some(RowValue::Integer(*value))
         }
         crate::feature::rows::FeatureFieldValue::CompactIntArray(values) => {
-            Some(FeatureFieldText::CompactIntArray(values))
+            Some(RowValue::Integers(values.clone()))
         }
         crate::feature::rows::FeatureFieldValue::EntityReference {
             entity_id,
             terminated,
-        } => Some(FeatureFieldText::EntityReference(*entity_id, *terminated)),
+        } => Some(RowValue::Entity {
+            id: *entity_id,
+            terminated: *terminated,
+        }),
         crate::feature::rows::FeatureFieldValue::ScalarArray {
             decoded_values: Some(values),
             ..
-        } => Some(FeatureFieldText::ScalarArray(values)),
+        } => Some(RowValue::Reals(values.clone())),
         crate::feature::rows::FeatureFieldValue::ScalarArray {
             decoded_values: None,
             ..
@@ -473,59 +453,34 @@ fn feature_field_text(
     }
 }
 
-fn insert_feature_parameter(
-    parameters: &mut BTreeMap<String, String>,
-    base: impl std::fmt::Display,
-    value: impl std::fmt::Display,
-) {
-    let value = format!("{value}");
-    let base = format!("{base}");
-    let key = if parameters.contains_key(&base) {
-        let mut occurrence = 2usize;
-        loop {
-            let candidate = format!("{base}#{occurrence}");
-            if !parameters.contains_key(&candidate) {
-                break candidate;
-            }
-            occurrence += 1;
+fn extent_source(extent: crate::feature::rows::ReplayExtentSource) -> RowValue {
+    RowValue::Text(
+        match extent {
+            crate::feature::rows::ReplayExtentSource::Explicit => "explicit",
+            crate::feature::rows::ReplayExtentSource::Inherited => "inherited",
         }
-    } else {
-        base
-    };
-    parameters.insert(key, value);
+        .to_owned(),
+    )
 }
 
-fn replace_feature_parameter(
-    parameters: &mut BTreeMap<String, String>,
-    key: &'static str,
-    value: impl std::fmt::Display,
-) {
-    let value = format!("{value}");
-    if let Some(existing) = parameters.get_mut(key) {
-        *existing = value;
-    } else {
-        let key = key.to_owned();
-        parameters.insert(key, value);
-    }
-}
-
+/// The values of the rows that name the feature.
 pub(in super::super) fn feature_parameters(
     scan: &ContainerScan,
     feature_id: u32,
-) -> BTreeMap<String, String> {
-    let mut parameters = BTreeMap::new();
+) -> Vec<RowParameter> {
+    let mut parameters = Vec::new();
+    let mut add = |name: String, value: RowValue| parameters.push(RowParameter { name, value });
     for field in scan
         .features
         .choice_fields
         .iter()
         .filter(|field| field.feature_id == feature_id)
     {
-        let Some(value) = feature_field_text(&field.value) else {
+        let Some(value) = row_value(&field.value) else {
             continue;
         };
-        insert_feature_parameter(
-            &mut parameters,
-            format_args!("choice.{}.{}", field.choice_label, field.name),
+        add(
+            format!("choice.{}.{}", field.choice_label, field.name),
             value,
         );
     }
@@ -543,7 +498,7 @@ pub(in super::super) fn feature_parameters(
             crate::feature::rows::AffectedIdKind::Contours => "contour_ids",
             crate::feature::rows::AffectedIdKind::Quilts => "affected_quilt_ids",
         };
-        insert_feature_parameter(&mut parameters, name, CommaList(&affected.ids));
+        add(name.to_owned(), RowValue::Integers(affected.ids.clone()));
     }
     for affected in scan
         .features
@@ -551,31 +506,21 @@ pub(in super::super) fn feature_parameters(
         .iter()
         .filter(|record| record.feature_id == feature_id)
     {
-        insert_feature_parameter(
-            &mut parameters,
-            "replay_affected_geometry_ids",
-            CommaList(&affected.geometry_ids),
+        add(
+            "replay_affected_geometry_ids".to_owned(),
+            RowValue::Integers(affected.geometry_ids.clone()),
         );
-        insert_feature_parameter(
-            &mut parameters,
-            "replay_affected_edge_ids",
-            CommaList(&affected.edge_ids),
+        add(
+            "replay_affected_edge_ids".to_owned(),
+            RowValue::Integers(affected.edge_ids.clone()),
         );
-        insert_feature_parameter(
-            &mut parameters,
-            "replay_geometry_extent",
-            match affected.geometry_extent {
-                crate::feature::rows::ReplayExtentSource::Explicit => "explicit",
-                crate::feature::rows::ReplayExtentSource::Inherited => "inherited",
-            },
+        add(
+            "replay_geometry_extent".to_owned(),
+            extent_source(affected.geometry_extent),
         );
-        insert_feature_parameter(
-            &mut parameters,
-            "replay_edge_extent",
-            match affected.edge_extent {
-                crate::feature::rows::ReplayExtentSource::Explicit => "explicit",
-                crate::feature::rows::ReplayExtentSource::Inherited => "inherited",
-            },
+        add(
+            "replay_edge_extent".to_owned(),
+            extent_source(affected.edge_extent),
         );
     }
     for affected in scan
@@ -595,7 +540,7 @@ pub(in super::super) fn feature_parameters(
                 &affected.quilt_ids,
             ),
         ] {
-            insert_feature_parameter(&mut parameters, name, CommaList(ids));
+            add(name.to_owned(), RowValue::Integers(ids.clone()));
         }
         for (name, extent) in [
             (
@@ -605,14 +550,7 @@ pub(in super::super) fn feature_parameters(
             ("surface_merge_replay_edge_extent", affected.edge_extent),
             ("surface_merge_replay_quilt_extent", affected.quilt_extent),
         ] {
-            insert_feature_parameter(
-                &mut parameters,
-                name,
-                match extent {
-                    crate::feature::rows::ReplayExtentSource::Explicit => "explicit",
-                    crate::feature::rows::ReplayExtentSource::Inherited => "inherited",
-                },
-            );
+            add(name.to_owned(), extent_source(extent));
         }
     }
     for direction in scan
@@ -625,14 +563,16 @@ pub(in super::super) fn feature_parameters(
             crate::feature::rows::LoopRestoreDirectionLane::Primary => "direction",
             crate::feature::rows::LoopRestoreDirectionLane::Secondary => "direction2",
         };
-        insert_feature_parameter(
-            &mut parameters,
-            format_args!("loop_restore.{name}"),
-            direction.value,
+        add(
+            format!("loop_restore.{name}"),
+            RowValue::Integer(direction.value),
         );
     }
     if unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id).is_some() {
-        replace_feature_parameter(&mut parameters, "revolution_extent", "full_turn");
+        add(
+            "revolution_extent".to_owned(),
+            RowValue::Text("full_turn".to_owned()),
+        );
     }
     for table in scan
         .features
@@ -644,43 +584,50 @@ pub(in super::super) fn feature_parameters(
             let Some(source_entity_id) = entry.source_entity_id() else {
                 continue;
             };
-            insert_feature_parameter(
-                &mut parameters,
-                format_args!(
+            add(
+                format!(
                     "generated_entity.{}.source_section_entity_id",
                     entry.entity_id
                 ),
-                source_entity_id,
+                RowValue::Integer(source_entity_id),
             );
-            insert_feature_parameter(
-                &mut parameters,
-                format_args!("generated_entity.{}.entry_class", entry.entity_id),
-                entry.class_id(),
+            add(
+                format!("generated_entity.{}.entry_class", entry.entity_id),
+                RowValue::Integer(entry.class_id()),
             );
         }
     }
+    parameters
+}
+
+/// What the decoder computes from the sections of a feature.
+pub(in super::super) fn section_summary(
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Vec<RowParameter> {
+    let mut summary = Vec::new();
+    let mut add = |name: &str, value: String| {
+        summary.push(RowParameter {
+            name: name.to_owned(),
+            value: RowValue::Text(value),
+        });
+    };
     if let Some(definition) = exactly_one(
         scan.features
             .definitions
             .iter()
             .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
     ) {
-        replace_feature_parameter(
-            &mut parameters,
-            "sketch_segment_count",
-            definition
-                .segments
-                .as_ref()
-                .map_or(0, |segments| segments.rows.ordinary().count()),
-        );
-        replace_feature_parameter(
-            &mut parameters,
-            "dimension_count",
-            definition
-                .dimensions
-                .as_ref()
-                .map_or(0, |dimensions| dimensions.rows.len()),
-        );
+        let segments = definition
+            .segments
+            .as_ref()
+            .map_or(0, |segments| segments.rows.ordinary().count());
+        let dimensions = definition
+            .dimensions
+            .as_ref()
+            .map_or(0, |dimensions| dimensions.rows.len());
+        add("sketch_segment_count", segments.to_string());
+        add("dimension_count", dimensions.to_string());
     }
     for transform in scan
         .features
@@ -696,18 +643,17 @@ pub(in super::super) fn feature_parameters(
         let Some(profile_sketch) = model_sketch_id(scan, definition) else {
             continue;
         };
-        insert_feature_parameter(&mut parameters, "profile_sketch", profile_sketch.as_str());
+        add("profile_sketch", profile_sketch.as_str().to_owned());
         if feature_recipe(scan, feature_id)
             == Some(crate::feature::operations::FeatureRecipeKind::Extrude)
         {
-            insert_feature_parameter(
-                &mut parameters,
+            add(
                 "sweep_direction",
-                CommaList(&transform.normal()),
+                CommaList(&transform.normal()).to_string(),
             );
         }
     }
-    parameters
+    summary
 }
 
 pub(in super::super) fn schema_operation_kind(schema_class: SchemaClass) -> Option<&'static str> {
