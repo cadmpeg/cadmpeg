@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The planar sketches of a part as its records state them.
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::units::FinitePoint2;
+
+/// A planar sketch.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sketch {
+    pub(crate) id: SketchId,
+    pub(crate) name: Option<String>,
+    /// The configuration whose lane states the sketch.
+    pub(crate) configuration: Option<String>,
+    pub(crate) placement: SketchPlacement,
+    /// The chains of curves, open or closed, in stored order.
+    pub(crate) profiles: SketchProfiles,
+    /// The id of the lane that states the sketch.
+    pub(crate) native_ref: Option<String>,
+}
+
+impl Sketch {
+    /// The frame of the sketch in model space, where it is read.
+    pub(crate) fn resolved_placement(
+        &self,
+    ) -> Option<(FinitePoint3, FiniteVector3, FiniteVector3)> {
+        self.placement.resolved()
+    }
+}
+
+/// Where the coordinates of a sketch lie in model space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SketchPlacement {
+    Unresolved {},
+    Resolved { frame: SketchPlaneFrame },
+}
+
+/// Largest cosine between the axes of a sketch frame.
+const EPS_SKETCH_FRAME_ORTHOGONALITY: f64 = 1.0e-9;
+
+/// A finite origin with nonzero perpendicular axes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SketchPlaneFrame {
+    origin: FinitePoint3,
+    normal: FiniteVector3,
+    u_axis: FiniteVector3,
+}
+
+impl SketchPlacement {
+    /// The frame of a finite origin and nonzero perpendicular axes.
+    pub(crate) fn try_resolved(
+        origin: Point3,
+        normal: Vector3,
+        u_axis: Vector3,
+    ) -> Result<Self, &'static str> {
+        let axis = |vector: Vector3| {
+            let vector = FiniteVector3::new(vector)?;
+            Some((vector, vector.unit_nonzero()?))
+        };
+        let (normal, unit_normal) =
+            axis(normal).ok_or("sketch normal must be finite and nonzero")?;
+        let (u_axis, unit_u_axis) =
+            axis(u_axis).ok_or("sketch u_axis must be finite and nonzero")?;
+        if unit_normal.dot(unit_u_axis).abs() > EPS_SKETCH_FRAME_ORTHOGONALITY {
+            return Err("sketch normal and u_axis must be perpendicular");
+        }
+        let origin = FinitePoint3::new(origin).ok_or("sketch origin must be finite")?;
+        Ok(Self::Resolved {
+            frame: SketchPlaneFrame {
+                origin,
+                normal,
+                u_axis,
+            },
+        })
+    }
+
+    /// The same axes at `origin`.
+    #[must_use]
+    pub(crate) fn with_origin(self, origin: FinitePoint3) -> Self {
+        match self {
+            Self::Unresolved {} => self,
+            Self::Resolved { frame } => Self::Resolved {
+                frame: SketchPlaneFrame { origin, ..frame },
+            },
+        }
+    }
+
+    /// The origin, normal and first axis, where the frame is read.
+    pub(crate) fn resolved(self) -> Option<(FinitePoint3, FiniteVector3, FiniteVector3)> {
+        match self {
+            Self::Unresolved {} => None,
+            Self::Resolved { frame } => Some((frame.origin, frame.normal, frame.u_axis)),
+        }
+    }
+}
+
+/// The chains of a sketch, none of them empty.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct SketchProfiles(Vec<Vec<SketchEntityUse>>);
+
+impl TryFrom<Vec<Vec<SketchEntityUse>>> for SketchProfiles {
+    type Error = &'static str;
+
+    fn try_from(profiles: Vec<Vec<SketchEntityUse>>) -> Result<Self, Self::Error> {
+        if profiles.iter().any(Vec::is_empty) {
+            return Err("sketch profiles must contain no empty chain");
+        }
+        Ok(Self(profiles))
+    }
+}
+
+impl std::ops::Deref for SketchProfiles {
+    type Target = [Vec<SketchEntityUse>];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a SketchProfiles {
+    type Item = &'a Vec<SketchEntityUse>;
+    type IntoIter = std::slice::Iter<'a, Vec<SketchEntityUse>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for SketchProfiles {
+    type Item = Vec<SketchEntityUse>;
+    type IntoIter = std::vec::IntoIter<Vec<SketchEntityUse>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl SketchProfiles {
+    pub(crate) fn as_slice(&self) -> &[Vec<SketchEntityUse>] {
+        &self.0
+    }
+
+    /// Appends a chain of one entity.
+    pub(crate) fn push_single(&mut self, entity: SketchEntityUse) {
+        self.0.push(vec![entity]);
+    }
+
+    /// Keeps the uses that `keep` holds for, and each chain that keeps one.
+    pub(crate) fn retain_uses(&mut self, mut keep: impl FnMut(&SketchEntityUse) -> bool) {
+        for profile in &mut self.0 {
+            profile.retain(&mut keep);
+        }
+        self.0.retain(|profile| !profile.is_empty());
+    }
+}
+
+/// An entity in a chain.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchEntityUse {
+    pub(crate) entity: SketchEntityId,
+    /// Whether the chain runs against the entity's stored direction.
+    pub(crate) reversed: bool,
+}
+
+/// A point or a curve of a planar sketch.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchEntity {
+    id: SketchEntityId,
+    pub(crate) sketch: SketchId,
+    pub(crate) construction: bool,
+    construction_read: bool,
+    projection_instance: Option<String>,
+    /// The id of the record that states the entity.
+    pub(crate) native_ref: Option<String>,
+    /// The id of the curve carrier the entity lies on.
+    pub(crate) geometry_ref: Option<String>,
+    /// The ids of the records of its ends, in its stored direction.
+    pub(crate) endpoint_refs: Vec<String>,
+    /// The id of the center record of an arc or a circle.
+    pub(crate) center_ref: Option<String>,
+    pub(crate) geometry: SketchGeometry,
+}
+
+impl SketchEntity {
+    pub(crate) fn new(id: SketchEntityId, sketch: SketchId, geometry: SketchGeometry) -> Self {
+        Self {
+            id,
+            sketch,
+            construction: false,
+            construction_read: false,
+            projection_instance: None,
+            native_ref: None,
+            geometry_ref: None,
+            endpoint_refs: Vec::new(),
+            center_ref: None,
+            geometry,
+        }
+    }
+
+    pub(crate) fn id(&self) -> &SketchEntityId {
+        &self.id
+    }
+
+    #[must_use]
+    pub(crate) fn with_construction(mut self, construction: bool) -> Self {
+        self.construction = construction;
+        self
+    }
+
+    /// Sets the construction flag that a record states.
+    #[must_use]
+    pub(crate) fn with_read_construction(mut self, construction: bool) -> Self {
+        self.read_construction(construction);
+        self
+    }
+
+    /// Sets the construction flag that a record states.
+    pub(crate) fn read_construction(&mut self, construction: bool) {
+        self.construction = construction;
+        self.construction_read = true;
+    }
+
+    /// Whether a record states the construction flag.
+    pub(crate) fn construction_read(&self) -> bool {
+        self.construction_read
+    }
+
+    /// Sets the block instance the entity is a copy for. The references of
+    /// an entity name records of its own instance.
+    #[must_use]
+    pub(crate) fn with_projection_instance(mut self, instance: Option<String>) -> Self {
+        self.projection_instance = instance;
+        self
+    }
+
+    pub(crate) fn projection_instance(&self) -> Option<&str> {
+        self.projection_instance.as_deref()
+    }
+
+    #[must_use]
+    pub(crate) fn with_native_ref(mut self, native_ref: Option<String>) -> Self {
+        self.native_ref = native_ref;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_geometry_ref(mut self, geometry_ref: Option<String>) -> Self {
+        self.geometry_ref = geometry_ref;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_endpoint_refs(mut self, endpoint_refs: Vec<String>) -> Self {
+        self.endpoint_refs = endpoint_refs;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_center_ref(mut self, center_ref: Option<String>) -> Self {
+        self.center_ref = center_ref;
+        self
+    }
+}
+
+/// The radii of an ellipse.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct EllipseRadii<L> {
+    pub(crate) major_radius: L,
+    pub(crate) minor_radius: L,
+}
+
+/// The positive radii of an ellipse, the major one no smaller.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct OrderedMajorRadius {
+    major: PositiveLength,
+    minor: PositiveLength,
+}
+
+impl OrderedMajorRadius {
+    pub(crate) fn new(major: PositiveLength, minor: PositiveLength) -> Option<Self> {
+        (major.get() >= minor.get()).then_some(Self { major, minor })
+    }
+
+    pub(crate) const fn major(self) -> PositiveLength {
+        self.major
+    }
+
+    pub(crate) const fn minor(self) -> PositiveLength {
+        self.minor
+    }
+}
+
+/// The solved geometry of an entity, or the native kind of a record whose
+/// geometry is not read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SketchGeometryDefinition<P = Point2, L = Length, M = EllipseRadii<L>> {
+    Point {
+        position: P,
+    },
+    Line {
+        start: P,
+        end: P,
+    },
+    Circle {
+        center: P,
+        radius: L,
+    },
+    /// An arc that runs counterclockwise from its start angle.
+    Arc {
+        center: P,
+        radius: L,
+        start_angle: Angle,
+        end_angle: Angle,
+    },
+    Ellipse {
+        center: P,
+        major_angle: Angle,
+        radii: M,
+        /// The range of the parameter, of an elliptical arc.
+        bounds: Option<[Angle; 2]>,
+    },
+    Nurbs {
+        curve: PcurveNurbs,
+    },
+    Native {
+        native_kind: NonBlankString,
+    },
+}
+
+/// A geometry definition whose numbers are in range.
+pub(crate) type SketchGeometryKind =
+    SketchGeometryDefinition<FinitePoint2, PositiveLength, OrderedMajorRadius>;
+
+/// The geometry of a sketch entity.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchGeometry(SketchGeometryKind);
+
+impl SketchGeometry {
+    pub(crate) fn native(native_kind: NonBlankString) -> Self {
+        Self(SketchGeometryDefinition::Native { native_kind })
+    }
+
+    pub(crate) fn nurbs(curve: PcurveNurbs) -> Self {
+        Self(SketchGeometryDefinition::Nurbs { curve })
+    }
+
+    /// The geometry of checked numbers. The major radius of an ellipse is at
+    /// least its minor radius.
+    pub(crate) fn from_parts(
+        definition: SketchGeometryDefinition<FinitePoint2, PositiveLength>,
+    ) -> Result<Self, &'static str> {
+        use SketchGeometryDefinition as Definition;
+        Ok(Self(match definition {
+            Definition::Point { position } => Definition::Point { position },
+            Definition::Line { start, end } => Definition::Line { start, end },
+            Definition::Circle { center, radius } => Definition::Circle { center, radius },
+            Definition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => Definition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            },
+            Definition::Ellipse {
+                center,
+                major_angle,
+                radii,
+                bounds,
+            } => Definition::Ellipse {
+                center,
+                major_angle,
+                radii: OrderedMajorRadius::new(radii.major_radius, radii.minor_radius)
+                    .ok_or("sketch ellipse major_radius must be at least minor_radius")?,
+                bounds,
+            },
+            Definition::Nurbs { curve } => Definition::Nurbs { curve },
+            Definition::Native { native_kind } => Definition::Native { native_kind },
+        }))
+    }
+
+    pub(crate) fn definition(&self) -> &SketchGeometryKind {
+        &self.0
+    }
+}
+
+impl TryFrom<SketchGeometryDefinition> for SketchGeometry {
+    type Error = &'static str;
+
+    fn try_from(definition: SketchGeometryDefinition) -> Result<Self, Self::Error> {
+        use SketchGeometryDefinition as Definition;
+        let point =
+            |point| FinitePoint2::new(point).ok_or("sketch geometry requires finite points");
+        let length = |length| {
+            PositiveLength::try_from(length)
+                .map_err(|_| "sketch geometry requires positive finite radii")
+        };
+        Self::from_parts(match definition {
+            Definition::Point { position } => Definition::Point {
+                position: point(position)?,
+            },
+            Definition::Line { start, end } => Definition::Line {
+                start: point(start)?,
+                end: point(end)?,
+            },
+            Definition::Circle { center, radius } => Definition::Circle {
+                center: point(center)?,
+                radius: length(radius)?,
+            },
+            Definition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => Definition::Arc {
+                center: point(center)?,
+                radius: length(radius)?,
+                start_angle,
+                end_angle,
+            },
+            Definition::Ellipse {
+                center,
+                major_angle,
+                radii,
+                bounds,
+            } => Definition::Ellipse {
+                center: point(center)?,
+                major_angle,
+                radii: EllipseRadii {
+                    major_radius: length(radii.major_radius)?,
+                    minor_radius: length(radii.minor_radius)?,
+                },
+                bounds,
+            },
+            Definition::Nurbs { curve } => Definition::Nurbs { curve },
+            Definition::Native { native_kind } => Definition::Native { native_kind },
+        })
+    }
+}

@@ -24,7 +24,7 @@ use crate::design::ids::{MachineId, PresetId, ToolId};
 use crate::design::names::NativeName;
 use crate::design::options::Hand;
 use crate::design::units::UnitSymbol;
-use crate::scalar::{Angle, Length};
+use crate::scalar::{Angle, Length, PositiveLength};
 
 /// An optional length that a process parameter can drive.
 pub type PLength = Option<ProcessDimension<Length>>;
@@ -105,6 +105,13 @@ pub struct Tool {
         deserialize_with = "deserialize_catalog"
     )]
     pub catalog: Option<ToolCatalog>,
+    /// The source states operands of this tool that this record does not state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -512,11 +519,11 @@ pub struct HolderProfile {
 #[serde(deny_unknown_fields)]
 pub struct HolderSection {
     /// The diameter at the section's upper end.
-    pub upper_diameter: Length,
+    pub upper_diameter: PositiveLength,
     /// The diameter at the section's lower end.
-    pub lower_diameter: Length,
+    pub lower_diameter: PositiveLength,
     /// The section's length.
-    pub length: Length,
+    pub length: PositiveLength,
 }
 
 /// A tool's usage with its own technology.
@@ -526,8 +533,13 @@ pub struct HolderSection {
 pub struct Preset {
     /// The preset's identity.
     pub id: PresetId,
-    /// The tool the preset uses.
-    pub tool: ToolId,
+    /// The tool the preset uses. A preset that names no tool has none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_tool"
+    )]
+    pub tool: Option<ToolId>,
     /// The source's name.
     #[serde(
         default,
@@ -539,6 +551,14 @@ pub struct Preset {
     pub nc: NcNumbers,
     /// The preset's technology.
     pub technology: Technology,
+    /// The source states operands of this preset that this record does not
+    /// state. A preset holds the same technology as an operation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstated"
+    )]
+    pub unstated: Option<crate::topology::Unstated>,
     /// The source's own reference to its record.
     #[serde(
         default,
@@ -608,13 +628,6 @@ pub struct Machine {
     pub rotary_axes: Option<RotaryAxes>,
     /// The machine's tool table.
     pub pockets: Vec<ToolPocket>,
-    /// The source's own reference to its record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// Whether a machine controls rotary axes. It states neither their
@@ -624,7 +637,8 @@ pub struct Machine {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RotaryAxes {
     /// No rotary axes: the tool axis is fixed in the machine's frame.
-    Absent {},
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Absent,
     /// Rotary axes.
     Present {
         /// The number of rotary axes, where the source states it.
@@ -744,7 +758,9 @@ cadmpeg_core::named_optional_field!(
     "tip_diameter"
 );
 cadmpeg_core::named_optional_field!(deserialize_tolerance, char, "tolerance");
+cadmpeg_core::named_optional_field!(deserialize_tool, ToolId, "tool");
 cadmpeg_core::named_optional_field!(deserialize_turret, ProcessDimension<u32>, "turret");
 cadmpeg_core::named_optional_field!(deserialize_unit, UnitSymbol, "unit");
+cadmpeg_core::named_optional_field!(deserialize_unstated, crate::topology::Unstated, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_vendor, NonBlankString, "vendor");
 cadmpeg_core::named_optional_field!(deserialize_width, ProcessDimension<Length>, "width");

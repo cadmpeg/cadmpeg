@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! Format-neutral CAD documents and the codec interfaces that produce them.
 //!
 //! [`CadIr`] stores units, tolerances, and flat entity arenas connected by
@@ -31,9 +30,9 @@
 //! distinguish derived, inferred, and unknown values. Native namespaces and
 //! unknown records retain source-specific data outside the neutral model.
 //!
-//! Product components, occurrence instancing, and assembly joints have neutral arenas.
-//! Product prototypes and occurrence trees retain assembly identity and
-//! placement. Joint and mate constraints are reserved.
+//! Product definitions and occurrences have neutral arenas.
+//! Product definitions and occurrence trees retain assembly identity and
+//! placement. A joint is a design feature.
 
 extern crate self as cadmpeg_ir;
 
@@ -79,7 +78,6 @@ pub mod references;
 pub mod report;
 pub mod scalar;
 pub mod schema;
-pub mod semantic_annotations;
 pub mod sketches;
 pub mod source_fidelity;
 pub mod spreadsheets;
@@ -114,19 +112,18 @@ pub use native::{
     LossCount, Native, NativeConvertError, NativeField, NativeNamespace, NativeRecord,
 };
 pub use pmi::{
-    DatumReference, DatumTargetForm, DimensionModifier, FitStandard, FitZone,
-    GeometricToleranceKind, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension,
-    PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
-};
-pub use presentation::{
-    CameraState, PresentationDocument, PresentationId, PresentationState, PresentationStateKind,
-    ViewPresentation,
+    AngleSelection, DatumReference, DatumTargetForm, DimensionDisplay, DimensionModifier,
+    FitStandard, FitZone, GeometricToleranceKind, LimitsAndFits, MeasuredAlong, MeasuredIn,
+    Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
+    PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle, ViewElementRef,
 };
 pub use presentation::{PresentationItem, PresentationLayer};
 pub use products::{
-    AssemblyJoint, ExternalDocument, InstanceBodies, JointConnector, JointId, JointLimits,
-    JointOperand, JointOperands, Occurrence, OperandContainer, PairedJointKind, PlaneSense,
-    ProductDefinition, ProductDefinitionKind, Storage, TangentContact,
+    AssemblyJoint, ExternalDocument, GeneratedFrom, InstanceBodies, JointConnector, JointId,
+    JointLimits, JointOperand, JointOperands, ListedContent, MemberAction, MemberRule, Occurrence,
+    OperandContainer, PairedJointKind, PlaneSense, ProductDefinition, ProductDefinitionKind,
+    Representation, RepresentationContent, RepresentationDetail, RepresentationMember,
+    RepresentationRef, Storage, TangentContact,
 };
 /// Source location attached to a [`report::loss::LossNote`].
 pub use provenance::{
@@ -134,7 +131,6 @@ pub use provenance::{
     SourceGeometryRole, SourceLocation, SourceObjectAssociation, SourceProvenance,
     StaticStreamName, StreamName,
 };
-pub use references::{ReferenceSelection, ReferenceTarget};
 
 pub use sketches::{
     NativeOperandField, Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
@@ -157,6 +153,7 @@ pub use subd::{
     SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdVertex, SubdVertexGripLayout, SubdVertexTag,
 };
 pub use unknown::{NativeUnknownRecord, UnknownRecord};
+#[doc(hidden)]
 pub use validate::admit::{
     admit, admit_with_additional_native_identities, admit_with_annotations, Admission,
     CATIA_ADMISSION, DRAFT_CORE, HISTORY_BODY_ADMISSION, RHINO_DRAFT, RHINO_INSTANCE,

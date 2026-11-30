@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Legacy-entity dump tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
@@ -560,6 +560,7 @@ fn decode_transfers_an_input_bound_legacy_string_formula() {
                 tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                     "#1_ + \"-\" + #2_".into()
                 )],
+                unplaced: Vec::new(),
             }
         )
     );

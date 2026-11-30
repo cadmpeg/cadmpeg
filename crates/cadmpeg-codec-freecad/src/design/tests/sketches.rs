@@ -20,7 +20,10 @@ fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
         ("StartAngle".to_owned(), "0.2".to_owned()),
         ("EndAngle".to_owned(), "1.2".to_owned()),
     ]);
-    let arc = super::super::sketch_geometry("ArcOfCircle", &attributes).expect("finite arc");
+    let arc = super::super::sketch_geometry("ArcOfCircle", &attributes)
+        .expect("finite arc")
+        .arena()
+        .expect("admitted arc");
     assert!(
         matches!(arc.definition(), cadmpeg_ir::sketches::SketchGeometryDefinition::Arc {
         center,
@@ -34,7 +37,10 @@ fn circular_arc_admits_finite_fields_and_keeps_invalid_native_fallback() {
     );
 
     attributes.insert("CenterX".to_owned(), "NaN".to_owned());
-    let native = super::super::sketch_geometry("ArcOfCircle", &attributes).expect("native arc");
+    let native = super::super::sketch_geometry("ArcOfCircle", &attributes)
+        .expect("native arc")
+        .arena()
+        .expect("native geometry");
     assert!(matches!(
         native.definition(),
         cadmpeg_ir::sketches::SketchGeometryDefinition::Native { .. }
@@ -429,6 +435,7 @@ fn sketch_keeps_no_profiles_when_endpoint_matching_spends_the_work_limit() {
             &owned,
             &cadmpeg_core::decode::WorkBudget::new(limit),
             &mut losses,
+            &mut super::super::SketchLosses::default(),
         )
         .expect("sketch");
         (decoded, losses)
@@ -1637,11 +1644,9 @@ fn external_geometry_extension_refindex_is_authoritative_and_mirrors_must_agree(
 }
 
 #[test]
-fn sketches_attached_to_each_other_keep_their_native_definitions() {
-    // The decoder keeps each object of a dependency cycle as its native
-    // definition, so neither is a sketch record whose picks could close the
-    // cycle; the validator's Warning for a cycle of picks is the design
-    // layer's own (§5.3).
+fn sketches_attached_to_each_other_are_sketches() {
+    // The picks of the attachments close a cycle, which the validator warns of
+    // (§5.3). Only the dependencies of a cycle stay native.
     let sketch_on = |support: &str| {
         format!(
             r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="{support}" sub=""/></LinkSubList></Property><Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property><Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>"#
@@ -1660,5 +1665,5 @@ fn sketches_attached_to_each_other_keep_their_native_definitions() {
         .unwrap();
     assert_valid_document(decoded.ir());
     let ir = decoded.ir();
-    assert!(ir.design.sketches.is_empty(), "{:?}", ir.design.sketches);
+    assert_eq!(ir.design.sketches.len(), 2);
 }

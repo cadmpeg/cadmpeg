@@ -4,15 +4,17 @@ use super::{cylinder, lane, lane_with_position_reference, model_hole, native_his
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::BTreeMap;
 
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+};
+use crate::design_read::spatial_sketches::{
+    SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
+};
 use cadmpeg_ir::features::{holes::HolePlacement, FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SpatialSketch, SpatialSketchEntity, SpatialSketchEntityId, SpatialSketchGeometry,
-    SpatialSketchGeometryDefinition, SpatialSketchId,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -123,7 +125,6 @@ fn object_indexed_curve_markers_select_a_congruent_bore_pattern() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let mut surfaces = vec![surface(0, -9.0), surface(1, 13.0), surface(2, 100.0)];
 
@@ -190,7 +191,6 @@ fn object_indexed_curve_markers_select_a_congruent_bore_pattern() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     surfaces.extend([opposite_side(3, -9.0), opposite_side(4, 13.0)]);
     assert!(
@@ -293,7 +293,6 @@ fn curve_markers_can_contain_unmatched_construction_loci() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         })
         .collect::<Vec<_>>();
 
@@ -460,7 +459,6 @@ fn paired_object_loci_select_a_congruent_bore_pattern() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     assert_eq!(
         marker_pattern_bore_axes(&ctx, &lane, "position", 2.0, &surfaces, None)
@@ -855,14 +853,13 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
         id: SketchId::mint("synthetic:test:id#position-geometry").unwrap(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(10.0, 20.0, 30.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     };
     let entities = [SketchEntity::new(
@@ -884,14 +881,15 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
     alternate_configuration.id = "alternate-lane".into();
     alternate_configuration.configuration = Some("alternate".into());
 
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_position_sketches(
         &mut features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &entities,
         std::slice::from_ref(&history),
         &[lane, alternate_configuration],
-    )
-    .unwrap();
+    );
 
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         features[0].evaluation.definition()
@@ -921,14 +919,15 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
     );
 
     let mut paired_features = vec![model_hole(), features[1].clone()];
+    let read_nodes = crate::test_support::design_read::nodes(&paired_features);
     project_hole_position_sketches(
         &mut paired_features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&paired_lane),
-    )
-    .unwrap();
+    );
     let FeatureDefinition::Operation(FeatureOperation::Hole {
         placements: paired_placements,
         ..
@@ -985,14 +984,15 @@ fn typed_position_sketch_reference_lifts_authored_object_loci() {
         constructed_marker
     });
     let mut incomplete_features = vec![model_hole(), features[1].clone()];
+    let read_nodes = crate::test_support::design_read::nodes(&incomplete_features);
     project_hole_position_sketches(
         &mut incomplete_features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&incomplete_lane),
-    )
-    .unwrap();
+    );
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         incomplete_features[0].evaluation.definition()
     else {
@@ -1068,26 +1068,26 @@ fn unique_unindexed_point_locus_is_projected() {
         id: SketchId::mint("synthetic:test:id#position-geometry").unwrap(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(10.0, 20.0, 30.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
     };
     let mut features = vec![hole, sketch_feature];
 
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_position_sketches(
         &mut features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
-    )
-    .unwrap();
+    );
 
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         features[0].evaluation.definition()
@@ -1113,14 +1113,15 @@ fn unique_unindexed_point_locus_is_projected() {
     lane.sketch_entities
         .push(marker("ambiguous-locus", 3, [0.006, 0.007]));
     let mut ambiguous_features = vec![model_hole(), features[1].clone()];
+    let read_nodes = crate::test_support::design_read::nodes(&ambiguous_features);
     project_hole_position_sketches(
         &mut ambiguous_features,
+        &read_nodes,
         std::slice::from_ref(&sketch),
         &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
-    )
-    .unwrap();
+    );
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         ambiguous_features[0].evaluation.definition()
     else {
@@ -1210,8 +1211,6 @@ fn spatial_position_point_uses_unique_radius_matched_bore_axis() {
         id: sketch_id.clone(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("lane".into()),
     };
     let point = Point3::new(12.0, 23.0, 30.0);
@@ -1253,7 +1252,6 @@ fn spatial_position_point_uses_unique_radius_matched_bore_axis() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let mut features = vec![hole, sketch_feature];
 
@@ -1334,8 +1332,6 @@ fn shared_spatial_sketch_falls_back_to_geometry_without_scoped_markers() {
         id: sketch_id.clone(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("shared-lane".into()),
     };
     let positions = [
@@ -1474,8 +1470,6 @@ fn spatial_position_relation_handle_uses_its_model_space_bore_locus() {
         id: sketch_id.clone(),
         name: Some("Position".into()),
         configuration: None,
-        visible: None,
-        profiles: Vec::new(),
         native_ref: Some("lane".into()),
     };
     let locus = Point3::new(12.0, 23.0, 30.0);
@@ -1498,7 +1492,6 @@ fn spatial_position_relation_handle_uses_its_model_space_bore_locus() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let mut features = vec![hole, sketch_feature];
 
@@ -1667,7 +1660,7 @@ fn source_intervals_supply_legacy_hole_profiles() {
     let mut histories = [history];
     enrich_history_parameters(&mut histories, [&lane], true);
     assert_eq!(histories[0].features[1].parameters["depth"], "6.8mm");
-    enrich_history_hole_constructions(&mut histories, &[lane]).unwrap();
+    enrich_history_hole_constructions(&mut histories, &[lane]);
     assert_eq!(
         histories[0].features[0]
             .properties
@@ -1685,7 +1678,7 @@ fn source_intervals_supply_legacy_hole_profiles() {
     next_hole.source_id = FeatureSource::from_value(20);
     next_hole.ordinal = 1;
     histories[0].features.push(next_hole);
-    enrich_history_hole_constructions(&mut histories, &[]).unwrap();
+    enrich_history_hole_constructions(&mut histories, &[]);
     assert_eq!(
         histories[0].features[0]
             .properties
@@ -1758,7 +1751,7 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
         },
     ]);
 
-    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane.clone()]).unwrap();
+    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane.clone()]);
     assert_eq!(
         history.features[0]
             .properties
@@ -1801,8 +1794,7 @@ fn serialized_position_successor_owns_legacy_hole_profile() {
             object_id: ObjectId::from_value(58),
         },
     ]);
-    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane, alternate_lane])
-        .unwrap();
+    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[lane, alternate_lane]);
     assert!(!history.features[0]
         .properties
         .contains_key("DissectableChildren"));
@@ -1849,7 +1841,7 @@ fn ordered_legacy_sketch_children_identify_the_unique_hole_profile() {
         ],
     });
 
-    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[]).unwrap();
+    enrich_history_hole_constructions(std::slice::from_mut(&mut history), &[]);
 
     assert_eq!(
         history.features[0]
@@ -1917,9 +1909,11 @@ fn hole_axes_do_not_claim_unowned_same_radius_surfaces() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("hole axis fixture fits service policy");
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_axes(
         &ctx,
         &mut features,
+        &read_nodes,
         &[],
         &HoleTopology {
             surfaces: &surfaces,
@@ -1954,14 +1948,15 @@ fn table_top_position_sketch_places_the_hole_on_the_top_mapping() {
     let (sketches, entities) = super::project_marker_sketches(&mut features, &history, &lanes);
     assert_eq!(sketches.len(), 1);
 
+    let read_nodes = crate::test_support::design_read::nodes(&features);
     project_hole_position_sketches(
         &mut features,
+        &read_nodes,
         &sketches,
         &entities,
         std::slice::from_ref(&history),
         &lanes,
-    )
-    .unwrap();
+    );
 
     let FeatureDefinition::Operation(FeatureOperation::Hole { placements, .. }) =
         features[0].evaluation.definition()

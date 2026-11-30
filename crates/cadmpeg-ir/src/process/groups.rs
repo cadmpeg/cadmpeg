@@ -53,13 +53,6 @@ pub struct ProcessParameter {
         deserialize_with = "deserialize_value"
     )]
     pub value: Option<ParameterValue>,
-    /// The source's own reference to its record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The definition of a process parameter.
@@ -133,13 +126,6 @@ pub struct ProcessGroup {
         deserialize_with = "deserialize_parent"
     )]
     pub parent: Option<ProcessGroupId>,
-    /// The source's own reference to its record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The kind of a group.
@@ -169,6 +155,5 @@ pub enum GroupKind {
 
 cadmpeg_core::named_optional_field!(deserialize_kind, ValueKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_parent, ProcessGroupId, "parent");
 cadmpeg_core::named_optional_field!(deserialize_value, ParameterValue, "value");

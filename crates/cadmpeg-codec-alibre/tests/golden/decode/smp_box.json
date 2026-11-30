@@ -1248,7 +1248,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#165",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#192",
           "plane": {
@@ -4086,7 +4085,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -4097,7 +4095,6 @@
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -4105,10 +4102,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "alibre": {
@@ -4382,7 +4377,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -4549,7 +4544,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -5317,7 +5312,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a84c16b0cc393ecf69895b986758677192b4d315071490aea2b58905fff7b728",
+    "content_digest": "ce1401c26ac4f29204a645d3c7ceff7d6beb2d484fcacb8c1273e433d31c11c3",
     "decode_digest": "2c59fb42c87dfd04875a8ad95fa7a20d0594d308525482bbba21893a894b7d2e",
     "file_digests": {},
     "retained_records": {},

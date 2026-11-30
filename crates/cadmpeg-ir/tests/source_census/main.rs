@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg(test)]
+
 //! Census coverage for hand-written and derived wire readers.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +27,12 @@ mod writers;
 /// so an edit anywhere above it moves nothing; the named field must exist
 /// there and must state a helper [`null_refusing_helpers`] derives.
 const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
+    (
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolygonalSurface",
+        "chordal_deflection",
+        "PolygonalSurfaceWire",
+    ),
     (
         "crates/cadmpeg-ir/src/features/sweeps.rs",
         "SweepCircularRegion",
@@ -82,6 +90,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
         "ProceduralCurveDefinition",
+        "asm",
+        "ProceduralCurveDefinitionWire::Intersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::Intersection",
     ),
@@ -96,6 +110,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::TolerantIntersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
+        "fit_tolerance",
+        "ProceduralCurveDefinitionWire::SurfaceCurve",
     ),
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
@@ -138,12 +158,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralSurfaceDefinition",
         "cache",
         "ProceduralSurfaceDefinitionWire::Unknown",
-    ),
-    (
-        "crates/cadmpeg-ir/src/document.rs",
-        "CadIr",
-        "repro",
-        "CadIrReadWire",
     ),
     (
         "crates/cadmpeg-ir/src/repro.rs",
@@ -216,6 +230,18 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "FaceSidedness",
         "containment",
         "FaceSidednessWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "font_family",
+        "TextStyleWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "height",
+        "TextStyleWire",
     ),
 ];
 

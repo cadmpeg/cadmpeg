@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! B5 dump tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
@@ -105,7 +105,7 @@ fn decode_float_packed_stream_transfers_reference_closed_b5_topology() {
             curve.definition(),
             cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
                 ref family,
-            } if family.context().sides()[0].surface.is_some()
+             ..} if family.context().sides()[0].surface.is_some()
                 && family.context().sides()[0].pcurve.is_some()
                 && family.context().sides()[1].surface.is_none()
         )

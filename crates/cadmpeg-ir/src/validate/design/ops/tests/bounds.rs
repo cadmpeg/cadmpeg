@@ -24,10 +24,10 @@ fn cone(angle: Dimension<Angle>, top: Dimension<NonNegativeLength>) -> FeatureOp
     FeatureOperation::Primitive(Box::new(Primitive {
         shape: PrimitiveShape::Cone {
             radii: [
-                RadialDimension::Radius(bottom),
-                RadialDimension::Radius(top),
+                Some(RadialDimension::Radius(bottom)),
+                Some(RadialDimension::Radius(top)),
             ],
-            height: Dimension::Literal(positive(1.0)),
+            height: Some(Dimension::Literal(positive(1.0))),
             angle: Some(angle),
         },
         placement: None,

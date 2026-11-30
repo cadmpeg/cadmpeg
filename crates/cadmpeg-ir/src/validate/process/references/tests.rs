@@ -17,8 +17,12 @@ fn tooling_and_machines_resolve() {
     assert_error(&ir, "which is no preset");
 
     let mut ir = document();
-    ir.process.presets[0].tool = id("tool", "missing");
+    ir.process.presets[0].tool = Some(id("tool", "missing"));
     assert_error(&ir, "preset's tool test:process:tool#missing is no tool");
+
+    let mut ir = document();
+    ir.process.presets[0].tool = None;
+    assert_no_process_finding(&ir);
 
     let mut ir = document();
     ir.process.setups[0].machine = Some(id("machine", "missing"));
@@ -84,7 +88,6 @@ fn machining_features_resolve_and_contain_no_cycle() {
         },
         native_kind: native("slot"),
         geometry: Vec::new(),
-        native_ref: None,
     });
     assert_error(&ir, "contains itself through `Replicate` and `Compound`");
 }
@@ -95,7 +98,6 @@ fn group(key: &str, kind: GroupKind) -> ProcessGroup {
         kind,
         name: None,
         parent: None,
-        native_ref: None,
     }
 }
 

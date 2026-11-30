@@ -5,11 +5,10 @@
       "configurations": [],
       "containers": [
         {
-          "kind": "ordered",
+          "kind": "unordered",
           "value": {
-            "folders": [],
-            "id": "creo:model:timeline#root",
-            "kind": "timeline",
+            "id": "creo:model:sections#root",
+            "kind": "group",
             "members": [
               {
                 "kind": "feature",
@@ -39,24 +38,11 @@
       "scopes": [
         {
           "active_arrangements": [],
-          "current": [
-            {
-              "at": {
-                "kind": "after",
-                "value": {
-                  "kind": "container",
-                  "value": "creo:model:timeline#root"
-                }
-              },
-              "bodies": [],
-              "poses": [],
-              "status": "current"
-            }
-          ],
+          "current": [],
           "definition": "creo:model:product_definition#root",
           "occurrences": {},
           "roots": [
-            "creo:model:timeline#root"
+            "creo:model:sections#root"
           ],
           "unproduced": []
         }
@@ -78,7 +64,7 @@
                   "kind": "picks",
                   "value": {
                     "at": {
-                      "kind": "input"
+                      "kind": "current"
                     },
                     "picks": {
                       "kind": "unread"
@@ -135,7 +121,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -145,7 +130,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -153,10 +137,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -265,14 +247,11 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
-        "section.0.name": "FeatDefs",
         "section.0.raw_name": "FeatDefs",
-        "section.0.role": "model-data",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {
@@ -757,6 +736,18 @@
         },
         "message": "Named feature operations and their decoded dependency/input tables transfer as typed or native design records. Curve-equation assignments transfer with their source, dependencies, and closed numeric and string operator and deterministic function values. Full neutral operation semantics, configuration presence, graph, case-study, cabling, and cross-model relation functions, materials, and display data remain untransferred.",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -767,7 +758,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

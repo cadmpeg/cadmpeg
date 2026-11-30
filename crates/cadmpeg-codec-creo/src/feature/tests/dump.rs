@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
@@ -1062,6 +1061,17 @@ fn decode_promotes_unnamed_depdb_recipe_into_feature_history() {
         cadmpeg_core::decode::u64_from_index(operation.offset),
         "feature_recipe",
         Exactness::ByteExact,
+    );
+    let note = &result.source_fidelity().annotations.exactness()["creo:model:feature#8053"];
+    assert_eq!(
+        note.fields()
+            .iter()
+            .map(|(field, mark)| (field.as_str(), *mark))
+            .collect::<Vec<_>>(),
+        [(
+            "definition.operation.value.output.boolean",
+            Exactness::Inferred
+        )]
     );
 }
 

@@ -11,37 +11,55 @@ use serde::{Deserialize, Serialize};
 use super::ExternalDocument;
 use crate::design::selection::OccurrencePath;
 use crate::features::FeatureId;
-use crate::ids::BodyId;
+use crate::ids::{BodyId, OccurrenceId};
 
-/// A named content of a definition.
+/// A named content of a definition. Its name is unique in the definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Representation {
     /// The representation's name, by which an occurrence names it.
     pub name: NonBlankString,
-    /// What the representation shows.
-    pub content: RepresentationContent,
-    /// The datum and curve features the representation also shows.
-    pub features: Vec<FeatureId>,
-    /// `Some(true)` for the one the source shows by default.
+    /// What the representation shows. `None` means the document does not
+    /// state it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_default"
+        deserialize_with = "deserialize_content"
     )]
-    pub default: Option<bool>,
-    /// Format-native object supplying this representation.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
+    pub content: Option<RepresentationContent>,
 }
 
 /// What a representation shows.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RepresentationContent {
+    /// The listed records of the definition, and nothing else of it.
+    Listed(ListedContent),
+    /// A rule over the instances inside the definition.
+    Members(MemberRule),
+    /// An alternate document that stands for the definition.
+    Document(ExternalDocument),
+}
+
+/// The records of a definition that a representation shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ListedContent {
+    /// Bodies the definition owns, in the current geometry or in a stored
+    /// state.
+    pub bodies: Vec<BodyId>,
+    /// Datum and curve features of the definition's scope. Empty where
+    /// `design` is out of scope (§2.1).
+    pub features: Vec<FeatureId>,
+    /// Occurrences the definition owns.
+    pub occurrences: Vec<OccurrenceId>,
+}
+
+/// The content of its prototype that an occurrence shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
@@ -49,16 +67,12 @@ pub struct Representation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-pub enum RepresentationContent {
-    /// A subset of the definition's bodies.
-    Bodies(Vec<BodyId>),
-    /// A rule over the instances inside the definition.
-    Members(MemberRule),
-    /// An alternate document that stands for the definition.
-    Document(ExternalDocument),
-    /// A content the decoder did not read.
+pub enum RepresentationRef {
+    /// The prototype's full content.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Unread,
+    Full,
+    /// The prototype's representation of this name.
+    Named(NonBlankString),
 }
 
 /// A rule over the instances inside a definition.
@@ -67,7 +81,7 @@ pub enum RepresentationContent {
 #[serde(deny_unknown_fields)]
 pub struct MemberRule {
     /// The action applied to an instance no member names; `None` does not
-    /// state it.
+    /// state it. Not `Substitute` or `ReplaceBy`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -99,15 +113,16 @@ pub struct RepresentationMember {
     deny_unknown_fields
 )]
 pub enum MemberAction {
-    /// The representation includes the instance.
+    /// The representation includes the instance as its own state states it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Include,
-    /// The representation excludes the instance.
+    /// The representation excludes the instance and everything under it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Exclude,
-    /// The instance shows the named representation of its prototype.
+    /// The instance shows its prototype's representation of this name.
     Substitute(NonBlankString),
-    /// The instance shows as these other occurrences of the definition.
+    /// The instance shows as these other occurrences of the definition, which
+    /// are suppressed in their base state.
     ReplaceBy(Vec<OccurrencePath>),
     /// The instance shows at a reduced level of detail.
     Detail(RepresentationDetail),
@@ -134,7 +149,5 @@ pub enum RepresentationDetail {
     Envelope,
 }
 
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_default, bool, "default");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_content, RepresentationContent, "content");
 cadmpeg_core::named_optional_field!(deserialize_unlisted, MemberAction, "unlisted");

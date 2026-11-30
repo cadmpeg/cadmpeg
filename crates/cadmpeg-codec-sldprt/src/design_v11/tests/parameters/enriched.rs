@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dimensions that only the decoder's readings of other records state, and
 //! what a CADIR write of them keeps.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
 
@@ -18,7 +17,7 @@ fn sketch_with_pmi_dimension() -> CadIr {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -61,7 +60,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
             .map(cadmpeg_core::text::NonBlankString::as_str),
         Some("D1")
     );
-    assert_eq!(parameter.kind, ValueKind::Quantity(Quantity::LENGTH));
+    assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     let Some(ParameterValue::Number(value)) = &parameter.value else {
         panic!("a length value: {parameter:#?}");
     };
@@ -97,7 +96,7 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Fillet Name="Round1" Type="Fillet"/></Keywords>"#,
     ));
     source.extend(make_block(

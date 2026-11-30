@@ -56,6 +56,12 @@ pub trait HistoryText {
     /// spells; `None` where the codec has none.
     fn reference(&self, target: &HistoryParameter, model: &Model) -> Option<String>;
 
+    /// Whether the codec writes parameter definitions and caches directly from
+    /// the saved design, with its own comparison against the retained source.
+    fn writes_design_parameter_fields(&self) -> bool {
+        false
+    }
+
     /// Whether the codec restates the design configurations and the scopes'
     /// active configurations in its history arenas. The restore then takes
     /// them from the read document as edits the codec states.
@@ -147,6 +153,11 @@ pub fn restore_history(
         let ParameterDefinition::Expression(expression) = &parameter.definition else {
             continue;
         };
+        if text.writes_design_parameter_fields() {
+            // Replay derives state. The codec checks the authored fields.
+            drop(replayed.set_parameter_expression(&parameter.id, expression.clone()));
+            continue;
+        }
         let stated = restored
             .model
             .parameters
@@ -219,6 +230,21 @@ pub fn restore_history(
             history.name.clone_from(&feature.name);
         }
     }
+    if text.writes_design_parameter_fields() {
+        for parameter in &mut replayed.design.parameters {
+            if let Some(stated) = read.design.parameters.iter().find(|p| p.id == parameter.id) {
+                parameter.definition.clone_from(&stated.definition);
+                parameter.value.clone_from(&stated.value);
+            }
+        }
+        replayed.design.parameters.extend(
+            read.design
+                .parameters
+                .iter()
+                .filter(|p| !stored.contains_key(&p.id))
+                .cloned(),
+        );
+    }
     if text.restates_configurations() {
         adopt_configurations(&mut replayed.design, &read.design);
     }
@@ -254,7 +280,12 @@ pub fn restore_history(
             history.dependencies = members;
         }
     }
-    for parameter in &replayed.design.parameters {
+    for parameter in replayed
+        .design
+        .parameters
+        .iter()
+        .filter(|_| !text.writes_design_parameter_fields())
+    {
         let Some(before) = stored.get(&parameter.id) else {
             continue;
         };
@@ -276,7 +307,7 @@ pub fn restore_history(
         history.value = history_value(
             parameter.value.as_ref(),
             history.value.as_ref(),
-            &parameter.kind,
+            parameter.kind.as_ref(),
         );
     }
     restored.design = replayed.design;
@@ -474,7 +505,14 @@ fn history_expression(
                 _ => Err("it is a neutral expression other than a literal or one reference".into()),
             }
         }
-        Expression::Source { dialect, tokens } if *dialect == text.dialect() => {
+        Expression::Source {
+            dialect,
+            tokens,
+            unplaced,
+        } if *dialect == text.dialect() => {
+            if !unplaced.is_empty() {
+                return Err("its text has a reference whose place is not read".into());
+            }
             let mut spelled = String::new();
             let mut references = Vec::new();
             for token in tokens {
@@ -511,18 +549,21 @@ fn literal<R>(node: &Node<R>) -> Option<(f64, &Unit)> {
 }
 
 /// The history value of the cache `value`, in the variant of `stored`, the
-/// history value before the edit, or else of `kind`.
+/// history value before the edit, or else of `kind`. A number of no stated
+/// kind is a real.
 fn history_value(
     value: Option<&ParameterValue>,
     stored: Option<&HistoryValue>,
-    kind: &ValueKind,
+    kind: Option<&ValueKind>,
 ) -> Option<HistoryValue> {
     Some(match value? {
         ParameterValue::Number(number) => match (stored, kind) {
-            (Some(HistoryValue::Length(_)), _) | (None, ValueKind::Quantity(Quantity::LENGTH)) => {
+            (Some(HistoryValue::Length(_)), _)
+            | (None, Some(ValueKind::Quantity(Quantity::LENGTH))) => {
                 HistoryValue::Length(Length::new(number.get())?)
             }
-            (Some(HistoryValue::Angle(_)), _) | (None, ValueKind::Quantity(Quantity::ANGLE)) => {
+            (Some(HistoryValue::Angle(_)), _)
+            | (None, Some(ValueKind::Quantity(Quantity::ANGLE))) => {
                 HistoryValue::Angle(Angle::new(number.get())?)
             }
             _ => HistoryValue::Real(*number),

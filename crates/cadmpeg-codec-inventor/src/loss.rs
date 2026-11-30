@@ -245,6 +245,8 @@ pub(crate) enum InventorLossCode {
     FeatureSurfaceLoftFaceLoopNative,
     /// A surface loft reads part-operation value 5 as a new-body creation.
     FeatureSurfaceLoftOperationAssumed,
+    /// A named face of the final model contradicts a loft that its history state proves.
+    FeatureLoftFinalModelContradicts,
     /// Inventor operations retain unresolved suppression and dependency state.
     FeatureStateUnresolved,
     /// Derived components retain external source construction only natively.
@@ -295,9 +297,6 @@ pub(crate) enum InventorLossCode {
     AssemblyPlacementNotTransferred,
     /// Occurrences hidden below a root occurrence stay in native records.
     AssemblyVisibilityNestedNative,
-    /// Grounding joints leave a design-depth decode as grounded occurrences,
-    /// without their joint ids and native records.
-    AssemblyGroundingJointDropped,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -495,6 +494,7 @@ impl InventorLossCode {
             Self::FeatureSurfaceLoftSectionsNative => "feature.surface-loft-sections-native",
             Self::FeatureSurfaceLoftFaceLoopNative => "feature.surface-loft-face-loop-native",
             Self::FeatureSurfaceLoftOperationAssumed => "feature.surface-loft-operation-assumed",
+            Self::FeatureLoftFinalModelContradicts => "feature.loft-final-model-contradicts",
             Self::FeatureStateUnresolved => "feature.state-unresolved",
             Self::FeatureDerivedSourceNative => "feature.derived-source-native",
             Self::FeatureDerivedResultNative => "feature.derived-result-native",
@@ -520,7 +520,6 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
-            Self::AssemblyGroundingJointDropped => "assembly.grounding-joint-dropped",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -652,6 +651,7 @@ impl InventorLossCode {
             | Self::FeatureSurfaceLoftSectionsNative
             | Self::FeatureSurfaceLoftFaceLoopNative
             | Self::FeatureSurfaceLoftOperationAssumed
+            | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
             | Self::SketchConstructionUnresolved
             | Self::SketchAxisDistanceNative
@@ -696,8 +696,7 @@ impl InventorLossCode {
             | Self::ParameterScopeUnresolved => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
-            | Self::FeatureLabelNameReplaced
-            | Self::AssemblyGroundingJointDropped => LossTaxonomy::MetadataNotTransferred,
+            | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
             Self::ProteinAppearanceAbsent
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
@@ -862,6 +861,7 @@ mod tests {
                 "feature.surface-loft-sections-native",
                 "feature.surface-loft-face-loop-native",
                 "feature.surface-loft-operation-assumed",
+                "feature.loft-final-model-contradicts",
                 "feature.state-unresolved",
                 "feature.derived-source-native",
                 "feature.derived-result-native",
@@ -887,7 +887,6 @@ mod tests {
                 "assembly.component-external",
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
-                "assembly.grounding-joint-dropped",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",

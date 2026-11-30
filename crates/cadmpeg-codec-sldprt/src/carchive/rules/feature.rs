@@ -7,8 +7,12 @@ use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, St
 use super::{ctx, sketch};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
 use crate::layout::cut_list_folder_tail as cut_tail;
+use crate::layout::cut_list_sort_head as sort_head;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_turn_block as turn;
+use crate::layout::weldment_feature_own_bytes as weldment_own;
+
+mod hole_data;
 
 const FFFEFF: [u8; 3] = [0xff, 0xfe, 0xff];
 
@@ -920,14 +924,33 @@ pub(crate) fn zero12(r: &mut Reader<'_>, _c: Option<&str>) -> Res<V> {
     Ok(n)
 }
 
+/// `moWeldmentFeature_c`: the feature, then u32 `0` and u32 `1`, and the next object
+/// or the stream end.
+pub(crate) fn weldment(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moWeldmentFeature_c")?;
+    let at = r.p;
+    let end = at + weldment_own::LEN;
+    if !(r.eq(
+        at + weldment_own::ZERO,
+        &weldment_own::ZERO_VALUE.to_le_bytes(),
+    ) && r.eq(
+        at + weldment_own::ONE,
+        &weldment_own::ONE_VALUE.to_le_bytes(),
+    ) && (end == r.len() || objat(r, end)))
+    {
+        return Err(bad("weldment feature: u32 0, u32 1 and the next object"));
+    }
+    r.p = end;
+    Ok(n)
+}
+
 /// `moSolidBodyFolder_c`.
 pub(crate) fn solidfolder(r: &mut Reader<'_>) -> Res<V> {
-    let n = feature(r, "moSolidBodyFolder_c")?;
-    if r.eq(r.p, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        && isclass(r, r.p + 10, &["moCutListSortOptions_c"])?
-    {
-        r.skip(10);
+    let mut n = feature(r, "moSolidBodyFolder_c")?;
+    if let Some(word) = cut_list_sort_head(r) {
+        r.skip(sort_head::LEN);
         r.ptr(None)?;
+        n.set("sort_word", V::from(word));
         return Ok(n);
     }
     r.expect_zeros(12, "twelve zero bytes")?;
@@ -936,6 +959,19 @@ pub(crate) fn solidfolder(r: &mut Reader<'_>) -> Res<V> {
         r.u16()?;
     }
     Ok(n)
+}
+
+/// The word of the cut-list sort head at the reader's position, when the head and its
+/// `moCutListSortOptions_c` stand there.
+fn cut_list_sort_head(r: &Reader<'_>) -> Option<u32> {
+    let word = r
+        .pu32(r.p + sort_head::WORD)
+        .ok()
+        .filter(|word| *word <= 1)?;
+    let sort = r.p + sort_head::LEN;
+    (r.eq(r.p + sort_head::ZEROS, &sort_head::ZEROS_VALUE)
+        && matches!(isclass(r, sort, &["moCutListSortOptions_c"]), Ok(true)))
+    .then_some(word)
 }
 
 /// `moInkMarkupFolder_c`.
@@ -1641,6 +1677,9 @@ fn units_after_head(r: &mut Reader<'_>, hd: &V) -> Res<()> {
 pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
     let from = reader.parameters.len();
     let lists = reader.pattern_seeds.len();
+    let circular = reader
+        .last_class()
+        .is_some_and(|class| &*class == "moCirPattern_c");
     let opened = reader.counter;
     match featpattern_body(reader) {
         Ok(value) => {
@@ -1648,7 +1687,9 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
             Ok(value)
         }
         Err(stop) => {
-            reader.pattern_seeds.truncate(lists);
+            if circular {
+                reader.pattern_seeds.truncate(lists);
+            }
             Err(stop)
         }
     }
@@ -1662,6 +1703,19 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let hd = bodyhead(reader, class)?;
     units_after_head(reader, &hd)?;
     reader.ptr(Some(&["moPMarkRecord_c"]))?;
+    if class != "moCirPattern_c" {
+        if let Some(&(_, at)) = reader.open.last() {
+            reader
+                .pattern_seeds
+                .push(crate::carchive::reader::PatternSeedList {
+                    at,
+                    seeds: Vec::new(),
+                    parameters: Vec::new(),
+                    axis: None,
+                    other_sources: false,
+                });
+        }
+    }
     let seeds = reader.ptr(Some(&["suObList"]))?;
     reader.note_pattern_seeds(&seeds);
     reader.ptr(Some(&["suObList"]))?;
@@ -3516,9 +3570,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         u32s(reader, 4)?;
     }
     reader.ptr(Some(PMARK))?;
-    reader.expect_zeros(6, "hole 6 zero")?;
-    let d1 = reader.f64()?;
-    reader.expect_bytes(&[1, 0, 0, 0], "hole u32 1")?;
+    let data_header = hole_data::read_header(reader)?;
     reader.cstring()?;
     reader.cstring()?;
     reader.u32()?;
@@ -3550,9 +3602,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     reader.expect_zeros(52, "hole 52 zero")?;
     reader.cstring()?;
     reader.expect_zeros(12, "hole 12 zero")?;
-    let mut one_one = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    one_one.extend_from_slice(&zff_zero(4, 8));
-    reader.expect_bytes(&one_one, "hole 1 1 -1")?;
+    let catalog_data = hole_data::read_catalog_tail(reader)?;
     reader.cstring()?;
     reader.cstring()?;
     reader.expect_zeros(4, "hole u32 0")?;
@@ -3567,21 +3617,16 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.expect_zeros(12, "hole end 12 zero")?;
         reader.u32()?;
     }
-    let mut z = 0;
-    while reader.p + z < reader.len() && reader.byte(reader.p + z)? == 0 && z < 16 {
-        z += 1;
-    }
-    if !(reader.p + z >= reader.len() || objat(reader, reader.p + z)) {
-        return Err(bad(format!("hole end zeros {z}")));
-    }
-    reader.skip(z);
+    hole_data::finish(reader)?;
     Ok(V::map([
         ("n", count_),
         ("standard", V::from(std)),
         ("type", V::from(ftype)),
         ("size", V::from(size)),
         ("description", V::from(desc)),
-        ("diameter", V::from(d1)),
+        ("diameter", V::from(data_header.diameter)),
+        ("header_native", V::Bytes(data_header.native.to_vec())),
+        ("catalog_native", V::Bytes(catalog_data.to_vec())),
         ("instances", list(inst)),
     ]))
 }

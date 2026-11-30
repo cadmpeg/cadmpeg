@@ -42,7 +42,6 @@ use cadmpeg_ir::design::ops::body::PatternInstances;
 use cadmpeg_ir::design::ops::surface::MeshKind;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::parameters::DesignConfiguration as ModelConfiguration;
 use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -51,18 +50,22 @@ use cadmpeg_ir::schema::{EntityKind, EntitySchema};
 use super::names::Names;
 
 pub(super) mod between;
+use crate::design_read::configurations::{of_record, Configuration};
 use crate::history::project::neutral_configuration_id;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
 /// The scope whose configurations' states are stated.
 pub(super) struct Scope<'a> {
+    pub(super) resolver: &'a CadIr,
     pub(super) definition: &'a ProductDefinitionId,
     pub(super) timeline: &'a ContainerId,
     /// The timeline's features, in member order.
     pub(super) features: &'a [Feature],
     pub(super) configurations: &'a [DesignConfiguration],
     pub(super) active: Option<&'a ConfigurationId>,
+    /// What the decode read of the configurations.
+    pub(super) stored: &'a [Configuration],
     /// The bodies of the current state.
     pub(super) current: &'a [BodyId],
     /// The native ids of the configurations whose partition was given up.
@@ -96,7 +99,6 @@ pub(super) fn configuration_states(
     losses: &mut Vec<LossNote>,
 ) -> Result<States, CodecError> {
     let current = scope.current.iter().collect::<HashSet<_>>();
-    let (at, depended) = end_of_tree(scope);
     let mut evaluations = Vec::new();
     let mut records = 0;
     let mut held = BTreeMap::new();
@@ -105,12 +107,12 @@ pub(super) fn configuration_states(
         if Some(&configuration.id) == scope.active {
             continue;
         }
+        let (at, depended) = end_of_tree(scope, &configuration.id)?;
         let native = configuration
             .native_ref
             .as_deref()
-            .and_then(|id| model_configuration(ir, id));
-        let stale = native
-            .is_some_and(|native| crate::decode::configuration_source_needs_update(ir, native));
+            .and_then(|id| of_record(scope.stored, id));
+        let stale = native.is_some_and(|native| native.needs_update(ir.source.as_ref()));
         let bodies = native.and_then(|native| native.bodies.as_deref());
         let content = match bodies {
             Some(bodies) if bodies.iter().all(|body| !current.contains(body)) => {
@@ -193,17 +195,11 @@ pub(super) fn configuration_states(
     })
 }
 
-fn model_configuration<'a>(ir: &'a CadIr, id: &str) -> Option<&'a ModelConfiguration> {
-    ir.model
-        .configurations
-        .iter()
-        .find(|native| native.native_ref.as_deref() == Some(id))
-}
-
 /// The geometry of inactive configurations that no current body reaches.
 pub(super) fn retired_records(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    stored: &[Configuration],
     histories: &[FeatureHistory],
     current: &[BodyId],
 ) -> Result<BTreeMap<String, ConfigurationId>, CodecError> {
@@ -219,7 +215,7 @@ pub(super) fn retired_records(
         if &configuration.id == active {
             continue;
         }
-        let Some(bodies) = model_configuration(ir, &configuration.id)
+        let Some(bodies) = of_record(stored, &configuration.id)
             .and_then(|native| native.bodies.as_deref())
             .filter(|bodies| {
                 !bodies.is_empty() && bodies.iter().all(|body| !current.contains(body))
@@ -294,22 +290,36 @@ fn not_stored(configuration: &DesignConfiguration, stale: bool, given_up: bool) 
 
 /// The state at the end of the tree, spelled after its last member that is
 /// not stateless (§5.4), and the features that state depends on.
-fn end_of_tree<'a>(scope: &Scope<'a>) -> (Position, HashSet<&'a FeatureId>) {
-    let last = scope
-        .features
-        .iter()
-        .rposition(|feature| !stateless(feature));
+fn end_of_tree<'a>(
+    scope: &Scope<'a>,
+    configuration: &ConfigurationId,
+) -> Result<(Position, HashSet<&'a FeatureId>), CodecError> {
+    let mut last = None;
+    for (index, feature) in scope.features.iter().enumerate() {
+        if !resolved_stateless(scope.resolver, feature, Some(configuration))? {
+            last = Some(index);
+        }
+    }
     let Some(last) = last else {
-        return (Position::Start(scope.timeline.clone()), HashSet::new());
+        return Ok((Position::Start(scope.timeline.clone()), HashSet::new()));
     };
     let depended = scope.features[..=last]
         .iter()
         .map(|feature| &feature.id)
         .collect();
-    (
+    Ok((
         Position::After(Member::Feature(scope.features[last].id.clone())),
         depended,
-    )
+    ))
+}
+
+fn resolved_stateless(
+    ir: &CadIr,
+    feature: &Feature,
+    configuration: Option<&ConfigurationId>,
+) -> Result<bool, CodecError> {
+    ir.is_stateless(&feature.id, configuration)
+        .map_err(|error| CodecError::malformed(error.to_string()))
 }
 
 /// `CadIr::is_stateless` in a configuration that overrides nothing (§5.4):
@@ -330,7 +340,7 @@ fn stateless(feature: &Feature) -> bool {
             matches!(pattern.instances, PatternInstances::Members(_))
         }
         FeatureOperation::Mesh(mesh) => matches!(mesh.kind, MeshKind::Section { .. }),
-        FeatureOperation::Unresolved { family } => matches!(
+        FeatureOperation::Unresolved { family, .. } => matches!(
             family,
             OperationFamily::Sketch
                 | OperationFamily::SpatialSketch

@@ -1,7 +1,4 @@
-use super::{
-    BTreeMap, BodyId, BodySelection, BodyWriterHistory, FeatureDefinition, FeatureId,
-    FeatureOperation,
-};
+use super::{BTreeMap, BodyId, BodyOperand, BodyWriterHistory, Definition, FeatureId};
 
 /// Identity namespace used to prove that two Boolean selections are disjoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,40 +22,50 @@ pub(super) enum FeatureBodySelection {
         identity_keys: Vec<FeatureBodyIdentity>,
     },
     Resolved {
-        bodies: Vec<BodyId>,
+        bodies: Vec<(String, BodyId)>,
         native: String,
         identity_keys: Vec<FeatureBodyIdentity>,
     },
 }
 
-pub(super) fn local_body_selection(bodies: &[String], native: String) -> BodySelection {
-    BodySelection::local(bodies.to_vec(), native.clone()).unwrap_or(BodySelection::Native(native))
-}
-
 impl FeatureBodySelection {
-    pub(super) fn into_selection(self) -> BodySelection {
+    pub(super) fn into_operand(self) -> BodyOperand {
         match self {
-            Self::Native(native) => BodySelection::Native(native),
-            Self::Local { bodies, native, .. } => local_body_selection(&bodies, native),
-            Self::Resolved { bodies, native, .. } => {
-                if bodies.is_empty() {
-                    return BodySelection::Native(native);
-                }
-                match cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies) {
-                    Ok(bodies) => BodySelection::Resolved { bodies, native },
-                    Err(cadmpeg_ir::features::FeatureCollectionError::Invalid(_)) => {
-                        BodySelection::Native(native)
-                    }
-                }
-            }
+            Self::Native(native) => BodyOperand::Native(native),
+            Self::Local { bodies, native, .. } => BodyOperand::local(bodies, native),
+            Self::Resolved { bodies, native, .. } => BodyOperand::resolved(bodies, native),
         }
     }
 
-    fn into_native(self) -> BodySelection {
+    fn into_native(self) -> BodyOperand {
         let (Self::Native(native) | Self::Local { native, .. } | Self::Resolved { native, .. }) =
             self;
-        BodySelection::Native(native)
+        BodyOperand::Native(native)
     }
+}
+
+/// The record of the body object a segment alias root names.
+fn body_object(root: u32) -> String {
+    format!("nx:om-body-object#{root}")
+}
+
+/// The records and current bodies of `roots`, where each root names one
+/// current body and no two name the same one.
+fn resolved_bodies(
+    roots: &[u32],
+    bodies_by_object_index: &BTreeMap<u32, Vec<BodyId>>,
+) -> Option<Vec<(String, BodyId)>> {
+    let mut resolved = Vec::<(String, BodyId)>::new();
+    for root in roots {
+        let [body] = bodies_by_object_index.get(root)?.as_slice() else {
+            return None;
+        };
+        if resolved.iter().any(|(_, known)| known == body) {
+            return None;
+        }
+        resolved.push((body_object(*root), body.clone()));
+    }
+    Some(resolved)
 }
 
 /// Resolve a complete object-index selection only when every alias root owns one
@@ -144,42 +151,22 @@ pub(super) fn feature_body_selection_with_offset_blocks(
             identity_keys,
         };
     }
-    let mut resolved = Vec::new();
-    let mut all_resolved = true;
-    for root in &roots {
-        let Some([body]) = bodies_by_object_index.get(root).map(Vec::as_slice) else {
-            all_resolved = false;
-            break;
-        };
-
-        if resolved.contains(body) {
-            all_resolved = false;
-            break;
-        }
-
-        resolved.push(body.clone());
-    }
-    if all_resolved {
-        let mut identity_keys = Vec::new();
-        for root in roots {
-            identity_keys.push(FeatureBodyIdentity::Segment(root));
-        }
-        return FeatureBodySelection::Resolved {
-            bodies: resolved,
+    let identity_keys = roots
+        .iter()
+        .copied()
+        .map(FeatureBodyIdentity::Segment)
+        .collect();
+    match resolved_bodies(&roots, bodies_by_object_index) {
+        Some(bodies) => FeatureBodySelection::Resolved {
+            bodies,
             native,
             identity_keys,
-        };
-    }
-    let mut bodies = Vec::new();
-    let mut identity_keys = Vec::new();
-    for root in roots {
-        bodies.push(format!("nx:om-body-object#{root}"));
-        identity_keys.push(FeatureBodyIdentity::Segment(root));
-    }
-    FeatureBodySelection::Local {
-        bodies,
-        native,
-        identity_keys,
+        },
+        None => FeatureBodySelection::Local {
+            bodies: roots.into_iter().map(body_object).collect(),
+            native,
+            identity_keys,
+        },
     }
 }
 
@@ -191,7 +178,7 @@ pub(super) fn feature_body_set_selection(
     body_alias_roots: &BTreeMap<u32, u32>,
     bodies_by_object_index: &BTreeMap<u32, Vec<BodyId>>,
     native: String,
-) -> BodySelection {
+) -> BodyOperand {
     let mut roots = Vec::new();
     for index in object_indices {
         let root = body_alias_roots.get(index).copied().unwrap_or(*index);
@@ -199,45 +186,16 @@ pub(super) fn feature_body_set_selection(
             roots.push(root);
         }
     }
-    let mut resolved = Vec::new();
-    let mut all_resolved = true;
-    for root in &roots {
-        let Some([body]) = bodies_by_object_index.get(root).map(Vec::as_slice) else {
-            all_resolved = false;
-            break;
-        };
-
-        if resolved.contains(body) {
-            all_resolved = false;
-            break;
-        }
-
-        resolved.push(body.clone());
+    match resolved_bodies(&roots, bodies_by_object_index) {
+        Some(bodies) => BodyOperand::resolved(bodies, native),
+        None => BodyOperand::local(roots.into_iter().map(body_object).collect(), native),
     }
-    if all_resolved && !resolved.is_empty() {
-        return FeatureBodySelection::Resolved {
-            bodies: resolved,
-            native,
-            identity_keys: Vec::new(),
-        }
-        .into_selection();
-    }
-    let mut bodies = Vec::new();
-    for root in roots {
-        bodies.push(format!("nx:om-body-object#{root}"));
-    }
-    FeatureBodySelection::Local {
-        bodies,
-        native,
-        identity_keys: Vec::new(),
-    }
-    .into_selection()
 }
 
 pub(super) fn atomic_disjoint_body_selections(
     left: FeatureBodySelection,
     right: FeatureBodySelection,
-) -> (BodySelection, BodySelection) {
+) -> (BodyOperand, BodyOperand) {
     let complete = match (&left, &right) {
         (
             FeatureBodySelection::Local {
@@ -273,7 +231,7 @@ pub(super) fn atomic_disjoint_body_selections(
         _ => false,
     };
     if complete {
-        (left.into_selection(), right.into_selection())
+        (left.into_operand(), right.into_operand())
     } else {
         (left.into_native(), right.into_native())
     }
@@ -283,15 +241,15 @@ pub(super) fn atomic_disjoint_body_selections(
 /// complete Boolean definition. Native integer identity is used only when the
 /// definition did not establish one exact offset-store selection.
 pub(super) fn boolean_participant_writer<'a>(
-    selection: &BodySelection,
+    operand: &BodyOperand,
     object_index: u32,
     offset_store_body_blocks: Option<&BTreeMap<u32, String>>,
     body_alias_roots: &BTreeMap<u32, u32>,
     history: &'a BodyWriterHistory,
 ) -> Option<&'a FeatureId> {
     let offset_store_selection = matches!(
-        selection,
-        BodySelection::Local { bodies, .. }
+        operand,
+        BodyOperand::Local { bodies, .. }
             if !bodies.is_empty()
                 && bodies
                     .iter()
@@ -314,28 +272,29 @@ pub(super) fn boolean_participant_writer<'a>(
 /// target selection. An offset-store target must not create a native writer
 /// for the same integer object index.
 pub(super) fn boolean_target_writer(
-    definition: &FeatureDefinition,
+    definition: &Definition,
     native_body: u32,
 ) -> (Option<u32>, Option<&str>) {
-    if let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) = definition {
-        if let BodySelection::Local { bodies, .. } = operands.target() {
-            if let [body] = bodies.as_slice() {
-                if offset_store_identity(body).is_some() {
-                    return (None, Some(body.as_str()));
-                }
+    if let Definition::Combine {
+        target: BodyOperand::Local { bodies, .. },
+        ..
+    } = definition
+    {
+        if let [body] = bodies.as_slice() {
+            if offset_store_identity(body).is_some() {
+                return (None, Some(body.as_str()));
             }
         }
     }
     (Some(native_body), None)
 }
 
-pub(super) fn boolean_target_output(definition: Option<&FeatureDefinition>) -> Option<&BodyId> {
-    let Some(FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. })) = definition
-    else {
-        return None;
-    };
-    let BodySelection::Resolved { bodies, .. } = operands.target() else {
-        return None;
-    };
-    bodies.first()
+pub(super) fn boolean_target_output(definition: Option<&Definition>) -> Option<&BodyId> {
+    match definition? {
+        Definition::Combine {
+            target: BodyOperand::Resolved { bodies, .. },
+            ..
+        } => bodies.first().map(|(_, body)| body),
+        _ => None,
+    }
 }

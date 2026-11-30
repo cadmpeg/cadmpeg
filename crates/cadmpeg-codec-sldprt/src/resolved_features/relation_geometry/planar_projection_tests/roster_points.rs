@@ -1,14 +1,12 @@
 use super::{planar_fixture, project_relation_bindings};
+use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchEntityId, SketchGeometry,
-    SketchGeometryDefinition, SketchLocus,
-};
+use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::BTreeMap;
 
 fn project_roster_points_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
@@ -37,8 +35,7 @@ fn project_roster_points_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
             )
         })
         .collect();
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#roster-dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -48,7 +45,7 @@ fn project_roster_points_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -65,7 +62,7 @@ fn project_roster_points_with_policy(policy: &DecodePolicy) -> Result<(), CodecE
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &entities,
         &[parameter],
         &[lane],
@@ -111,8 +108,7 @@ fn project_roster_point_line_with_policy(policy: &DecodePolicy) -> Result<(), Co
         })
         .unwrap(),
     );
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#roster-dimension").unwrap(),
         owner: None,
         ordinal: 0,
@@ -122,7 +118,7 @@ fn project_roster_point_line_with_policy(policy: &DecodePolicy) -> Result<(), Co
         value: Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
         )),
-        dependencies: DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -139,7 +135,7 @@ fn project_roster_point_line_with_policy(policy: &DecodePolicy) -> Result<(), Co
         &ctx,
         &mut constraints,
         &[sketch],
-        &[feature],
+        &crate::test_support::design_read::nodes(&[feature]),
         &[point, line],
         &[parameter],
         &[lane],

@@ -6,6 +6,7 @@ use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::unique_decoded_section_segment;
 use super::super::sketch_ids::sketch_entity_id;
 use super::super::uniqueness::exactly_one;
+use crate::decode::section::SectionUse;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
@@ -16,7 +17,7 @@ use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::{SketchEntityUse, SketchId};
+use cadmpeg_ir::sketches::SketchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn resolved_profile_chains(
@@ -24,7 +25,7 @@ pub(in super::super) fn resolved_profile_chains(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     emitted: &BTreeSet<u32>,
-) -> Result<Vec<Vec<SketchEntityUse>>, CodecError> {
+) -> Result<Vec<Vec<SectionUse>>, CodecError> {
     let Some(table) = &definition.trim_entities else {
         return resolved_segment_profile_chains(ctx, definition, sketch, emitted);
     };
@@ -143,7 +144,7 @@ pub(in super::super) fn resolved_profile_chains(
             let Some(entity) = sketch_entity_id(sketch, external_id) else {
                 continue;
             };
-            profile.push(SketchEntityUse {
+            profile.push(SectionUse {
                 entity,
                 reversed: row_reversed ^ arc_orientation_reversed,
             });
@@ -171,7 +172,7 @@ fn resolved_segment_profile_chains(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     emitted: &BTreeSet<u32>,
-) -> Result<Vec<Vec<SketchEntityUse>>, CodecError> {
+) -> Result<Vec<Vec<SectionUse>>, CodecError> {
     let Some(table) = definition
         .segments
         .as_ref()
@@ -267,7 +268,7 @@ fn resolved_segment_profile_chains(
             let Some(entity) = sketch_entity_id(sketch, segment.external_id) else {
                 continue;
             };
-            profile.push(SketchEntityUse {
+            profile.push(SectionUse {
                 entity,
                 reversed: traversal_reversed ^ analytic_reversed,
             });

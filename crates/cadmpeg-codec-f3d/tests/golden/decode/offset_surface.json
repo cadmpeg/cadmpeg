@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -416,11 +416,10 @@
             "kind": "offset",
             "support": "f3d:brep:procedural_surface#9:support",
             "distance": -12.5,
-            "u_sense": 3,
-            "v_sense": -4,
-            "linear_support_extension": false,
-            "extension": {
+            "asm": {
               "kind": "legacy",
+              "u_sense": 3,
+              "v_sense": -4,
               "flags": {
                 "kind": "enabled",
                 "secondary": false,
@@ -449,15 +448,11 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -755,7 +750,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},

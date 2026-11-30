@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests of the planar and spatial sketches of a Fusion design.
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -146,13 +145,12 @@ fn model() -> Model {
 
 fn unresolved_sketch(id: &str) -> Feature {
     Feature {
+        unstated: None,
         id: FeatureId::mint(id).unwrap(),
         name: Some("Sketch1".to_owned()),
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved {
-                family: OperationFamily::Sketch,
-            },
+            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
@@ -215,8 +213,7 @@ fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_v10_feature_or_a_mi
     loose.name = Some("Loose".to_owned());
     model.sketches.push(loose);
 
-    let outside =
-        super::outside(&model, &BTreeSet::new(), &BTreeSet::new(), &mut Vec::new()).unwrap();
+    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new()).unwrap();
     let owners = outside.get("").unwrap();
     let [owned, minted] = owners.as_slice() else {
         panic!("two owners: {owners:#?}");
@@ -234,7 +231,7 @@ fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_v10_feature_or_a_mi
     );
 
     let timeline = BTreeSet::from([FeatureId::mint(OWNER).unwrap()]);
-    let outside = super::outside(&model, &timeline, &BTreeSet::new(), &mut Vec::new()).unwrap();
+    let outside = super::outside(&model, &timeline, &BTreeSet::new()).unwrap();
     let [minted] = outside.get("").unwrap().as_slice() else {
         panic!("one owner: {outside:#?}");
     };
@@ -255,8 +252,7 @@ fn the_group_and_a_minted_owner_of_an_archive_member_take_the_member_key() {
     let mut model = model();
     model.features.clear();
     model.sketches[0].id = SketchId::mint("f3d:member.f3d@model:sketch#21").unwrap();
-    let outside =
-        super::outside(&model, &BTreeSet::new(), &BTreeSet::new(), &mut Vec::new()).unwrap();
+    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new()).unwrap();
     let [minted] = outside.values().flatten().collect::<Vec<_>>()[..] else {
         panic!("one owner: {outside:#?}");
     };
@@ -681,7 +677,7 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
     .unwrap();
 
     let mut losses = Vec::new();
-    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new(), &mut losses).unwrap();
+    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new()).unwrap();
     let [owner, construction] = outside.get("").unwrap().as_slice() else {
         panic!("a sketch owner and a construction point: {outside:#?}");
     };
@@ -695,12 +691,10 @@ fn a_spatial_sketch_is_the_operation_of_its_feature_and_construction_joins_its_g
     assert_eq!(construction.id.as_str(), "f3d:model:feature#point:21");
     assert_eq!(
         construction.definition.operation,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Datum
-        }
+        FeatureOperation::unresolved(OperationFamily::Datum)
     );
     let listing = BTreeSet::from([String::new()]);
-    let beside = super::outside(&model, &BTreeSet::new(), &listing, &mut losses).unwrap();
+    let beside = super::outside(&model, &BTreeSet::new(), &listing).unwrap();
     assert_eq!(beside.get("").unwrap().len(), 1, "{beside:#?}");
 
     let mut features = [owner.clone()];
@@ -1175,14 +1169,13 @@ fn a_document_with_no_timeline_item_and_no_sketch_holds_its_construction_feature
             .unwrap(),
         },
     ));
-    let outside =
-        super::outside(&model, &BTreeSet::new(), &BTreeSet::new(), &mut Vec::new()).unwrap();
+    let outside = super::outside(&model, &BTreeSet::new(), &BTreeSet::new()).unwrap();
     let [construction] = outside.get("").unwrap().as_slice() else {
         panic!("one construction point: {outside:#?}");
     };
     assert_eq!(construction.id.as_str(), OWNER);
     let listing = BTreeSet::from([String::new()]);
-    let listed = super::outside(&model, &BTreeSet::new(), &listing, &mut Vec::new()).unwrap();
+    let listed = super::outside(&model, &BTreeSet::new(), &listing).unwrap();
     assert!(listed.is_empty(), "{listed:#?}");
 }
 

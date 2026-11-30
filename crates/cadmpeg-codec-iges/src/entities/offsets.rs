@@ -1218,7 +1218,6 @@ pub(super) fn project(
                         continue;
                     }
                 }),
-                native_ref: None,
             });
         }
 
@@ -1234,13 +1233,11 @@ pub(super) fn project(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         sequences.record_curve(&curve_id, entry.sequence);
@@ -1262,7 +1259,6 @@ pub(super) fn project(
                     continue;
                 }
             }),
-            native_ref: None,
         });
         let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
             Some(curve_id.clone()),
@@ -1289,7 +1285,6 @@ pub(super) fn project(
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_offsets")?;

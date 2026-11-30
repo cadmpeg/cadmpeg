@@ -5,7 +5,6 @@ use crate::axis::Axis;
 use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::features::holes::HoleForm;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -26,11 +25,12 @@ const EPS_COORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_DIAMETER_NONZERO: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
-pub(in crate::decode) fn stepped_hole_form(
+/// Whether one generated-entity table of the feature is that of a counterbored hole.
+pub(in crate::decode) fn is_counterbore_hole(
     feature_id: u32,
     tables: &[crate::feature::entity::FeatureEntityTable],
     rows: &[crate::surface::SurfaceRow],
-) -> Option<HoleForm> {
+) -> bool {
     let mut candidates = 0;
     for table in tables
         .iter()
@@ -43,7 +43,7 @@ pub(in crate::decode) fn stepped_hole_form(
             candidates += 1;
         }
     }
-    (candidates == 1).then_some(HoleForm::Counterbore)
+    candidates == 1
 }
 
 fn paired_hole_replay_is_counterbore(
@@ -558,9 +558,9 @@ fn placement_towards_cone(
 
 fn directed_placement_matches_axis(
     (position, direction): (Point3, Vector3),
-    placement: &cadmpeg_ir::features::holes::HolePlacement,
+    placement: &crate::decode::operation::HolePlacement,
 ) -> bool {
-    let cadmpeg_ir::features::holes::HolePlacement::Axis { origin, axis } = placement else {
+    let crate::decode::operation::HolePlacement::Axis { origin, axis } = placement else {
         return false;
     };
     let origin = origin.get();
@@ -603,7 +603,7 @@ pub(in crate::decode) fn simple_drilled_hole_axis_placement(
     scan: &ContainerScan,
     table: &crate::feature::entity::FeatureEntityTable,
     diameter: f64,
-) -> Option<cadmpeg_ir::features::holes::HolePlacement> {
+) -> Option<crate::decode::operation::HolePlacement> {
     let feature_id = table.feature_id;
     let mut cylinder_ids = BTreeSet::new();
     for surface_id in table.surface_ids_iter().filter(|surface_id| {
@@ -626,7 +626,7 @@ pub(in crate::decode) fn simple_drilled_hole_axis_placement(
 pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
     frames: &[crate::surface::PositionalCylinderFrame],
     diameter: f64,
-) -> Option<cadmpeg_ir::features::holes::HolePlacement> {
+) -> Option<crate::decode::operation::HolePlacement> {
     let first = *frames.first()?;
     let axis = unit_length(*first.frame().orthonormal_frame().axis());
     let coordinate_scale = frames
@@ -669,7 +669,7 @@ pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
                 .sqrt()
                 <= EPS_COORDINATE_AGREEMENT * coordinate_scale
         })
-        .then_some(cadmpeg_ir::features::holes::HolePlacement::Axis {
+        .then_some(crate::decode::operation::HolePlacement::Axis {
             origin: first.frame().finite_origin(),
             axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::from(axis))?,
         })
@@ -1091,7 +1091,7 @@ pub(in crate::decode) fn dimension_pair_matches_envelope_spans(
 mod tests {
     use super::*;
 
-    fn axis_placement() -> Option<cadmpeg_ir::features::holes::HolePlacement> {
+    fn axis_placement() -> Option<crate::decode::operation::HolePlacement> {
         let mut scan = crate::test_support::empty_container_scan();
         scan.surfaces.rows.push(crate::surface::SurfaceRow {
             id: 1,
@@ -1144,7 +1144,7 @@ mod tests {
     fn drilled_axis_placement_preserves_service_carrier() {
         assert!(matches!(
             axis_placement(),
-            Some(cadmpeg_ir::features::holes::HolePlacement::Axis { .. })
+            Some(crate::decode::operation::HolePlacement::Axis { .. })
         ));
     }
     /// A coordinate in the round-edge lane, in the form that its leading IEEE
@@ -1279,7 +1279,7 @@ mod tests {
 
     #[test]
     fn reflected_directed_placements_do_not_gain_an_axis_binding() {
-        let axis = cadmpeg_ir::features::holes::HolePlacement::Axis {
+        let axis = crate::decode::operation::HolePlacement::Axis {
             origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, -1.0, 9.5))
                 .expect("finite"),
             axis: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(

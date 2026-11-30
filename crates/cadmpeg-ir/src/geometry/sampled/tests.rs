@@ -165,12 +165,12 @@ fn sampled_carriers_hold_their_admitted_chordal_deflection_and_vertices() {
         Point3::new(0.0, 1.0, 0.0),
     ];
     let mut surface = PolygonalSurface::new(vertices.clone(), vec![[0, 1, 2]], 0.25).unwrap();
-    assert_eq!(
-        surface.chordal_deflection(),
-        NonNegativeReal::new(0.25).unwrap()
-    );
+    assert_eq!(surface.chordal_deflection(), NonNegativeReal::new(0.25));
     surface.set_chordal_deflection(0.5).unwrap();
-    assert_eq!(surface.chordal_deflection().get(), 0.5);
+    assert_eq!(
+        surface.chordal_deflection().map(NonNegativeReal::get),
+        Some(0.5)
+    );
     surface
         .edit_vertices(|points| {
             points[2].z = 2.0;
@@ -192,10 +192,7 @@ fn sampled_carriers_hold_their_admitted_chordal_deflection_and_vertices() {
             .expect("nonempty polyline fixture"),
     };
     let polyline = PolylineCurve::new(samples, 0.125).unwrap();
-    assert_eq!(
-        polyline.chordal_deflection(),
-        NonNegativeReal::new(0.125).unwrap()
-    );
+    assert_eq!(polyline.chordal_deflection(), NonNegativeReal::new(0.125));
     let wire = json::to_value(&polyline).unwrap();
     assert_eq!(wire["chordal_deflection"], cadmpeg_core::json!(0.125));
     assert_eq!(json::from_value::<PolylineCurve>(wire).unwrap(), polyline);
@@ -459,17 +456,17 @@ fn checked_polyline_samples_keep_parameter_order_and_deflection_rules() {
         .expect("nonempty samples"),
     };
     assert_eq!(
-        PolylineCurve::from_checked_samples(samples(2.0), 0.25,).expect("ordered samples"),
+        PolylineCurve::from_checked_samples(samples(2.0), Some(0.25),).expect("ordered samples"),
         PolylineCurve::new(samples(2.0).to_raw(), 0.25,).expect("same raw samples")
     );
     assert_eq!(
-        PolylineCurve::from_checked_samples(samples(1.0), 0.25,)
+        PolylineCurve::from_checked_samples(samples(1.0), Some(0.25),)
             .expect_err("equal parameters are refused")
             .to_string(),
         "parameters must be finite and strictly monotonic"
     );
     assert_eq!(
-        PolylineCurve::from_checked_samples(samples(2.0), -0.25,)
+        PolylineCurve::from_checked_samples(samples(2.0), Some(-0.25),)
             .expect_err("negative deviation is refused")
             .to_string(),
         "chordal_deflection must be finite and non-negative"

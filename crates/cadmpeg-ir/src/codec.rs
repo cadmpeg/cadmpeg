@@ -97,7 +97,8 @@ impl fmt::Display for Confidence {
     }
 }
 
-/// Options controlling source decoding.
+/// Options controlling source decoding. Build them with
+/// `..DecodeOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeOptions {
     /// How much of the source to transfer.
@@ -266,6 +267,7 @@ impl DecodeResult {
     ///
     /// Intended for internal read-back validation that inspects only `ir()`
     /// and discards `source_fidelity().content_digest`.
+    #[doc(hidden)]
     pub fn from_decoded_without_digests(
         ctx: &DecodeContext<'_>,
         decoded: Decoded,
@@ -282,6 +284,7 @@ impl DecodeResult {
         strictness: &Strictness,
         record_digests: bool,
     ) -> Result<Self, DecodeFailure> {
+        crate::document::check_state_chain_limit(&decoded.ir, &ctx.policy().limits)?;
         let mut result = DecodeResult::new(decoded, format, ctx.depth(), ctx.policy())?;
         result.charge_unread_xml(ctx);
         result.name_dropped_records(ctx)?;
@@ -479,7 +482,7 @@ impl DecodeResult {
                     copies.get(seed).copied().unwrap_or_default(),
                     seed.arena,
                     retained.stub,
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -665,7 +668,7 @@ impl DecodeResult {
                     seed.id,
                     seed.arena,
                     bounds.get(seed).map_or("", String::as_str),
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -933,7 +936,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.inspect_impl(&ctx, root);
         ctx.finish_session()?;
         let result = result?;
@@ -956,7 +959,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.classify_impl(&ctx, root);
         ctx.finish_session()?;
         result
@@ -993,9 +996,19 @@ pub mod write;
 #[cfg(test)]
 mod tests;
 
-/// The scope a decode records: the delivered scope, less each class the
-/// request excludes whose arenas the document leaves empty.
+/// The scope a decode records.
+///
+/// `process` is not a requested class. A decode that holds design holds it
+/// too, and the fold then drops it where the request excludes it and the
+/// process arenas are empty. A geometry-depth scope cannot hold it: process
+/// requires design.
 fn recorded_scope(ir: &CadIr, delivered: ContentScope, requested: ContentScope) -> ContentScope {
+    let with_process = delivered.with(ArenaClass::Process, true);
+    let delivered = if with_process.unmet_requirement().is_none() {
+        with_process
+    } else {
+        delivered
+    };
     ArenaClass::ALL
         .into_iter()
         .rev()

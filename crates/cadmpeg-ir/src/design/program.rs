@@ -51,13 +51,6 @@ pub struct ParameterProgram {
     pub name: Option<NonBlankString>,
     /// The program's statements.
     pub body: ProgramBody,
-    /// The program's native record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// When a program with no owner runs.
@@ -126,6 +119,5 @@ pub enum Statement {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_owner<T>, T, "owner");
 cadmpeg_core::named_optional_field!(deserialize_stage<T>, T, "stage");

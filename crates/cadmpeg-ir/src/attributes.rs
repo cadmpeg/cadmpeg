@@ -13,10 +13,8 @@ use crate::ids::{
     AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PmiId, PointId,
     ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use crate::presentation::PresentationId;
 use crate::references::InstanceTarget;
 use crate::scalar::FiniteReal;
-use crate::semantic_annotations::SemanticAnnotationId;
 use crate::sketches::SketchId;
 use cadmpeg_core::text::NonBlankString;
 
@@ -67,12 +65,8 @@ pub enum AttributeTarget {
     Tessellation(crate::tessellation::TessellationId),
     /// Attribute is owned by a PMI annotation.
     Pmi(PmiId),
-    /// Attribute is owned by a semantic annotation.
-    SemanticAnnotation(SemanticAnnotationId),
     /// Attribute is owned by a drawing record.
     Drawing(DrawingId),
-    /// Attribute is owned by a view presentation.
-    ViewPresentation(PresentationId),
     /// A configuration's own value of the like-named attribute of its
     /// scope's definition.
     Configuration(ConfigurationId),
@@ -108,8 +102,6 @@ pub enum AttributeValue {
     Parameter(ParameterId),
     /// A fixed- or variable-length numeric vector value.
     Vector(#[cfg_attr(feature = "schema", schemars(with = "Vec<f64>"))] Vec<FiniteReal>),
-    /// An ordered map, repeated keys kept.
-    Map(Vec<AttributeMapEntry>),
     /// A link to sub-elements of a local object.
     SubReference {
         /// The source's object name, or `None` for the attribute's own
@@ -141,19 +133,6 @@ pub enum AttributeValue {
     /// An empty link slot.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     EmptyReference,
-    /// A typed JSON tree.
-    Json(AttributeJson),
-}
-
-/// One entry of an ordered attribute map.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct AttributeMapEntry {
-    /// The entry's key.
-    pub key: String,
-    /// The entry's value.
-    pub value: String,
 }
 
 /// A typed JSON value.
@@ -219,13 +198,6 @@ pub struct SourceAttribute {
     /// source-defined and vary per attribute name. `None` where the source
     /// states no value at that position.
     pub values: Vec<Option<AttributeValue>>,
-    /// The native record this attribute was projected from.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 #[cfg(test)]
@@ -275,7 +247,6 @@ mod tests {
             values: vec![Some(super::AttributeValue::Parameter(
                 crate::features::ParameterId::mint("test:design:parameter#mass").unwrap(),
             ))],
-            native_ref: None,
         });
         let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
         let missing = report
@@ -302,6 +273,5 @@ mod wire_forms;
 
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_object, String, "object");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 
 mod identity_rewrite;

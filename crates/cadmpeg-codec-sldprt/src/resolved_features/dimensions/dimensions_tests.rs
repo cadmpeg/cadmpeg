@@ -5,6 +5,10 @@ use super::{
     compact_radial_circle_index, dimensioned_relation_carrier,
     project_relation_point_dimensioned_circles, radial_dimension_radius, DimensionedCurveNative,
 };
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind,
@@ -12,14 +16,10 @@ use crate::records::{
     SketchInputEntity, SketchInputKind, SketchInputLink, SketchRelationKind,
 };
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-    SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -1314,14 +1314,13 @@ fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
         placement: SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
     let transform = super::super::transforms::sketch_frame_marker_transform(&sketch, EPS_FRAME)
@@ -1507,8 +1506,7 @@ fn native_radial_role_propagates_omitted_circle_construction_state() {
 
 #[test]
 fn radial_dimensions_normalize_radius_and_diameter_displays() {
-    let parameter = |display, value| DesignParameter {
-        product_definition: None,
+    let parameter = |display, value| Parameter {
         id: ParameterId::mint("synthetic:test:id#radial").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#sketch").expect("identity grammar")),
         ordinal: 0,
@@ -1516,7 +1514,7 @@ fn radial_dimensions_normalize_radius_and_diameter_displays() {
         expression: String::new(),
         display,
         value: Some(ParameterValue::Length(Length::new(value).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: None,
@@ -1610,8 +1608,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         ),
         native_ref: Some(feature_ref.into()),
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature_id),
         ordinal: 0,
@@ -1619,7 +1616,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
         expression: "<MOD-DIAM>4".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -1638,7 +1635,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
 
     project_relation_point_dimensioned_circles(
         &mut entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1666,7 +1663,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     );
     project_relation_point_dimensioned_circles(
         &mut ambiguous,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1678,7 +1675,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     missing_lane.relation_instances[0].operands[0].entity_ref = None;
     project_relation_point_dimensioned_circles(
         &mut missing,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&missing_lane),
     )
@@ -1754,7 +1751,7 @@ fn point_dimension_projects_only_from_one_same_sketch_center_witness() {
     .with_native_ref(Some("implicit-center".into()))];
     project_relation_point_dimensioned_circles(
         &mut implicit_entities,
-        std::slice::from_ref(&feature),
+        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&implicit_lane),
     )

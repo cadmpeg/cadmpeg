@@ -6,6 +6,7 @@
 use cadmpeg_core::CodecError;
 
 use crate::records::references::DesignClassTag;
+use crate::writer::generate::native_bytes::f64_bytes;
 
 /// Records in `BulkStream` order, each with its primary-index entry.
 #[derive(Default)]
@@ -223,12 +224,12 @@ impl DesignRecords {
     }
 
     pub(super) fn f32(&mut self, value: f32) -> &mut Self {
-        self.bytes.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&(value + 0.0).to_le_bytes());
         self
     }
 
     pub(super) fn f64(&mut self, value: f64) -> &mut Self {
-        self.bytes.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&f64_bytes(value));
         self
     }
 

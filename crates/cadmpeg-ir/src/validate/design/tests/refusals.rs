@@ -46,7 +46,7 @@ fn after_feature(name: &str) -> Value {
 fn rolled_back(pick: &Value) -> CadIr {
     let a = feature(
         "a",
-        json!({"kind": "unresolved", "value": {"family": "extrude"}}),
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     );
     let b = feature(
         "b",
@@ -91,6 +91,7 @@ fn rolled_back(pick: &Value) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features = vec![a, b];
     let records = crate::examples::unit_cube().unwrap().geometry;

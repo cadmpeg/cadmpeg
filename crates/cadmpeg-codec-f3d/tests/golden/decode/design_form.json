@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -318,11 +318,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -334,11 +330,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -350,11 +342,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               },
               {
                 "vertices": [
@@ -366,11 +354,7 @@
                   1.0
                 ],
                 "tag": "crease",
-                "knot_interval": 1.0,
-                "sector_coefficients": [
-                  0.0,
-                  0.0
-                ]
+                "knot_interval": 1.0
               }
             ],
             "faces": [
@@ -439,15 +423,11 @@
             "f3d:tspline:body#TSpline.synthetic"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [
         {
@@ -483,7 +463,6 @@
           },
           "appearance": "f3d:design:appearance#11111111-2222-3333-4444-555555555555",
           "source_entity_id": "0_985",
-          "object_type": "Body",
           "channels": {
             "Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
             "PhysicalMaterial": "cccccccc-1111-2222-3333-dddddddddddd"
@@ -1672,7 +1651,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},

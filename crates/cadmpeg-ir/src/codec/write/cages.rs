@@ -121,9 +121,9 @@ pub(super) fn forget_bodies(ir: &mut CadIr, removed: &BTreeSet<&BodyId>) {
         for instance in &mut definition.instance_bodies {
             instance.bodies.retain(kept);
         }
-        for representation in &mut definition.representations {
-            if let RepresentationContent::Bodies(bodies) = &mut representation.content {
-                bodies.retain(kept);
+        for representation in definition.representations.iter_mut().flatten() {
+            if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                listed.bodies.retain(kept);
             }
         }
     }

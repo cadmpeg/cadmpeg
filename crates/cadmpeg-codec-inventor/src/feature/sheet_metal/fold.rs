@@ -6,20 +6,14 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::{DistinctMembers, FaceSelection};
-use cadmpeg_ir::features::sheet_metal::{
-    SheetMetalRefoldConstruction, SheetMetalUnfoldConstruction,
-};
-use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::operands::{boolean, enumeration};
 use super::refusal::{require, Refuse};
 use super::{REFOLD_MODE_TYPE, UNFOLD_MODE_TYPE};
+use crate::feature::operation::Operation;
 use crate::feature::{
-    ClassId, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily,
+    ClassId, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::{type_id_string, PmDcReference};
 
@@ -63,13 +57,6 @@ impl FoldKind {
         match self {
             Self::Unfold => UNFOLD_MODE_TYPE,
             Self::Refold => REFOLD_MODE_TYPE,
-        }
-    }
-
-    const fn source_tag(self) -> &'static str {
-        match self {
-            Self::Unfold => "sheet_metal_unfold",
-            Self::Refold => "sheet_metal_refold",
         }
     }
 }
@@ -208,19 +195,13 @@ fn face_count(item: &PmDcFeatureProperty) -> Option<usize> {
 
 /// The operation of an admitted record. The Refold record stores no
 /// reference to an Unfold, so the Refold source stays unresolved.
-pub(crate) fn operation(kind: FoldKind, operands: &FoldOperands) -> FeatureOperation {
+pub(crate) fn operation(kind: FoldKind, operands: FoldOperands) -> Operation {
     match kind {
-        FoldKind::Unfold => FeatureOperation::SheetMetalUnfold {
-            construction: SheetMetalUnfoldConstruction {
-                stationary: Some(FaceSelection::Native(operands.stationary.clone())),
-                bends: Some(FaceSelection::Native(operands.bends.clone())),
-                all_bends: None,
-                neutral_factor: None,
-            },
+        FoldKind::Unfold => Operation::Unfold {
+            stationary: operands.stationary,
+            bends: operands.bends,
         },
-        FoldKind::Refold => FeatureOperation::SheetMetalRefold {
-            construction: SheetMetalRefoldConstruction::default(),
-        },
+        FoldKind::Refold => Operation::Refold,
     }
 }
 
@@ -228,31 +209,17 @@ pub(crate) fn operation(kind: FoldKind, operands: &FoldOperands) -> FeatureOpera
 pub(in crate::feature) fn project<'a>(
     ctx: &DecodeContext<'_>,
     feature: &PmDcFeature,
-    label: &PmDcFeatureLabel,
     kind: FoldKind,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Result<Result<Feature, FoldRefusal>, CodecError> {
+) -> Result<Result<Operation, FoldRefusal>, CodecError> {
     let operands = match operands(feature, kind, property) {
         Ok(operands) => operands,
         Err(refusal) => return Ok(Err(refusal)),
     };
     ctx.charge_entities(1, "project Inventor unfold or refold")?;
-    Ok(Ok(Feature {
-        product_definition: None,
-        id: crate::feature::history_feature_id(&feature.identity)?,
-        ordinal: u64::from(label.index),
-        name: label.name().map(str::to_owned),
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: Some(kind.source_tag().into()),
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(operation(
-            kind, &operands,
-        ))),
-        native_ref: Some(feature.id()),
-    }))
+    let operation = operation(kind, operands);
+    operation.definition()?;
+    Ok(Ok(operation))
 }
 
 /// The first refused check of each Unfold or Refold that stays native.
@@ -269,22 +236,16 @@ impl Refusals {
     /// features.
     pub(in crate::feature) fn losses(
         &self,
-        features: &[Feature],
+        nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { .. })
-                )
-            })
-            .filter_map(|feature| {
-                let refusal = self.0.get(feature.native_ref.as_deref()?)?;
+        nodes
+            .native()
+            .filter_map(|(node, _)| {
+                let refusal = self.0.get(node.record.as_str())?;
                 Some(
                     crate::loss::InventorLossCode::FeatureSheetMetalFoldRefused.note(format!(
                         "Retained {} as native: the first refused unfold or refold check is {}.",
-                        feature.id,
+                        node.id,
                         refusal.detail()
                     )),
                 )

@@ -1,8 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
-use super::{join, polygon_faces, PathFace, Record, SideGenerators, SurfaceClasses};
+use super::{
+    join, polygon_faces, profile_sketches, PathFace, Record, SideGenerators, SurfaceClasses,
+};
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchPlacement};
+use crate::design_read::DesignRead;
 use crate::records::{
     FeatureInputClass, FeatureInputComponentPathEntry, FeatureInputEdgeSelection,
     FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, LineSides,
@@ -414,4 +420,44 @@ fn a_direct_form_record_in_a_polygon_is_not_read_as_a_side_identifier() {
         join(&records, &ids(&[1, 2, 3, 4])),
         [Some(1), Some(3), Some(2), Some(4)]
     );
+}
+
+#[test]
+fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
+    let feature = |key: &str| FeatureId::mint(format!("synthetic:test:id#{key}")).unwrap();
+    let node = |key: &str, role, repeats| Node {
+        id: feature(key),
+        name: None,
+        suppressed: false,
+        native_ref: key.to_owned(),
+        role,
+        component: None,
+        references: Vec::new(),
+        repeats,
+    };
+    let sketch = SketchId::mint("synthetic:test:sketch#s").unwrap();
+    let base = node("base", Role::Sketch(Some(sketch.clone())), None);
+    let alias = node("alias", Role::Sketch(None), Some(feature("base")));
+    let other = node("other", Role::Sketch(None), None);
+    let read = |profiles: Vec<Vec<SketchEntityUse>>| DesignRead {
+        nodes: vec![base.clone(), alias.clone(), other.clone()],
+        sketches: vec![Sketch {
+            id: sketch.clone(),
+            name: None,
+            configuration: None,
+            placement: SketchPlacement::Unresolved {},
+            profiles: profiles.try_into().unwrap(),
+            native_ref: None,
+        }],
+        ..DesignRead::default()
+    };
+    let closed = read(vec![vec![SketchEntityUse {
+        entity: entity("line"),
+        reversed: false,
+    }]]);
+    assert_eq!(
+        profile_sketches(&closed),
+        HashMap::from([("base", &sketch), ("alias", &sketch)])
+    );
+    assert!(profile_sketches(&read(Vec::new())).is_empty());
 }

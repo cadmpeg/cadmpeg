@@ -2799,7 +2799,6 @@
         {
           "id": "usd:stage:occurrence#/World",
           "name": "World",
-          "native_ref": "/World",
           "overrides": [],
           "prototype": "usd:stage:definition#/World",
           "transform": [
@@ -2826,7 +2825,6 @@
         {
           "id": "usd:stage:occurrence#/World/Ball",
           "name": "Ball",
-          "native_ref": "/World/Ball",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Ball",
           "transform": [
@@ -2853,7 +2851,6 @@
         {
           "id": "usd:stage:occurrence#/World/Box",
           "name": "Box",
-          "native_ref": "/World/Box",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Box",
           "transform": [
@@ -2880,7 +2877,6 @@
         {
           "id": "usd:stage:occurrence#/World/Can",
           "name": "Can",
-          "native_ref": "/World/Can",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Can",
           "transform": [
@@ -2907,7 +2903,6 @@
         {
           "id": "usd:stage:occurrence#/World/Frustum",
           "name": "Frustum",
-          "native_ref": "/World/Frustum",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Frustum",
           "transform": [
@@ -2934,7 +2929,6 @@
         {
           "id": "usd:stage:occurrence#/World/Funnel",
           "name": "Funnel",
-          "native_ref": "/World/Funnel",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Funnel",
           "transform": [
@@ -2961,7 +2955,6 @@
         {
           "id": "usd:stage:occurrence#/World/Pill",
           "name": "Pill",
-          "native_ref": "/World/Pill",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Pill",
           "transform": [
@@ -2988,7 +2981,6 @@
         {
           "id": "usd:stage:occurrence#/World/Sheet",
           "name": "Sheet",
-          "native_ref": "/World/Sheet",
           "overrides": [],
           "prototype": "usd:stage:definition#/World/Sheet",
           "transform": [
@@ -3017,7 +3009,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -3026,7 +3017,6 @@
           "id": "usd:stage:definition#/World",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World",
           "occurrences": [
             "usd:stage:occurrence#/World/Box",
             "usd:stage:occurrence#/World/Ball",
@@ -3036,7 +3026,6 @@
             "usd:stage:occurrence#/World/Frustum",
             "usd:stage:occurrence#/World/Sheet"
           ],
-          "representations": [],
           "source_name": "World",
           "storage": {
             "kind": "embedded"
@@ -3050,9 +3039,7 @@
           "id": "usd:stage:definition#/World/Ball",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Ball",
           "occurrences": [],
-          "representations": [],
           "source_name": "Ball",
           "storage": {
             "kind": "embedded"
@@ -3066,9 +3053,7 @@
           "id": "usd:stage:definition#/World/Box",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Box",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box",
           "storage": {
             "kind": "embedded"
@@ -3082,9 +3067,7 @@
           "id": "usd:stage:definition#/World/Can",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Can",
           "occurrences": [],
-          "representations": [],
           "source_name": "Can",
           "storage": {
             "kind": "embedded"
@@ -3098,9 +3081,7 @@
           "id": "usd:stage:definition#/World/Frustum",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Frustum",
           "occurrences": [],
-          "representations": [],
           "source_name": "Frustum",
           "storage": {
             "kind": "embedded"
@@ -3114,9 +3095,7 @@
           "id": "usd:stage:definition#/World/Funnel",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Funnel",
           "occurrences": [],
-          "representations": [],
           "source_name": "Funnel",
           "storage": {
             "kind": "embedded"
@@ -3130,9 +3109,7 @@
           "id": "usd:stage:definition#/World/Pill",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Pill",
           "occurrences": [],
-          "representations": [],
           "source_name": "Pill",
           "storage": {
             "kind": "embedded"
@@ -3146,9 +3123,7 @@
           "id": "usd:stage:definition#/World/Sheet",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/World/Sheet",
           "occurrences": [],
-          "representations": [],
           "source_name": "Sheet",
           "storage": {
             "kind": "embedded"
@@ -3162,7 +3137,6 @@
           "occurrences": [
             "usd:stage:occurrence#/World"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3170,10 +3144,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -3192,7 +3164,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -3247,7 +3219,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
