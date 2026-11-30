@@ -1189,6 +1189,7 @@ impl CodecBackend for FcstdCodec {
                     hosts: &hosts,
                     measurements: &measurements,
                     gui: &gui_graph,
+                    program_version: document.program_version.as_deref(),
                 },
                 &mut transfer_losses,
             )?;

@@ -1205,17 +1205,21 @@ mod tests {
     }
 
     fn legacy_text_payload() -> Vec<u8> {
+        legacy_text("legacy text", "legacy text")
+    }
+
+    fn legacy_text(value: &str, formula: &str) -> Vec<u8> {
         let mut fields = 7_i32.to_le_bytes().to_vec();
         fields.extend(0_i32.to_le_bytes());
         fields.extend(plane());
         fields.extend(0_i32.to_le_bytes());
-        fields.extend(utf16_bytes("legacy text"));
+        fields.extend(utf16_bytes(value));
         fields.extend(0_i32.to_le_bytes());
         fields.extend(0_i32.to_le_bytes());
         fields.extend(1.5_f64.to_le_bytes());
         fields.extend(0_i32.to_le_bytes());
         fields.push(0);
-        fields.extend(utf16_bytes("legacy text"));
+        fields.extend(utf16_bytes(formula));
         fields.extend((-1_i32).to_le_bytes());
         fields.extend(12_i32.to_le_bytes());
         let base = anonymous(3, &fields);
@@ -1530,6 +1534,31 @@ mod tests {
         let unknown = json::to_value(&namespace.arenas()["annotations"][3]).expect("unknown JSON");
         assert_eq!(unknown["kind"], "annotation");
         assert_eq!(unknown["annotation_type"], 123);
+    }
+
+    #[test]
+    fn a_formula_with_a_field_shows_the_evaluated_text() {
+        for (value, formula, shown, unstated) in [
+            ("Sheet 3", "Sheet %<PageNumber()>%", Some("Sheet 3"), false),
+            ("plain", "formula", Some("formula"), false),
+            ("", "%<PageNumber()>%", None, true),
+            ("%<PageNumber()>%", "", None, true),
+        ] {
+            let scan = scan_with_objects(&[object_record_with_payload(
+                ArchiveVersion::V5,
+                0x20,
+                LEGACY_TEXT.to_wire(),
+                &legacy_text(value, formula),
+            )]);
+            let result = crate::decode::decode_for_test(&scan);
+            let (_, stated) = crate::test_support::presentation(result.ir());
+            assert_eq!(stated.text.as_deref(), shown, "{value:?} {formula:?}");
+            let charged = result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::DrawingFactUnstated.kind()
+                    && loss.message.contains("its text")
+            });
+            assert_eq!(charged, unstated, "{value:?} {formula:?}");
+        }
     }
 
     #[test]

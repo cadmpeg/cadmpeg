@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The drawing record or the annotation that each annotation object lies on.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::ops::ControlFlow;
 
 use cadmpeg_ir::drawings::DrawingId;
 
@@ -81,9 +83,19 @@ impl Hosts {
                 hosts.insert(record.object.clone(), host);
             }
         }
+        let mut reached = HashMap::new();
         let unframed = annotations
             .iter()
-            .filter(|record| !reaches_drawing(&hosts, &record.object))
+            .filter(|record| {
+                let drawing = follow(record.object.as_str(), &mut reached, |object| {
+                    match hosts.get(object).map(|host| &host.on) {
+                        Some(On::Drawing { .. }) => ControlFlow::Break(Some(())),
+                        Some(On::Annotation { object }) => ControlFlow::Continue(object.as_str()),
+                        None => ControlFlow::Break(None),
+                    }
+                });
+                drawing.is_none()
+            })
             .collect::<Vec<_>>();
         for record in unframed {
             match listed(record, false) {
@@ -130,17 +142,31 @@ fn listers(drawings: &[DrawingRecord], targets: &LinkTargets) -> HashMap<String,
     listers
 }
 
-fn reaches_drawing(hosts: &HashMap<String, Host>, object: &str) -> bool {
-    let mut seen = BTreeSet::new();
-    let mut object = object;
-    while seen.insert(object) {
-        match hosts.get(object).map(|host| &host.on) {
-            Some(On::Drawing { .. }) => return true,
-            Some(On::Annotation { object: next }) => object = next,
-            None => return false,
+/// What the chain of `step` that starts at `start` ends in. `known` keeps the
+/// answer for each link, so each link is followed once. A chain that returns
+/// to a link ends in nothing.
+pub(super) fn follow<K: Copy + Eq + Hash, A: Copy>(
+    start: K,
+    known: &mut HashMap<K, Option<A>>,
+    step: impl Fn(K) -> ControlFlow<Option<A>, K>,
+) -> Option<A> {
+    let mut chain = Vec::new();
+    let mut link = start;
+    let answer = loop {
+        if let Some(answer) = known.get(&link) {
+            break *answer;
         }
+        known.insert(link, None);
+        chain.push(link);
+        match step(link) {
+            ControlFlow::Break(answer) => break answer,
+            ControlFlow::Continue(next) => link = next,
+        }
+    };
+    for link in chain {
+        known.insert(link, answer);
     }
-    false
+    answer
 }
 
 /// The property whose first link names what the annotation lies on.

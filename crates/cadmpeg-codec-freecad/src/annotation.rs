@@ -240,22 +240,15 @@ pub(crate) fn enumeration_entry<'a>(
     label.as_deref().or_else(|| built_in.get(*index).copied())
 }
 
+/// The property `name`, where it has one of the expected types. `FreeCAD`
+/// restores no value from a property of another type.
 fn typed_property<'a>(
     properties: &[&'a PropertyRecord],
     name: &str,
     type_names: &[&str],
 ) -> Result<Option<&'a PropertyRecord>, CodecError> {
-    let Some(property) = sole_named_property("annotation", properties, name)? else {
-        return Ok(None);
-    };
-    if !type_names.contains(&property.type_name.as_str()) {
-        let expected = type_names.join(" or ");
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {name} has runtime type {}, expected {expected}",
-            property.type_name
-        )));
-    }
-    Ok(Some(property))
+    Ok(sole_named_property("annotation", properties, name)?
+        .filter(|property| type_names.contains(&property.type_name.as_str())))
 }
 
 /// The text fragments of the annotation's text property, blank ones too.
@@ -914,7 +907,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rejects_wrong_annotation_carrier_types() {
+    fn an_annotation_property_of_another_type_stays_an_option() {
         let documents = [
             r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="App::Annotation" name="Note"/></Objects>
@@ -929,16 +922,21 @@ pub(crate) mod tests {
 <Property name="Position" type="App::PropertyString"><String value="1,2,3"/></Property>
 </Properties></Object></ObjectData></Document>"#,
         ];
-        for document in documents {
-            assert!(matches!(
-                FcstdCodec.decode(
+        for (document, name, stored) in [
+            (documents[0], "LabelText", "NOTE"),
+            (documents[1], "Position", "1,2,3"),
+        ] {
+            let result = FcstdCodec
+                .decode(
                     &mut Cursor::new(archive(document)),
                     &DecodeOptions::default(),
-                ),
-                Err(cadmpeg_ir::DecodeFailure::Codec(
-                    cadmpeg_core::CodecError::Malformed(_)
-                ))
-            ));
+                )
+                .expect("a property of another type refuses no document");
+            let (annotation, shown) = presentation(result.ir(), "Note");
+            assert_eq!(shown.text.is_none(), name == "LabelText");
+            assert_eq!(shown.placement.is_none(), name == "Position");
+            assert_eq!(option(annotation, name)["value"]["value"], stored);
+            assert_valid_document(result.ir());
         }
     }
 

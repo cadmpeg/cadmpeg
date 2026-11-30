@@ -42,6 +42,24 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         }
     }
 
+    /// Consumes those of `names` whose properties have the type `type_name`.
+    pub(crate) fn consume_typed(&mut self, names: &[&'static str], type_name: &str) {
+        self.consume_where(names, |stored| stored == type_name);
+    }
+
+    /// Consumes those of `names` whose properties are links.
+    pub(crate) fn consume_links(&mut self, names: &[&'static str]) {
+        self.consume_where(names, is_link_type);
+    }
+
+    fn consume_where(&mut self, names: &[&'static str], admits: impl Fn(&str) -> bool) {
+        for property in self.owned {
+            if names.contains(&property.name.as_str()) && admits(&property.type_name) {
+                self.consumed.insert(&property.name);
+            }
+        }
+    }
+
     pub(crate) fn stored(&self, name: &str) -> Result<Option<&'a PropertyRecord>, CodecError> {
         sole_named_property("object", self.owned, name)
     }
@@ -151,6 +169,10 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
     }
 }
 
+fn is_link_type(type_name: &str) -> bool {
+    type_name.starts_with("App::PropertyLink") || type_name.starts_with("App::PropertyXLink")
+}
+
 pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name)
 }
@@ -245,7 +267,7 @@ pub(crate) fn text_option(text: &str) -> Option<NativeOption> {
 /// A link is a list of object names. `Symbol` is a picture, not a text.
 fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
-    if kind.starts_with("App::PropertyLink") || kind.starts_with("App::PropertyXLink") {
+    if is_link_type(kind) {
         let mut names = Vec::new();
         for link in property.links().iter().flatten() {
             if link.document_name().is_some() {

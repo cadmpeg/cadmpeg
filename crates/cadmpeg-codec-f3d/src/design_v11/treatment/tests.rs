@@ -1,0 +1,713 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::design_v11::body::tests::{
+    edge_at, group, names, picks, referring, scope, state, Document, Stated, STREAM,
+};
+use crate::records::feature::fixed_parameters::{
+    DesignFixedChamferDistance, DesignFixedChamferParameters,
+};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
+use crate::records::topology::fillet::DesignFilletRadiusLaw;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
+use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FiniteReal;
+use serde_json::Value;
+
+const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
+
+fn fillet_scope(stored: Value) -> DesignParameterScope {
+    let mut scope = scope(DesignFeatureKind::Fillet);
+    let DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() else {
+        panic!("fillet scope")
+    };
+    slot.sets = Some(json::from_value(stored).unwrap());
+    scope
+}
+
+fn fixed_fillet(groups: Value) -> DesignParameterScope {
+    let mut scope = scope(DesignFeatureKind::Fillet);
+    let DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() else {
+        panic!("fillet scope")
+    };
+    slot.fixed = Some(json::from_value(groups).unwrap());
+    scope
+}
+
+fn chamfer_scope(sets: &Value) -> DesignParameterScope {
+    let mut scope = scope(DesignFeatureKind::Chamfer);
+    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
+        panic!("chamfer scope")
+    };
+    slot.sets = Some(
+        json::from_value(cadmpeg_core::json!({
+            "form": "current", "corner_type": "miter", "entry_count": 1, "sets": sets
+        }))
+        .unwrap(),
+    );
+    scope
+}
+
+fn fillet(stated: &Stated) -> &Fillet {
+    let FeatureOperation::Fillet(fillet) = &stated.operation else {
+        panic!("expected a fillet")
+    };
+    fillet
+}
+
+fn chamfer(stated: &Stated) -> &Chamfer {
+    let FeatureOperation::Chamfer(chamfer) = &stated.operation else {
+        panic!("expected a chamfer")
+    };
+    chamfer
+}
+
+fn section(set: &FilletSet) -> (&OrderedSelection, &FilletSection) {
+    let FilletSet::Edges { edges, section, .. } = set else {
+        panic!("expected an edge set")
+    };
+    (edges, section)
+}
+
+fn radius(value: f64) -> FilletSize {
+    FilletSize::Radius(Dimension::Literal(PositiveLength::new(value).unwrap()))
+}
+
+fn seeds<O: MemberOrder>(selection: &Selection<O>) -> Vec<i64> {
+    let Picks::Rule { terms, .. } = &selection.picks else {
+        panic!("expected a rule")
+    };
+    let seeds = terms[0].seeds.as_slice().to_vec();
+    names(&Selection::<O> {
+        at: selection.at.clone(),
+        picks: Picks::Named(Members::new(seeds).unwrap()),
+        native: None,
+    })
+}
+
+fn constant_set(record: u32, group: u32, owner: u32) -> Value {
+    cadmpeg_core::json!({
+        "record_index": record, "byte_offset": 0, "frame_length": 97,
+        "group_record_index": group,
+        "law": {"kind": "constant", "radius_owner_record_index": owner},
+        "tangency_weight_owner_record_index": owner + 10,
+        "tangent_chain": true, "curvature_continuity": true
+    })
+}
+
+#[test]
+fn a_fillet_states_its_sets_in_list_order_with_their_own_owners() {
+    let mut document = Document::new([fillet_scope(cadmpeg_core::json!({
+        "form": "current", "rolling_ball_corner": false,
+        "sets": [constant_set(200, 110, 20), constant_set(201, 100, 24)]
+    }))])
+    .groups([
+        group(0, 100, &[101], EDGES),
+        group(1, 110, &[111, 112], EDGES),
+    ])
+    .owners([(20, 0.2), (24, 0.3), (30, 0.9), (34, 1.0)]);
+    let stated = document.stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = fillet(&stated);
+    assert_eq!(held.controls.corner_style, Some(CornerStyle::Setback));
+    let (first, second) = (section(&held.sets[0]), section(&held.sets[1]));
+    assert_eq!(seeds(first.0), [111, 112]);
+    assert_eq!(seeds(second.0), [101]);
+    assert_eq!(first.1.size, Some(radius(2.0)));
+    assert_eq!(second.1.size, Some(radius(3.0)));
+    assert_eq!(
+        first.1.weight,
+        Some(Dimension::Literal(PositiveReal::new(0.9).unwrap()))
+    );
+    assert_eq!(
+        first.1.profile,
+        Some(FilletProfile::CurvatureContinuous { shape: None })
+    );
+
+    document
+        .records
+        .design_parameter_owners
+        .retain(|owner| owner.record_index() != 20);
+    let unread = document.stated();
+    assert!(unread.marked);
+    assert!(unread.lost("the size of a set"));
+    assert_eq!(section(&fillet(&unread).sets[0]).1.size, None);
+}
+
+#[test]
+fn a_fillet_set_without_a_stored_law_is_marked() {
+    let stated = Document::new([scope(DesignFeatureKind::Fillet)])
+        .groups([group(0, 100, &[101], EDGES)])
+        .stated();
+    assert!(stated.marked);
+    assert!(stated.lost("the size of a set"));
+    let held = fillet(&stated);
+    let (edges, section) = section(&held.sets[0]);
+    assert_eq!(names(edges), [101]);
+    assert_eq!(section.size, None);
+    assert_eq!(section.profile, None);
+}
+
+#[test]
+fn the_roles_of_its_parameters_give_the_law_of_the_one_set() {
+    let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
+    let stated = Document::new([scope(DesignFeatureKind::Fillet)])
+        .groups([group(0, 100, &[101], EDGES)])
+        .parameter(
+            "StartRadius",
+            ValueKind::Quantity(Quantity::LENGTH),
+            number(1.0),
+        )
+        .parameter(
+            "EndRadius",
+            ValueKind::Quantity(Quantity::LENGTH),
+            number(2.0),
+        )
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let Some(FilletSize::Variable(stations)) = &section(&fillet(&stated).sets[0]).1.size else {
+        panic!("expected a variable radius")
+    };
+    let at = stations
+        .points
+        .iter()
+        .map(|point| point.at.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        at,
+        [0.0, 1.0].map(|value| StationAt::Parameter {
+            along: Along::Chain {},
+            fraction: Some(Dimension::Literal(Fraction::new(value).unwrap())),
+        })
+    );
+    assert!(stations
+        .points
+        .iter()
+        .all(|point| matches!(point.value, Some(Dimension::Parameter(_)))));
+}
+
+#[test]
+fn an_asymmetric_fillet_keeps_both_offsets_as_options() {
+    let scope = fillet_scope(cadmpeg_core::json!({
+        "form": "current", "rolling_ball_corner": true,
+        "sets": [{
+            "record_index": 200, "byte_offset": 0, "frame_length": 97,
+            "group_record_index": 100,
+            "law": {
+                "kind": "asymmetric",
+                "offset_one_owner_record_index": 20, "offset_two_owner_record_index": 24
+            }
+        }]
+    }));
+    let document = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES)])
+        .owners([(20, 0.2), (24, 0.3)]);
+    let stated = document.stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = fillet(&stated);
+    assert_eq!(held.controls.corner_style, Some(CornerStyle::RollingBall));
+    assert_eq!(
+        section(&held.sets[0]).1.size,
+        Some(FilletSize::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:asymmetric"
+        )))
+    );
+    for (name, value) in [
+        (cadmpeg_ir::codec_name!("f3d:EdgeOffset1"), 2.0),
+        (cadmpeg_ir::codec_name!("f3d:EdgeOffset2"), 3.0),
+    ] {
+        assert_eq!(
+            held.native_options.get(&name),
+            Some(&NativeOption::Length(Dimension::Literal(
+                Length::new(value).unwrap()
+            )))
+        );
+    }
+}
+
+#[test]
+fn the_owners_of_a_radius_group_give_the_law_of_a_group_that_no_set_names() {
+    let mut document = Document::new([referring(scope(DesignFeatureKind::Fillet), &[100, 20, 24])])
+        .groups([group(0, 100, &[101], EDGES)])
+        .owners([(20, 0.2), (24, 1.5)]);
+    document
+        .records
+        .design_fillet_radius_groups
+        .push(DesignFilletRadiusGroup {
+            id: format!("{STREAM}:fillet-radius-group#100"),
+            scope_record_index: crate::design_v11::body::tests::SCOPE,
+            group_ordinal: 0,
+            group_record_index: 100,
+            edge_operand_record_indices: Vec::new(),
+            law: DesignFilletRadiusLaw::Chordal {
+                chord_length_parameter_record_index: 19,
+            },
+            tangency_weight_parameter_record_index: Some(23),
+        });
+    let stated = document.stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let (_, section) = section(&fillet(&stated).sets[0]);
+    assert_eq!(
+        section.size,
+        Some(FilletSize::Chord(Dimension::Literal(
+            PositiveLength::new(2.0).unwrap()
+        )))
+    );
+    assert_eq!(
+        section.weight,
+        Some(Dimension::Literal(PositiveReal::new(1.5).unwrap()))
+    );
+}
+
+#[test]
+fn one_fixed_radius_rounds_the_edge_group_and_the_edges_of_its_face_group() {
+    let fixed = || {
+        fixed_fillet(cadmpeg_core::json!({"groups": [{
+            "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]
+        }]}))
+    };
+    let stated = Document::new([fixed()])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
+        ])
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = fillet(&stated);
+    let (edges, faces) = (section(&held.sets[0]), section(&held.sets[1]));
+    assert_eq!(names(edges.0), [101]);
+    assert_eq!(seeds(faces.0), [111]);
+    let Picks::Rule { terms, .. } = &faces.0.picks else {
+        panic!("expected a rule")
+    };
+    assert_eq!(
+        terms[0].rule,
+        SelectionRule::Of {
+            kind: NameKind::Edge
+        }
+    );
+    assert_eq!(edges.1.size, Some(radius(5.0)));
+    assert_eq!(faces.1.size, Some(radius(5.0)));
+
+    let unpaired = Document::new([fixed()])
+        .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
+        .stated();
+    assert!(unpaired.marked);
+    let sizes = fillet(&unpaired)
+        .sets
+        .iter()
+        .map(|set| section(set).1.size.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(sizes, [Some(radius(5.0)), None, None]);
+}
+
+fn two_lanes() -> DesignParameterScope {
+    fixed_fillet(cadmpeg_core::json!({"groups": [
+        {"radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]},
+        {"radii": [0.7], "radius_record_indexes": [20], "radius_offsets": [8]}
+    ]}))
+}
+
+#[test]
+fn fixed_radii_without_a_group_are_sets_of_unread_edges() {
+    let stated = Document::new([two_lanes()]).stated();
+    assert!(stated.lost("the edges of a set"));
+    let held = fillet(&stated);
+    let sets = held.sets.iter().map(section).collect::<Vec<_>>();
+    assert!(sets
+        .iter()
+        .all(|(edges, _)| matches!(edges.picks, Picks::Unread)));
+    assert_eq!(
+        sets.iter()
+            .map(|(_, section)| section.size.clone())
+            .collect::<Vec<_>>(),
+        [Some(radius(5.0)), Some(radius(7.0))]
+    );
+}
+
+#[test]
+fn fixed_radii_are_not_paired_with_groups_by_their_order() {
+    let stated = Document::new([two_lanes()])
+        .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
+        .stated();
+    assert!(stated.marked && stated.lost("the size of a set"));
+    let sizes = fillet(&stated)
+        .sets
+        .iter()
+        .map(|set| {
+            let (edges, section) = section(set);
+            let edges = match &edges.picks {
+                Picks::Unread => Vec::new(),
+                _ => names(edges),
+            };
+            (edges, section.size.clone())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sizes,
+        [
+            (vec![], Some(radius(5.0))),
+            (vec![], Some(radius(7.0))),
+            (vec![101], None),
+            (vec![111], None)
+        ]
+    );
+}
+
+#[test]
+fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together() {
+    let mut scope = scope(DesignFeatureKind::Fillet);
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let interior = |slot: i64| {
+        FinitePoint3::new(Point3::new(if slot == 7 { 7.0 } else { 8.0 }, 0.0, 0.0)).unwrap()
+    };
+    scope.input_states = vec![state(
+        4,
+        vec![edge_at(7, interior(7)), edge_at(8, interior(8))],
+    )];
+    let stated = |slots: Vec<i64>| {
+        let mut edges = group(0, 100, &[101], EDGES);
+        edges.selected = Some(DesignGroupSelection {
+            entity: DesignGroupEntity::Edge,
+            state_id: 4,
+            member_slots: vec![Some(7)],
+            slots,
+            inferred: false,
+        });
+        Document::new([scope.clone()]).groups([edges]).stated()
+    };
+    let alone = stated(vec![7]);
+    let (edges, _) = section(&fillet(&alone).sets[0]);
+    assert_eq!(
+        picks(edges)[0].witness.as_ref().unwrap().point,
+        Some(interior(7))
+    );
+
+    let chain = stated(vec![7, 8]);
+    let (edges, _) = section(&fillet(&chain).sets[0]);
+    assert_eq!(seeds(edges), [101]);
+    let Picks::Rule {
+        terms,
+        resolved: Some(resolved),
+        ..
+    } = &edges.picks
+    else {
+        panic!("expected resolved edges")
+    };
+    assert_eq!(
+        terms[0].rule,
+        SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
+    );
+    assert_eq!(
+        resolved
+            .as_slice()
+            .iter()
+            .map(|pick| pick.witness.as_ref().unwrap().point.unwrap())
+            .collect::<Vec<_>>(),
+        [interior(7), interior(8)]
+    );
+}
+
+fn bevel(record: u32, group: u32, spec: &Value) -> Value {
+    let equal = spec["kind"] == "equal_distance";
+    cadmpeg_core::json!({
+        "record_index": record, "byte_offset": 0, "frame_length": if equal { 83 } else { 93 },
+        "group_record_index": group, "spec": spec,
+        "auxiliary_record_index": 1, "entry_count": 1,
+        "tangent_chain": true, "distance_reversed": !equal
+    })
+}
+
+#[test]
+fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
+    let scope = chamfer_scope(&cadmpeg_core::json!([
+        bevel(
+            200,
+            100,
+            &cadmpeg_core::json!({
+                "kind": "equal_distance", "distance_owner_record_index": 20
+            })
+        ),
+        bevel(
+            201,
+            110,
+            &cadmpeg_core::json!({
+                "kind": "two_distances",
+                "first_owner_record_index": 24, "second_owner_record_index": 28
+            })
+        ),
+        bevel(
+            202,
+            120,
+            &cadmpeg_core::json!({
+                "kind": "distance_angle",
+                "distance_owner_record_index": 32, "angle_owner_record_index": 36
+            })
+        ),
+    ]));
+    let stated = Document::new([scope])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], EDGES),
+            group(2, 120, &[121], EDGES),
+        ])
+        .owners([(20, 0.1), (24, 0.2), (28, 0.3), (32, 0.4), (36, 0.5)])
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = chamfer(&stated);
+    assert_eq!(
+        held.controls.corner_style,
+        Some(CornerStyle::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:miter"
+        )))
+    );
+    let length = |value| Dimension::Literal(PositiveLength::new(value).unwrap());
+    assert_eq!(
+        held.sets
+            .iter()
+            .map(|set| set.size.clone())
+            .collect::<Vec<_>>(),
+        [
+            Some(ChamferSize::Distance(length(1.0))),
+            Some(ChamferSize::Distances {
+                first: Some(length(2.0)),
+                second: Some(length(3.0)),
+            }),
+            Some(ChamferSize::DistanceAngle {
+                distance: Some(length(4.0)),
+                angle: Some(Dimension::Literal(InteriorAngle::new(0.5).unwrap())),
+            }),
+        ]
+    );
+    assert_eq!(
+        held.sets
+            .iter()
+            .map(|set| set.flip.clone())
+            .collect::<Vec<_>>(),
+        [
+            None,
+            Some(Dimension::Literal(true)),
+            Some(Dimension::Literal(true))
+        ]
+    );
+    assert_eq!(seeds(&held.sets[0].edges), [101]);
+    assert_eq!(names(&held.sets[1].edges), [111]);
+    assert_eq!(names(&held.sets[2].edges), [121]);
+}
+
+#[test]
+fn a_face_group_takes_the_size_of_the_one_set() {
+    let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "two_distances",
+            "first_owner_record_index": 20, "second_owner_record_index": 24
+        })
+    )]));
+    let stated = Document::new([scope])
+        .groups([
+            group(0, 100, &[101], EDGES),
+            group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
+        ])
+        .owners([(20, 0.1), (24, 0.2)])
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = chamfer(&stated);
+    assert_eq!(held.sets.len(), 2);
+    assert_eq!(held.sets[0].size, held.sets[1].size);
+    assert_eq!(seeds(&held.sets[1].edges), [111]);
+}
+
+/// The one term of `selection`: its rule, and whether it chains its edges.
+fn term<O: MemberOrder>(selection: &Selection<O>) -> (&SelectionRule, bool) {
+    let Picks::Rule { terms, .. } = &selection.picks else {
+        panic!("expected a rule")
+    };
+    let [term] = terms.as_slice() else {
+        panic!("expected one term")
+    };
+    let chained = matches!(term.propagation, Some(Propagation::Connected { .. }));
+    (&term.rule, chained)
+}
+
+#[test]
+fn a_tangent_chain_keeps_the_rule_of_the_picks_that_it_extends() {
+    let set = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    let chamfer_of = |group| {
+        Document::new([chamfer_scope(&cadmpeg_core::json!([bevel(200, 100, &set)]))])
+            .groups([group])
+            .owners([(20, 0.1)])
+            .stated()
+    };
+    let faces = chamfer_of(group(0, 100, &[101], DesignOperandRole::ROLE_0X10));
+    let of_faces = &chamfer(&faces).sets[0].edges;
+    let edges_of = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    assert_eq!(term(of_faces), (&edges_of, true));
+    let edges = chamfer_of(group(0, 100, &[101], EDGES));
+    let of_edges = &chamfer(&edges).sets[0].edges;
+    assert_eq!(term(of_edges), (&SelectionRule::Explicit, true));
+}
+
+#[test]
+fn a_chamfer_group_that_no_set_names_is_a_set_of_unread_size() {
+    let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        })
+    )]));
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
+        .owners([(20, 0.1)])
+        .stated();
+    assert!(stated.marked && stated.lost("the size of a set"));
+    let [named, other] = chamfer(&stated).sets.as_slice() else {
+        panic!("expected two sets")
+    };
+    assert!(named.size.is_some());
+    assert_eq!(names(&other.edges), [111]);
+    assert_eq!((&other.size, &other.flip), (&None, &None));
+}
+
+#[test]
+fn the_side_of_a_chamfer_without_sets_is_unread() {
+    let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let stated = Document::new([scope(DesignFeatureKind::Chamfer)])
+        .groups([group(0, 100, &[101], EDGES)])
+        .parameter("Distance 1", length.clone(), number(1.0))
+        .parameter("Distance 2", length, number(2.0))
+        .stated();
+    assert!(stated.marked && stated.lost("the side of a set"));
+    let [set] = chamfer(&stated).sets.as_slice() else {
+        panic!("expected one set")
+    };
+    assert!(matches!(set.size, Some(ChamferSize::Distances { .. })));
+    assert_eq!(set.flip, None);
+}
+
+#[test]
+fn an_unread_size_or_edge_group_of_a_chamfer_is_marked() {
+    let scope = chamfer_scope(&cadmpeg_core::json!([bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "two_distances",
+            "first_owner_record_index": 20, "second_owner_record_index": 24
+        })
+    )]));
+    let stated = Document::new([scope.clone()])
+        .groups([group(0, 100, &[101], EDGES)])
+        .owners([(20, 0.1)])
+        .stated();
+    assert!(stated.marked);
+    assert!(stated.lost("a distance of a set"));
+    assert!(matches!(
+        chamfer(&stated).sets[0].size,
+        Some(ChamferSize::Distances {
+            first: Some(_),
+            second: None
+        })
+    ));
+
+    let stated = Document::new([scope])
+        .owners([(20, 0.1), (24, 0.2)])
+        .stated();
+    assert!(stated.lost("the edges of a set"));
+    assert!(matches!(
+        chamfer(&stated).sets[0].edges.picks,
+        Picks::Unread
+    ));
+}
+
+#[test]
+fn the_fixed_distance_of_a_chamfer_is_its_lane() {
+    let mut scope = scope(DesignFeatureKind::Chamfer);
+    let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
+        panic!("chamfer scope")
+    };
+    slot.fixed = Some(DesignFixedChamferParameters::EqualDistance {
+        distance: DesignFixedChamferDistance {
+            value: PositiveReal::new(0.2).unwrap(),
+            record_index: 20,
+            value_offset: 0,
+        },
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES)])
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = chamfer(&stated);
+    assert_eq!(
+        held.sets[0].size,
+        Some(ChamferSize::Distance(Dimension::Literal(
+            PositiveLength::new(2.0).unwrap()
+        )))
+    );
+    assert_eq!(held.sets[0].flip, None);
+    assert_eq!(held.controls.corner_style, None);
+}
+
+#[test]
+fn a_chamfer_without_sets_pairs_its_parameters_with_its_groups_in_owner_order() {
+    let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let document = || {
+        Document::new([scope(DesignFeatureKind::Chamfer)])
+            .groups([group(0, 100, &[101], EDGES), group(1, 110, &[111], EDGES)])
+    };
+    let stated = document()
+        .parameter("Distance", length.clone(), number(1.0))
+        .parameter("Distance", length.clone(), number(2.0))
+        .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let sizes = chamfer(&stated)
+        .sets
+        .iter()
+        .map(|set| set.size.clone().unwrap())
+        .collect::<Vec<_>>();
+    assert!(matches!(
+        sizes[0],
+        ChamferSize::Distance(Dimension::Parameter(_))
+    ));
+    assert_ne!(sizes[0], sizes[1]);
+
+    let unpaired = document()
+        .parameter("Distance", length, number(1.0))
+        .stated();
+    assert!(unpaired.marked);
+    assert!(chamfer(&unpaired).sets.iter().all(|set| set.size.is_none()));
+}
+
+#[test]
+fn the_only_lane_of_a_fixed_fillet_belongs_to_its_only_group() {
+    let stated = Document::new([fixed_fillet(cadmpeg_core::json!({"groups": [{
+        "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]
+    }]}))])
+    .groups([group(0, 100, &[101], EDGES)])
+    .stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let [set] = fillet(&stated).sets.as_slice() else {
+        panic!("expected one set")
+    };
+    let (edges, section) = section(set);
+    assert_eq!(names(edges), [101]);
+    assert_eq!(section.size, Some(radius(5.0)));
+}

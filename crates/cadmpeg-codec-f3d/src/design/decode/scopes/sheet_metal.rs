@@ -524,6 +524,7 @@ fn legacy_edge_flange_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        resolved_bend_radius: None,
         height_datum,
         bend_position: DesignBendPosition::from_code(View::u32_le_at(
             bytes,
@@ -639,6 +640,7 @@ fn edge_flange_operation_at(
             settings_record_index,
             bend_radius,
             bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+            resolved_bend_radius: None,
             height_datum,
             bend_position,
             selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -797,6 +799,7 @@ fn edge_flange_to_object_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        resolved_bend_radius: None,
         height_datum,
         bend_position,
         selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -1017,6 +1020,7 @@ fn hem_gap_length_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 
@@ -1086,6 +1090,7 @@ fn hem_radius_angle_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 
@@ -1152,6 +1157,7 @@ fn hem_gap_length_radius_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 

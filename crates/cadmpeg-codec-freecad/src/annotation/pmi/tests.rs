@@ -85,6 +85,15 @@ fn decode_with(
     objects: Vec<Object<'_>>,
     entries: &[(&str, &[u8])],
 ) -> DecodeResult {
+    decode_from("1.0R39109 (Git)", view, objects, entries)
+}
+
+fn decode_from(
+    program: &str,
+    view: &[String],
+    objects: Vec<Object<'_>>,
+    entries: &[(&str, &[u8])],
+) -> DecodeResult {
     let mut listed = vec!["View"];
     listed.extend(objects.iter().map(|(_, name, _)| *name));
     let mut all = vec![
@@ -123,7 +132,7 @@ fn decode_with(
         .collect::<Vec<_>>()
         .concat();
     let document = format!(
-        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="{count}">{declared}</Objects><ObjectData Count="{count}">{data}</ObjectData></Document>"#
+        r#"<Document SchemaVersion="4" FileVersion="1" ProgramVersion="{program}"><Objects Count="{count}">{declared}</Objects><ObjectData Count="{count}">{data}</ObjectData></Document>"#
     );
     let mut archive = vec![("Document.xml", document.as_bytes())];
     archive.extend_from_slice(entries);
@@ -220,8 +229,58 @@ fn a_balloon_is_scaled_by_its_view_and_points_into_it() {
     }
 }
 
+/// `FreeCAD` before 1.0 draws the tip in the axes of the sheet.
+#[test]
+fn a_tip_in_a_turned_view_is_read_from_the_releases_that_turn_it() {
+    for (program, degrees, tip) in [
+        ("1.0R39109 (Git)", 90.0, true),
+        ("26.3.0", 90.0, true),
+        ("0.21R33771 (Git)", 0.0, true),
+        ("0.21R33771 (Git)", 90.0, false),
+        ("", 90.0, false),
+    ] {
+        let balloon = [
+            at(7.0, -8.0).to_vec(),
+            vec![
+                float("OriginX", "Distance", 10.0),
+                float("OriginY", "Distance", 0.0),
+                link("SourceView", "View"),
+            ],
+        ]
+        .concat();
+        let result = decode_from(
+            program,
+            &[float("Rotation", "Angle", degrees)],
+            vec![("TechDraw::DrawViewBalloon", "Balloon", balloon)],
+            &[],
+        );
+        let (stated, kept) = if tip {
+            (json!({"kind": "balloon", "tip": [10.0, 0.0]}), vec![])
+        } else {
+            (json!({"kind": "balloon"}), vec!["OriginX", "OriginY"])
+        };
+        assert_eq!(form(&result, "Balloon"), stated, "{program} {degrees}");
+        assert_eq!(
+            options(presentation(result.ir(), "Balloon").0),
+            kept.into_iter().collect::<BTreeSet<_>>()
+        );
+    }
+}
+
 fn leader(rotation: f64, flags: [bool; 3], gui: &[u8]) -> DecodeResult {
     let [scalable, rotates, horizontal] = flags;
+    leader_with(
+        rotation,
+        &[
+            boolean("Scalable", scalable),
+            boolean("RotatesWithParent", rotates),
+            boolean("AutoHorizontal", horizontal),
+        ],
+        gui,
+    )
+}
+
+fn leader_with(rotation: f64, flags: &[String], gui: &[u8]) -> DecodeResult {
     let mut points = 3_u32.to_le_bytes().to_vec();
     for value in [0.0, 0.0, 0.0, 6.0, 8.0, 0.0, 9.0, 12.0, 0.0_f64] {
         points.extend_from_slice(&value.to_le_bytes());
@@ -230,11 +289,9 @@ fn leader(rotation: f64, flags: [bool; 3], gui: &[u8]) -> DecodeResult {
         at(3.0, 5.0).to_vec(),
         vec![
             link("LeaderParent", "View"),
-            boolean("Scalable", scalable),
-            boolean("RotatesWithParent", rotates),
-            boolean("AutoHorizontal", horizontal),
             property("WayPoints", "VectorList", r#"<VectorList file="points"/>"#),
         ],
+        flags.to_vec(),
     ]
     .concat();
     let mut entries = vec![("points", points.as_slice())];
@@ -335,6 +392,45 @@ fn a_leader_whose_path_is_not_established_states_its_place_only() {
             ])
         );
     }
+}
+
+/// `FreeCAD` before 1.0 stores no `RotatesWithParent`, and points in pixels.
+#[test]
+fn a_leader_of_an_older_release_states_its_place_only() {
+    let old = [boolean("Scalable", false), boolean("AutoHorizontal", false)];
+    let result = leader_with(0.0, &old, b"");
+    assert_eq!(
+        form(&result, "Leader"),
+        json!({"kind": "leader", "path": []})
+    );
+    assert_eq!(
+        placement(&result, "Leader"),
+        on_drawing(&result, "View", [6.0, 10.0])
+    );
+    assert_eq!(
+        options(presentation(result.ir(), "Leader").0),
+        BTreeSet::from(["AutoHorizontal", "Scalable", "WayPoints"])
+    );
+}
+
+/// Each chain of annotations is followed once, whatever its order.
+#[test]
+fn a_chain_of_annotations_reaches_the_page() {
+    let names = (0..50).map(|index| format!("N{index}")).collect::<Vec<_>>();
+    let notes = names.iter().enumerate().map(|(index, name)| {
+        let on = names.get(index + 1).map_or("View", String::as_str);
+        let properties = [at(1.0, 2.0).to_vec(), vec![link("AnnoParent", on)]].concat();
+        ("TechDraw::DrawRichAnno", name.as_str(), properties)
+    });
+    let result = decode(notes.collect());
+    assert_eq!(
+        placement(&result, "N0"),
+        on_annotation(&result, "N1", Some([1.0, 2.0]))
+    );
+    assert_eq!(
+        placement(&result, "N49"),
+        on_drawing(&result, "View", [1.0, 2.0])
+    );
 }
 
 #[test]
@@ -497,21 +593,35 @@ fn a_dimension_states_what_it_measures_and_where() {
     assert_eq!(stated.along, None);
     assert_eq!(options(annotation), BTreeSet::from(["Type"]));
 
-    let extent = measure(
-        EXTENT,
-        vec![selection("DirExtent", 0), selection("MeasureType", 1)],
-    );
-    let (_, stated) = dimension(extent.ir(), "Dim");
-    assert_eq!(stated.dimension, PmiDimensionKind::Extent);
-    assert_eq!(stated.along, Some(MeasuredAlong::SheetX));
+    for (direction, along, kept) in [
+        (0, Some(MeasuredAlong::SheetX), vec![]),
+        (1, Some(MeasuredAlong::SheetY), vec![]),
+        (2, None, vec!["DirExtent"]),
+    ] {
+        let value = format!(r#"<Integer value="{direction}"/>"#);
+        let extent = measure(
+            EXTENT,
+            vec![
+                property("DirExtent", "Integer", &value),
+                selection("MeasureType", 1),
+            ],
+        );
+        let (annotation, stated) = dimension(extent.ir(), "Dim");
+        assert_eq!(stated.dimension, PmiDimensionKind::Extent);
+        assert_eq!(stated.along, along);
+        assert_eq!(
+            options(annotation),
+            kept.into_iter().collect::<BTreeSet<_>>()
+        );
+    }
 
     let landmark = measure(
         LANDMARK,
         vec![selection("Type", 0), selection("MeasureType", 1)],
     );
     let (annotation, stated) = dimension(landmark.ir(), "Dim");
-    assert_eq!(stated.measured, Some(MeasuredIn::Model));
-    assert_eq!(options(annotation), BTreeSet::from(["MeasureType"]));
+    assert_eq!(stated.measured, view(&landmark));
+    assert!(annotation.native_options.is_empty());
 
     let area = measure(
         PLAIN,
@@ -523,6 +633,95 @@ fn a_dimension_states_what_it_measures_and_where() {
             holes_excluded: Some(true)
         }
     );
+}
+
+/// Every property that the annotation reader reads, with another type.
+#[test]
+fn a_property_of_another_type_refuses_no_document() {
+    const NAMES: &[&str] = &[
+        "AngleOverride",
+        "AnnoParent",
+        "Arbitrary",
+        "ArbitraryTolerances",
+        "AutoHorizontal",
+        "Caption",
+        "DirExtent",
+        "EqualTolerance",
+        "ExtensionAngle",
+        "FormatSpec",
+        "FormatSpecOverTolerance",
+        "FormatSpecUnderTolerance",
+        "Inverted",
+        "LeaderParent",
+        "LineAngle",
+        "LockPosition",
+        "MeasureType",
+        "OriginCentered",
+        "OriginX",
+        "OriginY",
+        "OverTolerance",
+        "References2D",
+        "References3D",
+        "Rotation",
+        "RotatesWithParent",
+        "Scalable",
+        "Scale",
+        "ScaleType",
+        "ShowUnits",
+        "SourceView",
+        "TheoreticalExact",
+        "Type",
+        "UnderTolerance",
+        "UseActualArea",
+        "X",
+        "Y",
+    ];
+    for name in NAMES {
+        let other = || property(name, "ColorList", r#"<ColorList file=""/>"#);
+        let integer = || property(name, "Percent", r#"<Integer value="1"/>"#);
+        for stored in [other(), integer()] {
+            for (kind, on) in [
+                (PLAIN, "References2D"),
+                (EXTENT, "References2D"),
+                (LANDMARK, "References2D"),
+                ("TechDraw::DrawLeaderLine", "LeaderParent"),
+                ("TechDraw::DrawViewBalloon", "SourceView"),
+                ("TechDraw::DrawRichAnno", "AnnoParent"),
+            ] {
+                let parent = if on == "References2D" {
+                    selections(on, &[("View", "Edge1")])
+                } else {
+                    link(on, "View")
+                };
+                let mut properties = vec![stored.clone()];
+                if on != *name {
+                    properties.push(parent);
+                }
+                for (coordinate, value) in [("X", 1.0), ("Y", 2.0)] {
+                    if coordinate != *name {
+                        properties.push(float(coordinate, "Distance", value));
+                    }
+                }
+                let result = decode(vec![(kind, "Note", properties)]);
+                let stated = |annotation: &PmiAnnotation| {
+                    let key = format!("fcstd:{name}");
+                    annotation
+                        .native_options
+                        .keys()
+                        .chain(annotation.source_settings.keys())
+                        .any(|stated| stated.as_str() == key)
+                };
+                let kept = result.ir().model.pmi.iter().any(stated);
+                let charged = result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.message.contains(name));
+                let read = (kind, *name) == (EXTENT, "DirExtent") && stored.contains("Integer");
+                assert!(kept || charged || read, "{kind} {stored}");
+            }
+        }
+    }
 }
 
 #[test]

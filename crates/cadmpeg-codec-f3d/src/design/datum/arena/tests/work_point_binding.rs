@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::design::feature_project::work_points::bind_work_point_sketch_point_constructions;
+use crate::design::datum::arena::bind_work_point_sketch_point_constructions;
 use crate::layout::work_point_sketch_point_identity as layout;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use crate::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
-    DesignWorkPointRule, DesignWorkPointRuleForm, DesignWorkPointSketchPointSelection,
-    DesignWorkPointSketchPointSelectionDraft,
+    DesignWorkPointRule, DesignWorkPointRuleForm, DesignWorkPointSketchPointIdentityForm,
+    DesignWorkPointSketchPointSelection, DesignWorkPointSketchPointSelectionDraft,
 };
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
@@ -49,7 +49,7 @@ fn fixture() -> (
                 crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
             identity_record_index: record_index + 3,
             identity_record_offset: identity_offset,
-            identity_form: Default::default(),
+            identity_form: DesignWorkPointSketchPointIdentityForm::default(),
             sketch_record_index: 11,
             sketch_record_index_offset: identity_offset
                 + u64_from_index(layout::SKETCH_RECORD_INDEX),
@@ -91,11 +91,11 @@ fn fixture() -> (
         ordinal: 0,
         name: None,
         suppressed: None,
-        dependencies: Default::default(),
+        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
         source_properties: BTreeMap::new(),
         source_tag: None,
         source_text: None,
-        source_content: Default::default(),
+        source_content: cadmpeg_ir::features::FeatureContent::default(),
         evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
             FeatureOperation::DatumPoint {
                 position: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(

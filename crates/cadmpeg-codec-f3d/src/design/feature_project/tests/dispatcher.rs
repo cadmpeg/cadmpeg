@@ -688,7 +688,6 @@ fn dispatcher_projects_work_point_historical_vertex_and_dependency() {
 fn dispatcher_projects_remaining_operand_feature_scopes() {
     use crate::records::{
         feature::{
-            assembly_features::DesignCopyPasteComponentOperation,
             base_feature::DesignBaseFeatureConstruction, body_ops::DesignCopyPasteBodiesOperation,
             sheet_metal::DesignBaseFlangeOperation,
         },
@@ -853,37 +852,6 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
         })
         .unwrap();
 
-    let mut copy_paste = DesignParameterScope::empty(
-        &format!("{stream}:scope#copy-paste"),
-        crate::records::feature::scope::DesignFeatureKind::CopyPaste,
-        40,
-    );
-    if let crate::records::feature::scope::DesignScopePayloadMut::CopyPaste(slot) =
-        copy_paste.payload_mut()
-    {
-        *slot = Some(DesignCopyPasteComponentOperation {
-            relation_record_index: 401,
-            source_occurrence_record_index: 402,
-            copied_occurrence_record_index: 403,
-            component_guid: "11111111-1111-4111-8111-111111111111"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            source_occurrence_guid: "22222222-2222-4222-8222-222222222222"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            copied_occurrence_guid: "33333333-3333-4333-8333-333333333333"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            source_transform: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-            source_transform_offset: 0,
-            copied_transform: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-            copied_transform_offset: 0,
-        });
-    }
-
     let mut copy_paste_bodies = DesignParameterScope::empty(
         &format!("{stream}:scope#copy-paste-bodies"),
         crate::records::feature::scope::DesignFeatureKind::CopyPasteBodies,
@@ -1013,7 +981,6 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
         base_flange,
         remove_body,
         surface_stitch,
-        copy_paste,
         copy_paste_bodies,
         base_feature,
         thread,
@@ -1129,26 +1096,15 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
         })
     );
     assert_eq!(
-        definition("CopyPaste"),
-        FeatureDefinition::Operation(FeatureOperation::InsertComponent {
-            occurrence: crate::ids::neutral_component_occurrence_id(
-                &crate::records::mesh::DesignOccurrenceKey::try_from(
-                    "33333333-3333-4333-8333-333333333333".to_owned()
-                )
-                .unwrap()
-            ),
-        })
-    );
-    assert_eq!(
         definition("CopyPasteBodies"),
         FeatureDefinition::Operation(FeatureOperation::InsertBodies {
-            bodies: cadmpeg_ir::features::selections::InsertedBodies::Native(scopes[4].id.clone()),
+            bodies: cadmpeg_ir::features::selections::InsertedBodies::Native(scopes[3].id.clone()),
         })
     );
     assert_eq!(
         definition("Base Feature"),
         FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Native(scopes[5].id.clone()),
+            bodies: BodySelection::Native(scopes[4].id.clone()),
         })
     );
     let FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
@@ -1187,7 +1143,7 @@ fn dispatcher_projects_remaining_operand_feature_scopes() {
 
     let mut cosmetic_scopes = scopes.clone();
     let crate::records::feature::scope::DesignScopePayloadMut::Thread(Some(cosmetic)) =
-        cosmetic_scopes[6].payload_mut()
+        cosmetic_scopes[5].payload_mut()
     else {
         panic!("the Thread scope carries its construction");
     };

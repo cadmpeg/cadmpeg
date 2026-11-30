@@ -47,9 +47,14 @@ const HIDDEN: [&str; 5] = ["fonttbl", "colortbl", "stylesheet", "info", "pict"];
 pub(crate) fn plain(text: &str) -> Option<String> {
     let text = match text.find("{\\rtf") {
         Some(start) => Reader::new(&text[start..]).read()?,
-        None => text.replace("\r\n", "\n").replace('\r', "\n"),
+        None => line_feeds(text),
     };
     Some(stacked_fractions(&text))
+}
+
+/// `text` with a line feed between its lines.
+pub(crate) fn line_feeds(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Whether `text` has a field, which the application evaluates when it shows

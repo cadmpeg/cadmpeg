@@ -5,8 +5,9 @@
 //! measures, and the presentation that depicts it. Every other object is one
 //! presentation.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
+use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -33,7 +34,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
-use super::hosts::{Host, Hosts, On};
+use super::hosts::{follow, Host, Hosts, On};
 use super::{
     bool_property, dimension_type, number_format, optional_scalar_property,
     optional_vector_property, texts, DimensionType,
@@ -101,13 +102,14 @@ pub(crate) struct Sources<'a> {
     pub(crate) hosts: &'a Hosts,
     pub(crate) measurements: &'a BTreeMap<String, Measurement>,
     pub(crate) gui: &'a crate::gui::Graph,
+    pub(crate) program_version: Option<&'a str>,
 }
 
 /// The records the annotation objects state.
 #[derive(Default)]
 struct Stated {
     annotations: Vec<PmiAnnotation>,
-    assets: Vec<Asset>,
+    assets: BTreeMap<AssetId, Asset>,
 }
 
 pub(crate) fn transfer(
@@ -122,6 +124,11 @@ pub(crate) fn transfer(
         by_owner.entry(&property.owner).or_default().push(property);
     }
     let frames = Frames::new(&ir.model.drawings);
+    let pixel_leaders = pixel_leaders(sources.gui);
+    let turns_tips = sources
+        .program_version
+        .and_then(crate::design::freecad_program_version)
+        .is_some_and(|(major, _)| major >= 1);
     let mut stated = Stated::default();
     for record in sources.records {
         let owned = by_owner
@@ -132,6 +139,8 @@ pub(crate) fn transfer(
             record,
             sources,
             frames: &frames,
+            pixel_leaders: &pixel_leaders,
+            turns_tips,
             host: sources.hosts.of(&record.object),
             members_left_out: false,
             options: BTreeMap::new(),
@@ -148,14 +157,38 @@ pub(crate) fn transfer(
     }
     *annotations = builder.build();
     ir.model.pmi.extend(stated.annotations);
-    ir.model.assets.extend(stated.assets);
+    ir.model.assets.extend(stated.assets.into_values());
     Ok(())
+}
+
+/// The leader objects whose view provider reads the way points as the pixels
+/// that `FreeCAD` before 1.0 stored.
+fn pixel_leaders(gui: &crate::gui::Graph) -> HashSet<&str> {
+    let pixels = gui
+        .properties
+        .iter()
+        .filter(|property| {
+            property.name == "UseOldCoords"
+                && property
+                    .values
+                    .first()
+                    .and_then(|value| parse_bool(value.attributes.get("value")?))
+                    == Some(true)
+        })
+        .map(|property| property.owner.as_str())
+        .collect::<HashSet<_>>();
+    gui.providers
+        .iter()
+        .filter(|provider| pixels.contains(provider.id.as_str()))
+        .filter_map(|provider| provider.object.as_ref().map(NonBlankString::as_str))
+        .collect()
 }
 
 /// The scale and the rotation of the drawing records that hold annotations.
 struct Frames<'a> {
     drawings: HashMap<&'a DrawingId, &'a Drawing>,
     listed: HashMap<&'a DrawingId, (&'a DrawingId, Option<Angle>)>,
+    sheet_scales: HashMap<&'a DrawingId, Option<PositiveReal>>,
 }
 
 impl<'a> Frames<'a> {
@@ -174,12 +207,26 @@ impl<'a> Frames<'a> {
                     .or_insert((&drawing.id, item.rotation));
             }
         }
+        let by_id = drawings
+            .iter()
+            .map(|drawing| (&drawing.id, drawing))
+            .collect::<HashMap<_, _>>();
+        let mut sheet_scales = HashMap::new();
+        for drawing in drawings {
+            follow(&drawing.id, &mut sheet_scales, |id| {
+                let Some((lister, _)) = listed.get(id) else {
+                    return ControlFlow::Break(None);
+                };
+                match by_id.get(lister).map(|drawing| &drawing.definition) {
+                    Some(DrawingDefinition::Sheet(sheet)) => ControlFlow::Break(sheet.scale),
+                    _ => ControlFlow::Continue(*lister),
+                }
+            });
+        }
         Self {
-            drawings: drawings
-                .iter()
-                .map(|drawing| (&drawing.id, drawing))
-                .collect(),
+            drawings: by_id,
             listed,
+            sheet_scales,
         }
     }
 
@@ -202,21 +249,16 @@ impl<'a> Frames<'a> {
             _ => return None,
         };
         match from {
-            Some(ScaleFrom::Sheet) => self.sheet_scale(id),
+            Some(ScaleFrom::Sheet) => self.sheet_scales.get(id).copied().flatten(),
             _ => own,
         }
     }
 
-    fn sheet_scale(&self, id: &DrawingId) -> Option<PositiveReal> {
-        let mut id = id;
-        for _ in 0..self.drawings.len() {
-            let (lister, _) = self.listed.get(id)?;
-            if let DrawingDefinition::Sheet(sheet) = &self.drawings.get(lister)?.definition {
-                return sheet.scale;
-            }
-            id = lister;
-        }
-        None
+    /// Whether the record that lists `id` does not turn it.
+    fn is_upright(&self, id: &DrawingId) -> bool {
+        self.listed
+            .get(id)
+            .is_some_and(|(_, rotation)| rotation.is_none_or(|angle| angle.get() == 0.0))
     }
 
     fn rotation(&self, id: &DrawingId) -> Option<f64> {
@@ -233,6 +275,10 @@ struct Reader<'a, 'ctx> {
     record: &'a SemanticAnnotationRecord,
     sources: &'a Sources<'a>,
     frames: &'a Frames<'a>,
+    pixel_leaders: &'a HashSet<&'a str>,
+    /// The program that wrote the document turns a balloon's tip with its
+    /// view.
+    turns_tips: bool,
     host: Option<&'a Host>,
     /// A link of the object names more than the annotation's targets state.
     members_left_out: bool,
@@ -276,7 +322,9 @@ impl Reader<'_, '_> {
                     match bool_property(reader.facts.ctx, reader.facts.owned, "OriginCentered")? {
                         Some(false) => Ok(None),
                         _ => {
-                            reader.facts.consumed.insert("OriginCentered");
+                            reader
+                                .facts
+                                .consume_typed(&["OriginCentered"], "App::PropertyBool");
                             reader.offset()
                         }
                     }
@@ -346,14 +394,18 @@ impl Reader<'_, '_> {
         }
         let mut dimension = PmiDimension::new(self.kind(&kind)?);
         let angular = dimension.dimension.is_angular();
+        let inverted = self.facts.flag("Inverted")?;
         dimension.nominal = measurement
             .and_then(|measurement| measurement.value)
+            .and_then(|value| match inverted {
+                Some(true) if angular => FiniteReal::new(std::f64::consts::TAU - value.get()),
+                _ => Some(value),
+            })
             .zip(dimension.dimension.quantity())
             .map(|(value, quantity)| Dimension::Literal(PmiValue::from_parts(value, quantity)));
         dimension.measured = self.measured()?;
         dimension.along = self.along(&kind, dimension.measured.as_ref())?;
         let arbitrary_tolerances = self.tolerance(&mut dimension)?;
-        let inverted = self.facts.flag("Inverted")?;
         if angular {
             dimension.angle_selection = inverted.map(|inverted| {
                 if inverted {
@@ -381,7 +433,8 @@ impl Reader<'_, '_> {
                 self.facts.consumed.extend(["Arbitrary", "FormatSpec"]);
             }
         } else {
-            self.facts.consumed.insert("Arbitrary");
+            self.facts
+                .consume_typed(&["Arbitrary"], "App::PropertyBool");
             number = format.and_then(number_format);
             if let Some(number) = &mut number {
                 self.facts.consumed.insert("FormatSpec");
@@ -515,7 +568,7 @@ impl Reader<'_, '_> {
                 .get(name)
                 .is_some_and(|links| matches!(links.as_slice(), [None]));
             if host.positions || named || matches!(host.on, On::Annotation { .. }) {
-                self.facts.consumed.insert(name);
+                self.facts.consume_links(&[name]);
             }
         }
         let at = if host.positions { at(self)? } else { None };
@@ -600,8 +653,13 @@ impl Reader<'_, '_> {
         Ok(at)
     }
 
+    /// What a balloon points at, in the frame of its view. `FreeCAD` before
+    /// 1.0 turns a view and not the tips in it.
     fn tip(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
-        if self.view().is_none() {
+        let framed = self
+            .view()
+            .is_some_and(|view| self.turns_tips || self.frames.is_upright(view));
+        if !framed {
             return Ok(None);
         }
         let x = self.facts.peek("OriginX", "Float")?;
@@ -621,6 +679,7 @@ impl Reader<'_, '_> {
     /// `Scalable` and `RotatesWithParent` state what they follow.
     /// `AutoHorizontal` lays the last segment along the sheet's x axis: where
     /// the view turns too, releases differ on the outcome, which is unstated.
+    /// Releases that store no `RotatesWithParent` store the points in pixels.
     fn leader(&mut self) -> Result<(Option<FiniteVector<2>>, Vec<FiniteVector<2>>), CodecError> {
         let nothing = (None, Vec::new());
         let Some((view, scale)) = self
@@ -652,10 +711,10 @@ impl Reader<'_, '_> {
         };
         self.facts.consumed.extend(["X", "Y"]);
         let at = FiniteVector::new(attach);
-        let old_coordinates = self.old_coordinates();
+        let pixels = rotates.is_none() || self.pixel_leaders.contains(self.record.object.as_str());
         let Some(points) = self
             .points("WayPoints")
-            .filter(|_| !(old_coordinates || turned && horizontal))
+            .filter(|_| !(pixels || turned && horizontal))
         else {
             return Ok((at, Vec::new()));
         };
@@ -683,36 +742,12 @@ impl Reader<'_, '_> {
         let Some(path) = path else {
             return Ok((at, Vec::new()));
         };
-        self.facts.consumed.extend([
-            "WayPoints",
-            "Scalable",
-            "RotatesWithParent",
-            "AutoHorizontal",
-        ]);
+        self.facts.consumed.insert("WayPoints");
+        self.facts.consume_typed(
+            &["Scalable", "RotatesWithParent", "AutoHorizontal"],
+            "App::PropertyBool",
+        );
         Ok((at, path))
-    }
-
-    /// Whether the view provider reads the way points as pixels, as `FreeCAD`
-    /// before 0.22 stored them.
-    fn old_coordinates(&self) -> bool {
-        let gui = self.sources.gui;
-        let mut providers = gui.providers.iter().filter(|provider| {
-            provider
-                .object
-                .as_ref()
-                .is_some_and(|object| object.as_str() == self.record.object)
-        });
-        providers.any(|provider| {
-            gui.properties.iter().any(|property| {
-                property.owner == provider.id
-                    && property.name == "UseOldCoords"
-                    && property
-                        .values
-                        .first()
-                        .and_then(|value| parse_bool(value.attributes.get("value")?))
-                        == Some(true)
-            })
-        })
     }
 
     /// The points of a vector list, where its side entry reads.
@@ -800,7 +835,10 @@ impl Reader<'_, '_> {
 
     /// The files the annotation shows, each an asset. An empty file shows
     /// nothing.
-    fn assets(&mut self, stated: &mut Vec<Asset>) -> Result<Vec<Identity>, CodecError> {
+    fn assets(
+        &mut self,
+        stated: &mut BTreeMap<AssetId, Asset>,
+    ) -> Result<Vec<Identity>, CodecError> {
         let mut shown = Vec::new();
         for property in self.facts.owned {
             if property.type_name != "App::PropertyFileIncluded" {
@@ -818,17 +856,17 @@ impl Reader<'_, '_> {
                     continue;
                 };
                 shown.push(Identity::try_from(id.as_str()).map_err(CodecError::malformed)?);
-                if stated.iter().any(|asset| asset.id == id) {
+                if stated.contains_key(&id) {
                     continue;
                 }
                 let asset = Asset::try_new(
-                    id,
+                    id.clone(),
                     Some(name.clone()),
                     media_type(name),
                     AssetContent::Embedded { data },
                     Some(entry),
                 );
-                stated.push(asset.map_err(CodecError::malformed)?);
+                stated.insert(id, asset.map_err(CodecError::malformed)?);
             }
         }
         Ok(shown)
@@ -841,7 +879,8 @@ impl Reader<'_, '_> {
             return Ok(PmiDimensionKind::Extent);
         }
         if !matches!(kind, DimensionType::DistanceX | DimensionType::DistanceY) {
-            self.facts.consumed.insert("Type");
+            self.facts
+                .consume_typed(&["Type"], "App::PropertyEnumeration");
         }
         Ok(match kind {
             DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY => {
@@ -860,11 +899,7 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// A landmark dimension measures points of the model.
     fn measured(&mut self) -> Result<Option<MeasuredIn>, CodecError> {
-        if self.record.kind == AnnotationRuntimeType::LandmarkDimension {
-            return Ok(Some(MeasuredIn::Model));
-        }
         let measured = match self
             .facts
             .peek_selection("MeasureType", &["True", "Projected"])?
@@ -890,12 +925,9 @@ impl Reader<'_, '_> {
             return Ok(None);
         }
         if self.record.kind == AnnotationRuntimeType::DrawViewDimExtent {
-            let along = match self
-                .facts
-                .peek_selection("DirExtent", &["Horizontal", "Vertical"])?
-            {
-                Some("Horizontal") => MeasuredAlong::SheetX,
-                Some("Vertical") => MeasuredAlong::SheetY,
+            let along = match self.facts.peek("DirExtent", "Integer")? {
+                Some("0") => MeasuredAlong::SheetX,
+                Some("1") => MeasuredAlong::SheetY,
                 _ => return Ok(None),
             };
             self.facts.consumed.insert("DirExtent");
@@ -965,7 +997,8 @@ impl Reader<'_, '_> {
             }
         }
         if stated || !shown || limits == (0.0, 0.0) {
-            self.facts.consumed.insert("EqualTolerance");
+            self.facts
+                .consume_typed(&["EqualTolerance"], "App::PropertyBool");
         }
         Ok(texts)
     }
@@ -1024,16 +1057,16 @@ impl Reader<'_, '_> {
                     None => left_out.push(format!("References3D {}", link_text(link))),
                 }
             }
-            self.facts.consumed.insert("References3D");
+            self.facts.consume_links(&["References3D"]);
             let unread = flat
                 .iter()
                 .flatten()
                 .any(|link| link.subelements().iter().any(|name| !name.is_empty()));
             if !unread {
-                self.facts.consumed.insert("References2D");
+                self.facts.consume_links(&["References2D"]);
             }
         } else {
-            self.facts.consumed.extend(["References2D", "References3D"]);
+            self.facts.consume_links(&["References2D", "References3D"]);
             for link in flat.iter().flatten() {
                 let view = self
                     .sources

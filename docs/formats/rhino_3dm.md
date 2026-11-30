@@ -6535,9 +6535,10 @@ and a dot are a `Note`, a leader is a `Leader` with its points as the path, and
 a V2 annotation of another kind states no form. A text or a leader lies in its
 plane at the plane origin, or on its sheet, as a dimension does (section
 18.1.1). A dot lies at its model point, or at its point on the sheet. The text
-is the user text of a V4 or V5 annotation where it is not blank, and otherwise
-the rich text, without RTF markup and with a stacked fraction `[[a/b]]` as `a/b`.
-A text with a field `%<...>%`, RTF that does not read, and a placement that
+is the user text of a V4 or V5 annotation where it is not blank, and otherwise,
+or where the user text has a field that the rich text shows evaluated, the rich
+text, without RTF markup and with a stacked fraction `[[a/b]]` as `a/b`.
+A dot's text has no markup. A text with a field `%<...>%`, RTF that does not read, and a placement that
 cannot be stated have a `drawing.fact-unstated` loss. The text style is the
 stored height of a legacy annotation and the font face of a V2 text or a dot. A
 dot's secondary text is the option `rhino:secondary_text`. An annotation that is

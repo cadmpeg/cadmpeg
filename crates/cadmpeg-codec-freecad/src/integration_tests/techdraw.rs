@@ -5,8 +5,8 @@ use crate::test_support::test_archive::assert_valid_document;
 use crate::test_support::{dimension, presentation, value_and_anchors};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, Template, View};
 use cadmpeg_ir::pmi::{
-    MeasuredAlong, MeasuredIn, Placement, PmiDimensionKind, PmiTarget, PresentationForm,
-    ViewElementRef,
+    AngleSelection, MeasuredAlong, MeasuredIn, Placement, PmiDimensionKind, PmiTarget,
+    PresentationForm, ViewElementRef,
 };
 
 const BOX_VOLUME_TOLERANCE: f64 = 1.0e-5;
@@ -817,6 +817,31 @@ fn display_flags_do_not_refuse_a_measurement() {
         &shown.form,
         Some(PresentationForm::Dimension(display)) if display.negated == Some(true)
     ));
+}
+
+#[test]
+fn an_inverted_angle_shows_the_rest_of_the_turn() {
+    use crate::test_support::test_archive::rewrite_entry;
+    let fixture =
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-dimensions.FCStd");
+    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
+        let mut source = std::str::from_utf8(bytes).unwrap().to_owned();
+        let data = source.find("<ObjectData").unwrap();
+        let object = data + source[data..].find("<Object name=\"Angle\"").unwrap();
+        let open = "<Property name=\"Inverted\" type=\"App::PropertyBool\"";
+        let at = object + source[object..].find(open).unwrap();
+        let value = at + source[at..].find("\"false\"").unwrap();
+        source.replace_range(value..value + 7, "\"true\"");
+        source.into_bytes()
+    });
+    let result = decode(bytes);
+    assert_valid_document(result.ir());
+    let (_, angle) = dimension(result.ir(), "Angle");
+    assert_eq!(angle.angle_selection, Some(AngleSelection::Large));
+    assert_eq!(
+        value_and_anchors(result.ir(), "Angle").0,
+        Some(1.5 * std::f64::consts::PI)
+    );
 }
 
 #[test]
