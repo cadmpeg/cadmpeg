@@ -52,6 +52,8 @@
 | `units` written `{"length": "millimeter"}`; `fragment` left out when `false` | `CanonicalUnits` with `length`, `angle`, `mass`, and `time`; `fragment` always written (§2) |
 | `DatumReferences`, with `DatumReference.common_group` | `Vec<DatumReference>`, with no `common_group`: references with one `precedence` are one compartment (§8) |
 | `PmiDefinition::GeometricTolerance.magnitude: PmiMagnitude` | `Option<PmiMagnitude>` (§8) |
+| `GeometricTolerance.modifiers` and `DatumReference.modifiers: Vec<String>`, `defined_area_unit: Option<String>` | `Vec<ToleranceModifier>`, `Vec<DatumModifier>`, and `Option<DefinedAreaUnit>`: an arm for each name, a value typed in its arm, and `Native(NativeName)` (§8) |
+| `Other` in `PmiDimensionKind`, `DimensionModifier`, `DatumTargetForm`, `GeometricToleranceKind`, and `ToleranceZoneForm` | `Native(NativeName)`, with the codec; `DimensionModifier::TheoreticallyExact` for STEP's `theoretical` beside a tolerance (§8) |
 | `TemplateText.height: PositiveLength` | `Option<PositiveLength>`, `None` where the source gives no height (§8) |
 | `IR_VERSION = "10"` in code, `"11"` in docs | `"11"` in code, with a refusal test for `main`'s v10 |
 
