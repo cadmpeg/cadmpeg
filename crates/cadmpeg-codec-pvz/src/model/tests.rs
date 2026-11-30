@@ -457,6 +457,7 @@ fn a_shared_name_is_charged_each_time_it_enters_the_model() {
 fn properties_become_bom_properties_keyed_by_stream() {
     let mut root = definition("TOP", &[]);
     for (stream, name, value) in [
+        ("", "Title", "Bracket"),
         ("", "PART_NUMBER", "TOP-001"),
         ("sbom", "PART_NUMBER", "X"),
         ("", "PART_NUMBER", "again"),
@@ -472,6 +473,7 @@ fn properties_become_bom_properties_keyed_by_stream() {
     let (ir, losses) = expand(&structure(vec![root]));
     let definition = &ir.model.product_definitions[0];
     assert_eq!(definition.source_name.as_deref(), Some("TOP"));
+    assert_eq!(definition.title.as_deref(), Some("Bracket"));
     let properties: Vec<_> = definition
         .bom_properties
         .iter()

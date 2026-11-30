@@ -33,7 +33,8 @@ fn definition() -> Value {
         "id": "test:model:product#root",
         "kind": "assembly",
         "source_name": "root",
-        "bom_properties": {"Title": "Root"},
+        "title": "Root",
+        "bom_properties": {},
         "storage": {"kind": "file", "document": {"document_id": "uid-1"}},
         "bodies": ["test:model:body#0"],
         "occurrences": ["test:model:occurrence#0"],
@@ -65,7 +66,7 @@ fn a_definition_reads_back_with_every_field_stated() {
 
 #[test]
 fn an_unstated_definition_field_has_one_spelling() {
-    for key in ["kind", "source_name", "units"] {
+    for key in ["kind", "source_name", "title", "units"] {
         let mut wire = definition();
         wire[key] = Value::Null;
         refused::<ProductDefinition>(wire, key);
