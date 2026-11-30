@@ -193,13 +193,8 @@
     "source": {
       "attributes": {
         "model_name": "TOP_ASSY",
-        "section.0.name": "BasBasData",
         "section.0.raw_name": "BasBasData",
-        "section.0.role": "model-data",
-        "section.1.name": "NeuAsmSld",
         "section.1.raw_name": "NeuAsmSld",
-        "section.1.role": "metadata",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 ASSEMBLY 2562 2120"
       },
       "identity": {

@@ -1813,10 +1813,6 @@
           "description": "Fusion design-entity id, such as `0_985`.",
           "type": "string"
         },
-        "object_type": {
-          "description": "Design `MetaStream` object type, such as `Body`.",
-          "type": "string"
-        },
         "visible": {
           "description": "Whether this presentation binding is visible; `None` means that the\nsource does not provide an explicit binding-level visibility value.",
           "type": "boolean"
@@ -2551,25 +2547,6 @@
       "description": "Identifies a linked [`crate::attributes::SourceAttribute`] record.",
       "$ref": "#/$defs/Identity"
     },
-    "AttributeMapEntry": {
-      "description": "One entry of an ordered attribute map.",
-      "type": "object",
-      "properties": {
-        "key": {
-          "description": "The entry's key.",
-          "type": "string"
-        },
-        "value": {
-          "description": "The entry's value.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "key",
-        "value"
-      ]
-    },
     "AttributeTarget": {
       "description": "An entity which owns a source attribute.",
       "oneOf": [
@@ -3148,27 +3125,6 @@
               "items": {
                 "type": "number",
                 "format": "double"
-              }
-            }
-          },
-          "required": [
-            "kind",
-            "value"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "description": "An ordered map, repeated keys kept.",
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "map"
-            },
-            "value": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/AttributeMapEntry"
               }
             }
           },
@@ -9947,7 +9903,7 @@
       ]
     },
     "DefinitionOverride": {
-      "description": "A configuration's own values of a definition's identity fields; `None`\nleaves the resolved value.",
+      "description": "A configuration's own values of a definition's identity fields. A `None`\nfield leaves the resolved value, and an absent `bom_properties` key leaves\nthat property's resolved value.",
       "type": "object",
       "properties": {
         "source_name": {
@@ -9965,6 +9921,10 @@
         "part_number": {
           "description": "The definition's part number.",
           "$ref": "#/$defs/PartNumber"
+        },
+        "title": {
+          "description": "The definition's summary title, where this configuration states one.",
+          "type": "string"
         },
         "bom_properties": {
           "description": "The definition's source-defined bill-of-materials fields; an absent key\nleaves the resolved value.",
@@ -39090,6 +39050,10 @@
         },
         "part_number": {
           "description": "The part-number field the source itself defines.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The source's summary title, where it states one apart from the source\nname and the label.",
           "type": "string"
         },
         "bom_properties": {

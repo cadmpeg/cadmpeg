@@ -7138,7 +7138,7 @@ impl<'a> Builder<'a> {
             .model
             .appearance_bindings
             .iter()
-            .filter(|binding| binding.object_type.is_some() || !binding.channels.is_empty())
+            .filter(|binding| !binding.channels.is_empty())
             .count();
         if lossy_binding_metadata > 0 {
             self.loss(
