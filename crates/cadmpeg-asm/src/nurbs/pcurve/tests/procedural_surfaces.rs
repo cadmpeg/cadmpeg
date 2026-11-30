@@ -1880,7 +1880,7 @@ fn surface_offset_layout_walks_both_integer_widths() {
 fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
     use crate::sab::{Record, Token};
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_curves::{IntersectionAsm, ProceduralCurveDefinition};
 
     let int_width = RefWidth::Four;
     for (record_reversed, edge_reversed) in [(true, false), (false, true), (true, true)] {
@@ -1953,7 +1953,9 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
         .expect("valid support context");
         let definition = ProceduralCurveDefinition::Intersection {
             context,
-            asm: None,
+            asm: Some(IntersectionAsm {
+                discontinuity_flag: false,
+            }),
             cache: None,
         };
         edits
