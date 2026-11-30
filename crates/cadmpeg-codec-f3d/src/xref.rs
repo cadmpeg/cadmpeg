@@ -18,7 +18,6 @@ use serde::Deserialize;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
@@ -932,53 +931,6 @@ pub(crate) fn unique_occurrence<'a>(
     });
     let occurrence = matches.next()?;
     matches.next().is_none().then_some(occurrence)
-}
-
-/// Resolve exact `Component Insert` history scopes to their placed occurrences.
-pub(crate) fn bind_component_insert_features(
-    features: &mut [Feature],
-    scopes: &[DesignParameterScope],
-    table: &XrefTable,
-    occurrences: &[Occurrence],
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut losses = Vec::new();
-    for scope in scopes {
-        let Some(construction) = scope.component_insert_construction() else {
-            continue;
-        };
-        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        let Some(reference) = component_insert_reference(&table.references, stream, construction)
-        else {
-            continue;
-        };
-        let Some(feature) = features
-            .iter_mut()
-            .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-        else {
-            continue;
-        };
-        if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
-            let Some(occurrence) = unique_occurrence(reference, occurrences) else {
-                losses.push(
-                    crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved.note(
-                        "an external component feature has no unique expanded occurrence path",
-                    ),
-                );
-                continue;
-            };
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(
-                    FeatureOperation::InsertComponent {
-                        occurrence: occurrence.id.clone(),
-                    },
-                ));
-        }
-    }
-    losses
 }
 
 /// Expand container references through their occurrence records in the active

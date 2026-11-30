@@ -107,6 +107,7 @@ fn blank_parameter(key: u32) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -127,6 +128,7 @@ fn native_feature(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         unstated: None,
         native_ref: None,
     }
@@ -424,9 +426,9 @@ fn a_bound_pmi_dimension_loses_its_cached_fit_deviations() {
     };
     let fit = |cached: FitDeviations| Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "H".into(),
+            form_variance: cadmpeg_core::nonblank_literal!("H"),
             zone: FitZone::Hole,
-            grade: "7".into(),
+            grade: cadmpeg_core::nonblank_literal!("7"),
             source: None,
         },
         mate: None,
@@ -445,6 +447,7 @@ fn a_bound_pmi_dimension_loses_its_cached_fit_deviations() {
             native_ref: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
+            unstated: None,
         }
     };
     document.model.pmi = vec![

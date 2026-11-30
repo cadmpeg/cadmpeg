@@ -568,7 +568,6 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
                 expected.clone(),
             )),
             source_object: None,
-            native_ref: None,
         });
     let tolerant_coedge = source_less.geometry.coedges[0].id.clone();
     source_less.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
@@ -911,6 +910,7 @@ fn generated_cache_first_parametric_curve_decodes_and_writes_source_less() {
                 context,
                 tail: Some(tail),
             },
+        ..
     } = &result.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("expected surface-curve construction")
@@ -1105,11 +1105,7 @@ fn generated_revision_offset_surface_round_trips() {
     else {
         panic!("expected offset surface construction")
     };
-    let u_sense = definition_payload.u_sense();
-    let v_sense = definition_payload.v_sense();
-    let extension = definition_payload.extension();
-    assert_eq!((*u_sense, *v_sense), (None, None));
-    let cadmpeg_ir::geometry::OffsetExtension::Revision { form } = extension else {
+    let Some(cadmpeg_ir::geometry::OffsetAsm::Revision { form }) = definition_payload.asm() else {
         panic!("expected revision offset extension")
     };
     assert_eq!(form.flags, [false, true, false, false]);
@@ -1150,8 +1146,8 @@ fn generated_parameterized_revision_offset_surface_round_trips() {
     else {
         panic!("expected offset surface construction")
     };
-    let extension = &definition_payload.extension().to_raw();
-    let cadmpeg_ir::geometry::OffsetExtension::Revision { form } = extension else {
+    let asm = definition_payload.asm().expect("stated ASM form").to_raw();
+    let cadmpeg_ir::geometry::OffsetAsm::Revision { form } = &asm else {
         panic!("expected revision form")
     };
     assert!(form.cache.parameterization().is_some());

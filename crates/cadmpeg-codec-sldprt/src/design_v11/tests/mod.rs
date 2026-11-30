@@ -3,7 +3,9 @@
 
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
+use std::sync::LazyLock;
 
+use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -15,8 +17,12 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::Check;
+use cadmpeg_ir::report::loss::LossNote;
 
+use super::read::selections::Hops;
 use crate::loss::SldprtLossCode;
+use crate::resolved_features::compact_reference_planes::PlaneBindings;
+use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
@@ -51,6 +57,34 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
         &resolved_feature_classes_with_ids(classes),
     ));
     source
+}
+
+/// No seed list, and no sketch that a principal-plane component places.
+fn witnessed() -> super::Witnessed<'static> {
+    static NONE: LazyLock<(WalkedPatterns, PlaneBindings)> = LazyLock::new(Default::default);
+    let (patterns, planes) = &*NONE;
+    super::Witnessed { patterns, planes }
+}
+
+/// The objects of `lanes`, with nothing [`witnessed`].
+fn objects<'a>(
+    histories: &'a [crate::records::FeatureHistory],
+    lanes: &'a [crate::records::FeatureInputLane],
+) -> super::read::objects::Objects<'a> {
+    let ctx = service_decode_context();
+    super::read::objects::Objects::read(&ctx, histories, lanes, None, witnessed()).unwrap()
+}
+
+fn no_ids() -> super::Persistent<'static> {
+    super::Persistent {
+        faces: &[],
+        bodies: &[],
+    }
+}
+
+/// The note of `code` in `notes`.
+fn noted(notes: &[LossNote], code: SldprtLossCode) -> Option<&LossNote> {
+    notes.iter().find(|note| note.code == code.kind())
 }
 
 fn body_ids(ir: &CadIr) -> Vec<String> {
@@ -165,8 +199,14 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
         FeatureOperation::Datum(datum) if matches!(&datum.element, DatumElement::Points(points) if points.len() == 1)
     ));
     assert_eq!(family("Sketch1"), Some(OperationFamily::Sketch));
-    assert_eq!(family("Boss"), Some(OperationFamily::Extrude));
-    assert_eq!(family("Fillet1"), Some(OperationFamily::Fillet));
+    assert!(matches!(
+        feature_named(&ir, "Boss").definition.operation,
+        FeatureOperation::Extrude(_)
+    ));
+    assert!(matches!(
+        feature_named(&ir, "Fillet1").definition.operation,
+        FeatureOperation::Fillet(_)
+    ));
     assert!(matches!(
         &feature_named(&ir, "Odd").definition.operation,
         FeatureOperation::Native { kind, .. } if kind.as_str() == "sldprt:CustomOperation"
@@ -876,48 +916,13 @@ fn principal_planes_are_datums_on_the_principal_planes() {
     assert_no_design_findings(&ir);
 }
 
-/// An extrusion whose record states a reversal is typed along the reversed
-/// profile normal.
-#[test]
-fn a_reversed_extrusion_is_typed_with_a_reversed_profile_normal() {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-
-    let (ir, _) = sketch_and_extrude_from(
-        br#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
-            </Sketch>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7" Reverse="true">
-                <Dimension Name="D1">10</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    );
-    let FeatureOperation::Extrude(extrude) = &feature_named(&ir, "Boss").definition.operation
-    else {
-        panic!("Boss is no extrude");
-    };
-    assert_eq!(
-        extrude.direction,
-        Some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(true)),
-        })
-    );
-}
-
 #[test]
 fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::sketch::{DefiningRole, DistanceAxis, Operand, SketchRelation};
     use cadmpeg_ir::design::options::Boolean;
-    use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
     let (mut ir, native) = sketch_and_extrude();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
@@ -935,17 +940,20 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            Hops::default(),
+            objects(&native.feature_histories, &native.feature_input_lanes),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
-            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
+            ctx: &service_decode_context(),
             definition: &definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
@@ -1033,7 +1041,10 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     );
     assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
     for parameter in [&width, &depth] {
-        assert_eq!(typed.bound.get(parameter), Some(&Quantity::LENGTH));
+        assert_eq!(
+            typed.bound[parameter],
+            ValueKind::Quantity(Quantity::LENGTH)
+        );
     }
 
     let (parameters, _, _) = entries.parameters(
@@ -1110,17 +1121,20 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            Hops::default(),
+            objects(&native.feature_histories, &[]),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
-            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
+            ctx: &service_decode_context(),
             definition: &definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     let center = typed
@@ -1147,33 +1161,76 @@ fn typed_timeline<'a>(
 ) -> (
     super::tree::Timeline,
     super::parameters::Entries<'a>,
-    super::typed::Typed,
+    super::typed::Typed<'static>,
 ) {
+    typed_timeline_of(ir, native, None)
+}
+
+/// [`typed_timeline`] of a part whose active configuration has the slot
+/// `active`.
+fn typed_timeline_of<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    typed_timeline_with(ir, native, active, objects)
+}
+
+/// [`typed_timeline_of`] a part whose lane objects store `objects`.
+fn typed_timeline_with<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+    objects: super::read::objects::Objects<'_>,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
+    let lanes = native.feature_input_lanes.as_slice();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
-    let entries = super::parameters::Entries::new(
+    let mut entries = super::parameters::Entries::new(
         &native.feature_histories,
         &native.feature_histories,
         &timeline,
     )
     .unwrap();
+    entries.hold(&super::parameters::Readings::new(
+        super::parameters::Decoded::new(
+            &ir.model.parameters,
+            lanes,
+            &crate::resolved_features::assembly::ConfigurationMaps::new(),
+        ),
+        None,
+        None,
+        std::collections::HashMap::new(),
+    ));
     let typed = super::typed::project(
         &ir.model,
         &super::read::Read::new(
             &native.feature_histories,
-            &[],
+            lanes,
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            Hops::read(lanes, None, no_ids(), active),
+            objects,
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
-            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
+            ctx: &service_decode_context(),
             definition: &ir.design.scopes[0].definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     (timeline, entries, typed)
@@ -1188,112 +1245,6 @@ fn timeline_feature<'a>(
         .iter()
         .find(|feature| feature.name.as_deref() == Some(name))
         .unwrap()
-}
-
-#[test]
-fn a_one_sided_extrude_bound_to_its_only_dimension_names_it() {
-    let (ir, native) = sketch_and_extrude_from(
-        br#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
-            </Sketch>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="D2">10</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    );
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
-    let boss = timeline_feature(&timeline, "Boss");
-    assert!(
-        matches!(boss.definition.operation, FeatureOperation::Extrude(_)),
-        "{:?}",
-        boss.definition.operation
-    );
-    let depth = entries.owned(&boss.id, "D2").unwrap();
-    let note = typed.assumed.expect("the assumed depth is named");
-    assert_eq!(
-        note.code,
-        crate::loss::SldprtLossCode::DesignExtrudeDepthAssumed.kind()
-    );
-    assert!(
-        note.message.contains(boss.id.as_str()) && note.message.contains(depth.as_str()),
-        "{}",
-        note.message
-    );
-    let (ir, native) = sketch_and_extrude();
-    let (_, _, typed) = typed_timeline(&ir, &native);
-    assert!(typed.assumed.is_none(), "a depth named D1 is not assumed");
-}
-
-#[test]
-fn a_two_sided_extrude_binds_only_the_depth_its_record_lists() {
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::design::units::Quantity;
-    use cadmpeg_ir::scalar::Length;
-
-    let (mut ir, native) = sketch_and_extrude_from(
-        br#"<Keywords Name="Block">
-            <Feature Name="Front" id="2"/>
-            <Feature Name="Top" id="3"/>
-            <Feature Name="Right" id="4"/>
-            <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-            <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
-                <Dimension Name="D1">50</Dimension>
-                <Dimension Name="D2">30</Dimension>
-                <Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension>
-            </Sketch>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="D2">5</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    );
-    let sketch_feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .unwrap()
-        .id
-        .clone();
-    let definition = json::from_value(cadmpeg_core::json!({"kind": "operation",
-        "value": {"kind": "extrude", "value": {
-            "profile": {"kind": "planar", "value": {"kind": "feature",
-                "value": sketch_feature.as_str()}},
-            "direction": {"kind": "profile_normal"}, "start": {"kind": "profile_plane"},
-            "extent": {"kind": "two_sided",
-                "first": {"termination": {"kind": "blind", "length": 10.0}},
-                "second": {"termination": {"kind": "blind", "length": 5.0}}},
-            "op": "join", "solid": true}}}))
-    .unwrap();
-    ir.model
-        .features
-        .iter_mut()
-        .find(|feature| feature.name.as_deref() == Some("Boss"))
-        .unwrap()
-        .evaluation
-        .edit(|current, _| *current = definition);
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
-    let boss = timeline_feature(&timeline, "Boss");
-    let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
-        panic!("the extrude is typed: {:?}", boss.definition.operation);
-    };
-    let second = entries.owned(&boss.id, "D2").unwrap().clone();
-    assert_eq!(
-        extrude.span,
-        Some(Span::Between {
-            start: Box::new(Limit::Amount(Dimension::Parameter(second.clone()))),
-            end: Box::new(Limit::Amount(Dimension::Literal(
-                Length::new(10.0).unwrap()
-            ))),
-        })
-    );
-    assert_eq!(typed.bound.get(&second), Some(&Quantity::LENGTH));
 }
 
 #[test]
@@ -1450,9 +1401,9 @@ fn assert_sketch_stated(
     change: impl FnOnce(&mut CadIr),
     code: SldprtLossCode,
     named: &str,
-) -> super::typed::Typed {
+) -> super::typed::Typed<'static> {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
-    use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
     const MINTED: &str = "sldprt:model:parameter#reference";
     let (mut ir, native) = sketch_and_extrude();
@@ -1498,7 +1449,7 @@ fn assert_sketch_stated(
         FeatureOperation::Sketch(record.id.clone())
     );
     let height = entries.owned(&sketch.id, "D2").unwrap();
-    assert_eq!(typed.bound.get(height), Some(&Quantity::LENGTH));
+    assert_eq!(typed.bound[height], ValueKind::Quantity(Quantity::LENGTH));
     let hole = entries.owned(&sketch.id, "D3").unwrap();
     assert!(typed.references.contains(hole));
     assert!(typed
@@ -1510,7 +1461,7 @@ fn assert_sketch_stated(
     let depth = entries
         .owned(&timeline_feature(&timeline, "Boss").id, "D1")
         .unwrap();
-    assert_eq!(typed.bound.get(depth), Some(&Quantity::LENGTH));
+    assert_eq!(typed.bound[depth], ValueKind::Quantity(Quantity::LENGTH));
     assert!(
         typed
             .sketch_notes
@@ -1548,7 +1499,7 @@ fn assert_sketch_stated(
 }
 
 #[test]
-fn a_sketch_and_an_extrude_left_unresolved_are_reported() {
+fn a_sketch_left_unresolved_is_reported_and_its_extrude_states_an_unread_profile() {
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(native_envelope_fixture(&with_history(
@@ -1574,25 +1525,21 @@ fn a_sketch_and_an_extrude_left_unresolved_are_reported() {
         panic!("one note: {:#?}", result.report().losses);
     };
     assert!(
-        note.message
-            .starts_with("1 sketch, 1 extrude and 0 revolve features"),
+        note.message.starts_with("1 sketch features"),
         "{}",
         note.message
     );
-    for name in ["Sketch1", "Boss"] {
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap();
-        assert!(matches!(
-            feature.definition.operation,
-            FeatureOperation::Unresolved { .. }
-        ));
-        assert!(note.message.contains(feature.id.as_str()));
-    }
+    let sketch = feature_named(result.ir(), "Sketch1");
+    assert!(matches!(
+        sketch.definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(note.message.contains(sketch.id.as_str()));
+    let boss = feature_named(result.ir(), "Boss");
+    assert!(matches!(&boss.definition.operation,
+        FeatureOperation::Extrude(extrude)
+            if extrude.profile.picks == cadmpeg_ir::design::selection::Picks::Unread));
+    assert_eq!(boss.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
 }
 
 fn member_position(timeline: &super::tree::Timeline, name: &str) -> usize {
@@ -1660,17 +1607,20 @@ fn members_follow_the_features_they_depend_on() {
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            Hops::default(),
+            objects(&native.feature_histories, &[]),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
         &entries,
         &super::typed::Scope {
-            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
+            ctx: &service_decode_context(),
             definition: &definition,
             outside_profile: &std::collections::HashSet::new(),
-            surfaces: &ir.geometry.surfaces,
+            geometry: &ir.geometry,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     assert!(typed.loss.is_none(), "{:?}", typed.loss);
@@ -1813,8 +1763,6 @@ fn a_folder_states_its_nested_folder_and_absorbed_sketch_as_children() {
 
 #[test]
 fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
-    use std::collections::HashMap;
-
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
     use crate::loss::SldprtLossCode;
@@ -1851,7 +1799,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
     let [Container::Ordered { id: timeline, .. }] = ir.design.containers.as_slice() else {
         panic!("one timeline: {:#?}", ir.design.containers);
     };
-    let features = HashMap::new();
+    let features = std::collections::HashMap::new();
     let names = super::names::Names::new(
         super::Persistent {
             faces: &[],
@@ -1908,6 +1856,8 @@ mod datum;
 mod dimension_curves;
 mod dressup;
 mod extrude;
+mod hole;
+mod operations;
 pub(super) mod outside_history;
 mod parameters;
 mod pattern;

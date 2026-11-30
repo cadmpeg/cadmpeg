@@ -16,7 +16,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{assert_no_design_findings, part_with_history, timeline_feature};
+use super::super::read::selections::Hops;
+use super::{assert_no_design_findings, no_ids, part_with_history, timeline_feature};
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::resolved_features::datums::{Axis, Datums, Plane, PlaneFace, PlaneFaceIdentity};
@@ -91,6 +92,8 @@ impl Part {
                 &[],
                 datums,
                 configured,
+                Hops::default(),
+                super::objects(&native.feature_histories, &[]),
                 ir.tolerances.angular.get(),
             ),
             &mut timeline,
@@ -99,9 +102,10 @@ impl Part {
                 ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
                 definition: &ir.design.scopes[0].definition,
                 outside_profile: &HashSet::new(),
-                surfaces: &ir.geometry.surfaces,
+                geometry: &ir.geometry,
                 linear: ir.tolerances.linear.get(),
             },
+            no_ids(),
         )
         .expect("the session admits the evaluation");
         (timeline, entries, typed)
@@ -118,7 +122,7 @@ fn configuration(name: &str, plane: Plane) -> Datums {
 type Projected<'a> = (
     super::super::tree::Timeline,
     super::super::parameters::Entries<'a>,
-    super::super::typed::Typed,
+    super::super::typed::Typed<'a>,
 );
 
 fn part() -> Part {
@@ -262,9 +266,9 @@ fn assert_unread(inputs: &[ConstructionInput]) {
 }
 
 /// The note of `code` among the typed datum notes.
-fn note(typed: &super::super::typed::Typed, code: SldprtLossCode) -> String {
+fn note(typed: &super::super::typed::Typed<'_>, code: SldprtLossCode) -> String {
     typed
-        .datums
+        .operations
         .iter()
         .find(|note| note.code == code.kind())
         .unwrap_or_else(|| panic!("a {} note", code.kind()))
@@ -478,7 +482,7 @@ fn a_datum_whose_geometry_differs_in_a_configuration_is_named() {
     let same = configuration("Plane1", plane_at(5.0));
     let (_, _, typed) = part.typed_with(vec![&same]);
     assert!(typed
-        .datums
+        .operations
         .iter()
         .all(|note| note.code != SldprtLossCode::DesignDatumConfigurationDropped.kind()));
     let moved = configuration("Plane1", plane_at(10.0));
@@ -514,7 +518,7 @@ fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_sam
     let same = configuration("Plane3", offset(Some(support)));
     let (_, _, typed) = part.typed_with(vec![&unstated, &same]);
     assert!(typed
-        .datums
+        .operations
         .iter()
         .all(|note| note.code != SldprtLossCode::DesignDatumConfigurationDropped.kind()));
 
@@ -643,11 +647,11 @@ fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identi
     assert_picks_the_alias(input(&timeline, "Plane2"));
     assert!(
         typed
-            .datums
+            .operations
             .iter()
             .all(|note| note.code != SldprtLossCode::DesignDatumUnresolved.kind()),
         "{:?}",
-        typed.datums
+        typed.operations
     );
 }
 
@@ -688,11 +692,11 @@ fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick()
     assert!(plane.resolved.is_some());
     assert!(
         typed
-            .datums
+            .operations
             .iter()
             .all(|note| note.code != SldprtLossCode::DesignDatumUnresolved.kind()),
         "{:?}",
-        typed.datums
+        typed.operations
     );
 }
 

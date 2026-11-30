@@ -13,7 +13,7 @@
     {
       "attributes": {
         "entity_count": "10",
-        "unknown_entities": ""
+        "unknown_entities": "ANNOTATION_PLANE:1,DRAUGHTING_MODEL:1"
       },
       "kind": "none",
       "name": "DATA[0]",
@@ -51,6 +51,42 @@
       },
       "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
       "severity": "error"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "decode.opaque-record-preserved",
+          "kind": "record_not_typed",
+          "namespace": "step"
+        }
+      },
+      "count": 1,
+      "message": "preserved 1 ANNOTATION_PLANE instance(s) as named opaque STEP records",
+      "provenance": {
+        "format": "step",
+        "offset": 680,
+        "tag": "ANNOTATION_PLANE"
+      },
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "decode.opaque-record-preserved",
+          "kind": "record_not_typed",
+          "namespace": "step"
+        }
+      },
+      "count": 1,
+      "message": "preserved 1 DRAUGHTING_MODEL instance(s) as named opaque STEP records",
+      "provenance": {
+        "format": "step",
+        "offset": 735,
+        "tag": "DRAUGHTING_MODEL"
+      },
+      "severity": "warning"
     }
   ],
   "notes": [

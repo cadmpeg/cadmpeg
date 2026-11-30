@@ -3,9 +3,8 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::direct_edit::{SplitBodyTool, SplitFaceTool};
 use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, FaceSelection};
+use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
     Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
 };
@@ -92,6 +91,14 @@ pub(crate) fn definition<'a>(
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     plane: impl Fn(u32) -> Option<FeatureId>,
 ) -> Result<FeatureDefinition, NativeReason> {
+    noted(source, resolve, plane).map(|(definition, _)| definition)
+}
+
+pub(crate) fn noted<'a>(
+    source: &PmDcFeature,
+    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
+    plane: impl Fn(u32) -> Option<FeatureId>,
+) -> Result<(FeatureDefinition, super::operation::Operation), NativeReason> {
     if source.properties.marker() != 2 {
         return Err(NativeReason::Slots);
     }
@@ -111,12 +118,18 @@ pub(crate) fn definition<'a>(
         };
     let mode = enumeration(mode, 3).ok_or(NativeReason::Control(0))?;
     if mode == 1 {
-        return trim::definition(source, &resolve)
+        let operation = trim::definition(source, &resolve)
             .or_else(|| plane_trim::definition(source, &resolve, &plane))
-            .ok_or(NativeReason::Mode(1));
+            .ok_or(NativeReason::Mode(1))?;
+        let definition =
+            FeatureDefinition::Operation(operation.arena().ok_or(NativeReason::Mode(1))?);
+        return Ok((definition, operation));
     }
     if mode == 2 {
-        return face::definition(source, &resolve, &plane).ok_or(NativeReason::Mode(2));
+        let operation = face::definition(source, &resolve, &plane).ok_or(NativeReason::Mode(2))?;
+        let definition =
+            FeatureDefinition::Operation(operation.arena().ok_or(NativeReason::Mode(2))?);
+        return Ok((definition, operation));
     }
     if mode != SPLIT_SOLID {
         return Err(NativeReason::Mode(mode));
@@ -183,7 +196,7 @@ pub(crate) fn definition<'a>(
         return Err(NativeReason::Selection(9));
     }
     let tool = match enumeration(tool_kind, 4).ok_or(NativeReason::Control(3))? {
-        TOOL_WORK_PLANE if surface.index() == 0 => SplitBodyTool::Plane {
+        TOOL_WORK_PLANE if surface.index() == 0 => super::operation::SplitTool::Plane {
             plane: plane(work_plane.record_ordinal().ok_or(NativeReason::Tool)?)
                 .ok_or(NativeReason::Tool)?,
         },
@@ -192,15 +205,19 @@ pub(crate) fn definition<'a>(
             if surface == target {
                 return Err(NativeReason::Tool);
             }
-            SplitBodyTool::Faces(FaceSelection::Native(surface))
+            super::operation::SplitTool::Surface { native: surface }
         }
         _ => return Err(NativeReason::Tool),
     };
-    Ok(FeatureDefinition::Operation(FeatureOperation::SplitBody {
-        extend_tool: None,
-        targets: BodySelection::Native(target),
+    let operation = super::operation::Operation::SplitBody {
+        extend: None,
+        targets: super::maps::BodyOperand::one(target),
         tool,
-    }))
+    };
+    Ok((
+        FeatureDefinition::Operation(operation.arena().ok_or(NativeReason::Tool)?),
+        operation,
+    ))
 }
 
 pub(crate) fn output_slot(definition: &FeatureDefinition) -> usize {
@@ -247,7 +264,7 @@ pub(super) fn project(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
     let token = source.identity.segment_token.as_str();
-    let definition = match definition(
+    let (definition, operation) = match noted(
         source,
         |reference| super::resolve_property(token, reference, index),
         |ordinal| {
@@ -267,19 +284,8 @@ pub(super) fn project(
         }
     };
     let mut dependencies = DistinctMembers::default();
-    if let FeatureDefinition::Operation(
-        FeatureOperation::SplitBody {
-            tool: SplitBodyTool::Plane { plane },
-            ..
-        }
-        | FeatureOperation::SplitFace {
-            tool: SplitFaceTool::Plane { plane },
-            ..
-        }
-        | FeatureOperation::TrimBodiesAtPlane { plane, .. },
-    ) = &definition
-    {
-        dependencies.insert(plane.clone());
+    for plane in operation.plane_dependencies() {
+        dependencies.insert(plane);
     }
     let slot = output_slot(&definition);
     let result = if slot == 7 {
@@ -307,23 +313,24 @@ pub(super) fn project(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    if matches!(
-        &definition,
-        FeatureDefinition::Operation(FeatureOperation::SplitFace { .. })
-    ) {
+    if matches!(operation, super::operation::Operation::SplitFace { .. }) {
         losses.push(crate::loss::InventorLossCode::FeatureSplitFaceSelectionNative.note(
             "Retained Split target faces as a native collection with historical face selectors.",
         ));
     }
-    if matches!(
-        &definition,
-        FeatureDefinition::Operation(FeatureOperation::TrimBodies { .. })
-    ) {
+    if matches!(operation, super::operation::Operation::Trim { .. }) {
         losses.push(
             crate::loss::InventorLossCode::FeatureSplitTrimSideNative
                 .note("Retained the Split surface-trim kept side natively."),
         );
     }
+    let source_tag = match &operation {
+        super::operation::Operation::SplitFace { .. } => "split_face",
+        super::operation::Operation::Trim { .. }
+        | super::operation::Operation::TrimAtPlane { .. } => "trim_bodies",
+        _ => "split_body",
+    };
+    index.note_operation(&source.id(), operation);
     Some(Ok((
         Feature {
             product_definition: None,
@@ -333,19 +340,7 @@ pub(super) fn project(
             suppressed: None,
             dependencies,
             source_properties: super::boolean_properties(source, &[6], index),
-            source_tag: Some(
-                match &definition {
-                    FeatureDefinition::Operation(FeatureOperation::SplitFace { .. }) => {
-                        "split_face"
-                    }
-                    FeatureDefinition::Operation(
-                        FeatureOperation::TrimBodies { .. }
-                        | FeatureOperation::TrimBodiesAtPlane { .. },
-                    ) => "trim_bodies",
-                    _ => "split_body",
-                }
-                .into(),
-            ),
+            source_tag: Some(source_tag.into()),
             source_text: None,
             source_content: FeatureContent::default(),
             evaluation: FeatureEvaluation::from_definition(definition),

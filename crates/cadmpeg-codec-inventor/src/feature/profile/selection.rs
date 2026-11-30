@@ -33,7 +33,7 @@ impl ProfileIndex<'_> {
         token: &str,
         ordinal: u32,
         sketch: &Sketch,
-    ) -> Option<PlanarProfileRef> {
+    ) -> Option<crate::feature::maps::ProfileRead> {
         if self.incomplete_sketches.contains_key(&(token, ordinal)) {
             return None;
         }
@@ -68,7 +68,16 @@ impl ProfileIndex<'_> {
             sketch.id.clone(),
             vec![cadmpeg_ir::features::profiles::SketchProfileRegion::loops(0, Vec::new()).ok()?],
         )
-        .ok()
+        .ok()?;
+        Some(crate::feature::maps::ProfileRead::Regions {
+            sketch: sketch.id.clone(),
+            regions: vec![crate::feature::maps::RegionRead::Loops {
+                outer: curves.iter().map(|curve| curve.id().clone()).collect(),
+                holes: Vec::new(),
+                table_outer: 0,
+                table_holes: Vec::new(),
+            }],
+        })
     }
 
     fn wire(&self, token: &str, ordinal: u32) -> Option<(&PmDcKernelEntityLink, &ProfileWire)> {
@@ -121,7 +130,7 @@ impl ProfileIndex<'_> {
         sketch_ordinal: u32,
         sketch: &Sketch,
         ordinal: u32,
-    ) -> Option<(PlanarProfileRef, f64, i64)> {
+    ) -> Option<(crate::feature::maps::ProfileRead, f64, i64)> {
         let (link, wire) = self.wire(token, ordinal)?;
         let first = wire.edges.first()?.name?;
         if first.naming_type != i64::from(link.entity_type)

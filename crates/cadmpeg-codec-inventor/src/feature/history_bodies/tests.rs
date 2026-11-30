@@ -342,7 +342,14 @@ fn build_with_budget(
         *chain,
         crate::feature::history_states::StateIndex::default(),
     );
-    let built = build(&ctx, &carrier, &closed, records, features).expect("build");
+    let built = build(
+        &ctx,
+        &carrier,
+        &closed,
+        records,
+        crate::test_support::records::read(features).nodes,
+    )
+    .expect("build");
     assert!(ctx.resource_refusal().is_none());
     built
 }
@@ -535,7 +542,6 @@ fn a_base_reads_the_state_after_it() {
     let state = &built.states[&body.state.ordinal];
     let slot = &state.body_slots[&body.id];
     assert_eq!(state.geometry.bodies[0].id, *slot);
-    assert_eq!(original_body_slot(body).as_ref(), Some(slot));
 }
 
 #[test]

@@ -90,6 +90,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
         "ProceduralCurveDefinition",
+        "asm",
+        "ProceduralCurveDefinitionWire::Intersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::Intersection",
     ),
@@ -104,6 +110,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::TolerantIntersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
+        "fit_tolerance",
+        "ProceduralCurveDefinitionWire::SurfaceCurve",
     ),
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
@@ -218,6 +230,18 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "FaceSidedness",
         "containment",
         "FaceSidednessWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "font_family",
+        "TextStyleWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "height",
+        "TextStyleWire",
     ),
 ];
 

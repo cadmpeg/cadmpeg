@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::fmt::Write as _;
+
+use crate::loss::StepLossCode;
+use crate::test_support::exchange::decode_inline;
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::pmi::{
+    Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm,
+};
+use cadmpeg_ir::presentation::PresentationItem;
+
+/// A dimension #10 on aspect #7, a text literal #20, a plane #30, and a curve
+/// #41 that is a polyline of that plane.
+const MODEL: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#3=PRODUCT_DEFINITION_SHAPE('','',#9);
+#4=SHAPE_REPRESENTATION('',(#11),#2);
+#5=DIRECTION('',(0.,0.,1.));
+#6=DIRECTION('',(1.,0.,0.));
+#7=SHAPE_ASPECT('','',#3,.T.);
+#8=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#7,#4,#11);
+#9=UNRESOLVED_PRODUCT();
+#10=DIMENSIONAL_SIZE(#7,'diameter');
+#11=CARTESIAN_POINT('',(1.,0.,0.));
+#12=CARTESIAN_POINT('',(10.,20.,30.));
+#13=CARTESIAN_POINT('',(13.,24.,30.));
+#14=CARTESIAN_POINT('',(13.,24.,35.));
+#15=CARTESIAN_POINT('',(40.,24.,30.));
+#16=AXIS2_PLACEMENT_3D('',#12,#5,#6);
+#17=AXIS2_PLACEMENT_3D('',#13,#5,#6);
+#18=AXIS2_PLACEMENT_3D('',#14,#5,#6);
+#19=PRE_DEFINED_TEXT_FONT('');
+#20=TEXT_LITERAL('','dia 5',#17,'',.RIGHT.,#19);
+#21=ANNOTATION_TEXT_OCCURRENCE('',(),#20);
+#22=TEXT_LITERAL('','dia 6',#18,'',.RIGHT.,#23);
+#23=DRAUGHTING_PRE_DEFINED_TEXT_FONT('ISO 3098 type B');
+#24=ANNOTATION_TEXT_OCCURRENCE('',(),#22);
+#30=PLANE('',#16);
+#40=POLYLINE('',(#13,#15));
+#41=GEOMETRIC_CURVE_SET('',(#40));
+#42=ANNOTATION_CURVE_OCCURRENCE('',(),#41);
+";
+
+fn decode(records: &str) -> DecodeResult {
+    let result = decode_inline(&format!("{MODEL}{records}"));
+    let validation =
+        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("checks");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    result
+}
+
+fn annotation(result: &DecodeResult, id: u64) -> &PmiAnnotation {
+    let id = format!("step:presentation:pmi#{id}");
+    let mut annotations = result.ir().model.pmi.iter();
+    annotations
+        .find(|annotation| annotation.id.as_str() == id)
+        .expect("annotation")
+}
+
+fn presentation(result: &DecodeResult, id: u64) -> &Presentation {
+    match &annotation(result, id).definition {
+        PmiDefinition::Presentation(presentation) => presentation,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn presentations(result: &DecodeResult) -> usize {
+    let annotations = result.ir().model.pmi.iter();
+    annotations
+        .filter(|annotation| matches!(annotation.definition, PmiDefinition::Presentation(_)))
+        .count()
+}
+
+fn charged(result: &DecodeResult, code: StepLossCode) -> bool {
+    let mut losses = result.report().losses.iter();
+    losses.any(|loss| loss.code == code.kind())
+}
+
+fn opaque(result: &DecodeResult, id: u64) -> bool {
+    let records = result.ir().native_unknowns("step").expect("unknowns");
+    let suffix = format!("#{id}");
+    records
+        .iter()
+        .any(|record| record.id.as_str().ends_with(&suffix))
+}
+
+fn origin(placement: &Placement) -> ([f64; 3], Option<[f64; 2]>) {
+    match placement {
+        Placement::Plane { plane, at } => (
+            plane.affine_rows().map(|row| row[3]),
+            at.map(|at| *at.as_raw()),
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_callout_is_one_presentation_of_its_contents_and_of_what_it_is_linked_to() {
+    let result = decode(
+        "#50=DRAUGHTING_CALLOUT('size',(#21,#42));
+#51=ANNOTATION_PLANE('',(),#30,(#50));
+#52=DRAUGHTING_MODEL('',(#50,#51),#2);
+#53=DRAUGHTING_MODEL_ITEM_ASSOCIATION('','',#10,#52,#50);
+#54=DRAUGHTING_MODEL_ITEM_ASSOCIATION('','',#7,#52,#50);",
+    );
+    assert_eq!(presentations(&result), 2);
+    assert_eq!(annotation(&result, 50).name.as_deref(), Some("size"));
+    let callout = presentation(&result, 50);
+    assert_eq!(callout.text.as_deref(), Some("dia 5"));
+    assert_eq!(callout.text_style, None);
+    assert_eq!(callout.form, None);
+    assert_eq!(callout.semantics.len(), 1);
+    assert_eq!(callout.curves.len(), 1);
+    assert!(callout.curves[0].as_str().ends_with("#40"));
+    assert!(matches!(
+        &annotation(&result, 50).targets[..],
+        [target] if matches!(&target.entity, PmiTarget::Point { .. })
+    ));
+    assert_eq!(
+        origin(callout.placement.as_ref().expect("placement")),
+        ([10., 20., 30.], Some([3., 4.]))
+    );
+    for id in [20, 21, 41, 42, 50, 51, 52, 53, 54] {
+        assert!(!opaque(&result, id), "#{id}");
+    }
+}
+
+#[test]
+fn an_association_of_an_occurrence_belongs_to_the_callout_of_the_occurrence() {
+    let result = decode(
+        "#50=DRAUGHTING_CALLOUT('',(#21,#42));
+#52=DRAUGHTING_MODEL('',(#50),#2);
+#53=DRAUGHTING_MODEL_ITEM_ASSOCIATION('','',#10,#52,#42);",
+    );
+    assert_eq!(presentation(&result, 50).semantics.len(), 1);
+    assert_eq!(
+        origin(
+            presentation(&result, 50)
+                .placement
+                .as_ref()
+                .expect("placement")
+        ),
+        ([13., 24., 30.], None)
+    );
+}
+
+#[test]
+fn an_annotation_plane_lies_at_the_height_of_its_text() {
+    let result = decode(
+        "#50=ANNOTATION_PLANE('',(),#30,(#24));
+#51=DRAUGHTING_MODEL('',(#24,#50),#2);",
+    );
+    let note = presentation(&result, 24);
+    assert_eq!(
+        origin(note.placement.as_ref().expect("placement")),
+        ([10., 20., 35.], Some([3., 4.]))
+    );
+    let style = note.text_style.as_ref().expect("font");
+    assert_eq!(style.font_family.as_deref(), Some("ISO 3098 type B"));
+    assert_eq!(style.height, None);
+}
+
+#[test]
+fn an_annotation_plane_with_other_axes_does_not_place_its_text() {
+    let result = decode(
+        "#50=AXIS2_PLACEMENT_3D('',#12,#6,#5);
+#51=PLANE('',#50);
+#52=ANNOTATION_PLANE('',(),#51,(#24));
+#53=DRAUGHTING_MODEL('',(#24,#52),#2);",
+    );
+    let note = presentation(&result, 24);
+    assert_eq!(
+        origin(note.placement.as_ref().expect("placement")),
+        ([13., 24., 35.], None)
+    );
+}
+
+#[test]
+fn a_plane_name_that_the_presentation_does_not_hold_stays_with_its_record() {
+    let result = decode(
+        "#50=ANNOTATION_PLANE('A1',(),#30,(#24));
+#51=DRAUGHTING_MODEL('',(#24,#50),#2);",
+    );
+    assert!(presentation(&result, 24).placement.is_some());
+    assert!(opaque(&result, 50));
+}
+
+#[test]
+fn several_texts_of_a_callout_stay_apart() {
+    let result = decode(
+        "#50=DRAUGHTING_CALLOUT('',(#21,#24,#42));
+#52=DRAUGHTING_MODEL('',(#50),#2);
+#53=DRAUGHTING_MODEL_ITEM_ASSOCIATION('','',#10,#52,#50);",
+    );
+    assert!(charged(&result, StepLossCode::CalloutTextApart));
+    assert_eq!(presentations(&result), 3);
+    assert_eq!(presentation(&result, 50).text, None);
+    assert_eq!(presentation(&result, 50).curves.len(), 1);
+    for (id, text) in [(21, "dia 5"), (24, "dia 6")] {
+        assert_eq!(presentation(&result, id).text.as_deref(), Some(text));
+    }
+    for id in [50, 21, 24] {
+        assert_eq!(presentation(&result, id).semantics.len(), 1);
+    }
+}
+
+#[test]
+fn a_callout_subtype_gives_the_form() {
+    let result = decode(
+        "#50=LEADER_CURVE('',(),#40);
+#51=LEADER_DIRECTED_CALLOUT('',(#21,#50));
+#52=ANNOTATION_PLANE('',(),#30,(#51));
+#53=DRAUGHTING_MODEL('',(#51,#52,#54),#2);
+#54=LINEAR_DIMENSION('',(#42));",
+    );
+    let leader = presentation(&result, 51);
+    let Some(PresentationForm::Leader { path }) = &leader.form else {
+        panic!("{:?}", leader.form)
+    };
+    let path = path.iter().map(|point| *point.as_raw()).collect::<Vec<_>>();
+    assert_eq!(path, [[3., 4.], [30., 4.]]);
+    assert!(leader.curves.is_empty());
+    let dimension = presentation(&result, 54);
+    assert!(matches!(
+        dimension.form,
+        Some(PresentationForm::Dimension(_))
+    ));
+    assert_eq!(dimension.curves.len(), 1);
+}
+
+#[test]
+fn a_leader_out_of_the_plane_stays_a_curve() {
+    let result = decode(
+        "#50=POLYLINE('',(#13,#14));
+#51=LEADER_CURVE('',(),#50);
+#52=LEADER_DIRECTED_CALLOUT('',(#21,#51));
+#53=ANNOTATION_PLANE('',(),#30,(#52));
+#54=DRAUGHTING_MODEL('',(#52,#53),#2);",
+    );
+    let leader = presentation(&result, 52);
+    assert_eq!(
+        leader.form,
+        Some(PresentationForm::Leader { path: Vec::new() })
+    );
+    assert_eq!(leader.curves.len(), 1);
+    assert!(charged(&result, StepLossCode::PmiLeaderPathUnplaced));
+}
+
+#[test]
+fn a_callout_is_hidden_where_all_its_occurrences_are() {
+    let hidden = decode(
+        "#50=DRAUGHTING_CALLOUT('',(#21,#42));
+#51=INVISIBILITY((#21,#42));",
+    );
+    assert_eq!(annotation(&hidden, 50).visible, Some(false));
+    let mixed = decode(
+        "#50=DRAUGHTING_CALLOUT('',(#21,#42));
+#51=INVISIBILITY((#42));",
+    );
+    assert_eq!(annotation(&mixed, 50).visible, None);
+    assert!(charged(&mixed, StepLossCode::CalloutVisibilityMixed));
+}
+
+#[test]
+fn a_layer_lists_the_callout_of_its_occurrences_once() {
+    let result = decode(
+        "#50=DRAUGHTING_CALLOUT('',(#21,#42));
+#51=PRESENTATION_LAYER_ASSIGNMENT('notes','',(#21,#42));",
+    );
+    let layers = &result.ir().model.presentation_layers;
+    let items = layers[0].items.iter().collect::<Vec<_>>();
+    assert!(matches!(
+        &items[..],
+        [item] if matches!(
+            &item.entity,
+            PresentationItem::Pmi { annotation } if annotation.as_str().ends_with("#50")
+        )
+    ));
+}
+
+#[test]
+fn a_mapped_text_is_placed_by_its_target() {
+    let result = decode(
+        "#50=AXIS2_PLACEMENT_3D('',#11,#5,#6);
+#51=TEXT_STRING_REPRESENTATION('',(#20),#2);
+#52=REPRESENTATION_MAP(#16,#51);
+#53=ANNOTATION_TEXT('',#52,#50);
+#54=ANNOTATION_TEXT_OCCURRENCE('',(),#53);",
+    );
+    let note = presentation(&result, 54);
+    assert_eq!(note.text.as_deref(), Some("dia 5"));
+    assert_eq!(
+        origin(note.placement.as_ref().expect("placement")),
+        ([4., 4., 0.], None)
+    );
+}
+
+#[test]
+fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
+    let sheet = "#50=CARTESIAN_POINT('',(30.,40.));
+#51=DIRECTION('',(0.,1.));
+#52=AXIS2_PLACEMENT_2D('',#50,#51);
+#53=TEXT_LITERAL('','rev A',#52,'',.RIGHT.,#19);
+#54=ANNOTATION_TEXT_OCCURRENCE('',(),#53);
+#55=(GEOMETRIC_REPRESENTATION_CONTEXT(2) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('sheet','2D'));
+#56=CARTESIAN_POINT('',(10.,10.));
+#57=AXIS2_PLACEMENT_2D('',#56,$);
+#58=PLANAR_BOX('',200.,100.,#57);
+#59=PRESENTATION_SIZE(#60,#58);
+";
+    let placed = decode(&format!(
+        "{sheet}#60=DRAWING_SHEET_REVISION('sheet',(#54),#55,'A');"
+    ));
+    let Some(Placement::Drawing { at, rotation, .. }) = &presentation(&placed, 54).placement else {
+        panic!("{:?}", presentation(&placed, 54).placement)
+    };
+    assert_eq!(at.map(|at| *at.as_raw()), Some([20., 30.]));
+    assert_eq!(
+        rotation.map(cadmpeg_ir::scalar::Angle::get),
+        Some(std::f64::consts::FRAC_PI_2)
+    );
+    // A size of one usage of the sheet gives the sheet the same corner.
+    let used = decode(&format!(
+        "{}#60=DRAWING_SHEET_REVISION('sheet',(#54),#55,'A');
+#61=DRAWING_DEFINITION('D','');
+#62=DRAWING_REVISION('A',#61,$);
+#63=DRAWING_SHEET_REVISION_USAGE(#60,#62,'1');",
+        sheet.replace("PRESENTATION_SIZE(#60,", "PRESENTATION_SIZE(#63,")
+    ));
+    assert_eq!(
+        presentation(&used, 54).placement,
+        presentation(&placed, 54).placement
+    );
+    let unlisted = decode(&format!(
+        "{sheet}#60=DRAWING_SHEET_REVISION('sheet',(),#55,'A');"
+    ));
+    assert_eq!(presentation(&unlisted, 54).placement, None);
+    assert!(charged(&unlisted, StepLossCode::PmiDrawingFrameUnstated));
+}
+
+#[test]
+fn a_text_alignment_that_is_not_the_usual_one_is_charged() {
+    let aligned = |alignment: &str, path: &str| {
+        let result = decode(&format!(
+            "#50=TEXT_LITERAL('','dia 7',#17,'{alignment}',.{path}.,#19);
+#51=ANNOTATION_TEXT_OCCURRENCE('',(),#50);"
+        ));
+        charged(&result, StepLossCode::PmiPresentationElementOmitted)
+    };
+    assert!(!aligned("baseline left", "RIGHT"));
+    assert!(aligned("baseline centre", "RIGHT"));
+    assert!(aligned("baseline left", "UP"));
+}
+
+#[test]
+fn a_plane_turned_from_the_text_is_not_read() {
+    let result = decode(
+        "#50=DIRECTION('',(0.,1.,0.));
+#51=AXIS2_PLACEMENT_3D('',#13,#6,#50);
+#52=PLANE('',#51);
+#53=ANNOTATION_PLANE('',(),#52,(#21));",
+    );
+    let placement = presentation(&result, 21).placement.as_ref();
+    assert_eq!(
+        origin(placement.expect("placement")),
+        ([13., 24., 30.], None)
+    );
+    assert!(opaque(&result, 53));
+}
+
+fn losses_of(result: &DecodeResult, code: StepLossCode) -> Vec<&str> {
+    let losses = result.report().losses.iter();
+    losses
+        .filter(|loss| loss.code == code.kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
+fn the_strokes_of_a_tessellated_occurrence_are_placed_curves_of_its_presentation() {
+    let result = decode(
+        "#50=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(2.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2),(2,3)));
+#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
+#53=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
+#54=DRAUGHTING_CALLOUT('n',(#53));",
+    );
+    let curves = &presentation(&result, 54).curves;
+    assert_eq!(curves.len(), 2);
+    let starts = curves.iter().map(|id| {
+        let mut rows = result.ir().geometry.curves.iter();
+        let curve = rows.find(|curve| curve.id == *id).expect("curve");
+        match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)) => {
+                let point = polyline.points().next().expect("point").get();
+                [point.x, point.y, point.z]
+            }
+            other => panic!("{other:?}"),
+        }
+    });
+    assert_eq!(
+        starts.collect::<Vec<_>>(),
+        [[10., 20., 30.], [11., 20., 30.]]
+    );
+    assert!(!opaque(&result, 53));
+    assert!(losses_of(&result, StepLossCode::PmiPresentationElementOmitted).is_empty());
+}
+
+#[test]
+fn strokes_at_two_placements_belong_to_no_presentation() {
+    let result = decode(
+        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
+#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
+#53=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#17) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
+#54=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
+#55=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#53);",
+    );
+    assert!(presentation(&result, 54).curves.is_empty());
+    assert!(presentation(&result, 55).curves.is_empty());
+    assert!(charged(
+        &result,
+        StepLossCode::TessellationPlacementAmbiguous
+    ));
+    assert!(opaque(&result, 54));
+}
+
+#[test]
+fn strokes_at_two_placements_have_one_loss() {
+    let result = decode(
+        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
+#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
+#53=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
+#54=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#51);",
+    );
+    assert!(presentation(&result, 53).curves.is_empty());
+    assert!(presentation(&result, 54).curves.is_empty());
+    let ambiguous = losses_of(&result, StepLossCode::TessellationPlacementAmbiguous);
+    assert_eq!(ambiguous.len(), 1, "{ambiguous:?}");
+    assert!(losses_of(&result, StepLossCode::PmiPresentationElementOmitted).is_empty());
+}
+
+#[test]
+fn a_shared_set_of_strokes_is_followed_once() {
+    let mut records = String::from(
+        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#100=TESSELLATED_CURVE_SET('',#50,((1,2)));\n",
+    );
+    for id in 101..=140 {
+        let below = id - 1;
+        writeln!(
+            records,
+            "#{id}=TESSELLATED_GEOMETRIC_SET('',(#{below},#{below}));"
+        )
+        .expect("write set");
+    }
+    records.push_str("#150=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#140);");
+    let result = decode(&records);
+    assert_eq!(presentation(&result, 150).curves.len(), 1);
+    assert!(!opaque(&result, 150));
+}
+
+#[test]
+fn a_set_of_strokes_that_lists_itself_is_followed_once() {
+    let result = decode(
+        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
+#52=TESSELLATED_GEOMETRIC_SET('',(#51,#52));
+#53=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);",
+    );
+    assert_eq!(presentation(&result, 53).curves.len(), 1);
+}
+
+#[test]
+fn each_unheld_fact_of_an_occurrence_is_charged() {
+    let result = decode(
+        "#50=ANNOTATION_FILL_AREA('',(#40));
+#51=ANNOTATION_FILL_AREA_OCCURRENCE('other',(),#50,#12);
+#52=DRAUGHTING_CALLOUT('t',(#42,#51));",
+    );
+    let omitted = losses_of(&result, StepLossCode::PmiPresentationElementOmitted);
+    for fact in ["fills an area", "is named \"other\""] {
+        assert!(
+            omitted
+                .iter()
+                .any(|loss| loss.contains("#51") && loss.contains(fact)),
+            "{omitted:?}"
+        );
+    }
+}
+
+#[test]
+fn a_terminator_does_not_place_the_presentation_of_its_curve() {
+    let result = decode(
+        "#50=LEADER_CURVE('',(),#40);
+#51=SYMBOL_TARGET('',#16,1.,1.);
+#52=PRE_DEFINED_TERMINATOR_SYMBOL('filled arrow');
+#53=DEFINED_SYMBOL('',#52,#51);
+#54=LEADER_TERMINATOR('',(),#53,#50);
+#55=LEADER_DIRECTED_CALLOUT('',(#50,#54,#42));",
+    );
+    assert_eq!(presentation(&result, 55).placement, None);
+}
+
+#[test]
+fn a_placeholder_does_not_show_a_hidden_callout() {
+    let result = decode(
+        "#50=GEOMETRIC_SET('',(#16));
+#51=ANNOTATION_PLACEHOLDER_OCCURRENCE('',(),#50,.ANNOTATION_TEXT.,1.);
+#52=DRAUGHTING_CALLOUT('',(#42,#51));
+#53=INVISIBILITY((#42));",
+    );
+    assert_eq!(annotation(&result, 52).visible, Some(false));
+    assert!(!charged(&result, StepLossCode::CalloutVisibilityMixed));
+}
+
+#[test]
+fn each_record_with_a_statement_that_no_member_holds_is_charged() {
+    let result = decode(
+        "#50=GEOMETRIC_CURVE_SET('linear dimension',(#40));
+#51=ANNOTATION_CURVE_OCCURRENCE('occurrence',(),#50);
+#52=DRAUGHTING_CALLOUT('callout',(#51));
+#53=ANNOTATION_FILL_AREA('',(#40));
+#54=ANNOTATION_FILL_AREA_OCCURRENCE('',(),#53,#13);
+#55=AXIS2_PLACEMENT_3D('',#12,#6,#5);
+#56=PLANE('',#55);
+#57=ANNOTATION_PLANE('',(),#56,(#21));",
+    );
+    assert_eq!(presentation(&result, 54).curves.len(), 1);
+    let losses = losses_of(&result, StepLossCode::PmiPresentationElementOmitted);
+    for id in ["#50", "#51", "#54", "#57"] {
+        assert!(
+            losses.iter().any(|loss| loss.contains(&format!(" {id} "))),
+            "{id}: {losses:#?}"
+        );
+    }
+    assert_eq!(losses.len(), 4, "{losses:#?}");
+}
+
+#[test]
+fn the_text_of_a_symbol_is_the_text_of_its_presentation() {
+    let result = decode(
+        "#50=SYMBOL_REPRESENTATION('',(#20,#16),#2);
+#51=SYMBOL_REPRESENTATION_MAP(#16,#50);
+#52=SYMBOL_TARGET('',#18,1.,1.);
+#53=ANNOTATION_SYMBOL('',#51,#52);
+#54=ANNOTATION_SYMBOL_OCCURRENCE('',(),#53);",
+    );
+    let symbol = presentation(&result, 54);
+    assert_eq!(symbol.text.as_deref(), Some("dia 5"));
+    assert_eq!(symbol.form, Some(PresentationForm::Symbol));
+    assert_eq!(
+        origin(symbol.placement.as_ref().expect("placement")),
+        ([13., 24., 35.], None)
+    );
+}

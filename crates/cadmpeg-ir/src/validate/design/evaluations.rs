@@ -791,7 +791,7 @@ fn check_stored_features(index: &DesignRecords<'_>, findings: &mut Vec<Finding>)
                 Some(
                     Meshed::Body { .. }
                     | Meshed::Display { .. }
-                    | Meshed::Pmi { .. }
+                    | Meshed::Presentation { .. }
                     | Meshed::Unresolved,
                 ) => super::error(
                     findings,

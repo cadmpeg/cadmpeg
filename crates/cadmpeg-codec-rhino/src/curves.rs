@@ -115,6 +115,8 @@ pub(crate) struct PointCloud {
     pub(crate) points: Vec<FinitePoint3>,
     /// Whether a unit conversion was applied.
     pub(crate) scaled: bool,
+    /// Whether the record stores normals, colors, or values of its points.
+    pub(crate) has_channels: bool,
     /// Repairs applied to optional channels that do not match the point count.
     pub(crate) warnings: Diagnostics,
 }
@@ -166,6 +168,7 @@ impl DecodedCurve {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn reported_geometry(&self) -> &CurveGeometry {
         match self {
             Self::Leaf { geometry, .. } => geometry,
@@ -174,6 +177,7 @@ impl DecodedCurve {
     }
 }
 
+#[cfg(test)]
 static UNKNOWN_REPORTED_CURVE: CurveGeometry =
     CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
 
@@ -1778,6 +1782,7 @@ fn read_cloud(
     bbox(reader)?;
     reader.i32()?;
     let mut warnings = Diagnostics::new();
+    let mut has_channels = false;
     if minor >= 1 {
         let normal_count = crate::wire::element_count(reader, 24)?;
         if normal_count != 0 && normal_count != point_count {
@@ -1790,6 +1795,7 @@ fn read_cloud(
             crate::settings::vector(reader)?;
         }
         let color_count = crate::wire::element_count(reader, 4)?;
+        has_channels = normal_count != 0 || color_count != 0;
         for _ in 0..color_count {
             reader.take(4)?;
         }
@@ -1802,6 +1808,7 @@ fn read_cloud(
     }
     if minor >= 2 {
         let value_count = crate::wire::element_count(reader, 8)?;
+        has_channels |= value_count != 0;
         for _ in 0..value_count {
             let value_offset = reader.position();
             let value = reader.f64()?;
@@ -1826,6 +1833,7 @@ fn read_cloud(
     Ok(PointCloud {
         points,
         scaled: scale != MillimeterScale::IDENTITY,
+        has_channels,
         warnings,
     })
 }

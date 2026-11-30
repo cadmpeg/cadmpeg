@@ -1,45 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 design layer of a Creo model: its scope, its regeneration timeline,
-//! one feature per model feature, its parameters, and its sketches.
+//! one feature per feature record, its parameters, and its sketches.
 //!
-//! The projection reads the records the decoder has already built and leaves
-//! them unchanged. A model whose feature list the decoder does not read
-//! states no design records: whether its bodies belong to members minted for
-//! them is under review (interim, errata A1).
+//! The projection reads the feature, section and parameter records of the
+//! decoder. A model whose feature list the decoder does not read states no
+//! design records: whether its bodies belong to members minted for them is
+//! under review (interim, errata A1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{
-    Feature as LegacyFeature, FeatureDefinition as LegacyDefinition, FeatureId,
-    FeatureOperation as LegacyOperation, SketchFeatureBinding, UnresolvedFamily,
-};
+use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, IdentityNamespace, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchId;
+use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::Operation;
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::decode::uniqueness::exactly_one;
 use crate::legacy::PrincipalUnitSystem;
+use crate::loss::CreoLossCode;
 
 mod names;
 mod operations;
+mod options;
 mod parameters;
 mod sketches;
 
 const TIMELINE: IdentityNamespace = cadmpeg_ir::identity_namespace!("creo", "model", "timeline");
+const SECTIONS: IdentityNamespace = cadmpeg_ir::identity_namespace!("creo", "model", "sections");
 
 /// States the design scope of the model's root definition, its timeline,
 /// its features, its parameters, and its sketches, where the decoder reads a
@@ -52,32 +53,106 @@ pub(super) fn project(
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    if ir.model.features.is_empty() {
+    let timeline = carriers
+        .features()
+        .iter()
+        .filter(|record| !matches!(record.operation, Operation::Section(_)))
+        .collect::<Vec<_>>();
+    if carriers.features().is_empty() {
         return Ok(());
     }
-    let definition = definition.clone();
     let length_unit = scan
         .framing
         .principal_unit
         .and_then(PrincipalUnitSystem::length_unit)
         .unwrap_or(UnitSymbol::Mm);
+    let owners = sketches::Owners::new(scan, &timeline, carriers.sections())?;
+    let names = names::Names::new(scan, timeline.iter().map(|record| &record.id));
     parameters::project(
         ctx,
         ir,
         carriers.parameters(),
+        &owners,
         length_unit,
-        &definition,
+        definition,
         losses,
     )?;
-    let sketches = sketches::project(ctx, scan, carriers.sections(), ir)?;
+    sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
     parameters::omit_measured_display(ir);
-    let names = names::Names::new(scan, regeneration_order(ir).map(|feature| &feature.id));
-    project_timeline(ctx, ir, &definition, &sketches, &names)?;
+    project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
+    note_later_parents(&timeline, &owners, &names, losses);
     ir.design.names = names.table(ctx, ir)?;
-    names.restate_results(ir);
-    ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
-    ir.design.containers.sort_by(|a, b| a.id().cmp(b.id()));
+    names.restate_results(carriers.results(), ir);
     Ok(())
+}
+
+/// Marks what the projection infers: the Boolean of a sweep whose effect the
+/// decoder infers, and the order of a timeline that lists a feature without a
+/// stored operation beside another feature.
+pub(super) fn mark_inferred(
+    scan: &ContainerScan,
+    carriers: &SourceUnitCarriers,
+    ir: &CadIr,
+    annotations: &mut AnnotationBuilder,
+) -> Result<(), CodecError> {
+    const BOOLEAN: &str = "definition.operation.value.output.boolean";
+    const ORDER: &str = "value.members";
+
+    let inferred = carriers
+        .features()
+        .iter()
+        .filter(|record| match &record.operation {
+            Operation::Extrude(extrude) => extrude.effect.is_inferred(),
+            Operation::Revolve(revolve) => revolve.effect.is_inferred(),
+            _ => false,
+        })
+        .map(|record| &record.id)
+        .collect::<BTreeSet<_>>();
+    for feature in &ir.design.features {
+        if inferred.contains(&feature.id) {
+            annotations.field_exactness(&feature.id, BOOLEAN, Exactness::Inferred)?;
+        }
+    }
+    let operations = scan
+        .features
+        .operations
+        .iter()
+        .map(|operation| operation.feature_id)
+        .collect::<BTreeSet<_>>();
+    let stored = |member: &Member| match member {
+        Member::Feature(feature) => {
+            crate::identity::numbered_identity(feature.as_str(), names::FEATURE)
+                .is_some_and(|key| operations.contains(&key))
+        }
+        Member::Container(_) => false,
+    };
+    for container in &ir.design.containers {
+        let Container::Ordered { id, members, .. } = container else {
+            continue;
+        };
+        if members.len() > 1 && !members.iter().all(stored) {
+            annotations.field_exactness(id, ORDER, Exactness::Inferred)?;
+        }
+    }
+    Ok(())
+}
+
+/// A stored order that puts a feature before one it builds on is kept, and the
+/// dependency is not stated.
+fn note_later_parents(
+    timeline: &[&FeatureRecord],
+    owners: &sketches::Owners<'_>,
+    names: &names::Names,
+    losses: &mut Vec<LossNote>,
+) {
+    for record in timeline {
+        for parent in options::parents(record, names, owners).after {
+            losses.push(CreoLossCode::FeatureParentAfterFeature.note(format!(
+                "feature {} builds on {parent}, which the stored order puts after it",
+                record.id
+            )));
+        }
+    }
 }
 
 /// The kind of the model the archive's version line declares.
@@ -138,295 +213,133 @@ fn definition_bodies(ir: &CadIr, definition: &ProductDefinitionId) -> Vec<BodyId
         .collect()
 }
 
-/// The model features in regeneration order.
-fn regeneration_order(ir: &CadIr) -> impl Iterator<Item = &LegacyFeature> {
-    let mut ordered = ir.model.features.iter().collect::<Vec<_>>();
-    ordered.sort_by(|a, b| (a.ordinal, &a.id).cmp(&(b.ordinal, &b.id)));
-    ordered.into_iter()
-}
-
-/// One ordered timeline holding every model feature in regeneration order.
-/// The decoder reads no insert position (part 11, entry B.94), so the
-/// rollback of a timeline with members is unstated and the current geometry
-/// is its current state at `After(Container(timeline))` (§5.3). A timeline
-/// with no member has no member to stand before: it is built through its end,
-/// and its current state is at its start.
-fn project_timeline(
+/// The scope of the model: one ordered timeline with the features its rows
+/// list, in their order, and one group with the sections no feature lists.
+/// The decoder reads no insert position (part 11, entry B.94), so the rollback
+/// is unstated and the current geometry is the timeline's current state at
+/// `After(Container(timeline))` (§5.3). A scope with no timeline has no current
+/// state (§5.2).
+fn project_scope(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     definition: &ProductDefinitionId,
-    sketches: &BTreeMap<SketchId, FeatureId>,
+    timeline: &[&FeatureRecord],
+    owners: &sketches::Owners<'_>,
     names: &names::Names,
 ) -> Result<(), CodecError> {
-    let ordered = regeneration_order(ir).collect::<Vec<_>>();
-    let timeline = crate::identity::compose_checked::<ContainerId>(&TIMELINE, "root")?;
-    let members = ordered
-        .iter()
-        .map(|feature| Member::Feature(feature.id.clone()))
-        .collect::<Vec<_>>();
-    let (rollback, at) = if members.is_empty() {
-        (Some(Rollback::End), Position::Start(timeline.clone()))
-    } else {
-        (None, Position::After(Member::Container(timeline.clone())))
-    };
-    let stated = operations::Stated::new(&ir.design.sketches, names);
-    let mut features = Vec::new();
-    for feature in &ordered {
-        ctx.charge_entities(1, "project Creo v11 feature")?;
-        features.push(project_feature(feature, sketches, &stated)?);
-    }
-    ctx.charge_entities(1, "project Creo v11 timeline")?;
     ctx.charge_entities(1, "project Creo v11 scope")?;
-    let current = CurrentState {
-        at,
-        bodies: definition_bodies(ir, definition),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    };
-    ir.design.features.extend(features);
-    ir.design.containers.push(Container::Ordered {
-        id: timeline.clone(),
-        kind: OrderedKind::Timeline,
-        members,
-        folders: Vec::new(),
-        rollback,
-        placement: None,
-    });
-    ir.design.scopes.push(DesignScope {
+    let mut scope = DesignScope {
         definition: definition.clone(),
-        roots: vec![timeline],
+        roots: Vec::new(),
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
-        current: vec![current],
-        unproduced: BTreeSet::default(),
+        current: Vec::new(),
+        unproduced: BTreeSet::new(),
         unstated: None,
-    });
+    };
+    let bodies = definition_bodies(ir, definition);
+    let stated = operations::Stated::new(&ir.design.sketches, owners, names);
+    let mut features = Vec::new();
+    for record in timeline {
+        ctx.charge_entities(1, "project Creo v11 feature")?;
+        features.push(project_feature(record, &stated)?);
+    }
+    if timeline.is_empty() {
+        scope.unproduced.extend(bodies);
+    } else {
+        let id = crate::identity::compose_checked::<ContainerId>(&TIMELINE, "root")?;
+        ctx.charge_entities(1, "project Creo v11 timeline")?;
+        scope.current.push(CurrentState {
+            at: Position::After(Member::Container(id.clone())),
+            bodies,
+            poses: BTreeMap::new(),
+            status: EvaluationStatus::Current,
+            native_ref: None,
+        });
+        scope.roots.push(id.clone());
+        ir.design.containers.push(Container::Ordered {
+            id,
+            kind: OrderedKind::Timeline,
+            members: timeline
+                .iter()
+                .map(|record| Member::Feature(record.id.clone()))
+                .collect(),
+            folders: Vec::new(),
+            rollback: None,
+            placement: None,
+        });
+    }
+    let mut members = BTreeSet::new();
+    for (section, owner) in owners.outside() {
+        ctx.charge_entities(1, "project Creo v11 feature")?;
+        members.insert(Member::Feature(owner.clone()));
+        features.push(feature(
+            owner.clone(),
+            FeatureOperation::Sketch(section.id.clone()),
+            section.native_ref.clone(),
+        ));
+    }
+    if !members.is_empty() {
+        let id = crate::identity::compose_checked::<ContainerId>(&SECTIONS, "root")?;
+        ctx.charge_entities(1, "project Creo v11 section group")?;
+        scope.roots.push(id.clone());
+        ir.design.containers.push(Container::Unordered {
+            id,
+            kind: UnorderedKind::Group,
+            members,
+        });
+    }
+    ir.design.features.extend(features);
+    ir.design.scopes.push(scope);
     Ok(())
 }
 
-/// The v11 feature of one model feature. The decoder does not read Creo's
-/// suppression state, so `suppressed` is unstated.
-fn project_feature(
-    feature: &LegacyFeature,
-    sketches: &BTreeMap<SketchId, FeatureId>,
-    stated: &operations::Stated<'_>,
-) -> Result<Feature, CodecError> {
-    let (operation, refine) = match feature.evaluation.definition() {
-        LegacyDefinition::Operation(operation) => (operation, None),
-        LegacyDefinition::PostProcess {
-            operation, refine, ..
-        } => (operation, Some(*refine)),
-    };
-    Ok(Feature {
+/// The decoder does not read Creo's suppression state, so `suppressed` is
+/// unstated.
+fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String>) -> Feature {
+    Feature {
         unstated: None,
-        id: feature.id.clone(),
-        name: feature.name.clone(),
+        id,
+        name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: match operations::typed(operation, &feature.id, stated) {
-                Some(typed) => typed,
-                None => self::operation(operation, &feature.id, sketches)?,
-            },
+            operation,
             assembly: None,
-            refine,
+            refine: None,
             fuzzy_tolerance: None,
         },
         placement: None,
         component: None,
-        native_ref: feature.native_ref.clone(),
-    })
-}
-
-fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("creo"), kind)
-            .ok_or_else(|| CodecError::malformed("Creo v11 operation kind is blank"))?,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })
-}
-
-/// The family of the operation of `feature`. A sketch feature states the one
-/// sketch it owns; every other operation keeps its family and no
-/// operands in this projection, and an operation the decoder keeps native
-/// stays native under its Creo kind.
-fn operation(
-    operation: &LegacyOperation,
-    feature: &FeatureId,
-    sketches: &BTreeMap<SketchId, FeatureId>,
-) -> Result<FeatureOperation, CodecError> {
-    if let LegacyOperation::Sketch {
-        sketch: SketchFeatureBinding::Planar(_),
-        ..
-    } = operation
-    {
-        let owned = sketches.iter().filter(|(_, owner)| *owner == feature);
-        if let Some((sketch, _)) = exactly_one(owned) {
-            return Ok(FeatureOperation::Sketch(sketch.clone()));
-        }
+        driven_by: None,
+        native_ref,
     }
-    let family = match operation {
-        LegacyOperation::TreeNode { .. } => return native("tree_node"),
-        LegacyOperation::BaseFeature { .. } => return native("base_feature"),
-        LegacyOperation::MeshImport { .. }
-        | LegacyOperation::MeshGenerateFaceGroups { .. }
-        | LegacyOperation::MeshCombineFaceGroups { .. }
-        | LegacyOperation::MeshSection { .. }
-        | LegacyOperation::MeshModify { .. }
-        | LegacyOperation::MeshConvert(..) => OperationFamily::Mesh,
-        LegacyOperation::InsertBodies { .. } => return native("insert_bodies"),
-        LegacyOperation::InsertComponent { .. } => OperationFamily::Place,
-        LegacyOperation::InsertComponents { .. } => OperationFamily::PlaceSet,
-        LegacyOperation::ComponentTransfer { .. } => return native("component_transfer"),
-        LegacyOperation::CapturedComponentPositions { .. } => {
-            return native("captured_component_positions")
-        }
-        LegacyOperation::AssemblyJoint { .. } => OperationFamily::Joint,
-        LegacyOperation::Form(..) => OperationFamily::Form,
-        LegacyOperation::CosmeticThread { .. } => OperationFamily::Thread,
-        LegacyOperation::ReferenceImage { .. } => return native("reference_image"),
-        LegacyOperation::Decal { .. } => OperationFamily::Decal,
-        LegacyOperation::DatumPrincipalPlane { .. }
-        | LegacyOperation::DatumPlane { .. }
-        | LegacyOperation::DatumThreePointPlane { .. }
-        | LegacyOperation::DatumOffsetPlane { .. }
-        | LegacyOperation::DatumAxis { .. }
-        | LegacyOperation::DatumPoint { .. }
-        | LegacyOperation::PointGeometry { .. }
-        | LegacyOperation::DatumCoordinateSystem { .. } => OperationFamily::Datum,
-        LegacyOperation::LineSegment { .. }
-        | LegacyOperation::CircularArc { .. }
-        | LegacyOperation::EllipticArc { .. }
-        | LegacyOperation::Polyline { .. }
-        | LegacyOperation::RegularPolygonCurve { .. }
-        | LegacyOperation::EquationCurve { .. }
-        | LegacyOperation::ProjectedCurve { .. }
-        | LegacyOperation::ProjectOnSurface { .. }
-        | LegacyOperation::CompositeCurve { .. }
-        | LegacyOperation::Helix { .. }
-        | LegacyOperation::HelixNativeAxis { .. }
-        | LegacyOperation::SectionShape { .. } => OperationFamily::Curve,
-        LegacyOperation::PlanarPatch { .. }
-        | LegacyOperation::FaceFromShapes { .. }
-        | LegacyOperation::FilledSurface { .. } => OperationFamily::Patch,
-        LegacyOperation::Block { .. }
-        | LegacyOperation::Sphere { .. }
-        | LegacyOperation::Torus { .. }
-        | LegacyOperation::Primitive { .. } => OperationFamily::Primitive,
-        LegacyOperation::Coil { .. } | LegacyOperation::HelicalSweep { .. } => {
-            OperationFamily::HelicalSweep
-        }
-        LegacyOperation::Wrap { .. } => return native("wrap"),
-        LegacyOperation::Sketch { .. }
-        | LegacyOperation::SketchBlockDefinition { .. }
-        | LegacyOperation::SketchBlockInstance { .. } => OperationFamily::Sketch,
-        LegacyOperation::SpatialSketch { .. } => OperationFamily::SpatialSketch,
-        LegacyOperation::StoredGeometry { .. } => return native("stored_geometry"),
-        LegacyOperation::ExtractBody { .. } => OperationFamily::Extract,
-        LegacyOperation::DerivedGeometry { .. } => return native("derived_geometry"),
-        LegacyOperation::ImportedGeometry { .. } => return native("imported_geometry"),
-        LegacyOperation::Extrude { .. } => OperationFamily::Extrude,
-        LegacyOperation::Revolve { .. } => OperationFamily::Revolve,
-        LegacyOperation::Sweep { .. } => OperationFamily::Sweep,
-        LegacyOperation::Loft { .. } => OperationFamily::Loft,
-        LegacyOperation::Binder { .. } => return native("binder"),
-        LegacyOperation::Rib { .. } => OperationFamily::Rib,
-        LegacyOperation::SheetMetalBaseFlange { .. }
-        | LegacyOperation::SheetMetalAttachedPlate { .. }
-        | LegacyOperation::SheetMetalBend { .. }
-        | LegacyOperation::SheetMetalContourFlange { .. }
-        | LegacyOperation::SheetMetalUnfold { .. }
-        | LegacyOperation::SheetMetalRefold { .. }
-        | LegacyOperation::SheetMetalBendLines { .. }
-        | LegacyOperation::SheetMetalCorner { .. }
-        | LegacyOperation::SheetMetalEdgeFlange(..)
-        | LegacyOperation::SheetMetalHem { .. } => OperationFamily::SheetMetal,
-        LegacyOperation::Fillet { .. }
-        | LegacyOperation::FullRoundFillet { .. }
-        | LegacyOperation::FaceBlend { .. } => OperationFamily::Fillet,
-        LegacyOperation::Chamfer { .. } => OperationFamily::Chamfer,
-        LegacyOperation::Shell { .. } => OperationFamily::Shell,
-        LegacyOperation::OffsetShape { .. } | LegacyOperation::OffsetSurface { .. } => {
-            OperationFamily::Offset
-        }
-        LegacyOperation::Compound { .. } => return native("compound"),
-        LegacyOperation::RefineShape { .. } => return native("refine_shape"),
-        LegacyOperation::ReverseShape { .. } => return native("reverse_shape"),
-        LegacyOperation::RuledBetweenCurves { .. } | LegacyOperation::RuledSurface { .. } => {
-            OperationFamily::ImplicitSweep
-        }
-        LegacyOperation::MirrorShape { .. } | LegacyOperation::Pattern { .. } => {
-            OperationFamily::Pattern
-        }
-        LegacyOperation::Thicken { .. } => OperationFamily::Thicken,
-        // A Creo merge is a knit in join mode and a mutual split in intersect
-        // mode; its role codes are not read, so it stays native (§6.6 Knit).
-        LegacyOperation::KnitSurface { .. } => return native("merge"),
-        LegacyOperation::SewBodies { .. } => OperationFamily::Knit,
-        LegacyOperation::UnstitchFaces { .. } => OperationFamily::UnsewFaces,
-        LegacyOperation::TrimSurface { .. }
-        | LegacyOperation::CutWithSurface { .. }
-        | LegacyOperation::TrimBodies { .. }
-        | LegacyOperation::TrimBodiesAtPlane { .. }
-        | LegacyOperation::SplitBody { .. }
-        | LegacyOperation::SilhouetteSplit { .. }
-        | LegacyOperation::SplitFace { .. } => OperationFamily::Split,
-        LegacyOperation::ExtendSurface { .. } | LegacyOperation::UntrimSurface { .. } => {
-            OperationFamily::Extend
-        }
-        LegacyOperation::Draft { .. } => OperationFamily::Draft,
-        LegacyOperation::Combine { .. } => OperationFamily::Combine,
-        LegacyOperation::BoundaryFill { .. } => OperationFamily::BoundaryFill,
-        LegacyOperation::DeleteBody { .. } => OperationFamily::DeleteBodies,
-        LegacyOperation::DeleteFace { .. } => OperationFamily::DeleteFaces,
-        LegacyOperation::ReplaceFace { .. } => OperationFamily::ReplaceFaces,
-        LegacyOperation::MoveFace { .. } => OperationFamily::MoveFaces,
-        LegacyOperation::MoveBody { .. } | LegacyOperation::Scale { .. } => {
-            OperationFamily::TransformBodies
-        }
-        LegacyOperation::Dome { .. } => OperationFamily::Dome,
-        LegacyOperation::Flex { .. } => OperationFamily::Flex,
-        LegacyOperation::Hole { .. } => OperationFamily::Hole,
-        LegacyOperation::Unresolved { family } => return unresolved_family(*family),
-        LegacyOperation::Native { kind, .. } => return native(kind.as_str()),
-    };
-    Ok(FeatureOperation::unresolved(family))
 }
 
-fn unresolved_family(family: UnresolvedFamily) -> Result<FeatureOperation, CodecError> {
-    let family = match family {
-        UnresolvedFamily::DatumPlane
-        | UnresolvedFamily::DatumAxis
-        | UnresolvedFamily::DatumPoint
-        | UnresolvedFamily::DatumCoordinateSystem => OperationFamily::Datum,
-        UnresolvedFamily::BridgeCurve => OperationFamily::Curve,
-        UnresolvedFamily::Brep => return native("brep"),
-        UnresolvedFamily::Cylinder | UnresolvedFamily::Cone | UnresolvedFamily::Sphere => {
-            OperationFamily::Primitive
-        }
-        UnresolvedFamily::Thread | UnresolvedFamily::DetailedThread => OperationFamily::Thread,
-        UnresolvedFamily::Loft | UnresolvedFamily::ThroughCurveMesh => OperationFamily::Loft,
-        UnresolvedFamily::FreeformSurface
-        | UnresolvedFamily::FillHole
-        | UnresolvedFamily::BoundarySurface => OperationFamily::Patch,
-        UnresolvedFamily::Extrude => OperationFamily::Extrude,
-        UnresolvedFamily::Revolve => OperationFamily::Revolve,
-        UnresolvedFamily::Combine => OperationFamily::Combine,
-        UnresolvedFamily::Fillet => OperationFamily::Fillet,
-        UnresolvedFamily::ExtractFace
-        | UnresolvedFamily::CopyFace
-        | UnresolvedFamily::LinkedFace => OperationFamily::Extract,
-        UnresolvedFamily::Draft => OperationFamily::Draft,
-        UnresolvedFamily::DeleteFace => OperationFamily::DeleteFaces,
-        UnresolvedFamily::MoveFace => OperationFamily::MoveFaces,
-        UnresolvedFamily::MirrorFace => OperationFamily::Pattern,
-        UnresolvedFamily::SubdivisionBody => OperationFamily::Form,
-        UnresolvedFamily::TopologyOptimization => return native("topology_optimization"),
-        UnresolvedFamily::MoveObject => OperationFamily::TransformBodies,
-    };
-    Ok(FeatureOperation::unresolved(family))
+/// The feature of one record. A typed operation is marked where the record
+/// has no value for an operand of it, and where the rows hold choices whose
+/// meaning is not read.
+fn project_feature(
+    record: &FeatureRecord,
+    stated: &operations::Stated<'_>,
+) -> Result<Feature, CodecError> {
+    let projected = operations::operation(record, stated)?;
+    let typed = !matches!(
+        projected.operation,
+        FeatureOperation::Sketch(_)
+            | FeatureOperation::Native { .. }
+            | FeatureOperation::Unresolved { .. }
+    );
+    let unstated = projected.partial || (typed && record.choices);
+    Ok(Feature {
+        name: record.name.clone(),
+        unstated: unstated.then_some(Unstated::Members),
+        ..feature(
+            record.id.clone(),
+            projected.operation,
+            record.native_ref.clone(),
+        )
+    })
 }
 
 #[cfg(test)]

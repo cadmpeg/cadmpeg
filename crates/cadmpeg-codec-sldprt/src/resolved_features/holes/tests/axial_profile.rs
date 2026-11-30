@@ -7,7 +7,7 @@ use super::{lane_with_position_reference, model_hole, native_history, profile_li
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::features::extents::LinearTermination;
-use cadmpeg_ir::features::holes::{HoleBottom, HoleKind};
+use cadmpeg_ir::features::holes::HoleKind;
 use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::sketches::{
@@ -15,11 +15,12 @@ use cadmpeg_ir::sketches::{
 };
 
 use crate::records::FeatureSource;
+use crate::resolved_features::hole_profile::{HoleHead, HoleTip};
 use crate::resolved_features::holes::direct_hole_position_feature;
 use crate::resolved_features::holes::profiled_hole_construction;
 use crate::resolved_features::holes::profiled_hole_construction_with_evidence;
 use crate::resolved_features::holes::project_profiled_hole_constructions;
-use crate::resolved_features::holes::ProfileEvidence;
+use crate::resolved_features::holes::{axial_hole_profile, ProfileEvidence, ProfileGeometry};
 
 #[test]
 fn axial_profile_resolves_counterbore_roles() {
@@ -59,28 +60,26 @@ fn axial_profile_resolves_counterbore_roles() {
         ),
     ];
 
-    let construction = profiled_hole_construction(&profile, &sketch, &entities)
-        .unwrap()
-        .expect("exact profile");
+    let construction =
+        profiled_hole_construction(&profile, &sketch, &entities).expect("exact profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(5.5).unwrap()
     );
     assert_eq!(
-        construction.extent,
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(15.0).unwrap()
-        }
+        construction.depth,
+        Some(cadmpeg_ir::scalar::PositiveLength::new(15.0).unwrap())
     );
     assert!(matches!(
-        construction.kind,
-        HoleKind::CounterboreDrilled {
-            diameter: actual_diameter,
-            depth: actual_depth,
-            drill_point_angle: angle,
-        } if ((angle.get() - 118_f64.to_radians()).abs() < 1.0e-12) && actual_diameter.get() == 10.0 && actual_depth.get() == 5.7
+        (construction.head, construction.tip),
+        (
+            HoleHead::Counterbore {
+                diameter: actual_diameter,
+                depth: actual_depth,
+            },
+            Some(HoleTip::Point(angle)),
+        ) if ((angle.get() - 118_f64.to_radians()).abs() < 1.0e-12) && actual_diameter.get() == 10.0 && actual_depth.get() == 5.7
     ));
-    assert_eq!(construction.bottom, None);
 
     let mut translated_entities = entities.clone();
     for entity in &mut translated_entities {
@@ -103,13 +102,12 @@ fn axial_profile_resolves_counterbore_roles() {
         .unwrap();
     }
     let translated = profiled_hole_construction(&profile, &sketch, &translated_entities)
-        .unwrap()
         .expect("translated exact profile");
     assert_eq!(translated.diameter, construction.diameter);
-    assert_eq!(translated.extent, construction.extent);
-    assert_eq!(translated.kind, construction.kind);
-    assert_eq!(translated.bottom, construction.bottom);
-    assert_eq!(translated.taper_angle, construction.taper_angle);
+    assert_eq!(translated.depth, construction.depth);
+    assert_eq!(translated.head, construction.head);
+    assert_eq!(translated.tip, construction.tip);
+    assert_eq!(translated.taper, construction.taper);
 
     let mut independently_translated_entities = entities.clone();
     for (ordinal, entity) in independently_translated_entities.iter_mut().enumerate() {
@@ -135,31 +133,26 @@ fn axial_profile_resolves_counterbore_roles() {
         .unwrap();
     }
     assert!(
-        profiled_hole_construction(&profile, &sketch, &independently_translated_entities)
-            .unwrap()
-            .is_none()
+        profiled_hole_construction(&profile, &sketch, &independently_translated_entities).is_none()
     );
 
     profile
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("a"), "180°".into());
-    let construction = profiled_hole_construction(&profile, &sketch, &entities[..3])
-        .unwrap()
-        .expect("flat-bottom profile");
+    let construction =
+        profiled_hole_construction(&profile, &sketch, &entities[..3]).expect("flat-bottom profile");
     assert_eq!(
-        construction.extent,
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(15.0).unwrap()
-        }
+        construction.depth,
+        Some(cadmpeg_ir::scalar::PositiveLength::new(15.0).unwrap())
     );
     assert_eq!(
-        construction.kind,
-        HoleKind::Counterbore {
+        construction.head,
+        HoleHead::Counterbore {
             diameter: cadmpeg_ir::scalar::PositiveLength::new(10.0).unwrap(),
             depth: cadmpeg_ir::scalar::PositiveLength::new(5.7).unwrap(),
         }
     );
-    assert_eq!(construction.bottom, Some(HoleBottom::Flat));
+    assert_eq!(construction.tip, Some(HoleTip::Flat));
 }
 
 #[test]
@@ -205,22 +198,18 @@ fn axial_profile_resolves_counterdrill_roles() {
         ),
     ];
 
-    let construction = profiled_hole_construction(&profile, &sketch, &entities)
-        .unwrap()
-        .expect("exact profile");
+    let construction =
+        profiled_hole_construction(&profile, &sketch, &entities).expect("exact profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(2.9).unwrap()
     );
-    assert_eq!(construction.extent, LinearTermination::ThroughAll {});
+    assert_eq!(construction.depth, None);
     assert_eq!(
-        construction.kind,
-        HoleKind::Counterdrill {
-            diameters: cadmpeg_ir::features::holes::CounterdrillDiameters::new(
-                cadmpeg_ir::scalar::PositiveLength::new(5.5).unwrap(),
-                Some(cadmpeg_ir::scalar::PositiveLength::new(5.55).unwrap())
-            )
-            .unwrap(),
+        construction.head,
+        HoleHead::Counterdrill {
+            diameter: cadmpeg_ir::scalar::PositiveLength::new(5.5).unwrap(),
+            entry_diameter: cadmpeg_ir::scalar::PositiveLength::new(5.55).unwrap(),
             depth: cadmpeg_ir::scalar::PositiveLength::new(2.9).unwrap(),
             angle: cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
         }
@@ -253,17 +242,12 @@ fn axial_profile_resolves_counterdrill_roles() {
     }
     assert_eq!(
         profiled_hole_construction(&profile, &sketch, &translated)
-            .unwrap()
             .expect("translated exact profile")
-            .kind,
-        construction.kind
+            .head,
+        construction.head
     );
 
-    assert!(
-        profiled_hole_construction(&profile, &sketch, &entities[..5])
-            .unwrap()
-            .is_none()
-    );
+    assert!(profiled_hole_construction(&profile, &sketch, &entities[..5]).is_none());
 }
 
 #[test]
@@ -280,29 +264,24 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
     .collect();
     let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
 
-    let flat = profiled_hole_construction(&profile, &sketch, &[])
-        .unwrap()
-        .expect("exact flat profile");
+    let flat = profiled_hole_construction(&profile, &sketch, &[]).expect("exact flat profile");
     assert_eq!(
         flat.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(14.5).unwrap()
     );
     assert_eq!(
-        flat.extent,
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(15.0).unwrap()
-        }
+        flat.depth,
+        Some(cadmpeg_ir::scalar::PositiveLength::new(15.0).unwrap())
     );
-    assert_eq!(flat.kind, HoleKind::Simple);
-    assert_eq!(flat.bottom, Some(HoleBottom::Flat));
-    assert_eq!(flat.taper_angle, None);
+    assert_eq!(flat.head, HoleHead::Plain);
+    assert_eq!(flat.tip, Some(HoleTip::Flat));
+    assert_eq!(flat.taper, None);
     assert!(profiled_hole_construction_with_evidence(
         &profile,
         &sketch,
         &[],
         ProfileEvidence::AxialTopology,
     )
-    .unwrap()
     .is_none());
     let radius = 14.5 / 2.0;
     let entities = [
@@ -327,29 +306,24 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
         &entities,
         ProfileEvidence::AxialTopology,
     )
-    .unwrap()
     .expect("axial rectangle");
     assert_eq!(topology_proven.diameter, flat.diameter);
-    assert_eq!(topology_proven.extent, flat.extent);
+    assert_eq!(topology_proven.depth, flat.depth);
 
     profile
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("point"), "118°".into());
-    let drilled = profiled_hole_construction(&profile, &sketch, &[])
-        .unwrap()
-        .expect("exact drilled profile");
+    let drilled =
+        profiled_hole_construction(&profile, &sketch, &[]).expect("exact drilled profile");
     assert!(matches!(
-        drilled.kind,
-        HoleKind::SimpleDrilled {
-            drill_point_angle: angle,
-        } if (angle.get() - 118_f64.to_radians()).abs() < 1.0e-12
+        (drilled.head, drilled.tip),
+        (HoleHead::Plain, Some(HoleTip::Point(angle))) if (angle.get() - 118_f64.to_radians()).abs() < 1.0e-12
     ));
     assert_eq!(
-        drilled.bottom,
-        Some(HoleBottom::Angled {
-            included_angle: cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap(),
-            depth_to_tip: false,
-        })
+        drilled.tip,
+        Some(HoleTip::Point(
+            cadmpeg_ir::scalar::InteriorAngle::new(118_f64.to_radians()).unwrap()
+        ))
     );
 }
 
@@ -395,29 +369,20 @@ fn closed_tapered_axial_profile_resolves_conical_hole() {
         profile_line(&sketch, 3, Point2::new(-42.0, 0.0), Point2::new(0.0, 0.0)),
     ];
 
-    let construction = profiled_hole_construction(&profile, &sketch, &entities)
-        .unwrap()
-        .expect("exact taper");
+    let construction =
+        profiled_hole_construction(&profile, &sketch, &entities).expect("exact taper");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(12.2).unwrap()
     );
     assert_eq!(
-        construction.extent,
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(42.0).unwrap()
-        }
+        construction.depth,
+        Some(cadmpeg_ir::scalar::PositiveLength::new(42.0).unwrap())
     );
-    assert_eq!(construction.kind, HoleKind::Simple);
-    assert_eq!(construction.bottom, Some(HoleBottom::Flat));
-    let included_angle = construction
-        .taper_angle
-        .expect("included taper angle")
-        .get();
-    assert!(
-        (included_angle - 2.0 * ((terminal_radius - entry_radius) / 42.0_f64).atan()).abs()
-            < 1.0e-12
-    );
+    assert_eq!(construction.head, HoleHead::Plain);
+    assert_eq!(construction.tip, Some(HoleTip::Flat));
+    let wall = construction.taper.expect("wall angle").get();
+    assert!((wall - ((entry_radius - terminal_radius) / 42.0_f64).atan()).abs() < 1.0e-12);
 }
 
 #[test]
@@ -458,23 +423,70 @@ fn tapered_profile_reconstructs_missing_edges_from_endpoint_points() {
         ),
     ];
 
-    let construction = profiled_hole_construction(&profile, &sketch, &entities)
-        .unwrap()
-        .expect("endpoint proof");
+    let construction =
+        profiled_hole_construction(&profile, &sketch, &entities).expect("endpoint proof");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(12.2).unwrap()
     );
     assert_eq!(
-        construction.extent,
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(42.0).unwrap()
-        }
+        construction.depth,
+        Some(cadmpeg_ir::scalar::PositiveLength::new(42.0).unwrap())
     );
-    assert_eq!(construction.kind, HoleKind::Simple);
-    assert_eq!(construction.bottom, Some(HoleBottom::Flat));
-    let taper_angle = construction.taper_angle.expect("taper angle").get();
-    assert!((taper_angle - 2.0 * ((6.833_115 - 6.1) / 42.0_f64).atan()).abs() < 1.0e-12);
+    assert_eq!(construction.head, HoleHead::Plain);
+    assert_eq!(construction.tip, Some(HoleTip::Flat));
+    let wall = construction.taper.expect("wall angle").get();
+    assert!((wall - ((6.1 - 6.833_115) / 42.0_f64).atan()).abs() < 1.0e-12);
+}
+
+/// Each size of a counterbored hole is the dimension that draws it, and no
+/// dimension where two draw one value.
+#[test]
+fn axial_profile_names_the_dimension_of_each_role() {
+    for (extra, recess) in [("6.2", Some("b")), ("5.7", None)] {
+        let mut profile = native_history().features.remove(0);
+        let dimensions = [
+            ("a", "118°"),
+            ("b", "5.7"),
+            ("c", "<MOD-DIAM>10"),
+            ("d", "15"),
+            ("e", "<MOD-DIAM>5.5"),
+        ];
+        profile.content.clear();
+        profile.parameters.clear();
+        for (name, text) in dimensions.into_iter().chain([("a2", extra)]) {
+            let listed = name != "a2" || recess.is_none();
+            if listed {
+                let content = crate::records::FeatureContent::Dimension(name.into());
+                profile.content.push(content);
+            }
+            let name = cadmpeg_core::text::NonBlankString::new(name).unwrap();
+            profile.parameters.insert(name, text.into());
+        }
+        let point = |u, v| cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, v)).unwrap();
+        let drill_length = 2.75 / (118_f64.to_radians() / 2.0).tan();
+        let geometry = ProfileGeometry {
+            lines: vec![
+                (point(0.0, 5.0), point(-5.7, 5.0)),
+                (point(-5.7, 5.0), point(-5.7, 2.75)),
+                (point(-5.7, 2.75), point(-15.0, 2.75)),
+                (point(-15.0, 2.75), point(-15.0 - drill_length, 0.0)),
+            ],
+            points: Vec::new(),
+        };
+        let hole = axial_hole_profile(&profile, &geometry, ProfileEvidence::Dimensions)
+            .expect("exact profile");
+        assert_eq!(hole.diameter.name, Some("e"));
+        assert_eq!(hole.depth.unwrap().name, Some("d"));
+        let HoleHead::Counterbore { diameter, depth } = hole.head else {
+            panic!("expected a counterbore");
+        };
+        assert_eq!((diameter.name, depth.name), (Some("c"), recess));
+        let Some(HoleTip::Point(angle)) = hole.tip else {
+            panic!("expected a drill point");
+        };
+        assert_eq!(angle.name, Some("a"));
+    }
 }
 
 #[test]
@@ -517,32 +529,28 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
         ),
     ];
 
-    let construction = profiled_hole_construction(&profile, &sketch, &entities)
-        .unwrap()
-        .expect("exact profile");
+    let construction =
+        profiled_hole_construction(&profile, &sketch, &entities).expect("exact profile");
     assert_eq!(
         construction.diameter,
         cadmpeg_ir::scalar::PositiveLength::new(4.134).unwrap()
     );
     assert_eq!(
-        construction.extent,
-        LinearTermination::Blind {
-            length: cadmpeg_ir::scalar::NonZeroLength::new(5.0).unwrap()
-        }
+        construction.depth,
+        Some(cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap())
     );
     assert!(matches!(
-        construction.kind,
-        HoleKind::Countersink {
+        construction.head,
+        HoleHead::Countersink {
             diameter: actual_diameter,
             angle,
         } if ((angle.get() - 90_f64.to_radians()).abs() < 1.0e-12) && actual_diameter.get() == 5.0
     ));
     assert_eq!(
-        construction.bottom,
-        Some(HoleBottom::Angled {
-            included_angle: cadmpeg_ir::scalar::InteriorAngle::new(120_f64.to_radians()).unwrap(),
-            depth_to_tip: false,
-        })
+        construction.tip,
+        Some(HoleTip::Point(
+            cadmpeg_ir::scalar::InteriorAngle::new(120_f64.to_radians()).unwrap()
+        ))
     );
 
     let mut translated_entities = entities.clone();
@@ -571,12 +579,11 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
         .unwrap();
     }
     let translated = profiled_hole_construction(&profile, &sketch, &translated_entities)
-        .unwrap()
         .expect("translated exact profile");
     assert_eq!(translated.diameter, construction.diameter);
-    assert_eq!(translated.extent, construction.extent);
-    assert_eq!(translated.kind, construction.kind);
-    assert_eq!(translated.bottom, construction.bottom);
+    assert_eq!(translated.depth, construction.depth);
+    assert_eq!(translated.head, construction.head);
+    assert_eq!(translated.tip, construction.tip);
 
     let insufficient = [
         point(0, Point2::new(0.0, 2.5)),
@@ -589,9 +596,7 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
             Point2::new(-6.193_383_012, 0.0),
         ),
     ];
-    assert!(profiled_hole_construction(&profile, &sketch, &insufficient)
-        .unwrap()
-        .is_none());
+    assert!(profiled_hole_construction(&profile, &sketch, &insufficient).is_none());
 }
 
 #[test]
@@ -624,22 +629,21 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
 
     for (terminal, mirror_wall) in [(-6.0, false), (-6.000_05, false), (-6.001, true)] {
         let exact_entities = entities(terminal, mirror_wall);
-        let construction = profiled_hole_construction(&profile, &sketch, &exact_entities)
-            .unwrap()
-            .expect("exact profile");
+        let construction =
+            profiled_hole_construction(&profile, &sketch, &exact_entities).expect("exact profile");
         assert_eq!(
             construction.diameter,
             cadmpeg_ir::scalar::PositiveLength::new(6.4).unwrap()
         );
-        assert_eq!(construction.extent, LinearTermination::ThroughAll {});
+        assert_eq!(construction.depth, None);
         assert_eq!(
-            construction.kind,
-            HoleKind::Countersink {
+            construction.head,
+            HoleHead::Countersink {
                 diameter: cadmpeg_ir::scalar::PositiveLength::new(13.2).unwrap(),
                 angle: cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
             }
         );
-        assert_eq!(construction.bottom, None);
+        assert_eq!(construction.tip, None);
 
         let mut translated_entities = exact_entities;
         for entity in &mut translated_entities {
@@ -663,17 +667,12 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
         }
         assert_eq!(
             profiled_hole_construction(&profile, &sketch, &translated_entities)
-                .unwrap()
                 .expect("translated exact profile")
-                .kind,
-            construction.kind
+                .head,
+            construction.head
         );
     }
-    assert!(
-        profiled_hole_construction(&profile, &sketch, &entities(-6.002, true))
-            .unwrap()
-            .is_none()
-    );
+    assert!(profiled_hole_construction(&profile, &sketch, &entities(-6.002, true)).is_none());
 
     let mut independently_translated = entities(-6.0, false);
     for (index, entity) in independently_translated.iter_mut().enumerate() {
@@ -698,11 +697,7 @@ fn axial_profile_resolves_open_countersink_with_optional_terminal_overrun() {
         })
         .unwrap();
     }
-    assert!(
-        profiled_hole_construction(&profile, &sketch, &independently_translated)
-            .unwrap()
-            .is_none()
-    );
+    assert!(profiled_hole_construction(&profile, &sketch, &independently_translated).is_none());
 }
 
 #[test]
@@ -722,9 +717,7 @@ fn incomplete_axial_profile_does_not_assign_dimension_roles() {
         profile_line(&sketch, 1, Point2::new(-8.6, 4.5), Point2::new(-23.0, 4.5)),
     ];
 
-    assert!(profiled_hole_construction(&profile, &sketch, &entities)
-        .unwrap()
-        .is_none());
+    assert!(profiled_hole_construction(&profile, &sketch, &entities).is_none());
 }
 
 #[test]
@@ -834,7 +827,6 @@ fn unique_axial_profile_resolves_the_unique_incomplete_hole() {
             |id| model_sketches.get(id),
             &entities,
         )
-        .unwrap()
         .map(|feature| feature.id.as_str()),
         Some("native-position")
     );
@@ -853,7 +845,6 @@ fn unique_axial_profile_resolves_the_unique_incomplete_hole() {
             |id| model_sketches.get(id),
             &entities,
         )
-        .unwrap()
         .map(|feature| feature.id.as_str()),
         Some("native-position")
     );
@@ -867,7 +858,6 @@ fn unique_axial_profile_resolves_the_unique_incomplete_hole() {
             |id| model_sketches.get(id),
             &entities,
         )
-        .unwrap()
         .map(|feature| feature.id.as_str()),
         Some("native-position")
     );

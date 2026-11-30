@@ -515,6 +515,17 @@ impl SurfaceCurveFamily {
         }
     }
 
+    /// Whether this family states an ASM cache-first tail.
+    #[must_use]
+    pub const fn has_cache_first_tail(&self) -> bool {
+        match self {
+            Self::Blend { tail, .. }
+            | Self::SurfaceConstrained { tail, .. }
+            | Self::Skin { tail, .. } => tail.is_some(),
+            Self::Parametric { tail, .. } => tail.is_some(),
+        }
+    }
+
     /// Borrow the shared support context.
     #[must_use]
     pub const fn context(&self) -> &IntcurveSupportContext {

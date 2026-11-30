@@ -82,6 +82,18 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_placed_occurrences,
+    super::assembly_features::DesignPlacedOccurrences,
+    "placed_occurrences"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_swept_selection,
+    super::swept_selection::DesignSweptSelection,
+    "swept_selection"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_captured_positions,
     super::position::DesignCapturedPositions,
     "captured_positions"
@@ -1151,6 +1163,24 @@ pub(crate) struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) occurrence_transfer_intent:
         Option<super::occurrence_transfer::DesignOccurrenceTransferIntent>,
+    /// The occurrences that an insert, a paste or a derived instance places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    /// What an extrusion or a revolution selects as its profile and its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
+    /// Every control cage of a form, in the order of its body records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) form_cages: Vec<cadmpeg_ir::ids::SubdId>,
+    /// What the scope reads of the history states before its feature.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) input_states: Vec<super::input_state::DesignInputState>,
+    /// The bodies that the feature makes or changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    /// The regions that each sketch profile operand selects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) captured_positions: Option<super::position::DesignCapturedPositions>,
     /// Family-specific construction records.
@@ -1241,6 +1271,26 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_occurrence_transfer_intent"
     )]
     occurrence_transfer_intent: Option<super::occurrence_transfer::DesignOccurrenceTransferIntent>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placed_occurrences"
+    )]
+    placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_swept_selection"
+    )]
+    swept_selection: Option<super::swept_selection::DesignSweptSelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    form_cages: Vec<cadmpeg_ir::ids::SubdId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    input_states: Vec<super::input_state::DesignInputState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -2813,6 +2863,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let captured_positions = wire.captured_positions.take();
         let occurrence_transfer = wire.occurrence_transfer.take();
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
+        let placed_occurrences = wire.placed_occurrences.take();
+        let swept_selection = wire.swept_selection.take();
+        let form_cages = std::mem::take(&mut wire.form_cages);
+        let input_states = std::mem::take(&mut wire.input_states);
+        let output_bodies = std::mem::take(&mut wire.output_bodies);
+        let profile_regions = std::mem::take(&mut wire.profile_regions);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -2936,6 +2992,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.captured_positions = captured_positions;
         admitted.occurrence_transfer = occurrence_transfer;
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
+        admitted.placed_occurrences = placed_occurrences;
+        admitted.swept_selection = swept_selection;
+        admitted.form_cages = form_cages;
+        admitted.input_states = input_states;
+        admitted.output_bodies = output_bodies;
+        admitted.profile_regions = profile_regions;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -2968,6 +3030,12 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             captured_positions: scope.captured_positions,
             occurrence_transfer: scope.occurrence_transfer,
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
+            placed_occurrences: scope.placed_occurrences,
+            swept_selection: scope.swept_selection,
+            form_cages: scope.form_cages,
+            input_states: scope.input_states,
+            output_bodies: scope.output_bodies,
+            profile_regions: scope.profile_regions,
             id: scope.id,
             byte_offset: scope.byte_offset,
             class_tag: scope.class_tag.into(),
@@ -3582,6 +3650,12 @@ impl DesignParameterScope {
             captured_positions: None,
             occurrence_transfer: None,
             occurrence_transfer_intent: None,
+            placed_occurrences: None,
+            swept_selection: None,
+            form_cages: Vec::new(),
+            input_states: Vec::new(),
+            output_bodies: Vec::new(),
+            profile_regions: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
@@ -4343,6 +4417,19 @@ impl DesignParameterScope {
     pub(crate) fn extrude_profile(&self) -> Option<&DesignSketchProfileOperand> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_profile.as_ref())
+    }
+
+    /// The sketch profile operands that the scope holds outside its groups.
+    pub(crate) fn sketch_profiles(&self) -> impl Iterator<Item = &DesignSketchProfileOperand> {
+        let emboss = self.emboss_construction();
+        [
+            self.extrude_profile(),
+            self.base_flange_profile(),
+            self.sweep_profile(),
+            emboss.and_then(|emboss| emboss.sketch_profile.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     /// Hidden browser nodes of the participant bodies that a join `Extrude`

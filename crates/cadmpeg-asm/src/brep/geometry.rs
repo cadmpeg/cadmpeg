@@ -1212,7 +1212,6 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
             ))),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
     }
     out.curves.extend(curves);
@@ -1529,7 +1528,6 @@ mod tests {
                 VertexId::mint("sat:audit:vertex#b").unwrap(),
             )),
             tolerance: None,
-            native_ref: None,
         };
         let mut out = super::AsmBrep {
             curves: vec![Curve {
@@ -1537,7 +1535,6 @@ mod tests {
                 id,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                 source_object: None,
-                native_ref: None,
             }],
             edges: vec![edge],
             ..Default::default()

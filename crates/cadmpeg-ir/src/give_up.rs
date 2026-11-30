@@ -24,11 +24,13 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use crate::annotations::Removed;
+use crate::design::edit::listed::ListedBodies;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
-use crate::design::refs::{EntityRef, RecordRef};
+use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
 use crate::source_fidelity::SourceFidelity;
@@ -76,6 +78,17 @@ impl Arena {
             Self::Home {
                 home: "design",
                 field: "scopes",
+            }
+        )
+    }
+
+    /// Whether this is the arena of the design's stored states.
+    fn is_evaluations(&self) -> bool {
+        matches!(
+            self,
+            Self::Home {
+                home: "design",
+                field: "evaluations",
             }
         )
     }
@@ -903,6 +916,7 @@ pub(crate) fn drop_records_needing(
         &cascade.unreached,
         &mut released,
     )?;
+    release_listed(ir, &mut cascade.listed, &BTreeSet::new(), &mut released);
     Ok(released)
 }
 
@@ -940,6 +954,9 @@ struct Cascade {
     references: References,
     lazy: Lazy,
     unreached: BTreeSet<String>,
+    /// The listed bodies that the definitions that list them hold, or `None`
+    /// where no representation lists a body.
+    listed: Option<ListedBodies>,
 }
 
 /// What a batch of removals reads of the document once a record needs it.
@@ -979,6 +996,7 @@ impl Cascade {
             references: ir.references_from(named),
             lazy: Lazy::default(),
             unreached: unreached(ctx, ir)?,
+            listed: ir.lists_bodies().then(|| ir.held_listed_bodies()),
         })
     }
 }
@@ -999,6 +1017,7 @@ fn unstate(
         references,
         lazy,
         unreached,
+        ..
     } = cascade;
     references.release(&seed.arena, &seed.id, left_out);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
@@ -1074,6 +1093,7 @@ fn remove(
         references,
         lazy,
         unreached,
+        listed,
     } = cascade;
     let parents = parents(ir, &seed.arena, &seed.id);
     let owned = owned(ir, &seed.arena, &seed.id);
@@ -1111,7 +1131,69 @@ fn remove(
     if geometric || !released.dropped.is_empty() || !released.states.is_empty() {
         drop_orphans(ctx, ir, references, lazy, unreached, &mut released)?;
     }
+    if seed.arena.is_evaluations() || !released.dropped.is_empty() || !released.states.is_empty() {
+        release_listed(ir, listed, &BTreeSet::new(), &mut released);
+    }
     Ok(Some(released))
+}
+
+/// Takes `content` from each representation that lists a body which its
+/// definition held by `listed`, or which a given-up stored state named, and
+/// holds no longer (§8.1), marks the definition, and records it in `released`.
+/// A listed id that the document does not hold for another reason stays.
+fn release_listed(
+    ir: &mut CadIr,
+    listed: &mut Option<ListedBodies>,
+    named: &BTreeSet<String>,
+    released: &mut Released,
+) {
+    let Some(held) = listed else {
+        return;
+    };
+    let now = ir.held_listed_bodies();
+    for definition in &mut ir.model.product_definitions {
+        let id = &definition.id;
+        let mut lost = false;
+        for representation in definition.representations.iter_mut().flatten() {
+            let Some(RepresentationContent::Listed(content)) = &representation.content else {
+                continue;
+            };
+            let gone = content.bodies.iter().any(|body| {
+                let entry = (id.clone(), body.clone());
+                !now.contains(&entry) && (held.contains(&entry) || named.contains(body.as_str()))
+            });
+            if gone {
+                representation.content = None;
+                lost = true;
+            }
+        }
+        if lost {
+            definition.unstated = Some(crate::topology::Unstated::Members);
+            released.marked.insert(definition.id.as_str().to_owned());
+        }
+    }
+    *held = now;
+}
+
+/// A record a read gave up before it reached the document.
+pub(crate) struct GivenUp {
+    /// Its id.
+    pub(crate) id: String,
+    /// Each text it held.
+    pub(crate) named: BTreeSet<String>,
+    /// Whether it was a stored state of the design, which holds bodies.
+    pub(crate) state: bool,
+}
+
+impl GivenUp {
+    /// The given-up record `id`, of whose text nothing is known.
+    pub(crate) const fn unnamed(id: String) -> Self {
+        Self {
+            id,
+            named: BTreeSet::new(),
+            state: false,
+        }
+    }
 }
 
 /// Releases each id of `ids`, records a read gave up before they reached
@@ -1119,7 +1201,7 @@ fn remove(
 /// one, transitively, marks each record that holds one, and drops each
 /// carrier left with no user (§3.3). An id a record of `ir` holds names that
 /// record, so nothing needs the given-up one, and it releases nothing. Each
-/// id comes with the ids the given-up record named: a carrier, edge, or
+/// record comes with the ids it named: a carrier, edge, or
 /// vertex among them goes where nothing else reaches it, and only where one
 /// does, or the release drops a record, is `ir` walked for them again.
 /// `references`, empty, states which fields of a record name an id.
@@ -1134,30 +1216,36 @@ fn remove(
 pub(crate) fn release_lost(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    given_up: &[(String, BTreeSet<String>)],
+    given_up: &[GivenUp],
     references: References,
     released: &mut Vec<(String, Released)>,
 ) -> Result<(), CodecError> {
-    let lost: BTreeSet<String> = given_up.iter().map(|(id, _)| id.clone()).collect();
+    let lost: BTreeSet<String> = given_up.iter().map(|record| record.id.clone()).collect();
     close_open_rings(ir, &lost);
     let mut cascade = Cascade::filling(ctx, ir, references, &lost)?;
     let Cascade {
         references,
         lazy,
         unreached,
+        listed,
     } = &mut cascade;
-    for (id, named) in given_up {
+    for GivenUp { id, named, state } in given_up {
         let held = references.holds(id);
         let gone = std::iter::once(id.clone()).filter(|_| !held).collect();
-        let named = named.iter().filter(|id| unreached.remove(*id)).count();
+        let carriers = named.iter().filter(|id| unreached.remove(*id)).count();
         let mut release_of = Released::new(id.clone());
         let outcome = release(ctx, ir, references, lazy, gone, Vec::new(), &mut release_of)
             .and_then(|_| {
-                if release_of.dropped.is_empty() && release_of.states.is_empty() && named == 0 {
+                if release_of.dropped.is_empty() && release_of.states.is_empty() && carriers == 0 {
                     return Ok(());
                 }
                 drop_orphans(ctx, ir, references, lazy, unreached, &mut release_of)
             });
+        if *state {
+            release_listed(ir, listed, named, &mut release_of);
+        } else if !release_of.dropped.is_empty() || !release_of.states.is_empty() {
+            release_listed(ir, listed, &BTreeSet::new(), &mut release_of);
+        }
         if !held {
             release_of.dropped.insert(id.clone());
         }
@@ -1561,6 +1649,8 @@ fn release(
             }
             let kept = clear_native_refs(ir, &mut holder)
                 || keep_topology(ir, &holder)
+                || keep_pmi(ir, &holder)
+                || keep_drawing(ir, &holder)
                 || restate(ir, &holder, here)
                 || keep_feature(ir, &holder, here);
             if kept {
@@ -2151,6 +2241,325 @@ fn keep_topology(ir: &mut CadIr, holder: &Holder) -> bool {
             true
         }
         _ => false,
+    }
+}
+
+/// Paths at which a PMI annotation may lose a record and remain. A datum
+/// reference and a nominal parameter are absent: those losses drop the
+/// annotation.
+const PMI_CLEARABLE: &[&str] = &[
+    "targets",
+    "definition.basis",
+    "definition.datum",
+    "definition.zones",
+    "definition.composite_of",
+    "definition.datum_system",
+    "definition.semantics",
+    "definition.curves",
+    "definition.assets",
+    "definition.placement",
+    "definition.measured",
+    "definition.dimension",
+];
+
+/// Removes each member of `holder` that names a lost record and can be
+/// removed, marks the annotation, and returns whether it then names none of
+/// them. An annotation that names a lost record where no member can be
+/// removed is dropped.
+fn keep_pmi(ir: &mut CadIr, holder: &Holder) -> bool {
+    if holder.arena
+        != (Arena::Home {
+            home: "model",
+            field: "pmi",
+        })
+        || !holder.names_only_under(PMI_CLEARABLE)
+    {
+        return false;
+    }
+    let lost: BTreeSet<&str> = holder.names.iter().map(|(_, id)| id.as_str()).collect();
+    for annotation in records_mut(&mut ir.model.pmi, &holder.id) {
+        scrub_lost_pmi(annotation, &lost);
+    }
+    let lookup = |text: &str| lost.get(text).copied();
+    records(&ir.model.pmi, &holder.id).iter().all(|annotation| {
+        Holder::named(
+            NativeLinks::Unread,
+            &holder.arena,
+            &holder.id,
+            annotation,
+            lookup,
+        )
+        .is_none()
+    })
+}
+
+fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&str>) {
+    let before = annotation.targets.len();
+    annotation
+        .targets
+        .retain(|target| !instance_lost(target, lost));
+    let targets_lost = annotation.targets.len() != before;
+    let mut changed = targets_lost;
+    match &mut annotation.definition {
+        crate::pmi::PmiDefinition::GeometricTolerance {
+            composite_of,
+            datum_system,
+            zones,
+            ..
+        } => {
+            changed |= clear_lost_id(composite_of, lost);
+            changed |= clear_lost_id(datum_system, lost);
+            for zone in zones.iter_mut() {
+                for projection in &mut zone.projections {
+                    for list in [&mut projection.boundaries, &mut projection.end] {
+                        let count = list.len();
+                        list.retain(|target| !instance_lost(target, lost));
+                        changed |= list.len() != count;
+                    }
+                }
+            }
+        }
+        crate::pmi::PmiDefinition::DatumTarget { basis, datum, .. } => {
+            changed |= clear_lost_id(datum, lost);
+            let count = basis.len();
+            basis.retain(|target| !instance_lost(target, lost));
+            changed |= basis.len() != count;
+        }
+        crate::pmi::PmiDefinition::Dimension(dimension) => {
+            if targets_lost {
+                dimension.first_side = None;
+            }
+            if let Some(crate::pmi::MeasuredIn::View(view)) = &dimension.measured {
+                if lost.contains(view.as_str()) {
+                    dimension.measured = None;
+                    changed = true;
+                }
+            }
+            if let crate::pmi::PmiDimensionKind::CurveLength { path } = &mut dimension.dimension {
+                let count = path.len();
+                path.retain(|target| !instance_lost(target, lost));
+                changed |= path.len() != count;
+            }
+        }
+        crate::pmi::PmiDefinition::Presentation(presentation) => {
+            changed |= retain_lost(&mut presentation.semantics, lost, |id| id.as_str());
+            changed |= retain_lost(&mut presentation.curves, lost, |id| id.as_str());
+            changed |= retain_lost(&mut presentation.assets, lost, |id| id.as_str());
+            if presentation
+                .placement
+                .as_ref()
+                .is_some_and(|placement| placement_lost(placement, lost))
+            {
+                presentation.placement = None;
+                changed = true;
+            }
+        }
+        crate::pmi::PmiDefinition::Datum { .. } | crate::pmi::PmiDefinition::DatumSystem { .. } => {
+        }
+    }
+    if changed {
+        annotation.unstated = Some(crate::topology::Unstated::Members);
+    }
+}
+
+fn clear_lost_id(id: &mut Option<crate::ids::PmiId>, lost: &BTreeSet<&str>) -> bool {
+    if id.as_ref().is_some_and(|id| lost.contains(id.as_str())) {
+        *id = None;
+        true
+    } else {
+        false
+    }
+}
+
+fn retain_lost<T>(items: &mut Vec<T>, lost: &BTreeSet<&str>, id: impl Fn(&T) -> &str) -> bool {
+    let before = items.len();
+    items.retain(|item| !lost.contains(id(item)));
+    items.len() != before
+}
+
+fn instance_lost(
+    target: &crate::references::InstanceTarget<crate::pmi::PmiTarget>,
+    lost: &BTreeSet<&str>,
+) -> bool {
+    pmi_target_lost(&target.entity, lost)
+        || target
+            .path
+            .as_ref()
+            .is_some_and(|path| path.0.iter().any(|step| step_lost(step, lost)))
+        || target
+            .state
+            .as_ref()
+            .is_some_and(|state| state_lost(state, lost))
+}
+
+fn pmi_target_lost(target: &crate::pmi::PmiTarget, lost: &BTreeSet<&str>) -> bool {
+    match target {
+        crate::pmi::PmiTarget::Body { body } => lost.contains(body.as_str()),
+        crate::pmi::PmiTarget::Face { face } => lost.contains(face.as_str()),
+        crate::pmi::PmiTarget::Edge { edge } => lost.contains(edge.as_str()),
+        crate::pmi::PmiTarget::Vertex { vertex } => lost.contains(vertex.as_str()),
+        crate::pmi::PmiTarget::Point { point } => lost.contains(point.as_str()),
+        crate::pmi::PmiTarget::Curve { curve } => lost.contains(curve.as_str()),
+        crate::pmi::PmiTarget::Product { product } => lost.contains(product.as_str()),
+        crate::pmi::PmiTarget::Occurrence { occurrence } => lost.contains(occurrence.as_str()),
+        crate::pmi::PmiTarget::Surface { surface } => lost.contains(surface.as_str()),
+        crate::pmi::PmiTarget::Subd { subd } => lost.contains(subd.as_str()),
+        crate::pmi::PmiTarget::Tessellation { tessellation } => {
+            lost.contains(tessellation.as_str())
+        }
+        crate::pmi::PmiTarget::Annotation { annotation } => lost.contains(annotation.as_str()),
+        crate::pmi::PmiTarget::Feature { feature } => lost.contains(feature.as_str()),
+        crate::pmi::PmiTarget::ViewElement { view, .. } => lost.contains(view.as_str()),
+        crate::pmi::PmiTarget::External { .. } | crate::pmi::PmiTarget::Unresolved { .. } => false,
+    }
+}
+
+fn step_lost(step: &crate::design::selection::PathStep, lost: &BTreeSet<&str>) -> bool {
+    let occurrence = match &step.occurrence {
+        crate::design::selection::StepRef::Occurrence(id) => lost.contains(id.as_str()),
+        crate::design::selection::StepRef::Native(_) => false,
+    };
+    let configuration = match &step.configuration {
+        Some(crate::design::refs::ConfigurationRef::Local(id)) => lost.contains(id.as_str()),
+        Some(crate::design::refs::ConfigurationRef::Named(_)) | None => false,
+    };
+    occurrence || configuration
+}
+
+fn state_lost(state: &crate::design::refs::StateRef, lost: &BTreeSet<&str>) -> bool {
+    state
+        .configuration
+        .as_ref()
+        .is_some_and(|id| lost.contains(id.as_str()))
+        || match &state.of {
+            crate::design::refs::Evaluated::Tool(feature) => lost.contains(feature.as_str()),
+            crate::design::refs::Evaluated::State(position) => position_lost(position, lost),
+        }
+}
+
+fn position_lost(position: &crate::design::refs::Position, lost: &BTreeSet<&str>) -> bool {
+    match position {
+        crate::design::refs::Position::Start(container) => lost.contains(container.as_str()),
+        crate::design::refs::Position::After(member) => match member {
+            Member::Feature(feature) => lost.contains(feature.as_str()),
+            Member::Container(container) => lost.contains(container.as_str()),
+        },
+    }
+}
+
+/// Paths at which a drawing may lose a record and remain. A listed item, a
+/// set sheet, a `shows` entry, and an asset go. An optional link is cleared
+/// and the kind stays.
+const DRAWING_CLEARABLE: &[&str] = &[
+    "definition.sheets",
+    "definition.items",
+    "definition.template",
+    "definition.anchor",
+    "definition.shows",
+    "definition.derivation",
+    "assets",
+];
+
+/// Removes each member of `holder` that names a lost record and can be
+/// removed, marks the drawing, and returns whether it then names none of
+/// them.
+fn keep_drawing(ir: &mut CadIr, holder: &Holder) -> bool {
+    if holder.arena
+        != (Arena::Home {
+            home: "model",
+            field: "drawings",
+        })
+        || !holder.names_only_under(DRAWING_CLEARABLE)
+    {
+        return false;
+    }
+    let lost: BTreeSet<&str> = holder.names.iter().map(|(_, id)| id.as_str()).collect();
+    for drawing in records_mut(&mut ir.model.drawings, &holder.id) {
+        scrub_lost_drawing(drawing, &lost);
+    }
+    let lookup = |text: &str| lost.get(text).copied();
+    records(&ir.model.drawings, &holder.id)
+        .iter()
+        .all(|drawing| {
+            Holder::named(
+                NativeLinks::Unread,
+                &holder.arena,
+                &holder.id,
+                drawing,
+                lookup,
+            )
+            .is_none()
+        })
+}
+
+fn scrub_lost_drawing(drawing: &mut crate::drawings::Drawing, lost: &BTreeSet<&str>) {
+    use crate::drawings::DrawingDefinition;
+    let mut changed = retain_lost(&mut drawing.assets, lost, |asset| asset.as_str());
+    match &mut drawing.definition {
+        DrawingDefinition::Set(set) => {
+            changed |= retain_lost(&mut set.sheets, lost, |sheet| sheet.sheet.as_str());
+        }
+        DrawingDefinition::Sheet(sheet) => {
+            changed |= clear_drawing_id(&mut sheet.template, lost);
+            changed |= retain_lost(&mut sheet.items, lost, |placed| placed.drawing.as_str());
+        }
+        DrawingDefinition::View(view) => {
+            changed |= clear_derivation(&mut view.derivation, lost);
+            changed |= retain_shows(&mut view.shows, lost);
+        }
+        DrawingDefinition::ProjectionGroup(group) => {
+            changed |= retain_lost(&mut group.items, lost, |placed| placed.drawing.as_str());
+            changed |= clear_drawing_id(&mut group.anchor, lost);
+            changed |= retain_shows(&mut group.shows, lost);
+        }
+        DrawingDefinition::Clip(clip) => {
+            changed |= retain_lost(&mut clip.items, lost, |placed| placed.drawing.as_str());
+        }
+        DrawingDefinition::Template(_) | DrawingDefinition::Native { .. } => {}
+    }
+    if changed {
+        drawing.unstated = Some(crate::topology::Unstated::Members);
+    }
+}
+
+fn clear_drawing_id(id: &mut Option<crate::drawings::DrawingId>, lost: &BTreeSet<&str>) -> bool {
+    if id.as_ref().is_some_and(|id| lost.contains(id.as_str())) {
+        *id = None;
+        true
+    } else {
+        false
+    }
+}
+
+fn clear_derivation(
+    derivation: &mut Option<crate::drawings::ViewDerivation>,
+    lost: &BTreeSet<&str>,
+) -> bool {
+    let Some(derivation) = derivation else {
+        return false;
+    };
+    let of = match derivation {
+        crate::drawings::ViewDerivation::Projected { of }
+        | crate::drawings::ViewDerivation::Section { of, .. }
+        | crate::drawings::ViewDerivation::Detail { of, .. } => of,
+    };
+    clear_drawing_id(of, lost)
+}
+
+fn retain_shows(
+    shows: &mut Vec<crate::references::InstanceTarget<crate::pmi::PmiTarget>>,
+    lost: &BTreeSet<&str>,
+) -> bool {
+    let before = shows.len();
+    shows.retain(|target| !instance_lost(target, lost));
+    shows.len() != before
+}
+
+fn placement_lost(placement: &crate::pmi::Placement, lost: &BTreeSet<&str>) -> bool {
+    match placement {
+        crate::pmi::Placement::Drawing { on, .. } => lost.contains(on.as_str()),
+        crate::pmi::Placement::Annotation { on, .. } => lost.contains(on.as_str()),
+        crate::pmi::Placement::Point(_) | crate::pmi::Placement::Plane { .. } => false,
     }
 }
 

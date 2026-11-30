@@ -22,7 +22,6 @@ fn attribute(target: AttributeTarget, values: Vec<Option<AttributeValue>>) -> So
         target: target.into(),
         name: "Property".into(),
         values,
-        native_ref: None,
     }
 }
 
@@ -39,7 +38,6 @@ fn appearance() -> Appearance {
         base_color: None,
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     }
 }
 
@@ -260,28 +258,17 @@ fn an_unresolved_binding_states_what_the_decoder_read_and_no_instance() {
 }
 
 #[test]
-fn native_refs_of_appearances_bindings_and_attributes_resolve() {
+fn a_binding_native_ref_resolves() {
     let mut ir = unit_cube().unwrap();
     ir.native.namespace_mut(crate::codec_id!("native"));
-    let mut asset = appearance();
-    asset.native_ref = Some("native:missing#1".into());
+    ir.model.appearances.push(appearance());
     let mut assigned = binding(AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()));
     assigned.native_ref = Some("native:missing#2".into());
-    let mut property = attribute(AttributeTarget::Document, Vec::new());
-    property.native_ref = Some("native:missing#3".into());
-    ir.model.appearances.push(asset);
     ir.model.appearance_bindings.push(assigned);
-    ir.model.attributes.push(property);
-    for (entity, target) in [
-        ("test:model:appearance#1", "native:missing#1"),
-        (BINDING, "native:missing#2"),
-        (ATTRIBUTE, "native:missing#3"),
-    ] {
-        assert_eq!(
-            design_findings(&ir, entity),
-            [format!("native_ref `{target}` does not resolve")]
-        );
-    }
+    assert_eq!(
+        design_findings(&ir, BINDING),
+        ["native_ref `native:missing#2` does not resolve"]
+    );
 }
 
 #[test]

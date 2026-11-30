@@ -492,3 +492,34 @@ fn an_active_face_lock_is_a_sweep_orientation() {
     );
     review::validate(result);
 }
+
+#[test]
+fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
+    for (key, active) in [
+        ("trimEnds", true),
+        ("trimEnds", false),
+        ("hasTwist", true),
+        ("hasTwist", false),
+    ] {
+        let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
+            if path.ends_with("/features.json") {
+                source["features"]
+                    .as_array_mut()
+                    .unwrap()
+                    .last_mut()
+                    .unwrap()["parameters"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"parameterId":key,"value":active}));
+            }
+        });
+        let result = review::decode(&bytes);
+        let sweep = result.ir().design.features.last().unwrap();
+        assert!(matches!(
+            sweep.definition.operation,
+            cadmpeg_ir::design::feature::FeatureOperation::Sweep(_)
+        ));
+        assert_eq!(sweep.unstated.is_some(), active, "{key}");
+        review::validate(result);
+    }
+}

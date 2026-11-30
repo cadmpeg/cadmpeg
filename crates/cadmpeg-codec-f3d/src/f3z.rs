@@ -267,15 +267,18 @@ fn finalize_result(
         })
         .collect::<Result<_, _>>()?;
     let depth = body.transfer.depth();
+    let mut projected = crate::design_v11::Projected::default();
     cadmpeg_ir::design::projection::project_layer(
         ctx,
         "f3d",
         &mut ir,
         &mut body.losses,
         |ir, losses| {
-            crate::design_v11::project(ctx, ir, depth, &joint_roots, None, losses).map(drop)
+            projected = crate::design_v11::project(ctx, ir, depth, &joint_roots, None, losses)?;
+            Ok(())
         },
     )?;
+    crate::design_v11::exactness::annotate(&mut source_fidelity.annotations, projected.marks)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

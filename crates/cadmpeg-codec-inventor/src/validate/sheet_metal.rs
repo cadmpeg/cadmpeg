@@ -273,7 +273,7 @@ pub(super) fn definitions(ir: &cadmpeg_ir::CadIr, data: &NativeData, findings: &
             cadmpeg_ir::units::UnitVector3::normalized(*u_axis.as_raw())?,
         )
         .ok()?;
-        if expected.thickness != *thickness || expected.side != *side {
+        if expected.thickness != *thickness || expected.side.arena() != *side {
             return None;
         }
         Some((parent, expected))
@@ -377,7 +377,7 @@ pub(super) fn definitions(ir: &cadmpeg_ir::CadIr, data: &NativeData, findings: &
         let FeatureDefinition::Operation(actual) = feature.evaluation.definition() else {
             return None;
         };
-        (*actual == fold::operation(kind, &operands)).then_some(())
+        (fold::operation(kind, operands).arena().as_ref() == Some(actual)).then_some(())
     };
     for feature in &ir.model.features {
         let valid = match feature.evaluation.definition() {
@@ -414,9 +414,27 @@ pub(super) fn definitions(ir: &cadmpeg_ir::CadIr, data: &NativeData, findings: &
                 if parent.bend != source.identity.record_ordinal {
                     return None;
                 }
-                let mut expected = projection::bend_definition(target, plate_source, source, &values, |r| {
-                    property(source.identity.segment_token.as_str(), r)
-                })?;
+                let FeatureDefinition::Operation(FeatureOperation::SheetMetalAttachedPlate {
+                    attachment,
+                    ..
+                }) = target.evaluation.definition()
+                else {
+                    return None;
+                };
+                if target.native_ref.as_deref() != Some(plate_source.id().as_str())
+                    || !operands::bend(plate_source, source, |r| {
+                        property(source.identity.segment_token.as_str(), r)
+                    })
+                {
+                    return None;
+                }
+                let mut expected = FeatureOperation::SheetMetalBend {
+                    plate: target.id.clone(),
+                    attachment: attachment.clone(),
+                    inside_radius: values.inside_radius,
+                    relief: values.relief.arena(),
+                    transition: crate::feature::operation::operands::transition_arena(values.transition),
+                };
                 if let (
                     FeatureOperation::SheetMetalBend {
                         attachment: expected,

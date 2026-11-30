@@ -151,8 +151,8 @@ fn coil_refusals_pin_the_loss_code_and_first_unresolved_operand() {
             labels: vec![label],
             ..Default::default()
         };
-        assert!(native_losses(&inventory, &[]).is_empty());
-        let losses = native_losses(&inventory, &[feature]);
+        assert!(native_losses(&inventory, crate::test_support::records::read(&[])).is_empty());
+        let losses = native_losses(&inventory, crate::test_support::records::read(&[feature]));
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.namespace(), "inventor");
         assert_eq!(losses[0].code.local_code(), "feature.coil-operands-native");
@@ -282,11 +282,18 @@ fn coil_loss_uses_class_owner_segment_and_placed_native_record() {
                 label
             }
         };
-        assert!(native_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
+        assert!(native_losses(
+            &inventory,
+            crate::test_support::records::read(std::slice::from_ref(&feature))
+        )
+        .is_empty());
         inventory.labels[0] = original;
     }
     inventory.labels.push(inventory.labels[0].clone());
-    assert_eq!(native_losses(&inventory, &[feature]).len(), 1);
+    assert_eq!(
+        native_losses(&inventory, crate::test_support::records::read(&[feature])).len(),
+        1
+    );
 }
 
 #[test]

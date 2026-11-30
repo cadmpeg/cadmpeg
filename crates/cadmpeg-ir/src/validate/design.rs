@@ -13,7 +13,7 @@
 //! statements that no rule about their operands checks.
 
 mod caches;
-mod configurations;
+pub(in crate::validate) mod configurations;
 mod constructions;
 mod containers;
 mod dimensions;
@@ -45,7 +45,7 @@ pub(super) mod selections;
 mod sheets;
 pub(super) mod states;
 mod target_states;
-mod tolerances;
+pub(in crate::validate) mod tolerances;
 mod walk;
 
 #[cfg(test)]
@@ -131,6 +131,7 @@ pub(super) fn check_design<'a>(
     if ir.design.is_empty() {
         linkage::check_scope(ir, findings);
         linkage::check_identities(ir, ids, findings);
+        tolerances::check_definition_general_tolerances(ir, findings);
         if !ir.process.parameters.is_empty() {
             expressions::check_process_parameters(&index.records, findings);
         }

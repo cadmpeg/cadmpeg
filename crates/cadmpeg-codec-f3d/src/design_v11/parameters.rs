@@ -23,9 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
@@ -41,7 +39,6 @@ use cadmpeg_ir::features::parameters::{
 };
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
@@ -83,12 +80,11 @@ pub(crate) struct OwnerPlace {
 /// parameter's id. A parameter whose owner record index names no owner
 /// record, or more than one, has none.
 pub(crate) fn owner_places(
-    ctx: &DecodeContext<'_>,
-    namespace: &NativeNamespace,
-) -> Result<HashMap<String, OwnerPlace>, CodecError> {
-    let owners = namespace.arena_as_for_decode::<NativeOwner>(ctx, "design_parameter_owners")?;
+    owners: &[NativeOwner],
+    parameters: &[NativeParameter],
+) -> HashMap<String, OwnerPlace> {
     let mut by_index = HashMap::<(&str, u32), Option<&NativeOwner>>::new();
-    for owner in &owners {
+    for owner in owners {
         let Some(stream) = native_stream(owner.id()) else {
             continue;
         };
@@ -97,28 +93,22 @@ pub(crate) fn owner_places(
             .and_modify(|found| *found = None)
             .or_insert(Some(owner));
     }
-    let mut places = HashMap::new();
-    for parameter in namespace.arena_iter_as_for_decode::<NativeParameter>(ctx, "design_parameters")
-    {
-        let parameter = parameter?;
-        let Some(stream) = native_stream(&parameter.id) else {
-            continue;
-        };
-        let Some(Some(owner)) = parameter
-            .owner_record_index()
-            .and_then(|index| by_index.get(&(stream, index)))
-        else {
-            continue;
-        };
-        let place = OwnerPlace {
-            list: (stream.to_owned(), owner.scope_record_index()),
-            ordinal: owner.local_ordinal(),
-            owner_index: owner.record_index(),
-            evaluated: parameter.evaluated_value(),
-        };
-        places.insert(parameter.id, place);
-    }
-    Ok(places)
+    parameters
+        .iter()
+        .filter_map(|parameter| {
+            let stream = native_stream(&parameter.id)?;
+            let owner = (*by_index.get(&(stream, parameter.owner_record_index()?))?)?;
+            Some((
+                parameter.id.clone(),
+                OwnerPlace {
+                    list: (stream.to_owned(), owner.scope_record_index()),
+                    ordinal: owner.local_ordinal(),
+                    owner_index: owner.record_index(),
+                    evaluated: parameter.evaluated_value(),
+                },
+            ))
+        })
+        .collect()
 }
 
 /// The parameters of the scopes keyed by document prefix in `scopes`.
@@ -346,6 +336,7 @@ fn record(
             LegacyDisplay::Radius => DimensionDisplay::Radius,
         }),
         tolerance: None,
+        decimals: None,
         comment: property(COMMENT).map(str::to_owned),
         native_options: NativeOptions::new(),
         source_settings,

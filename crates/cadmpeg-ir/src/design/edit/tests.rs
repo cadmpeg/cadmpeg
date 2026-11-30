@@ -51,6 +51,7 @@ mod configuration_switch;
 mod configurations;
 mod contract;
 mod held_errors;
+mod product_members;
 mod rollback;
 
 fn id<T>(kind: &str, key: u32) -> T
@@ -125,6 +126,7 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     }
 }
@@ -166,6 +168,7 @@ fn parameter(
         value,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -228,7 +231,6 @@ fn body(key: u32) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
     }
 }
 
@@ -325,9 +327,9 @@ fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
     };
     let fit = |cached: FitDeviations| Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: "H".into(),
+            form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
             zone: FitZone::Hole,
-            grade: "7".into(),
+            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: None,
         },
         mate: None,
@@ -338,6 +340,7 @@ fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
         dimension.nominal = Some(nominal);
         dimension.tolerance = Some(tolerance);
         PmiAnnotation {
+            unstated: None,
             id: id("pmi", key),
             name: None,
             visible: None,
@@ -1797,7 +1800,6 @@ fn removing_an_unordered_member_removes_its_own_result() {
         target: body_target(2),
         name: "on two".to_owned(),
         values: Vec::new(),
-        native_ref: None,
     }];
     document.model.presentation_layers = vec![crate::presentation::PresentationLayer {
         id: id("layer", 1),

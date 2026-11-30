@@ -495,6 +495,10 @@ const RULE_REFERENCES: &[(&str, &str)] = &[
         "Edge.carrier, Coedge.use_curve, Coedge.pcurves, the references of a curve's construction",
     ),
     (
+        "check_surface_curve_fit_home",
+        "each procedural curve alone",
+    ),
+    (
         "check_edge_endpoint_consistency",
         "Edge.carrier, Edge.ends, Vertex.point, Coedge.use_curve, Coedge.edge, the references \
          of a curve's construction",

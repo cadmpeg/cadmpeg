@@ -185,7 +185,6 @@ pub(super) fn state(
                 target: carrier.attribute_target().into(),
                 name: "name".to_owned(),
                 values: vec![Some(AttributeValue::String(name.clone()))],
-                native_ref: None,
             });
         }
         let Some(color) = display.color else {
@@ -230,7 +229,6 @@ pub(super) fn state(
             base_color: Some(color),
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         }));
     ir.model.appearance_bindings.extend(bindings);
     ir.model.attributes.extend(attributes);
