@@ -210,7 +210,6 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
             .iter()
             .map(|node| {
                 crate::arenas::feature(node, None, &crate::arenas::Sources::default(), None)
-                    .expect("copy")
             })
             .collect::<Vec<_>>();
         assert_eq!(features.len(), 1);

@@ -78,7 +78,7 @@ fn copied(
         NodeKind::WorkPlane(super::plane(plane)),
     )
     .expect("node");
-    crate::arenas::feature(&node, None, &sources, None).expect("copy")
+    crate::arenas::feature(&node, None, &sources, None)
 }
 
 #[test]

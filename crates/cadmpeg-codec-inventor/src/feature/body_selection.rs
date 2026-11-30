@@ -395,25 +395,6 @@ pub(crate) fn tools_group(
     matches.next().is_none().then(|| property.id())
 }
 
-pub(crate) fn outputs(
-    feature: &cadmpeg_ir::features::FeatureId,
-    results: &[FeatureResult],
-    bodies: &HashMap<String, BodyId>,
-) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
-    let mut matches = results.iter().filter(|result| &result.output_of == feature);
-    let result = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    Some(
-        result
-            .bodies
-            .iter()
-            .filter_map(|wrapper| bodies.get(wrapper.as_str()).cloned())
-            .collect(),
-    )
-}
-
 /// Resolves the body operands of the operations, and names the bodies of
 /// `geometry`.
 pub(crate) fn project(

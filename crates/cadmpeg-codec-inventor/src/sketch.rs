@@ -10,9 +10,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
-use cadmpeg_ir::sketches::{
-    SketchConstraintId, SketchEntityId, SketchEntityUse, SketchId, SketchPlacement,
-};
+use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
@@ -1982,10 +1980,6 @@ pub(crate) fn project(
                     .collect::<Vec<_>>(),
             ));
         }
-        if cadmpeg_ir::sketches::SketchProfiles::try_from(loops.clone()).is_err() {
-            unresolved_sketches += 1;
-            continue;
-        }
         ctx.charge_entities(1, "project Inventor sketch")?;
         read_sketches.push(read::ReadSketch {
             id,
@@ -2655,9 +2649,9 @@ fn project_constraint(
                 constraint.kind,
                 PmDcSketchConstraintKind::HorizontalAlignment { .. }
             ) {
-                cadmpeg_ir::sketches::SketchCoordinateAxis::V
+                read::CoordinateAxis::V
             } else {
-                cadmpeg_ir::sketches::SketchCoordinateAxis::U
+                read::CoordinateAxis::U
             };
             (
                 read::RelationDecision::SameCoordinate {
@@ -2742,7 +2736,6 @@ fn project_constraint(
         sketch,
         native_ref,
     };
-    read::arena_constraint(&relation)?;
     admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
     let axis_distance = matches!(
         &relation.decision,
@@ -2841,7 +2834,7 @@ pub(crate) fn project_geometry(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<cadmpeg_ir::sketches::SketchGeometry> {
-    read::arena_geometry(&read_geometry(entity, entities)?)
+    crate::arenas::sketch::arena_geometry(&read_geometry(entity, entities)?)
 }
 
 pub(crate) fn read_geometry(
@@ -2858,7 +2851,7 @@ fn project_placed_geometry(
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
     placement: &BlockPlacement,
 ) -> Option<cadmpeg_ir::sketches::SketchGeometry> {
-    read::arena_geometry(&read_placed_geometry(entity, entities, placement)?)
+    crate::arenas::sketch::arena_geometry(&read_placed_geometry(entity, entities, placement)?)
 }
 
 /// The curve read from an entity record, moved by a block placement.
@@ -3240,12 +3233,12 @@ pub(crate) fn project_placement(
     sketch: &PmDcSketch,
     transforms: &HashMap<(&str, u32), Option<&PmDcTransform>>,
     directions: &HashMap<(&str, u32), Option<&PmDcDirection>>,
-) -> Option<SketchPlacement> {
+) -> Option<read::SketchAxes> {
     let axes = placement_axes(sketch, transforms, directions)?;
-    SketchPlacement::try_resolved(axes.origin, axes.normal, axes.u_axis).ok()
+    read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis)
 }
 
-fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<SketchEntityUse>> {
+fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
     let source_positions = entities
         .iter()
         .enumerate()
@@ -3262,7 +3255,7 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<SketchEntityUse>> {
             ) || spline::is_closed(&entity.curve)
         })
     {
-        profiles.push(vec![SketchEntityUse {
+        profiles.push(vec![read::CurveUse {
             entity: entity.id.clone(),
             reversed: false,
         }]);
@@ -3306,7 +3299,7 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<SketchEntityUse>> {
         let start_point = first.endpoint_refs[0].as_str();
         let mut point = first.endpoint_refs[1].as_str();
         let mut current = start_index;
-        let mut loop_uses = vec![SketchEntityUse {
+        let mut loop_uses = vec![read::CurveUse {
             entity: first.id.clone(),
             reversed: false,
         }];
@@ -3332,7 +3325,7 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<SketchEntityUse>> {
             };
             current = next;
             visited.insert(next);
-            loop_uses.push(SketchEntityUse {
+            loop_uses.push(read::CurveUse {
                 entity: line.id.clone(),
                 reversed,
             });
@@ -3352,7 +3345,7 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<SketchEntityUse>> {
         }
     }
     profiles.sort_unstable_by(|left, right| {
-        let key = |profile: &Vec<SketchEntityUse>| {
+        let key = |profile: &Vec<read::CurveUse>| {
             let first = profile
                 .iter()
                 .filter_map(|entity| source_positions.get(entity.entity.as_str()))
@@ -3658,7 +3651,7 @@ pub(crate) mod tests {
     }
 
     fn circle_profile_entity() -> super::read::ReadEntity {
-        super::read::entity_read(&cadmpeg_ir::sketches::SketchEntity::new(
+        crate::test_support::sketches::entity_read(&cadmpeg_ir::sketches::SketchEntity::new(
             cadmpeg_ir::sketches::SketchEntityId::mint("inventor:test:entity#1")
                 .expect("entity id"),
             cadmpeg_ir::sketches::SketchId::mint("inventor:test:sketch#1").expect("sketch id"),
@@ -3687,7 +3680,7 @@ pub(crate) mod tests {
             .expect("line geometry"),
         )
         .with_endpoint_refs(vec!["point-a".into(), "point-b".into()]);
-        let entity = super::read::entity_read(&entity);
+        let entity = crate::test_support::sketches::entity_read(&entity);
         let adjacency = std::collections::HashMap::from([
             ("point-a", vec![0_usize]),
             ("point-b", vec![0_usize]),
@@ -3717,7 +3710,7 @@ pub(crate) mod tests {
                 )
                 .with_endpoint_refs(vec!["hub".to_owned(), format!("tip-{ordinal}")])
             })
-            .map(|line| super::read::entity_read(&line))
+            .map(|line| crate::test_support::sketches::entity_read(&line))
             .collect::<Vec<_>>();
         let entities = lines.iter().collect::<Vec<_>>();
         let mut adjacency = std::collections::HashMap::<&str, Vec<usize>>::new();
@@ -3963,7 +3956,7 @@ pub(crate) mod tests {
             )
             .expect("point geometry"),
         );
-        let entity = super::read::entity_read(&entity);
+        let entity = crate::test_support::sketches::entity_read(&entity);
         let entities = std::collections::HashMap::from([(("segment", 0), &entity)]);
         let parameters = std::collections::HashMap::new();
         let arena = DecodeArena::new();
@@ -5275,8 +5268,8 @@ pub(crate) mod tests {
         first: cadmpeg_ir::sketches::SketchGeometryDefinition,
         second: cadmpeg_ir::sketches::SketchGeometryDefinition,
     ) -> bool {
-        let first = super::read::entity_read(&test_entity(7, first));
-        let second = super::read::entity_read(&test_entity(3, second));
+        let first = crate::test_support::sketches::entity_read(&test_entity(7, first));
+        let second = crate::test_support::sketches::entity_read(&test_entity(3, second));
         let entities =
             std::collections::HashMap::from([(("segment", 7), &first), (("segment", 3), &second)]);
         let arena = DecodeArena::new();

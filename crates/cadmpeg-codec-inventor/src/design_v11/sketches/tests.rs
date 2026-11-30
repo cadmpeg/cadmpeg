@@ -88,12 +88,12 @@ fn reads_of(
             .iter()
             .map(|sketch| crate::sketch::read::ReadSketch {
                 owner: owner.clone(),
-                ..crate::sketch::read::sketch_read(sketch)
+                ..crate::test_support::sketches::sketch_read(sketch)
             })
             .collect(),
         entities: entities
             .iter()
-            .map(crate::sketch::read::entity_read)
+            .map(crate::test_support::sketches::entity_read)
             .collect(),
         constraints,
     }
@@ -485,7 +485,7 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
         .collect::<Vec<_>>();
     let reads = entities
         .iter()
-        .map(crate::sketch::read::entity_read)
+        .map(crate::test_support::sketches::entity_read)
         .collect::<Vec<_>>();
     let roles = endpoint_roles(&reads);
     for (index, sketch) in sketches.iter().enumerate() {

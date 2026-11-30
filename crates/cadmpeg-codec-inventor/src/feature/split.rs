@@ -108,16 +108,12 @@ pub(crate) fn noted<'a>(
         };
     let mode = enumeration(mode, 3).ok_or(NativeReason::Control(0))?;
     if mode == 1 {
-        let operation = trim::definition(source, &resolve)
+        return trim::definition(source, &resolve)
             .or_else(|| plane_trim::definition(source, &resolve, &plane))
-            .ok_or(NativeReason::Mode(1))?;
-        operation.arena().ok_or(NativeReason::Mode(1))?;
-        return Ok(operation);
+            .ok_or(NativeReason::Mode(1));
     }
     if mode == 2 {
-        let operation = face::definition(source, &resolve, &plane).ok_or(NativeReason::Mode(2))?;
-        operation.arena().ok_or(NativeReason::Mode(2))?;
-        return Ok(operation);
+        return face::definition(source, &resolve, &plane).ok_or(NativeReason::Mode(2));
     }
     if mode != SPLIT_SOLID {
         return Err(NativeReason::Mode(mode));
@@ -197,13 +193,11 @@ pub(crate) fn noted<'a>(
         }
         _ => return Err(NativeReason::Tool),
     };
-    let operation = Operation::SplitBody {
+    Ok(Operation::SplitBody {
         extend: None,
         targets: super::maps::BodyOperand::one(target),
         tool,
-    };
-    operation.arena().ok_or(NativeReason::Tool)?;
-    Ok(operation)
+    })
 }
 
 pub(crate) fn output_slot(operation: &Operation) -> usize {

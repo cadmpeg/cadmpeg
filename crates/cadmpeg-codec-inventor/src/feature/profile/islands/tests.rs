@@ -97,7 +97,7 @@ fn faces(
     extra: Vec<SketchEntity>,
     selected: &[usize],
     nested: &[(usize, Vec<usize>)],
-) -> Option<Vec<SketchProfileRegion>> {
+) -> Option<Vec<LoopRegion>> {
     let (sketch, mut entities) = square_and_circles(circles);
     entities.extend(extra);
     let index = ProfileIndex::new(
@@ -109,15 +109,18 @@ fn faces(
     );
     index.material_faces(
         crate::test_support::sketches::sketch(&sketch),
-        sketch.profiles.as_slice(),
+        &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
         selected,
         nested,
         &[],
     )
 }
 
-fn region(outer: u32, holes: &[u32]) -> SketchProfileRegion {
-    SketchProfileRegion::loops(outer, holes.to_vec()).expect("region")
+fn region(outer: u32, holes: &[u32]) -> LoopRegion {
+    LoopRegion {
+        outer,
+        holes: holes.to_vec(),
+    }
 }
 
 #[test]
@@ -253,7 +256,7 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
     assert_eq!(
         index.material_faces(
             crate::test_support::sketches::sketch(&sketch),
-            sketch.profiles.as_slice(),
+            &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
             &[0],
             &[(0, Vec::new())],
             &[]
@@ -279,7 +282,7 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
     assert_eq!(
         index.material_faces(
             crate::test_support::sketches::sketch(&sketch),
-            sketch.profiles.as_slice(),
+            &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
             &[0],
             &[(0, Vec::new())],
             &[]
@@ -498,7 +501,7 @@ fn helper_records_are_classified_by_their_raw_kind() {
         assert_eq!(
             index.material_faces(
                 crate::test_support::sketches::sketch(&sketch),
-                sketch.profiles.as_slice(),
+                &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
                 &[0],
                 &[(0, Vec::new())],
                 &[]
@@ -515,7 +518,7 @@ fn helper_records_are_classified_by_their_raw_kind() {
         assert_eq!(
             unknown.material_faces(
                 crate::test_support::sketches::sketch(&sketch),
-                sketch.profiles.as_slice(),
+                &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
                 &[0],
                 &[(0, Vec::new())],
                 &[]
@@ -588,7 +591,7 @@ fn a_block_requires_every_placed_definition_curve() {
             index
                 .material_faces(
                     crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
+                    &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
                     &[0],
                     &[(0, Vec::new())],
                     missing
@@ -661,7 +664,7 @@ fn block_completion_requires_every_geometry_producer_in_the_definition() {
             index
                 .material_faces(
                     crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
+                    &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
                     &[0],
                     &[(0, Vec::new())],
                     missing,
@@ -703,7 +706,7 @@ fn block_definition_nullness_qualifies_the_construction_curve_join() {
             index
                 .material_faces(
                     crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
+                    &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
                     &[0],
                     &[(0, Vec::new())],
                     missing,
@@ -734,7 +737,7 @@ fn missing_curves_share_the_unused_curve_intersection_gate() {
             index
                 .material_faces(
                     crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
+                    &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
                     &[0],
                     &[(0, Vec::new())],
                     &[curve]
@@ -826,7 +829,7 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
             index
                 .material_faces(
                     crate::test_support::sketches::sketch(&sketch),
-                    sketch.profiles.as_slice(),
+                    &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
                     &[0],
                     &[(0, Vec::new())],
                     missing
@@ -848,7 +851,7 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
         assert!(index
             .material_faces(
                 crate::test_support::sketches::sketch(&sketch),
-                sketch.profiles.as_slice(),
+                &crate::test_support::sketches::loops(sketch.profiles.as_slice()),
                 &[0],
                 &[(0, Vec::new())],
                 &[]
