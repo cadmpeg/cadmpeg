@@ -52,9 +52,8 @@ use crate::design::options::{
 use crate::design::parameter::DesignParameter;
 use crate::design::refs::Member;
 use crate::design::selection::{
-    Anchor, MemberOrder, Members, OccurrencePath, Ordered, PathStep, PickContext, PickTarget,
-    Picked, Picks, Propagation, RuleTerm, Selection, SelectionRule, SetSelection, StepRef,
-    Unordered,
+    Anchor, MemberOrder, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks,
+    Propagation, RuleTerm, Selection, SelectionRule, SetSelection, StepRef, Unordered,
 };
 use crate::design::units::ValueKind;
 use crate::document::CadIr;
@@ -220,34 +219,6 @@ fn assert_warning(ir: &CadIr, fragment: &str) {
 #[test]
 fn a_typed_extrude_breaks_no_rule() {
     assert_no_design_finding(&extruding(|_| {}));
-}
-
-#[test]
-fn a_feature_picks_a_sketch_of_its_own() {
-    use crate::design::construction::{ConstructionInput, InputReference};
-    let owned = |picks: Selection<Ordered>| {
-        let mut operation = extrude();
-        operation.profile = named(vec![sketch_pick()]);
-        let mut ir = with(FeatureOperation::Extrude(Box::new(operation)));
-        ir.design.sketches.push(Sketch {
-            plane: SketchPlane::Placed(Box::new(Construction {
-                inputs: vec![ConstructionInput {
-                    role: None,
-                    reference: Some(InputReference::Picks(picks)),
-                    value: None,
-                    reversed: None,
-                }],
-                ..empty_construction()
-            })),
-            ..profile_sketch()
-        });
-        ir
-    };
-    assert_no_design_finding(&owned(unread()));
-    assert_warning(
-        &owned(named(vec![sketch_pick()])),
-        "a back-edge of a dependency cycle",
-    );
 }
 
 #[test]
@@ -1670,6 +1641,7 @@ mod bounds;
 mod chain_links;
 mod forms;
 mod generators;
+mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
 mod run_ranges;

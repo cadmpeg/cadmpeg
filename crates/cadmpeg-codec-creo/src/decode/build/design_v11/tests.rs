@@ -286,6 +286,12 @@ fn a_feature_states_the_parents_that_precede_it() {
         [PickTarget::Feature(feature_id(1))]
     );
     assert!(native(&ir, 1).1.is_empty(), "a feature with no parent");
+    assert_eq!(
+        losses[0].code,
+        CreoLossCode::FeatureParentAfterFeature
+            .note(String::new())
+            .code
+    );
     let messages = losses
         .iter()
         .map(|loss| loss.message.as_str())
