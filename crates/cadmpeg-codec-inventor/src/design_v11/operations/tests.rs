@@ -182,6 +182,13 @@ fn sketch_read() -> crate::sketch::read::ReadSketch {
         owner: feature_id("inventor:design:feature#sketch"),
         name: None,
         frame: None,
+        axes: crate::sketch::read::SketchAxes::new(
+            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("axes"),
+        profiles: Vec::new(),
         native_ref: None,
     }
 }
@@ -726,6 +733,7 @@ fn part(recorded: &operation::Operation) -> CadIr {
         evaluation: FeatureEvaluation::from_definition(recorded.definition().expect("arena copy")),
         native_ref: Some("inventor:pmdc:feature#synthetic".into()),
     });
+    crate::test_support::hold_native_record(&mut ir, "inventor:pmdc:feature#synthetic");
     ir
 }
 

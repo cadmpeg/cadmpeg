@@ -93,6 +93,7 @@ pub(crate) struct Registries {
 
 /// Failure to parse or join the embedded dialect registries.
 #[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
 pub enum RegistryLoadError {
     /// The identity table is not valid TOML for its declared fields.
     #[error("cannot parse the dialect identity registry: {0}")]

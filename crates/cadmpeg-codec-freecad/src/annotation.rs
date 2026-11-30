@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::semantic_annotations::NumberFormat;
 
 use crate::native::{
     sole_named_property, AnnotationRuntimeType, ObjectRecord, PropertyRecord,

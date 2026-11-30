@@ -21,7 +21,7 @@ fn plane() -> Value {
     ])
 }
 
-fn placed(at: Option<[f64; 2]>) -> Value {
+pub(super) fn placed(at: Option<[f64; 2]>) -> Value {
     let mut value = cadmpeg_core::json!({"plane": plane()});
     if let Some(at) = at {
         value["at"] = at.to_vec().into();
@@ -30,7 +30,7 @@ fn placed(at: Option<[f64; 2]>) -> Value {
 }
 
 /// A presentation with the members `members`.
-fn presentation(key: &str, targets: &Value, members: &Value) -> PmiAnnotation {
+pub(super) fn presentation(key: &str, targets: &Value, members: &Value) -> PmiAnnotation {
     let mut definition = cadmpeg_core::json!({
         "kind": "presentation", "semantics": [], "curves": [], "assets": []
     });
@@ -45,7 +45,7 @@ fn no_targets() -> Value {
     Value::Array(Vec::new())
 }
 
-fn size(key: &str) -> PmiAnnotation {
+pub(super) fn size(key: &str) -> PmiAnnotation {
     annotation(
         key,
         &faces(&["top"]),

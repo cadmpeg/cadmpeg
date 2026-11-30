@@ -153,7 +153,7 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
             owner: None,
             position: None,
             name: None,
-            kind: crate::design::units::ValueKind::Text,
+            kind: Some(crate::design::units::ValueKind::Text),
             unit: None,
             definition: crate::design::parameter::ParameterDefinition::Driven,
             value: None,
@@ -908,7 +908,6 @@ fn an_omitted_process_arena_is_charged_as_a_process_record() {
             kind: crate::process::groups::GroupKind::Method,
             name: None,
             parent: None,
-            native_ref: None,
         });
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
     dispositions.process.groups = ArenaDisposition::Omitted;
@@ -973,7 +972,6 @@ fn an_arena_omitted_loss_lists_the_sorted_ids_after_the_count() {
                 kind: crate::process::groups::GroupKind::Method,
                 name: None,
                 parent: None,
-                native_ref: None,
             });
     }
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
@@ -1049,7 +1047,6 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
     ir.model.product_definitions[0].representations = Some(vec![Representation {
         name: NonBlankString::new("simplified").unwrap(),
         content: None,
-        native_ref: None,
     }]);
     ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
     let occurrence: crate::ids::OccurrenceId = fixture::id("occurrence", "a");
@@ -1845,7 +1842,7 @@ fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::Desig
         owner: None,
         position: None,
         name: Some(cadmpeg_core::text::NonBlankString::new(key).unwrap()),
-        kind: crate::design::units::ValueKind::Boolean,
+        kind: Some(crate::design::units::ValueKind::Boolean),
         unit: None,
         definition: crate::design::parameter::ParameterDefinition::Expression(Expression::Neutral(
             Neutral(

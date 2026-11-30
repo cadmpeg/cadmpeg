@@ -396,7 +396,7 @@ fn project_records_without_final_body(
             }));
     }
     let keys: Vec<BodyNativeKey> = Vec::new();
-    let projection = crate::feature::base::project(
+    let projection = crate::feature::tests::copies::project_base(
         &ctx,
         &crate::feature::base::Inputs {
             document: &document,
@@ -404,6 +404,8 @@ fn project_records_without_final_body(
             design: &design,
             transforms: &sketches.transforms,
             keys: &keys,
+            bodies: &[],
+            nodes: &[],
             states: Some(states),
         },
         &mut crate::feature::operation::Operations::new(),
@@ -415,7 +417,7 @@ fn project_records_without_final_body(
         .iter()
         .map(|note| note.code.clone())
         .collect();
-    if projection.transferred == 2 {
+    if projection.results.len() == 2 {
         assert_eq!(ir.model.feature_result_topologies.len(), 2);
         for result in &ir.model.feature_result_topologies {
             assert_eq!(result.bodies().len(), 1);
@@ -431,7 +433,7 @@ fn project_records_without_final_body(
     } else {
         assert!(ir.model.feature_result_topologies.is_empty());
     }
-    (projection.transferred, codes)
+    (projection.results.len(), codes)
 }
 
 #[test]

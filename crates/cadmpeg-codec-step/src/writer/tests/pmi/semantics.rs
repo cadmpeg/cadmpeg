@@ -6,15 +6,15 @@ use super::{
     BTreeMap, PmiAnnotation, StepSchema, Value,
 };
 
-fn length(value: f64) -> Value {
+pub(super) fn length(value: f64) -> Value {
     cadmpeg_core::json!({"value": value, "quantity": "length"})
 }
 
-fn nominal(value: f64) -> Value {
+pub(super) fn nominal(value: f64) -> Value {
     cadmpeg_core::json!({"kind": "literal", "value": length(value)})
 }
 
-fn datum(key: &str, names: &[&str]) -> PmiAnnotation {
+pub(super) fn datum(key: &str, names: &[&str]) -> PmiAnnotation {
     annotation(
         key,
         &faces(names),
@@ -23,7 +23,7 @@ fn datum(key: &str, names: &[&str]) -> PmiAnnotation {
 }
 
 /// A dimension with the members `members`.
-fn dimension(key: &str, names: &[&str], kind: &str, members: &Value) -> PmiAnnotation {
+pub(super) fn dimension(key: &str, names: &[&str], kind: &str, members: &Value) -> PmiAnnotation {
     let mut definition = cadmpeg_core::json!({
         "kind": "dimension",
         "dimension": {"kind": kind},
@@ -45,7 +45,7 @@ fn dimension(key: &str, names: &[&str], kind: &str, members: &Value) -> PmiAnnot
 }
 
 /// A tolerance of 0.1 mm with the members `members`.
-fn tolerance(key: &str, names: &[&str], kind: &str, members: &Value) -> PmiAnnotation {
+pub(super) fn tolerance(key: &str, names: &[&str], kind: &str, members: &Value) -> PmiAnnotation {
     let mut definition = cadmpeg_core::json!({
         "kind": "geometric_tolerance",
         "tolerance": {"kind": kind},
@@ -60,7 +60,20 @@ fn tolerance(key: &str, names: &[&str], kind: &str, members: &Value) -> PmiAnnot
     annotation(key, &faces(names), &definition)
 }
 
-fn none() -> Value {
+/// The subtypes of `geometric_tolerance_with_datum_reference`, whose
+/// `datum_system` is a set of one or more.
+pub(super) const NEED_DATUMS: [&str; 8] = [
+    "coaxiality",
+    "angularity",
+    "perpendicularity",
+    "parallelism",
+    "concentricity",
+    "symmetry",
+    "circular_runout",
+    "total_runout",
+];
+
+pub(super) fn none() -> Value {
     cadmpeg_core::json!({})
 }
 
@@ -73,12 +86,12 @@ fn every_datum_target_form_reads_back() {
     ]);
     let forms = [
         cadmpeg_core::json!({"kind": "point"}),
-        cadmpeg_core::json!({"kind": "line", "value": {}}),
         cadmpeg_core::json!({"kind": "line", "value": {"length": 4.0}}),
+        cadmpeg_core::json!({"kind": "line", "value": {"length": 5.0}}),
         cadmpeg_core::json!({"kind": "rectangle", "value": {"length": 4.0, "width": 2.0}}),
-        cadmpeg_core::json!({"kind": "rectangle", "value": {"width": 2.0}}),
+        cadmpeg_core::json!({"kind": "rectangle", "value": {"length": 5.0, "width": 2.0}}),
         cadmpeg_core::json!({"kind": "circle", "value": {"diameter": 4.0}}),
-        cadmpeg_core::json!({"kind": "circle", "value": {}}),
+        cadmpeg_core::json!({"kind": "circle", "value": {"diameter": 5.0}}),
         cadmpeg_core::json!({"kind": "circular_curve", "value": {"diameter": 4.0}}),
         cadmpeg_core::json!({"kind": "area"}),
         cadmpeg_core::json!({"kind": "curve"}),
@@ -300,8 +313,19 @@ fn every_geometric_tolerance_reads_back() {
         "circular_runout",
         "total_runout",
     ];
-    let mut annotations = vec![datum("A", &["bottom"])];
-    annotations.extend(kinds.map(|kind| tolerance(kind, &["top"], kind, &none())));
+    let reference = cadmpeg_core::json!({"datum": id("A"), "precedence": 1, "modifiers": []});
+    let system = cadmpeg_core::json!({"kind": "datum_system", "references": [reference]});
+    let mut annotations = vec![
+        datum("A", &["bottom"]),
+        annotation("system", &Value::Array(Vec::new()), &system),
+    ];
+    annotations.extend(kinds.map(|kind| {
+        let mut members = none();
+        if NEED_DATUMS.contains(&kind) {
+            members["datum_system"] = id("system").into();
+        }
+        tolerance(kind, &["top"], kind, &members)
+    }));
     let projection = cadmpeg_core::json!({
         "boundaries": [face("left"), face("right")],
         "end": [face("front"), face("back")],

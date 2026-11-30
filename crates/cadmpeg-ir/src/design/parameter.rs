@@ -54,8 +54,15 @@ pub struct DesignParameter {
         deserialize_with = "deserialize_name"
     )]
     pub name: Option<NonBlankString>,
-    /// The declared quantity.
-    pub kind: ValueKind,
+    /// The declared quantity. `None` states that the source does not say it
+    /// or the decoder has not read it: the value is the source's number,
+    /// unconverted, with meaning only to a writer of the same codec.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind"
+    )]
+    pub kind: Option<ValueKind>,
     /// The unit the source declares for the parameter. It occurs only with a
     /// `Quantity` kind and has that quantity's exponents.
     #[serde(
@@ -294,6 +301,7 @@ cadmpeg_core::named_optional_field!(deserialize_comment<T>, T, "comment");
 cadmpeg_core::named_optional_field!(deserialize_decimals<T>, T, "decimals");
 cadmpeg_core::named_optional_field!(deserialize_deviations<T>, T, "deviations");
 cadmpeg_core::named_optional_field!(deserialize_display<T>, T, "display");
+cadmpeg_core::named_optional_field!(deserialize_kind<T>, T, "kind");
 cadmpeg_core::named_optional_field!(deserialize_mate<T>, T, "mate");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
-use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
+use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
@@ -383,30 +383,6 @@ impl<'a> Context<'a> {
     }
 }
 
-/// The context definition of each dimension that states `Tolerance::General`.
-///
-/// The key is the annotation id. An entry exists where the targets name one
-/// definition.
-pub fn general_tolerance_contexts(ir: &CadIr) -> HashMap<&str, &str> {
-    let context = Context::new(ir);
-    let mut found = HashMap::new();
-    for annotation in &ir.model.pmi {
-        let PmiDefinition::Dimension(dimension) = &annotation.definition else {
-            continue;
-        };
-        if !matches!(
-            dimension.tolerance,
-            Some(crate::design::parameter::Tolerance::General)
-        ) {
-            continue;
-        }
-        if let Agreement::One(definition) = context.of_dimension(annotation, dimension) {
-            found.insert(annotation.id.as_str(), definition);
-        }
-    }
-    found
-}
-
 /// The context definitions of the targets of a document.
 pub struct PmiContexts<'a>(Context<'a>);
 
@@ -425,22 +401,18 @@ impl<'a> PmiContexts<'a> {
     pub fn of_datum_target(&self, annotation: &PmiAnnotation) -> Option<&'a str> {
         self.0.of_datum_target(annotation)
     }
-}
 
-/// The definition whose coordinates each datum target states, by the annotation
-/// id. An entry exists where there is one.
-pub fn datum_target_contexts(ir: &CadIr) -> HashMap<&str, &str> {
-    let context = Context::new(ir);
-    let targets =
-        ir.model.pmi.iter().filter(|annotation| {
-            matches!(annotation.definition, PmiDefinition::DatumTarget { .. })
-        });
-    targets
-        .filter_map(|annotation| {
-            let definition = context.of_datum_target(annotation)?;
-            Some((annotation.id.as_str(), definition))
-        })
-        .collect()
+    /// The definition that the targets of a dimension name.
+    pub fn of_dimension(
+        &self,
+        annotation: &PmiAnnotation,
+        dimension: &PmiDimension,
+    ) -> Option<&'a str> {
+        match self.0.of_dimension(annotation, dimension) {
+            Agreement::One(definition) => Some(definition),
+            Agreement::None | Agreement::Several => None,
+        }
+    }
 }
 
 /// Record `value` as `key`'s owner. A second, different owner is no owner.

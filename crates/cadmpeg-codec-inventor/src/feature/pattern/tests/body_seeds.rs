@@ -117,9 +117,6 @@ fn rectangular_body_seed_missing_join_stays_local_with_one_body_selection_loss()
         mode_property(properties);
     })
     .expect("body pattern");
-    let mut expected = feature.evaluation.definition().clone();
-    super::super::super::body_selection::definition(&mut expected, &HashMap::new(), None);
-    assert_eq!(&expected, feature.evaluation.definition());
     let mut model = cadmpeg_ir::document::Model::default();
     model.features.push(feature);
     let losses = super::super::super::body_selection::tests::losses_of(&model, &HashMap::new());

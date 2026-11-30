@@ -138,10 +138,10 @@ const RECORD: &str = "inventor:pmdc:feature#fillet";
 fn reads(
     ir: &CadIr,
     operations: &crate::feature::operation::Operations,
-) -> super::super::Reads<'static> {
-    super::super::Reads {
+) -> crate::design_v11::Reads<'static> {
+    crate::design_v11::Reads {
         nodes: crate::test_support::records::read_with(&ir.model.features, operations),
-        ..super::super::Reads::EMPTY
+        ..crate::design_v11::Reads::EMPTY
     }
 }
 
@@ -152,15 +152,16 @@ fn project_part(ir: &mut CadIr, operation: Operation) {
     let operations = BTreeMap::from([(RECORD.to_owned(), operation)]);
     let mut losses = Vec::new();
     let reads = reads(ir, &operations);
-    super::super::project(
+    crate::design_v11::project(
         &ctx,
         ir,
         &crate::feature::FeatureInventory::default(),
-        super::super::ParameterRecords::default(),
+        crate::design_v11::ParameterRecords::default(),
         reads,
         &mut losses,
     )
     .expect("projection");
+    restate(ir, reads.nodes, &std::collections::BTreeSet::new());
     assert!(
         !matches!(
             ir.design.features[0].definition.operation,
@@ -253,9 +254,15 @@ fn a_native_operation_leaves_its_input_state_omitted() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let reads = reads(&ir, &BTreeMap::new());
-    super::super::project_history(&ctx, &mut ir, reads, false).expect("history");
-    super::super::operations::project(&ctx, &mut ir, &[], &[], reads, &mut Vec::new())
-        .expect("operations");
+    crate::design_v11::project(
+        &ctx,
+        &mut ir,
+        &crate::feature::FeatureInventory::default(),
+        crate::design_v11::ParameterRecords::default(),
+        reads,
+        &mut Vec::new(),
+    )
+    .expect("projection");
     assert!(matches!(
         ir.design.features[0].definition.operation,
         FeatureOperation::Native { .. }
@@ -328,9 +335,15 @@ fn restate_part(ir: &mut CadIr, properties: &[&str]) {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let operations = BTreeMap::from([(RECORD.to_owned(), generated_fillet())]);
     let reads = reads(ir, &operations);
-    super::super::project_history(&ctx, ir, reads, false).expect("history");
-    super::super::operations::project(&ctx, ir, &[], &[], reads, &mut Vec::new())
-        .expect("operations");
+    crate::design_v11::project(
+        &ctx,
+        ir,
+        &crate::feature::FeatureInventory::default(),
+        crate::design_v11::ParameterRecords::default(),
+        reads,
+        &mut Vec::new(),
+    )
+    .expect("projection");
     assert!(matches!(
         ir.design.features[1].definition.operation,
         FeatureOperation::Fillet(_)

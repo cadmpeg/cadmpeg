@@ -548,10 +548,10 @@ fn a_sheet_metal_part_keeps_its_integer_and_unitless_parameters() {
             .unwrap()
     };
     let kind = named("AD_BendReliefType");
-    assert_eq!(kind.kind, ValueKind::Integer);
+    assert_eq!(kind.kind, Some(ValueKind::Integer));
     assert_eq!(kind.value, Some(ParameterValue::Integer(1)));
     let factor = named("AD_KFactor");
-    assert_eq!(factor.kind, ValueKind::Quantity(Quantity::REAL));
+    assert_eq!(factor.kind, Some(ValueKind::Quantity(Quantity::REAL)));
     assert!(factor.unit.is_none());
     let kinds: Vec<_> = result
         .report()

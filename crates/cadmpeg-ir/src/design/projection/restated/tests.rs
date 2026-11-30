@@ -573,7 +573,7 @@ fn design_parameter(key: &str, name: &str) -> DesignParameter {
         owner: None,
         position: None,
         name: NonBlankString::new(name.to_owned()),
-        kind: ValueKind::Quantity(Quantity::LENGTH),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: None,
         definition: ParameterDefinition::Unset,
         value: Some(ParameterValue::Number(FiniteReal::new(12.0).unwrap())),

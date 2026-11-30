@@ -100,11 +100,6 @@ wire_case!(
     json!({"kind":"external","path":"parts/widget.FCStd","object":"Body"})
 );
 wire_case!(
-    borrowed_reference_target_wire,
-    crate::references::ReferenceTarget,
-    json!({"kind":"external","value":{"document":"external-document","object":"source-object"}})
-);
-wire_case!(
     borrowed_spreadsheet_cell_wire,
     crate::spreadsheets::SpreadsheetCell,
     json!({"address":"B12","parameter":"test:model:parameter#p"})

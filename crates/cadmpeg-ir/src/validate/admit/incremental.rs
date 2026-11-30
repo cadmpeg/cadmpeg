@@ -15,7 +15,6 @@ use crate::native::{NativeConvertError, NativeRecord};
 use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
 use crate::report::check::ValidationReport;
 use crate::schema::EntitySchema;
-use crate::semantic_annotations::SemanticAnnotation;
 use crate::sketches::{
     Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity,

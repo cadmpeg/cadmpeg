@@ -192,10 +192,10 @@ fn a_saved_design_patches_from_one_read_of_the_archive() {
         ..cadmpeg_core::decode::ResourceLimits::default()
     };
     let plan = F3dCodec
-        .plan(EncodeInput {
-            limits: within(cadmpeg_core::decode::u64_from_index(source.len())),
-            ..EncodeInput::new(&read, Some(decoded.source_fidelity()))
-        })
+        .plan(
+            EncodeInput::new(&read, Some(decoded.source_fidelity()))
+                .with_limits(within(cadmpeg_core::decode::u64_from_index(source.len()))),
+        )
         .expect("the write reads the archive once");
     assert!(
         matches!(plan.report().write_path(), WritePath::Patched { .. }),

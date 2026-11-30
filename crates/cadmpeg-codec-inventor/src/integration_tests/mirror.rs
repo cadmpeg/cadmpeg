@@ -112,7 +112,7 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
                     .expect("segment key");
             inventory.pattern_features.push(source);
         }
-        let projected = crate::feature::project(
+        let projected = crate::feature::tests::copies::project(
             &ctx,
             &inventory,
             &design,

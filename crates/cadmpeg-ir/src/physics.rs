@@ -87,13 +87,6 @@ pub struct PhysicalMaterial {
         deserialize_with = "deserialize_restitution"
     )]
     pub restitution: Option<NonNegativeReal>,
-    /// Format-native record supplying this material.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// Principal moments of inertia about the center of mass.
@@ -162,13 +155,6 @@ pub struct MassProperties {
         deserialize_with = "deserialize_material"
     )]
     pub material: Option<PhysicalMaterialId>,
-    /// Format-native record supplying these properties.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// A target that moves as one rigid body in a simulation.
@@ -202,13 +188,6 @@ pub struct RigidBody {
     pub angular_velocity: Option<FiniteVector3>,
     /// Whether the body starts at rest until a contact or a force wakes it.
     pub starts_asleep: bool,
-    /// Format-native record supplying this body.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// The shape a collider gives its target's geometry.
@@ -261,13 +240,6 @@ pub struct Collider {
         deserialize_with = "deserialize_material"
     )]
     pub material: Option<PhysicalMaterialId>,
-    /// Format-native record supplying this collider.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// A tree of rigid bodies that the joints connect and that a simulation
@@ -281,13 +253,6 @@ pub struct Articulation {
     /// The root: a body in the tree, or an occurrence or a definition that
     /// holds the tree.
     pub root: InstanceTarget<PhysicsTarget>,
-    /// Format-native record supplying this articulation.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// A simulated world: the gravity that acts on its rigid bodies.
@@ -320,13 +285,6 @@ pub struct PhysicsScene {
         deserialize_with = "deserialize_gravity_magnitude"
     )]
     pub gravity_magnitude: Option<NonNegativeReal>,
-    /// Format-native record supplying this scene.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 mod identity_rewrite;
@@ -347,7 +305,6 @@ cadmpeg_core::named_optional_field!(
     "dynamic_friction"
 );
 cadmpeg_core::named_optional_field!(deserialize_restitution, NonNegativeReal, "restitution");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_axes, Transform, "axes");
 cadmpeg_core::named_optional_field!(deserialize_mass, PositiveReal, "mass");
 cadmpeg_core::named_optional_field!(deserialize_center_of_mass, FinitePoint3, "center_of_mass");
