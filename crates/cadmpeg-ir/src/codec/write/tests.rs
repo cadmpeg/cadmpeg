@@ -160,6 +160,7 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
             value: None,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: std::collections::BTreeMap::new(),
             source_settings: std::collections::BTreeMap::new(),
@@ -1041,13 +1042,14 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
     let part = ir.model.product_definitions[0].id.clone();
     ir.model.product_definitions[0].generated_from = Some(GeneratedFrom {
         definition: Some(part.clone()),
-        configuration: ConfigurationRef::Named(NonBlankString::new("base").unwrap()),
+        configuration: Some(ConfigurationRef::Named(
+            NonBlankString::new("base").unwrap(),
+        )),
     });
     ir.model.product_definitions[0].active = Some(false);
     ir.model.product_definitions[0].representations = Some(vec![Representation {
         name: NonBlankString::new("simplified").unwrap(),
         content: None,
-        default: None,
         native_ref: None,
     }]);
     ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
@@ -1857,6 +1859,7 @@ fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::Desig
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),

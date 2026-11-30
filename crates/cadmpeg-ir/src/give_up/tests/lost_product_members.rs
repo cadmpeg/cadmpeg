@@ -47,7 +47,7 @@ fn a_definition_keeps_the_representation_and_the_row_that_name_a_lost_record() {
     part.bodies.push(body.clone());
     part.generated_from = Some(GeneratedFrom {
         definition: Some(factory.id.clone()),
-        configuration: ConfigurationRef::Named(text("M8")),
+        configuration: Some(ConfigurationRef::Named(text("M8"))),
     });
     part.representations = Some(vec![Representation {
         name: text("MODEL"),
@@ -56,9 +56,10 @@ fn a_definition_keeps_the_representation_and_the_row_that_name_a_lost_record() {
             features: Vec::new(),
             occurrences: Vec::new(),
         })),
-        default: Some(true),
         native_ref: None,
     }]);
+    let shown = Some(RepresentationRef::Named(text("MODEL")));
+    part.default_representation.clone_from(&shown);
     let mut placed = Occurrence::new(
         "test:model:occurrence#part".to_owned().try_into().unwrap(),
         part.id.clone(),
@@ -87,12 +88,12 @@ fn a_definition_keeps_the_representation_and_the_row_that_name_a_lost_record() {
     let representations = part.representations.as_ref().unwrap();
     assert_eq!(representations[0].name.as_str(), "MODEL");
     assert_eq!(representations[0].content, None);
-    assert_eq!(representations[0].default, Some(true));
+    assert_eq!(part.default_representation, shown);
     assert_eq!(
         part.generated_from,
         Some(GeneratedFrom {
             definition: None,
-            configuration: ConfigurationRef::Named(text("M8")),
+            configuration: Some(ConfigurationRef::Named(text("M8"))),
         })
     );
     assert_eq!(ir.model.occurrences, [placed]);
@@ -126,7 +127,6 @@ fn a_representation_whose_rule_names_a_lost_occurrence_keeps_its_name() {
                 action: MemberAction::Exclude,
             }],
         })),
-        default: None,
         native_ref: None,
     }]);
     let mut ir = CadIr::empty();
@@ -140,4 +140,75 @@ fn a_representation_whose_rule_names_a_lost_occurrence_keeps_its_name() {
     after.unstated = Some(Unstated::Members);
     after.representations.as_mut().unwrap()[0].content = None;
     assert!(ir.model.product_definitions.contains(&after), "{ir:?}");
+}
+
+#[test]
+fn a_member_whose_row_is_lost_keeps_its_factory() {
+    use crate::design::refs::ConfigurationRef;
+    use crate::products::{GeneratedFrom, ProductDefinition, Storage};
+    use crate::validate::design::fixture;
+
+    let mut ir = fixture::document();
+    let factory = ir.model.product_definitions[0].id.clone();
+    let row: crate::features::ConfigurationId = fixture::id("configuration", "large");
+    let mut member = ProductDefinition::new(
+        "test:model:product#member".to_owned().try_into().unwrap(),
+        Storage::Embedded,
+    );
+    member.generated_from = Some(GeneratedFrom {
+        definition: Some(factory.clone()),
+        configuration: Some(ConfigurationRef::Local(row.clone())),
+    });
+    ir.model.product_definitions.push(member.clone());
+    lose(&mut ir, &seed("design", "configurations", row.as_str()));
+    member.unstated = Some(Unstated::Members);
+    member.generated_from = Some(GeneratedFrom {
+        definition: Some(factory),
+        configuration: None,
+    });
+    assert!(ir.model.product_definitions.contains(&member), "{ir:?}");
+}
+
+/// A body that only a lost stored state held takes the list that names it; an
+/// id that the document never held stays in its list (§8.1).
+#[test]
+fn a_list_that_names_a_body_only_a_lost_state_held_is_lost() {
+    use crate::design::evaluation::{StateBase, StateContent, StateDelta};
+    use crate::products::{ListedContent, Representation, RepresentationContent};
+    use crate::validate::design::fixture;
+
+    let mut ir = fixture::document();
+    let stored: crate::ids::BodyId = fixture::id("body", "stored");
+    let absent: crate::ids::BodyId = fixture::id("body", "absent");
+    let mut record = ir.geometry.bodies[0].clone();
+    record.id = stored.clone();
+    let mut delta = StateDelta::default();
+    delta.records.bodies.push(record);
+    ir.design.evaluations[0].content = Some(StateContent {
+        base: StateBase::Empty,
+        delta,
+    });
+    let evaluation = ir.design.evaluations[0].id.clone();
+    let list = |body: crate::ids::BodyId| Representation {
+        name: cadmpeg_core::text::NonBlankString::new(body.as_str()).unwrap(),
+        content: Some(RepresentationContent::Listed(ListedContent {
+            bodies: vec![body],
+            features: Vec::new(),
+            occurrences: Vec::new(),
+        })),
+        native_ref: None,
+    };
+    let part = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == ir.design.evaluations[0].scope)
+        .unwrap();
+    part.representations = Some(vec![list(stored.clone()), list(absent.clone())]);
+    let mut expected = part.clone();
+    let outcome = lose(&mut ir, &seed("design", "evaluations", evaluation.as_str()));
+    assert!(outcome.marked.contains(expected.id.as_str()), "{outcome:?}");
+    expected.unstated = Some(Unstated::Members);
+    expected.representations.as_mut().unwrap()[0].content = None;
+    assert!(ir.model.product_definitions.contains(&expected), "{ir:?}");
 }

@@ -152,3 +152,26 @@ fn each_member_of_a_size_is_read_alone() {
         assert_eq!(CadIr::from_json(&json).expect("CADIR").design, ir.design);
     }
 }
+
+#[test]
+fn a_marked_draft_may_leave_its_sides_unread() {
+    let mut drafted = with(FeatureOperation::Draft(Box::new(Draft {
+        sets: vec![DraftSet {
+            faces: Some(named(vec![entity(NameKind::Face, 1)])),
+            fixed: None,
+            angle: Some(DraftAngle::One(Dimension::Literal(
+                crate::scalar::SlopeAngle::new(0.1).unwrap(),
+            ))),
+        }],
+        pull: None,
+        neutral: None,
+        parting: None,
+        steps: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    })));
+    let sides = "states none of neutral";
+    assert_warning(&drafted, sides);
+    drafted.design.features[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_no_finding_containing(&drafted, sides);
+}

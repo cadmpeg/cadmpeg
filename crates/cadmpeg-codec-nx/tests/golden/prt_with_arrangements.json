@@ -31,7 +31,8 @@
               "occurrences": {},
               "parameters": {}
             },
-            "scope": "nx:document:product-definition#root"
+            "scope": "nx:document:product-definition#root",
+            "unstated": "members"
           }
         ],
         "configurations": [],
@@ -416,18 +417,6 @@
           "code": {
             "kind": "namespaced",
             "value": {
-              "code": "configuration.state-unresolved",
-              "kind": "feature_history_retained",
-              "namespace": "nx"
-            }
-          },
-          "message": "Arrangement-specific component suppression, its controlling expression, and positioning constraints remain unresolved for 2 NX arrangement(s).",
-          "severity": "warning"
-        },
-        {
-          "code": {
-            "kind": "namespaced",
-            "value": {
               "code": "source.kernel-dialect-unverified",
               "kind": "source_dialect_unverified",
               "namespace": "nx"
@@ -446,6 +435,18 @@
             }
           },
           "message": "body nx:s0:body#2 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "configuration.state-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no component suppression and no positioning of the 2 NX arrangement(s).",
           "severity": "warning"
         }
       ],

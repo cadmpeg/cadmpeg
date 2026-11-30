@@ -189,23 +189,10 @@ pub(super) fn check_typed_references_with(
             }
         }
     }
-    for definition in &ir.model.product_definitions {
-        let listed = definition
-            .representations
-            .iter()
-            .flatten()
-            .filter_map(|representation| match &representation.content {
-                Some(crate::products::RepresentationContent::Listed(listed)) => Some(listed),
-                _ => None,
-            })
-            .flat_map(|listed| &listed.bodies)
-            .filter(|body| {
-                !index.contains(body.as_str())
-                    && super::products::definitions::stored_owner(ir, body, &definition.id)
-            });
-        for body in listed {
+    for (definition, body) in ir.stored_listed_bodies() {
+        if !index.contains(body.as_str()) {
             resolved
-                .entry(definition.id.as_str().to_owned())
+                .entry(definition.as_str().to_owned())
                 .or_default()
                 .insert(body.as_str().to_owned());
         }
@@ -576,7 +563,9 @@ mod tests {
                 occurrences: Vec::new(),
                 instance_bodies: Vec::new(),
                 representations: None,
+                default_representation: None,
                 units: None,
+                general_tolerance: None,
                 unstated: None,
                 active: None,
             });

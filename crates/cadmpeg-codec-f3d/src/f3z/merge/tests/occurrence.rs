@@ -941,7 +941,9 @@ fn imported_definition_bodies_keep_their_definition_frame() {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
             unstated: None,
             active: None,
         });

@@ -171,6 +171,13 @@ impl CadIr {
     ) -> Result<bool, EditError> {
         let resolver = PathResolver::of(self);
         if let Some(path) = &target.path {
+            if let Some(StepRef::Occurrence(first)) = path.0.first().map(|step| &step.occurrence) {
+                if crate::products::owner(&self.model.product_definitions, first)
+                    .is_some_and(|owner| self.definition_inactive(&owner.id))
+                {
+                    return Ok(true);
+                }
+            }
             if let Some((levels, ids)) = resolver.levels(path)? {
                 for (at, level) in levels.iter().enumerate() {
                     if resolver.resolve_level(&levels, &ids, at)?.suppressed == Some(true)

@@ -236,7 +236,7 @@ fn check_operation(
         FeatureOperation::Fillet(fillet) => dressup::check_fillet(site, fillet, findings),
         FeatureOperation::Chamfer(chamfer) => dressup::check_chamfer(site, chamfer, findings),
         FeatureOperation::Shell(shell) => dressup::check_shell(site, shell, findings),
-        FeatureOperation::Draft(draft) => dressup::check_draft(site, draft, findings),
+        FeatureOperation::Draft(draft) => dressup::check_draft(index, site, draft, findings),
         FeatureOperation::Thicken(thicken) => {
             dressup::check_thicken(index, site, thicken, findings);
         }

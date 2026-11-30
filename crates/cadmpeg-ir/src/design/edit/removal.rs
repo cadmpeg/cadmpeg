@@ -18,6 +18,7 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use super::history::{currents, Graph, History, Node, Order, Step};
+use super::listed::ListedBodies;
 use super::members::shift_for_remove;
 use super::states::{compose, ids, reached, remove};
 use super::wire::{clear_resolved, names_deleted, positions, re_anchor, retarget, rewrite, Target};
@@ -236,6 +237,7 @@ impl CadIr {
             return Err(EditError::Unstated(container.as_str().to_owned()));
         }
         let removal = self.removal(&history, member);
+        let held = self.held_listed_bodies();
         let stale = if step.order == Order::Ordered {
             self.features_after_edit(&history, member)?
         } else {
@@ -344,6 +346,7 @@ impl CadIr {
         rewrite(&mut self.process, |json| Ok(clear_resolved(json, &cleared)))?;
         self.clean_names(&removal.records)?;
         self.delete_records(&removal);
+        self.unlist_bodies(&held);
         self.leave_container(member, &step)?;
         let referring = self.referring(&gone, &lost)?;
         if !referring.is_empty() {
@@ -466,15 +469,6 @@ impl CadIr {
         let mut names = self.design.names.entries().clone();
         names.retain(|entity, _| !leaving.contains(entity.id()));
         self.design.names = names.into();
-        let stored: BTreeSet<&str> = self
-            .design
-            .evaluations
-            .iter()
-            .filter_map(|evaluation| evaluation.content.as_ref())
-            .flat_map(|content| &content.delta.owners)
-            .filter(|(_, owner)| owner.is_some())
-            .map(|(body, _)| body.as_str())
-            .collect();
         for definition in &mut self.model.product_definitions {
             definition
                 .bodies
@@ -485,13 +479,6 @@ impl CadIr {
             definition
                 .instance_bodies
                 .retain(|entry| !entry.bodies.is_empty());
-            for representation in definition.representations.iter_mut().flatten() {
-                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
-                    listed.bodies.retain(|body| {
-                        !leaving.contains(body.as_str()) || stored.contains(body.as_str())
-                    });
-                }
-            }
         }
         Ok(leaving)
     }
@@ -618,6 +605,24 @@ impl CadIr {
             clean_delta_names(delta, records)?;
         }
         Ok(())
+    }
+
+    /// Takes out of every representation's list each body of `held`, the
+    /// listed bodies that their definition held before the removal, that it
+    /// no longer holds.
+    fn unlist_bodies(&mut self, held: &ListedBodies) {
+        let kept = self.held_listed_bodies();
+        for definition in &mut self.model.product_definitions {
+            let id = &definition.id;
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    listed.bodies.retain(|body| {
+                        let entry = (id.clone(), body.clone());
+                        kept.contains(&entry) || !held.contains(&entry)
+                    });
+                }
+            }
+        }
     }
 
     /// Deletes the removal's design records, and every override keyed by

@@ -1690,3 +1690,23 @@ fn suppression_follows_wire_and_cage_shell_members_to_their_body() {
             .unwrap());
     }
 }
+
+#[test]
+fn suppression_holds_under_an_inactive_definition_that_nothing_places() {
+    let mut document = assembly();
+    let body: crate::ids::BodyId = id("body", 1);
+    let under = InstanceTarget {
+        entity: AppearanceTarget::Definition(definition(3)),
+        path: Some(path(&[1, 2])),
+        state: None,
+    };
+    assert!(!document.effective_suppression(&under).unwrap());
+    document.model.product_definitions[0].active = Some(false);
+    document.model.product_definitions[0]
+        .bodies
+        .push(body.clone());
+    assert!(document.effective_suppression(&under).unwrap());
+    assert!(document
+        .effective_suppression(&InstanceTarget::new(AppearanceTarget::Body(body)))
+        .unwrap());
+}

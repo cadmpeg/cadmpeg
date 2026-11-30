@@ -566,6 +566,7 @@ fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
         ParameterField::NativeRef => &[ModelParameterField::NativeRef],
         ParameterField::Scope
         | ParameterField::Tolerance
+        | ParameterField::Decimals
         | ParameterField::Comment
         | ParameterField::NativeOptions
         | ParameterField::SourceSettings => &[],

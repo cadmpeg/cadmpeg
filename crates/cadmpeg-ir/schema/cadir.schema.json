@@ -1199,6 +1199,63 @@
         }
       ]
     },
+    "AngularGeneral": {
+      "description": "The general rule for angles.",
+      "oneOf": [
+        {
+          "description": "The deviations by the dimension's `decimals`, the key the rule looks\na dimension up by.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "by_decimals"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  {
+                    "$ref": "#/$defs/Deviations"
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "One pair of deviations for every angle.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "uniform"
+            },
+            "value": {
+              "$ref": "#/$defs/Deviations"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "AngularSpeed": {
       "description": "A finite angular speed in radians per second.",
       "type": "number",
@@ -12795,6 +12852,13 @@
           "description": "The tolerance of the dimension that the parameter's value drives, in\nthe parameter's canonical unit. `None` is a tolerance not stated or not\nread.",
           "$ref": "#/$defs/Tolerance"
         },
+        "decimals": {
+          "description": "The key by which a definition's general tolerance by decimal places\nlooks up the dimension's entry.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
         "comment": {
           "description": "The source's comment on the parameter.",
           "type": "string"
@@ -20769,8 +20833,23 @@
         "direction"
       ]
     },
+    "GeneralTolerance": {
+      "description": "The tolerance of a dimension that states `Tolerance::General`: one rule\nin force for lengths and one for angles.",
+      "type": "object",
+      "properties": {
+        "linear": {
+          "description": "The rule for lengths, radii, and diameters.",
+          "$ref": "#/$defs/LinearGeneral"
+        },
+        "angular": {
+          "description": "The rule for angles.",
+          "$ref": "#/$defs/AngularGeneral"
+        }
+      },
+      "additionalProperties": false
+    },
     "GeneratedFrom": {
-      "description": "The factory definition and configuration a table-driven member came from.",
+      "description": "The factory definition and configuration a table-driven member came from:\nat least one of them, except on a definition marked `unstated`.",
       "type": "object",
       "properties": {
         "definition": {
@@ -20778,14 +20857,11 @@
           "$ref": "#/$defs/ProductDefinitionId"
         },
         "configuration": {
-          "description": "The factory's configuration the definition was generated from:\n`Named` where the factory states no configuration of that name.",
+          "description": "The factory's configuration the definition was generated from:\n`Named` where the factory states no configuration of that name.\n`None` where the row is not stated.",
           "$ref": "#/$defs/ConfigurationRef"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "configuration"
-      ]
+      "additionalProperties": false
     },
     "GenerationRole": {
       "description": "The role of a generated entity in the feature that produced it.",
@@ -28226,6 +28302,106 @@
         }
       ]
     },
+    "LinearGeneral": {
+      "description": "The general rule for lengths, radii, and diameters.",
+      "oneOf": [
+        {
+          "description": "ISO 2768-1 table 1 applied to every length, radius, and diameter: the\nsymmetric deviation by the class and the nominal size's range.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "iso2768"
+            },
+            "value": {
+              "$ref": "#/$defs/LinearGeneralClass"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The deviations by the dimension's `decimals`, the key the rule looks\na dimension up by.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "by_decimals"
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  {
+                    "$ref": "#/$defs/Deviations"
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "One pair of deviations for every length, radius, and diameter.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "uniform"
+            },
+            "value": {
+              "$ref": "#/$defs/Deviations"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "LinearGeneralClass": {
+      "description": "An ISO 2768-1 tolerance class.",
+      "oneOf": [
+        {
+          "description": "Class f.",
+          "type": "string",
+          "const": "fine"
+        },
+        {
+          "description": "Class m.",
+          "type": "string",
+          "const": "medium"
+        },
+        {
+          "description": "Class c.",
+          "type": "string",
+          "const": "coarse"
+        },
+        {
+          "description": "Class v.",
+          "type": "string",
+          "const": "very_coarse"
+        }
+      ]
+    },
     "LinearLayout": {
       "description": "One or two runs, each along its own direction.",
       "type": "object",
@@ -30048,7 +30224,7 @@
       "description": "What a representation does with an instance.",
       "oneOf": [
         {
-          "description": "The representation includes the instance.",
+          "description": "The representation includes the instance as its own state states it.",
           "type": "object",
           "properties": {
             "kind": {
@@ -30062,7 +30238,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The representation excludes the instance.",
+          "description": "The representation excludes the instance and everything under it.",
           "type": "object",
           "properties": {
             "kind": {
@@ -30094,7 +30270,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The instance shows as these other occurrences of the definition.",
+          "description": "The instance shows as these other occurrences of the definition, which\nare suppressed in their base state.",
           "type": "object",
           "properties": {
             "kind": {
@@ -40516,7 +40692,7 @@
               "$ref": "#/$defs/Tolerance"
             },
             "decimals": {
-              "description": "The number of decimal places the source stores for the dimension.",
+              "description": "The key a general tolerance by decimal places looks the dimension up\nby; not the places it displays.",
               "type": "integer",
               "format": "uint8",
               "minimum": 0,
@@ -46000,9 +46176,17 @@
             "$ref": "#/$defs/Representation"
           }
         },
+        "default_representation": {
+          "description": "What an occurrence of the definition shows where it states none.\n`None` is the definition's full content, or unknown on a definition\nmarked `unstated`.",
+          "$ref": "#/$defs/RepresentationRef"
+        },
         "units": {
           "description": "The unit system the definition's source document is authored and\ndisplayed in.",
           "$ref": "#/$defs/UnitSystem"
+        },
+        "general_tolerance": {
+          "description": "The rule for every dimension that states no tolerance of its own.",
+          "$ref": "#/$defs/GeneralTolerance"
         },
         "unstated": {
           "description": "Marks a definition a record or value of which the document does not\nstate (§8.1).",
@@ -48424,10 +48608,6 @@
         "content": {
           "description": "What the representation shows. `None` means the document does not\nstate it.",
           "$ref": "#/$defs/RepresentationContent"
-        },
-        "default": {
-          "description": "`Some(true)` for the one the source shows by default. `None` means\nthe source does not mark this representation as the default.",
-          "type": "boolean"
         },
         "native_ref": {
           "description": "Format-native object supplying this representation.",
@@ -63714,6 +63894,20 @@
           "required": [
             "kind",
             "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The dimension has no tolerance of its own; the definition's general\ntolerance applies.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "general"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "additionalProperties": false
         },

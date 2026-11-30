@@ -372,6 +372,7 @@ fn wire_walk_matches_legacy_json_walk_identically() {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: opt_map(&["p_dup"], None),
         source_settings: opt_map(&["p_dup"], None),

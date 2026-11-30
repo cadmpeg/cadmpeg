@@ -660,7 +660,9 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         representations: None,
+        default_representation: None,
         units: None,
+        general_tolerance: None,
         unstated: None,
         active: None,
     };

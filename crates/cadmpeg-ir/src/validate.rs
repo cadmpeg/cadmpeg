@@ -21,6 +21,7 @@ use cadmpeg_core::CodecError;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 pub mod admit;
+pub use pmi::general_tolerance_contexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;

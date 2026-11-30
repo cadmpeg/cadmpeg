@@ -947,6 +947,7 @@ mod tests {
             value: Some(ParameterValue::Number(FiniteReal::new(value).unwrap())),
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::from([(

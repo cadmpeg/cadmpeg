@@ -142,6 +142,7 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
+        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

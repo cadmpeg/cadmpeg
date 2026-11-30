@@ -98,7 +98,9 @@ fn product_descriptions_transfer_from_product_and_definition() {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         representations: None,
+        default_representation: None,
         units: None,
+        general_tolerance: None,
         unstated: None,
         active: None,
     }];

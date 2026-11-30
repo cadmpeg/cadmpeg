@@ -11,6 +11,8 @@ use crate::unique_index::UniqueIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::sketches::SketchPlacement;
 
+use crate::sketch::record::SketchFrame;
+
 const PROGRAM: [u8; 18] = [
     0x82, 0x86, 0xe8, 0xe0, 0x07, 0x37, 0x8a, 0x81, 0xe8, 0xe7, 0xe8, 0xe8, 0xe8, 0xe7, 0xe8, 0xe8,
     0xe8, 0xfe,
@@ -112,7 +114,7 @@ impl Fixture {
         }
     }
 
-    fn placement(&self) -> Option<SketchPlacement> {
+    fn placement(&self) -> Option<SketchFrame> {
         with_service_context(|_ctx| {
             let records = UniqueIndex::collect(self.fields.iter().map(|v| (v.id.as_str(), v)));
             let entities = UniqueIndex::collect(self.entities.iter().map(|v| (v.id.as_str(), v)));
@@ -125,16 +127,20 @@ impl Fixture {
 #[test]
 fn selects_containing_group_and_maps_horizontal_vertical_origin() {
     let fixture = Fixture::new();
+    let frame = SketchFrame {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        normal: Vector3::new(1.0, 0.0, 0.0),
+        u_axis: Vector3::new(0.0, 1.0, 0.0),
+    };
+    assert_eq!(fixture.placement(), Some(frame));
     assert_eq!(
-        fixture.placement(),
-        Some(
-            SketchPlacement::try_resolved(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-            )
-            .expect("orthonormal frame")
+        frame.arena(),
+        SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
         )
+        .ok()
     );
 }
 

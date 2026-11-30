@@ -28,14 +28,6 @@ pub struct Representation {
         deserialize_with = "deserialize_content"
     )]
     pub content: Option<RepresentationContent>,
-    /// `Some(true)` for the one the source shows by default. `None` means
-    /// the source does not mark this representation as the default.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_default"
-    )]
-    pub default: Option<bool>,
     /// Format-native object supplying this representation.
     #[serde(
         default,
@@ -128,15 +120,16 @@ pub struct RepresentationMember {
     deny_unknown_fields
 )]
 pub enum MemberAction {
-    /// The representation includes the instance.
+    /// The representation includes the instance as its own state states it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Include,
-    /// The representation excludes the instance.
+    /// The representation excludes the instance and everything under it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Exclude,
     /// The instance shows its prototype's representation of this name.
     Substitute(NonBlankString),
-    /// The instance shows as these other occurrences of the definition.
+    /// The instance shows as these other occurrences of the definition, which
+    /// are suppressed in their base state.
     ReplaceBy(Vec<OccurrencePath>),
     /// The instance shows at a reduced level of detail.
     Detail(RepresentationDetail),
@@ -164,6 +157,5 @@ pub enum RepresentationDetail {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_content, RepresentationContent, "content");
-cadmpeg_core::named_optional_field!(deserialize_default, bool, "default");
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_unlisted, MemberAction, "unlisted");

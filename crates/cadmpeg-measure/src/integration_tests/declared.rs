@@ -43,7 +43,9 @@ fn definition(ir: &mut CadIr, bodies: Vec<BodyId>) -> ProductDefinitionId {
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
         representations: None,
+        default_representation: None,
         units: None,
+        general_tolerance: None,
         unstated: None,
         active: None,
     });

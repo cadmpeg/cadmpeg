@@ -547,6 +547,7 @@ impl WireWalk for DesignParameter {
             value: _,
             unit: _,
             tolerance: _,
+            decimals: _,
             source_settings,
             scope: _,
             owner: _,

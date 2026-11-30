@@ -14,7 +14,8 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::sketches::SketchEntityId;
 
-use super::{assert_no_design_findings, sketch_and_extrude, timeline_feature};
+use super::super::read::selections::EdgeHops;
+use super::{assert_no_design_findings, no_ids, sketch_and_extrude, timeline_feature};
 
 pub(super) fn entity(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:{key}")).unwrap()
@@ -42,7 +43,7 @@ pub(super) fn set_profiles(ir: &mut CadIr, loops: &[&[(&str, bool)]]) {
 pub(super) fn project(
     ir: &mut CadIr,
     outside: &HashSet<SketchEntityId>,
-) -> (Extrude, super::super::typed::Typed) {
+) -> (Extrude, super::super::typed::Typed<'static>) {
     let native = crate::test_support::native::load_under(
         ir.native.namespace("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
@@ -64,6 +65,7 @@ pub(super) fn project(
             &[],
             &crate::resolved_features::datums::Datums::default(),
             Vec::new(),
+            EdgeHops::default(),
             ir.tolerances.angular.get(),
         ),
         &mut timeline,
@@ -75,6 +77,7 @@ pub(super) fn project(
             surfaces: &ir.geometry.surfaces,
             linear: ir.tolerances.linear.get(),
         },
+        no_ids(),
     )
     .expect("the session admits the evaluation");
     assert!(typed.loss.is_none(), "{:?}", typed.loss);

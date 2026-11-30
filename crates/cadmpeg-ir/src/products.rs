@@ -24,6 +24,9 @@ crate::ids::id_type!(
     JointId, compose
 );
 
+mod general_tolerance;
+pub use general_tolerance::{AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass};
+
 /// The source's kind of a product definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -124,6 +127,15 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_representations"
     )]
     pub representations: Option<Vec<Representation>>,
+    /// What an occurrence of the definition shows where it states none.
+    /// `None` is the definition's full content, or unknown on a definition
+    /// marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_default_representation"
+    )]
+    pub default_representation: Option<RepresentationRef>,
     /// The sketches of the model's sketch arena that the definition owns.
     /// The list names records of that arena and, like it, stays out of the
     /// CADIR wire.
@@ -137,6 +149,13 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_units"
     )]
     pub units: Option<UnitSystem>,
+    /// The rule for every dimension that states no tolerance of its own.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_general_tolerance"
+    )]
+    pub general_tolerance: Option<GeneralTolerance>,
     /// Marks a definition a record or value of which the document does not
     /// state (§8.1).
     #[serde(
@@ -181,8 +200,10 @@ impl ProductDefinition {
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
             representations: None,
+            default_representation: None,
             sketches: Vec::new(),
             units: None,
+            general_tolerance: None,
             unstated: None,
             active: None,
             native_ref: None,
@@ -225,8 +246,10 @@ impl ProductDefinition {
             && self.occurrences.is_empty()
             && self.instance_bodies.is_empty()
             && self.representations.is_none()
+            && self.default_representation.is_none()
             && self.sketches.is_empty()
             && self.units.is_none()
+            && self.general_tolerance.is_none()
             && self.active.is_none()
             && self.native_ref.is_none()
     }
@@ -260,7 +283,8 @@ pub fn unplaced_definitions(
     })
 }
 
-/// The factory definition and configuration a table-driven member came from.
+/// The factory definition and configuration a table-driven member came from:
+/// at least one of them, except on a definition marked `unstated`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -275,7 +299,13 @@ pub struct GeneratedFrom {
     pub definition: Option<ProductDefinitionId>,
     /// The factory's configuration the definition was generated from:
     /// `Named` where the factory states no configuration of that name.
-    pub configuration: ConfigurationRef,
+    /// `None` where the row is not stated.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_configuration"
+    )]
+    pub configuration: Option<ConfigurationRef>,
 }
 
 /// Where a product definition is stored.
@@ -1630,6 +1660,11 @@ cadmpeg_core::named_optional_field!(deserialize_description, String, "descriptio
 cadmpeg_core::named_optional_field!(deserialize_part_number, String, "part_number");
 cadmpeg_core::named_optional_field!(deserialize_title, String, "title");
 cadmpeg_core::named_optional_field!(deserialize_units, UnitSystem, "units");
+cadmpeg_core::named_optional_field!(
+    deserialize_general_tolerance,
+    GeneralTolerance,
+    "general_tolerance"
+);
 cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_file_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");
@@ -1675,6 +1710,12 @@ cadmpeg_core::named_optional_field!(
     "representation"
 );
 cadmpeg_core::named_optional_field!(deserialize_representations<T>, T, "representations");
+cadmpeg_core::named_optional_field!(
+    deserialize_default_representation,
+    RepresentationRef,
+    "default_representation"
+);
+cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef, "configuration");
 
 mod identity_rewrite;
 

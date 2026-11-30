@@ -1251,54 +1251,74 @@ fn a_decoded_sketch_keeps_its_resolved_frame() {
     assert_design_survives_cadir(ir);
 }
 
-/// A native constraint of a decoded sketch is a `Native` relation written
-/// `catia:<kind>`, whose native properties and operands are text options
-/// (§6.1, Rule N). A CADIR write states the legacy constraint in part
-/// without its `definition`, which the relation holds under no field of
-/// that name (§3.2).
+/// A stored constraint is a `Native` relation `catia:<kind>` with one model
+/// operand. The operand's record is the pick's name. Each stored property
+/// is its own text option, and the operand's class and index are options
+/// beside that name (§6.1). A CADIR write states the arena constraint in
+/// part without its `definition` (§3.2).
 #[test]
 fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+    use cadmpeg_ir::design::ops::sketch::Operand;
     use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::sketches::{
-        SketchConstraint, SketchConstraintDefinition, SketchConstraintId, SketchNativeOperand,
-    };
+    use cadmpeg_ir::design::selection::Picked;
+
+    use crate::sketch::record::{ConstraintOperand, ConstraintRecord, SketchFrame, SketchRecord};
 
     let mut ir = decode(placed_sketch_catpart(), &DecodeOptions::default())
         .ir()
         .clone();
     let sketch = ir.model.sketches[0].id.clone();
-    let operand = SketchNativeOperand {
-        native_kind: cadmpeg_core::nonblank_literal!("Length"),
-        field: None,
-        object_index: Some(3),
-        native_ref: Some("catia:outer:entity-record#source".to_owned()),
-    };
-    let properties =
-        std::collections::BTreeMap::from([("catia_framing".to_owned(), "range".to_owned())]);
-    ir.model.sketch_constraints.push(SketchConstraint {
-        id: SketchConstraintId::mint(
+    let feature = ir
+        .model
+        .features
+        .iter()
+        .find_map(
+            |feature| match feature.evaluation.definition().operation() {
+                cadmpeg_ir::features::FeatureOperation::Sketch { sketch: binding }
+                    if binding.id() == Some(&sketch) =>
+                {
+                    Some(feature.id.clone())
+                }
+                _ => None,
+            },
+        )
+        .expect("the sketch feature");
+    let record = ConstraintRecord {
+        id: cadmpeg_ir::sketches::SketchConstraintId::mint(
             "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
         sketch: sketch.clone(),
-        definition: SketchConstraintDefinition::native_with_operand(
-            cadmpeg_core::nonblank_literal!("Distance"),
-            properties.clone(),
-            Vec::new(),
-            operand.clone(),
-        ),
-        name: None,
-        driving: None,
-        active: Some(true),
-        virtual_space: None,
-        visible: None,
-        orientation: None,
-        label_distance: None,
-        label_position: None,
-        metadata: None,
+        kind: cadmpeg_core::nonblank_literal!("Distance"),
+        properties: std::collections::BTreeMap::from([(
+            "catia_framing".to_owned(),
+            "range".to_owned(),
+        )]),
+        operand: ConstraintOperand {
+            native_kind: cadmpeg_core::nonblank_literal!("Length"),
+            field: None,
+            role: None,
+            object_index: Some(3),
+            native_ref: Some("catia:outer:entity-record#source".to_owned()),
+        },
         native_ref: Some("catia:outer:entity-record#range".to_owned()),
-    });
+    };
+    let (origin, normal, u_axis) = ir.model.sketches[0]
+        .resolved_placement()
+        .expect("a resolved sketch placement");
+    let sketches = [SketchRecord {
+        id: sketch.clone(),
+        feature,
+        native_ref: ir.model.sketches[0].native_ref.clone(),
+        frame: Some(SketchFrame {
+            origin: *origin.as_raw(),
+            normal: *normal.as_raw(),
+            u_axis: *u_axis.as_raw(),
+        }),
+    }];
+    ir.model.sketch_constraints.push(record.arena());
     ir.design = cadmpeg_ir::document::Design::default();
     let mut losses = Vec::new();
     crate::test_support::with_service_context(|ctx| {
@@ -1307,6 +1327,11 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
             &mut ir,
             &crate::native::CatiaNative::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
+            &crate::design_v11::Records {
+                parameters: &[],
+                sketches: &sketches,
+                constraints: std::slice::from_ref(&record),
+            },
             &mut losses,
         )
     })
@@ -1314,20 +1339,45 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     let [constraint] = ir.design.sketch_constraints.as_slice() else {
         panic!("one design constraint");
     };
-    assert_eq!(constraint.id, ir.model.sketch_constraints[0].id);
+    assert_eq!(constraint.id, record.id);
     assert_eq!(constraint.sketch, sketch);
-    assert_eq!(
-        constraint.relation,
-        SketchRelation::Native {
-            kind: cadmpeg_core::nonblank_literal!("catia:Distance"),
-            operands: Vec::new(),
-            values: Vec::new(),
-        }
-    );
-    assert_eq!(constraint.active, Some(Dimension::Literal(true)));
+    assert!(constraint.active.is_none());
     assert_eq!(
         constraint.native_ref.as_deref(),
         Some("catia:outer:entity-record#range")
+    );
+    let SketchRelation::Native {
+        kind,
+        operands,
+        values,
+    } = &constraint.relation
+    else {
+        panic!("a native relation");
+    };
+    assert_eq!(kind.as_str(), "catia:Distance");
+    assert!(values.is_empty());
+    let [Operand::Model(selection)] = operands.as_slice() else {
+        panic!("one model operand");
+    };
+    assert_eq!(selection.at, Anchor::Current);
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("a named pick");
+    };
+    assert_eq!(
+        picks.as_slice(),
+        &[Picked {
+            target: PickTarget::Native { within: None },
+            context: None,
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("catia"),
+                value: NativeNameValue::Text(cadmpeg_core::nonblank_literal!(
+                    "catia:outer:entity-record#source"
+                )),
+            }),
+            domain: None,
+            witness: None,
+            resolved: None,
+        }]
     );
     let text = |key: &str| {
         let Some(NativeOption::Text(Dimension::Literal(text))) = constraint.native_options.get(
@@ -1338,15 +1388,18 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
         };
         text.as_str().to_owned()
     };
-    assert_eq!(
-        serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text("properties"))
-            .unwrap(),
-        properties
-    );
-    assert_eq!(
-        serde_json::from_str::<Vec<SketchNativeOperand>>(&text("operands")).unwrap(),
-        [operand]
-    );
+    assert_eq!(text("framing"), "range");
+    assert_eq!(text("operand.kind"), "Length");
+    let Some(NativeOption::Integer(Dimension::Literal(index))) = constraint.native_options.get(
+        &cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!("catia"),
+            "operand.index",
+        )
+        .unwrap(),
+    ) else {
+        panic!("an index option");
+    };
+    assert_eq!(*index, 3);
     assert_eq!(
         design_read_back(&ir),
         [format!(
@@ -1357,10 +1410,70 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     );
 }
 
-/// A constraint of a decoded sketch whose kind the projection does not
-/// restate is charged, and no design constraint stands for it.
+/// An operand with neither a record nor an index is unread. Its class stays
+/// the `operand.kind` option, so two operands of one class are not one pick.
 #[test]
-fn a_sketch_constraint_of_another_kind_is_charged() {
+fn an_operand_with_neither_record_nor_index_is_unread() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sketch::Operand;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::sketches::SketchConstraintId;
+
+    use crate::sketch::record::{ConstraintOperand, ConstraintRecord};
+
+    let record = ConstraintRecord {
+        id: SketchConstraintId::mint(
+            "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
+        )
+        .unwrap(),
+        sketch: cadmpeg_ir::sketches::SketchId::mint(
+            "catia:outer:sketch#0000000000-0000000001".to_owned(),
+        )
+        .unwrap(),
+        kind: cadmpeg_core::nonblank_literal!("Distance"),
+        properties: std::collections::BTreeMap::new(),
+        operand: ConstraintOperand {
+            native_kind: cadmpeg_core::nonblank_literal!("Length"),
+            field: Some(cadmpeg_core::nonblank_literal!("value")),
+            role: None,
+            object_index: None,
+            native_ref: None,
+        },
+        native_ref: None,
+    };
+    let constraint = super::sketches::constraint(&record, Anchor::Current).unwrap();
+    let SketchRelation::Native { operands, .. } = &constraint.relation else {
+        panic!("a native relation");
+    };
+    let [Operand::Model(selection)] = operands.as_slice() else {
+        panic!("one model operand");
+    };
+    assert_eq!(selection.picks, Picks::Unread);
+    let option = |key: &str| {
+        constraint.native_options.get(
+            &cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("catia"), key)
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        option("operand.kind"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("Length")
+        )))
+    );
+    assert_eq!(
+        option("operand.field"),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("value")
+        )))
+    );
+    assert!(option("operand.index").is_none());
+}
+
+/// A constraint that exists only in the arena, with no admitted record, is
+/// not stated and is not charged. The old recount of non-native kinds is gone.
+#[test]
+fn an_arena_constraint_without_a_record_is_not_restated() {
     use cadmpeg_ir::sketches::{
         SketchConstraint, SketchConstraintDefinition, SketchConstraintDefinitionInput,
         SketchConstraintId,
@@ -1398,15 +1511,18 @@ fn a_sketch_constraint_of_another_kind_is_charged() {
             &mut ir,
             &crate::native::CatiaNative::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
+            &crate::design_v11::Records {
+                parameters: &[],
+                sketches: &[],
+                constraints: &[],
+            },
             &mut losses,
         )
     })
     .unwrap();
     assert!(ir.design.sketch_constraints.is_empty());
     let code = CatiaLossCode::DesignSketchConstraintsUnstated.note("").code;
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == code && loss.message.contains(id.as_str())));
+    assert!(losses.iter().all(|loss| loss.code != code));
 }
 
 #[test]
