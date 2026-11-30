@@ -3154,9 +3154,14 @@ A sheet places a view by a `MAPPED_ITEM` whose `REPRESENTATION_MAP` maps the
 `AXIS2_PLACEMENT_2D`, the origin in the view's units and the target in the
 sheet's. The view's own origin under the mapping is the position of the view on
 the sheet, and the turn from the origin's x axis to the target's is its
-rotation. A view that the item set names without a mapping has no position. A
+rotation. A view that the item set names without a mapping, or that a
+`REPRESENTATION_RELATIONSHIP(name, description, sheet, view)` with no
+transformation relates to the sheet, has no position. A
 mapping by a `CARTESIAN_TRANSFORMATION_OPERATOR_2D` states no position, and its
-`MAPPED_ITEM` stays opaque.
+`MAPPED_ITEM` stays opaque. The box that gives the size of a sheet, as an item of
+the sheet, the origin of a view's own map, and an `AXIS2_PLACEMENT_2D` at the
+origin of a view with the axes of the view, as items of the view, state no more
+than that.
 
 A view's one `CAMERA_IMAGE(name, usage, box)`, or its `CAMERA_IMAGE_2D_WITH_SCALE`
 or `CAMERA_IMAGE_3D_WITH_SCALE` subtype, states its projection. The
@@ -3165,7 +3170,9 @@ view shows is the product whose `SHAPE_DEFINITION_REPRESENTATION` uses that
 representation, or one joined to it by `SHAPE_REPRESENTATION_RELATIONSHIP`
 without a transformation. The view's scale is the image box over the view
 window, each in its own context's length unit, where width and height agree. A
-`CAMERA_MODEL_D2` states the scale alone.
+`CAMERA_MODEL_D2` states the scale alone. An image or a camera can be a complex
+instance: the image then takes `usage` and `box` from its `MAPPED_ITEM` partial,
+and the camera its system and volume from its `CAMERA_MODEL_D3` partial.
 
 A `CAMERA_MODEL_D3` states the direction of view. `projection_point` and
 `view_plane_distance` are in its `view_reference_system`, whose y axis is up.
@@ -3199,7 +3206,10 @@ An `ANNOTATION_CURVE_OCCURRENCE` in a view whose item is a `CIRCLE`, an
 `TRIMMED_CURVE` whose parameters take in the whole of a B-spline curve. Its
 points are in the view's length unit and divided by the view's scale. An
 ellipse whose second semi-axis is the longer has its major axis a quarter turn
-on. A view with no camera draws at scale one. Any other curve stays opaque.
+on. A view with no camera draws at scale one. Any other curve stays opaque. CADIR
+decision: an occurrence that transfers as a curve of a view is no presentation
+of its own. Where it also has a name, a link, a layer or a visibility of its
+own, it is a presentation whose targets name the curve.
 
 An item of a sheet or a view that none of these rules reads leaves the record
 marked, and `drawing.fact-unstated` names the item. Its own record transfers or
@@ -3207,6 +3217,51 @@ stays opaque as elsewhere. A sheet or a view whose item set is no list is a
 native drawing record and stays opaque. `INVISIBILITY` on a sheet or a view
 sets its `visible=false`; it does not change the visibility of what the record
 lists.
+
+CADIR export decision: the writer writes drawings to AP203 edition 2 and AP242.
+AP203 edition 1 has no drawing entity. The rule `restrict_drawing` of AP214 (DIS
+2007) contradicts the size rules of a sheet, so AP214 gets no drawings. A drawing
+record that is not written reports `presentation.drawing-records-omitted`, and a
+part of a written one that has no place reports `presentation.drawing-reduced`.
+Each report names the records.
+
+A sheet is a `DRAWING_SHEET_REVISION` with its lower-left corner at the origin of
+a plane context in millimetres and radians. `presentation_area` WR1 requires a
+size, and a sheet that neither states one nor takes one from its template is not
+written. The size box is an item of the sheet, so that it is in the context of
+the sheet. A view is a `PRESENTATION_VIEW`. A listing with a position is a
+`MAPPED_ITEM` of the view's map, and one with none a `REPRESENTATION_RELATIONSHIP`
+from the sheet to the view. STEP has no group, clip or template. The views of a
+group and a clip are on the sheet at the sums of their listings, and the curves
+and the texts of a template are items of the sheet. A set is a `DRAWING_REVISION`
+of its `DRAWING_DEFINITION`; sets of one number and type are revisions of one
+definition while their identifiers differ. A sheet in a set has the number that
+the set states, and otherwise a made-up one, because
+`drawing_sheet_revision_usage` UR1 makes it unique; the made-up one is reported.
+
+A view states its scale, its direction, and what it shows by a
+`CAMERA_IMAGE_3D_WITH_SCALE` of the shape representation of the product whose
+coordinates the view uses. The z axis of the camera points to the viewer and the
+view plane is at the origin. Window and image are centred on the origin of the
+view frame. STEP requires the window, the front plane, and the model point under
+the origin of the view. A document states no window; the one written holds the
+extent of what the view shows. Where the document does not state the model point,
+the centre of that extent is written. A detail has the box about its circle. What
+is written so reports `presentation.drawing-camera-assumed`. A view with no axes,
+no scale, no known extent, or no written shape has no camera, and reports so. Its
+curves are then in sheet units at scale one. A view that draws none of the four
+hidden classes has a `CAMERA_MODEL_D3_WITH_HLHSR`, and a section with a plane a
+`CAMERA_MODEL_D3_MULTI_CLIPPING`; a view with both has a complex instance. The
+cameras of a representation are the items of one `DRAUGHTING_MODEL`.
+
+A presentation with a text on a sheet, a view, a group or a clip is an occurrence
+in the sheet or the view, with an `AXIS2_PLACEMENT_2D`, and its
+`DRAUGHTING_MODEL_ITEM_ASSOCIATION` names that sheet or view. A presentation that
+is offset from another one is written at the sum of the two points. One whose
+drawing is at several places of a sheet, or that has no text, is not written. Two
+links of one sheet or view to one item or one definition break
+`item_identified_representation_usage` UR1 and UR2, so the second is not written,
+and reports `pmi.annotation-reduced`.
 
 `DRAUGHTING_MODEL` carries a presentation model with its set of items and context;
 in a complex instance, these attributes come from its inherited

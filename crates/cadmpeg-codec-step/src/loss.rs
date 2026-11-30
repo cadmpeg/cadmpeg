@@ -245,8 +245,12 @@ pub(crate) enum StepLossCode {
     SubdOmitted,
     /// Parametric or design records were not represented.
     ParametricDesignRecordsOmitted,
-    /// Drawing or presentation records were not represented.
+    /// Drawing records were not written.
     DrawingPresentationRecordsOmitted,
+    /// A drawing was written without a part of it.
+    DrawingReduced,
+    /// A view was written with a camera that the document does not state in full.
+    DrawingCameraAssumed,
     /// Document assets were not represented.
     DocumentAssetOmitted,
     /// Assembly joints were not represented.
@@ -582,6 +586,8 @@ impl StepLossCode {
             Self::SubdOmitted => "geometry.subd-omitted",
             Self::ParametricDesignRecordsOmitted => "design.parametric-records-omitted",
             Self::DrawingPresentationRecordsOmitted => "presentation.drawing-records-omitted",
+            Self::DrawingReduced => "presentation.drawing-reduced",
+            Self::DrawingCameraAssumed => "presentation.drawing-camera-assumed",
             Self::DocumentAssetOmitted => "asset.document-omitted",
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
@@ -718,6 +724,8 @@ impl StepLossCode {
             | Self::TopologyMetadataNotRepresented
             | Self::ParametricDesignRecordsOmitted
             | Self::DrawingPresentationRecordsOmitted
+            | Self::DrawingReduced
+            | Self::DrawingCameraAssumed
             | Self::DocumentAssetOmitted
             | Self::AssemblyJointOmitted
             | Self::ProductNonPartKind
@@ -791,6 +799,8 @@ impl StepLossCode {
             | Self::CoedgeUseCurveNotRepresented
             | Self::TopologyMetadataNotRepresented
             | Self::DrawingPresentationRecordsOmitted
+            | Self::DrawingReduced
+            | Self::DrawingCameraAssumed
             | Self::DisplayColorUnstyled
             | Self::SourceAttributeNotWritten => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
@@ -1100,6 +1110,8 @@ mod tests {
                 "geometry.subd-omitted",
                 "design.parametric-records-omitted",
                 "presentation.drawing-records-omitted",
+                "presentation.drawing-reduced",
+                "presentation.drawing-camera-assumed",
                 "asset.document-omitted",
                 "assembly.joint-omitted",
                 "product.non-part-kind",

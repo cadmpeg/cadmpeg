@@ -465,6 +465,75 @@ fn physical_page_template_and_saved_dimension_are_exact() {
 }
 
 #[test]
+fn a_page_written_to_step_reads_back() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let source =
+        decode(include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd").to_vec());
+    let codec = cadmpeg_codec_step::StepCodec::default();
+    let target = TargetRequest::Explicit("ap242e3");
+    let plan = codec
+        .plan(EncodeInput::new(source.ir(), None).with_target(target))
+        .unwrap();
+    let mut step = Vec::new();
+    plan.write_to(&mut step).unwrap();
+    let result = codec
+        .decode(&mut std::io::Cursor::new(step), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_valid_document(ir);
+    let labelled = |label: &str| {
+        let mut drawings = ir.model.drawings.iter();
+        drawings
+            .find(|drawing| drawing.name.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("{label}: {:#?}", ir.model.drawings))
+    };
+    let of_source = |name: &str| labelled(drawing(source.ir(), name).name.as_deref().unwrap());
+    let page = of_source("Page");
+    let DrawingDefinition::Sheet(sheet) = &page.definition else {
+        panic!("{page:?}")
+    };
+    let size = sheet.size.unwrap();
+    assert_eq!((size.width.get(), size.height.get()), (210.0, 297.0));
+    for (name, position, scale, direction) in [
+        ("Front", [65.0, 180.0], 2.0, [0.0, -1.0, 0.0]),
+        ("Top", [65.0, 230.0], 1.0, [0.0, 0.0, 1.0]),
+    ] {
+        let drawing = of_source(name);
+        let mut items = sheet.items.iter();
+        let placed = items.find(|placed| placed.drawing == drawing.id).unwrap();
+        assert_eq!(placed.position.unwrap().get(), position);
+        let DrawingDefinition::View(view) = &drawing.definition else {
+            panic!("{drawing:?}")
+        };
+        assert!((view.scale.unwrap().get() - scale).abs() < 1.0e-9);
+        assert_eq!(view.direction.unwrap().as_raw(), &direction);
+        assert_eq!(view.shows.len(), 1);
+        // The model point at the origin is the centre of the box.
+        let origin = view.origin.unwrap().get();
+        assert_eq!((origin.x, origin.y, origin.z), (15.0, 10.0, 5.0));
+    }
+    let text = presentation(source.ir(), "Note").1.text.clone();
+    let mut notes = ir.model.pmi.iter().filter_map(|annotation| {
+        let cadmpeg_ir::pmi::PmiDefinition::Presentation(note) = &annotation.definition else {
+            return None;
+        };
+        (note.text == text).then_some(note)
+    });
+    let note = notes.next().unwrap();
+    let Some(Placement::Drawing {
+        on, at: Some(at), ..
+    }) = &note.placement
+    else {
+        panic!("{note:?}")
+    };
+    assert_eq!(*on, page.id);
+    assert_eq!(at.as_raw(), &[120.0, 100.0]);
+    assert!(note.anchor.is_some());
+}
+
+#[test]
 fn authored_techdraw_views_keep_page_ownership_and_saved_parameters() {
     let result = decode(
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw-views.FCStd").to_vec(),

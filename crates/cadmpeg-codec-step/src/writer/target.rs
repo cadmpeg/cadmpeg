@@ -115,7 +115,7 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         product_definitions: Written,
         occurrences: Written,
         assembly_joints: Ignored,
-        drawings: Dropped,
+        drawings: Reported,
         tessellations: ap242(schema.supports_tessellation()),
         point_clouds: Omitted,
         history_bodies: Ignored,
