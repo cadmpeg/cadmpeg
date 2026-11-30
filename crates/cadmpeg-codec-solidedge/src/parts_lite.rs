@@ -26,7 +26,7 @@ pub(crate) fn display_states(bytes: &[u8]) -> BTreeMap<u32, bool> {
     marker[4..].copy_from_slice(&entry::MARKER_WORD_VALUE.to_le_bytes());
     let mut states = BTreeMap::new();
     let mut from = 0;
-    while let Some(start) = next_entry(bytes, from, &marker) {
+    while let Some(start) = next_entry(bytes, from, marker) {
         if let Some((identifier, displayed)) = body_entry(bytes, start) {
             states.entry(identifier).or_insert(displayed);
         }
@@ -39,7 +39,7 @@ pub(crate) fn display_states(bytes: &[u8]) -> BTreeMap<u32, bool> {
 }
 
 /// The start of the first entry marker at or after `from`.
-fn next_entry(bytes: &[u8], from: usize, marker: &[u8; 8]) -> Option<usize> {
+fn next_entry(bytes: &[u8], from: usize, marker: [u8; 8]) -> Option<usize> {
     let tail = bytes.get(from..)?;
     let at = tail
         .windows(marker.len())
