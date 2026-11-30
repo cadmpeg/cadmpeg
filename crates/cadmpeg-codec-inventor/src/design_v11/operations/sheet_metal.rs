@@ -23,7 +23,7 @@ use cadmpeg_ir::units::UnitVector3;
 use super::{swept, Projected};
 use selections::SketchData;
 
-pub(super) fn operation(
+fn operation(
     value: &LegacyOperation,
     sketches: SketchData<'_>,
     features: &[old::Feature],
