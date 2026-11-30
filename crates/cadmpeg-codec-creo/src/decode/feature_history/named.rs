@@ -120,7 +120,9 @@ fn name_only_feature_definition(
     }
     if numbered_feature_name_has_family(kind, "Fill") {
         return Ok(Some(filled_surface_feature_definition(
-            scan, ir, feature_id,
+            scan,
+            source_carriers,
+            feature_id,
         )));
     }
     if numbered_feature_name_has_family(kind, "Thicken") {
@@ -267,7 +269,7 @@ pub(super) fn extrude_feature_definition_with_profile(
     feature_id: u32,
     op: BooleanOp,
 ) -> Result<IrFeatureDefinition, CodecError> {
-    let profile = match unique_feature_profile_ref(scan, ir, feature_id) {
+    let profile = match unique_feature_profile_ref(scan, source_carriers, feature_id) {
         Some(profile) => profile,
         None => unresolved_feature_profile_ref(feature_id),
     };
@@ -325,9 +327,11 @@ fn revolve_feature_definition_with_profile(
     let extent = feature_revolution_extent(scan, feature_id);
     let output_kind = sweep_output_kind(scan, ir, "revolution", feature_id);
     let profile =
-        unique_feature_profile_ref(scan, ir, feature_id).and_then(|profile| match profile {
-            ProfileRef::Planar(planar) => Some(planar),
-            _ => None,
+        unique_feature_profile_ref(scan, source_carriers, feature_id).and_then(|profile| {
+            match profile {
+                ProfileRef::Planar(planar) => Some(planar),
+                _ => None,
+            }
         });
     let axis = feature_revolution_axis_for_transfer(
         ctx,

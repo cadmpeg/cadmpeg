@@ -612,7 +612,6 @@ fn transfer_schema_one(
                 appearance: appearance_id.clone(),
                 precedence: None,
                 source_entity_id: Some(object_id.to_owned()),
-                object_type: Some("ViewProvider".into()),
                 visible: None,
                 channels: BTreeMap::new(),
                 native_ref: None,
@@ -745,15 +744,13 @@ fn transfer_primitive_appearance(
         return Ok(());
     }
     let provider_key = provider_identity_key(provider_name);
-    let (appearance_id, label, property, size, binding_key, object_type, precedence) = match style {
+    let (appearance_id, label, property, size, binding_key) = match style {
         PrimitiveStyle::Line(width) => (
             edge_appearance_id(&provider_key)?,
             "line",
             cadmpeg_core::nonblank_literal!("line_width"),
             width,
             cadmpeg_ir::identity_key!("edge"),
-            "ViewProvider Edge",
-            "edge_over_object",
         ),
         PrimitiveStyle::Point(size) => (
             vertex_appearance_id(&provider_key)?,
@@ -761,8 +758,6 @@ fn transfer_primitive_appearance(
             cadmpeg_core::nonblank_literal!("point_size"),
             size,
             cadmpeg_ir::identity_key!("vertex"),
-            "ViewProvider Vertex",
-            "vertex_over_object",
         ),
     };
     let admitted_size = match size {
@@ -819,13 +814,8 @@ fn transfer_primitive_appearance(
             appearance: appearance_id.clone(),
             precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            object_type: Some(object_type.into()),
             visible: None,
-            channels: [(
-                cadmpeg_core::nonblank_literal!("precedence"),
-                precedence.into(),
-            )]
-            .into(),
+            channels: BTreeMap::new(),
             native_ref: None,
         });
     }
@@ -3499,7 +3489,6 @@ fn transfer_shape_appearances(
                         appearance: appearance_id.clone(),
                         precedence: None,
                         source_entity_id: Some(object_id.to_owned()),
-                        object_type: Some("ViewProvider ShapeAppearance".into()),
                         visible: None,
                         channels: BTreeMap::new(),
                         native_ref: None,
@@ -3788,13 +3777,8 @@ fn bind_material_faces(
             appearance: appearance_id.clone(),
             precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            object_type: Some("ViewProvider ShapeAppearance".into()),
             visible: None,
-            channels: [(
-                cadmpeg_core::nonblank_literal!("precedence"),
-                "face_over_object".into(),
-            )]
-            .into(),
+            channels: BTreeMap::new(),
             native_ref: None,
         });
     }
@@ -3822,14 +3806,6 @@ impl TopologyColorKind {
             Self::Face => "FCStd DiffuseColor",
             Self::Edge => "FCStd LineColorArray",
             Self::Vertex => "FCStd PointColorArray",
-        }
-    }
-
-    fn precedence(self) -> &'static str {
-        match self {
-            Self::Face => "face_over_object",
-            Self::Edge => "edge_array_over_line",
-            Self::Vertex => "vertex_array_over_point",
         }
     }
 }
@@ -3992,13 +3968,8 @@ fn transfer_topology_colors(
                 appearance: appearance_id.clone(),
                 precedence: None,
                 source_entity_id: Some(object_id.to_owned()),
-                object_type: Some(format!("ViewProvider {}", kind.name())),
                 visible: None,
-                channels: [(
-                    cadmpeg_core::nonblank_literal!("precedence"),
-                    kind.precedence().into(),
-                )]
-                .into(),
+                channels: BTreeMap::new(),
                 native_ref: None,
             });
         }

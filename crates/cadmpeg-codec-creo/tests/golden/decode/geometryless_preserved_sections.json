@@ -96,16 +96,9 @@
     "source": {
       "attributes": {
         "principal_unit": "mmNs",
-        "section.0.name": "VisibGeom",
         "section.0.raw_name": "VisibGeom",
-        "section.0.role": "psb-geometry",
-        "section.1.name": "NovisGeom",
         "section.1.raw_name": "NovisGeom",
-        "section.1.role": "psb-geometry",
-        "section.2.name": "AllFeatur",
         "section.2.raw_name": "AllFeatur",
-        "section.2.role": "model-data",
-        "unresolved_feature_state_selection_count": "0",
         "version_line": "#UGC:2 P c"
       },
       "identity": {

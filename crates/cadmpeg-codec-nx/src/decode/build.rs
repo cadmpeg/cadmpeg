@@ -1827,24 +1827,17 @@ pub(super) fn try_decode_geometry(
         &mut parsed,
         terminal_lineage,
     )?;
-    let (mut active_body_selection, membership_selection) = if let Some((selected, _, source)) =
-        &preselection
-    {
-        let selected_hits = selected
-            .iter()
-            .filter_map(|body| body_node_ids.get(body))
-            .map(BTreeSet::len)
-            .sum::<usize>();
-        let applied =
-            apply_preselected_active_body_selection(&mut ir, selected, source, Some(selected_hits));
-        (
-            applied,
-            applied && *source == RMFASTLOAD_MEMBERSHIP_SELECTOR,
-        )
-    } else {
-        let applied = select_active_body(&mut ir, &body_node_ids, rmfastload_ids);
-        (applied, applied)
-    };
+    let (mut active_body_selection, membership_selection) =
+        if let Some((selected, _, source)) = &preselection {
+            let applied = apply_preselected_active_body_selection(&mut ir, selected);
+            (
+                applied,
+                applied && *source == RMFASTLOAD_MEMBERSHIP_SELECTOR,
+            )
+        } else {
+            let applied = select_active_body(&mut ir, &body_node_ids, rmfastload_ids);
+            (applied, applied)
+        };
     if !membership_selection {
         let withheld = withhold_plain_history_images(&mut ir, &scan.streams);
         if withheld != 0 {
@@ -2349,12 +2342,7 @@ fn withhold_plain_history_images(ir: &mut CadIr, streams: &[crate::parasolid::St
     images.len()
 }
 
-fn apply_preselected_active_body_selection(
-    ir: &mut CadIr,
-    selected: &BTreeSet<BodyId>,
-    selector: &str,
-    selected_hits: Option<usize>,
-) -> bool {
+fn apply_preselected_active_body_selection(ir: &mut CadIr, selected: &BTreeSet<BodyId>) -> bool {
     if selected.is_empty() {
         return false;
     }
@@ -2366,37 +2354,7 @@ fn apply_preselected_active_body_selection(
         return false;
     }
     prune_inactive_topology(ir, selected);
-    if let Some(source) = &mut ir.source {
-        insert_body_selection_attribute(
-            &mut source.attributes,
-            cadmpeg_core::nonblank_literal!("active_body_selector"),
-            selector,
-        );
-        let (hit_attribute, count_attribute) = match selector {
-            RMFASTLOAD_MEMBERSHIP_SELECTOR => (
-                Some(cadmpeg_core::nonblank_literal!("rmfastload_hits")),
-                cadmpeg_core::nonblank_literal!("rmfastload_active_body_count"),
-            ),
-            "terminal_feature_body_lineage" => (
-                None,
-                cadmpeg_core::nonblank_literal!("feature_terminal_body_count"),
-            ),
-            _ => (None, cadmpeg_core::nonblank_literal!("active_body_count")),
-        };
-        if let (Some(attribute), Some(selected_hits)) = (hit_attribute, selected_hits) {
-            insert_body_selection_attribute(&mut source.attributes, attribute, selected_hits);
-        }
-        insert_body_selection_attribute(&mut source.attributes, count_attribute, selected.len());
-    }
     true
-}
-
-fn insert_body_selection_attribute(
-    attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
-    key: cadmpeg_core::text::NonBlankString,
-    value: impl std::fmt::Display,
-) {
-    attributes.insert(key, value.to_string());
 }
 
 pub(super) fn select_active_body(
@@ -2411,17 +2369,7 @@ pub(super) fn select_active_body(
     if selected.is_empty() {
         return false;
     }
-    let selected_hits = selected
-        .iter()
-        .filter_map(|body| body_node_ids.get(body))
-        .map(BTreeSet::len)
-        .sum::<usize>();
-    apply_preselected_active_body_selection(
-        ir,
-        &selected,
-        RMFASTLOAD_MEMBERSHIP_SELECTOR,
-        Some(selected_hits),
-    )
+    apply_preselected_active_body_selection(ir, &selected)
 }
 
 fn select_terminal_feature_bodies(
@@ -2444,7 +2392,7 @@ fn select_terminal_feature_bodies(
     else {
         return false;
     };
-    apply_preselected_active_body_selection(ir, &selected, "terminal_feature_body_lineage", None)
+    apply_preselected_active_body_selection(ir, &selected)
 }
 
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unique-owner lookups for feature definitions, transforms, profiles, and datum planes.
 
+use crate::decode::source_carriers::SourceUnitCarriers;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::profiles::ProfileRef;
 
 use crate::container::ContainerScan;
@@ -224,7 +224,7 @@ pub(super) fn unique_feature_profile_definition<'a>(
 
 pub(super) fn unique_feature_profile_ref(
     scan: &ContainerScan,
-    ir: &CadIr,
+    source_carriers: &SourceUnitCarriers,
     feature_id: u32,
 ) -> Option<ProfileRef> {
     let definition = unique_feature_profile_definition(
@@ -233,7 +233,7 @@ pub(super) fn unique_feature_profile_ref(
         feature_id,
     )?;
     Some(section_profile_ref(
-        ir,
+        source_carriers,
         feature_sketch_record_id_in_scan(scan, definition),
     ))
 }

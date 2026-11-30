@@ -17,7 +17,6 @@ use cadmpeg_ir::geometry::scaling::ScaleRefusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Length, PositiveReal};
-use cadmpeg_ir::sketches::SketchGeometry;
 use cadmpeg_ir::transform::Transform;
 
 fn scale_point2(point: &mut Point2, scale: PositiveReal) {
@@ -1308,32 +1307,6 @@ pub(in crate::decode) fn surface_parameter_scales(
     })
 }
 
-pub(in crate::decode) fn scale_sketch_geometry(
-    geometry: SketchGeometry,
-    scale: PositiveReal,
-) -> Result<SketchGeometry, CodecError> {
-    use cadmpeg_ir::sketches::scaling::SketchLengthScaleError;
-
-    geometry
-        .scaled_lengths_owned(scale)
-        .map_err(|error| match error {
-            SketchLengthScaleError::LengthOverflow => {
-                CodecError::malformed("Creo scaled length must be finite")
-            }
-            SketchLengthScaleError::Field(message) => CodecError::malformed(message),
-            SketchLengthScaleError::CurveControlPoints(error) => {
-                CodecError::malformed(format_args!(
-                    "Creo sketch unit normalization produced invalid NURBS control points: {error}"
-                ))
-            }
-            SketchLengthScaleError::SurfaceControlPoints(error) => {
-                CodecError::malformed(format_args!(
-                "Creo sketch unit normalization produced invalid B-spline control points: {error}"
-            ))
-            }
-        })
-}
-
 fn scale_attached_sheet_metal(
     radius: &mut cadmpeg_ir::scalar::PositiveLength,
     relief: &mut cadmpeg_ir::features::sheet_metal_forms::SheetMetalRelief,
@@ -1350,27 +1323,6 @@ fn scale_attached_sheet_metal(
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn numerical_followup_parabola_parameter_bounds_scale_as_lengths() {
-        use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
-        let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Parabola {
-            vertex: Point2::new(0., 0.),
-            axis_angle: cadmpeg_ir::scalar::Angle::new(0.)
-                .expect("valid finite regression fixture"),
-            focal_length: Length::new(2.).expect("valid finite regression fixture"),
-            bounds: Some([1., 2.]),
-        })
-        .expect("valid finite regression fixture");
-        let geometry = super::scale_sketch_geometry(geometry, positive(10.))
-            .expect("valid finite regression fixture");
-        assert!(matches!(
-            geometry.definition(),
-            SketchGeometryDefinition::Parabola{bounds:Some(bounds),focal_length,..}
-                if cadmpeg_ir::scalar::FiniteReal::raw_array(*bounds) == [10., 20.]
-                && focal_length.get()==20.
-        ));
-    }
 
     use super::{
         scale_curve_geometry, scale_face_motion, scale_feature_definition, scale_pattern_kind,
@@ -1409,7 +1361,7 @@ mod tests {
     #[test]
     fn feature_and_parameter_lengths_are_in_millimeters_at_admission() {
         let mut ir = CadIr::empty();
-        let carriers =
+        let mut carriers =
             crate::decode::source_carriers::SourceUnitCarriers::new(Some(positive(25.4)));
         crate::decode::with_service_context(|ctx| {
             carriers.admit_feature(
@@ -1469,29 +1421,15 @@ mod tests {
             )
         })
         .expect("feature admission");
-        {
-            carriers.admit_parameter(
+        carriers
+            .admit_parameter(
                 &mut ir,
-                cadmpeg_ir::features::parameters::DesignParameter {
-                    product_definition: None,
-                    id: cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#length")
-                        .expect("identity grammar"),
-                    owner: None,
-                    ordinal: 0,
-                    name: "length".into(),
-                    expression: "2".into(),
-                    display: None,
-                    value: Some(ParameterValue::Length(
-                        Length::new(5.0).expect("finite length fixture"),
-                    )),
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    properties: BTreeMap::new(),
-                    pmi: None,
-                    native_ref: None,
-                },
+                crate::decode::parameter::test_support::dimension(
+                    1,
+                    crate::feature::definitions::DimensionValue::Resolved(5.0),
+                ),
             )
-        }
-        .expect("parameter admission");
+            .expect("parameter admission");
         let FeatureDefinition::Operation(FeatureOperation::Extrude {
             start: ExtrudeStart::OffsetProfilePlane { offset },
             ..
@@ -2320,23 +2258,6 @@ mod tests {
         assert_scaling_malformed(
             super::scale_transform_translation(&mut candidate, positive(2.0)),
             "Creo length scale 2 drives a transform translation the carrier refuses",
-        );
-    }
-
-    #[test]
-    fn sketch_scaling_refusal_names_the_field() {
-        assert_scaling_malformed(
-            super::scale_sketch_geometry(
-                cadmpeg_ir::sketches::SketchGeometry::try_from(
-                    cadmpeg_ir::sketches::SketchGeometryDefinition::Point {
-                        position: Point2::new(f64::MAX, 0.0),
-                    },
-                )
-                .expect("point"),
-                positive(2.0),
-            )
-            .map(|_| ()),
-            "sketch point position must be finite",
         );
     }
 
