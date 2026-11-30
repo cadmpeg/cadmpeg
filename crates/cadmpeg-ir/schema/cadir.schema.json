@@ -32915,11 +32915,11 @@
       "type": "object",
       "properties": {
         "prefix": {
-          "description": "The text before the number.",
+          "description": "The text before the number; empty where the source states no text there.",
           "type": "string"
         },
         "suffix": {
-          "description": "The text after the number.",
+          "description": "The text after the number; empty where the source states no text there.",
           "type": "string"
         },
         "decimals": {
@@ -32942,12 +32942,7 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "prefix",
-        "suffix",
-        "trim_zeros"
-      ]
+      "additionalProperties": false
     },
     "NurbsCurve": {
       "description": "A NURBS curve knot/pole payload.",
@@ -40360,7 +40355,7 @@
               "$ref": "#/$defs/AngleSelection"
             },
             "first_side": {
-              "description": "The number of initial targets on the first side.",
+              "description": "The number of initial targets on the first side, where the side of each\ntarget is stated.",
               "type": "integer",
               "format": "uint32",
               "minimum": 1

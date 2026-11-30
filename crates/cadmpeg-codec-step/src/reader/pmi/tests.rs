@@ -321,8 +321,7 @@ fn complex_dimension_inherits_kind_targets_and_nominal_value() {
     assert!(matches!(
         &dimension.definition,
         PmiDefinition::Dimension(relation)
-            if relation.dimension
-                == DimensionKind::Other(cadmpeg_core::nonblank_literal!("directed_dimensional_location"))
+            if relation.dimension == DimensionKind::DirectedLocation
                 && relation.literal_nominal().is_some_and(|value| value.quantity == PmiQuantity::Length && value.value.get() == 5.0)
     ));
     assert_eq!(

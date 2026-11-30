@@ -366,10 +366,10 @@ impl ValueFormat {
         let trimmed = body.contains("..");
         Some(Self {
             number: NumberFormat {
-                prefix: String::new(),
-                suffix: String::new(),
+                prefix: None,
+                suffix: None,
                 decimals: Some(places.trim().parse().ok()?),
-                trim_zeros: trimmed,
+                trim_zeros: Some(trimmed),
                 round_to: None,
                 unit_shown: None,
             },

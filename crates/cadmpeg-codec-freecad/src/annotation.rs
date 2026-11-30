@@ -900,10 +900,10 @@ fn number_format(spec: &str) -> Option<NumberFormat> {
         (None, false, Some(increment), digits + 1)
     };
     Some(NumberFormat {
-        prefix: spec[..start].to_owned(),
-        suffix: rest[length..].to_owned(),
+        prefix: Some(spec[..start].to_owned()),
+        suffix: Some(rest[length..].to_owned()),
         decimals,
-        trim_zeros,
+        trim_zeros: Some(trim_zeros),
         round_to,
         unit_shown: None,
     })

@@ -524,23 +524,20 @@ fn a_bound_dimension_restating_its_parameters_tolerance_is_a_warning() {
 }
 
 #[test]
-fn a_directed_location_has_two_targets() {
-    let shape = |key: &str| {
-        crate::references::InstanceTarget::new(crate::pmi::PmiTarget::Product {
-            product: ProductDefinitionId::mint(format!("test:model:definition#{key}"))
-                .expect("valid identity"),
-        })
-    };
-    let mut ir = document([PmiDimension::new(PmiDimensionKind::DirectedLocation)]);
-    assert_errors(&mut ir, "directed location dimension has no two sides", 1);
-    ir.model.pmi[0].targets = vec![shape("origin"), shape("target")];
-    let findings = pmi_errors(&mut ir);
-    assert!(
-        findings
-            .iter()
-            .all(|finding| !finding.message.contains("directed location")),
-        "{findings:#?}"
-    );
+fn a_directed_location_states_its_first_side_or_is_marked() {
+    let unstated = "directed location dimension states no first side";
+    let mut directed = PmiDimension::new(PmiDimensionKind::DirectedLocation);
+    let mut ir = document([directed.clone()]);
+    ir.model.pmi[0].targets = vec![unresolved("origin"), unresolved("target")];
+    assert_errors(&mut ir, unstated, 1);
+
+    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
+    assert_errors(&mut ir, "directed location", 0);
+
+    directed.first_side = std::num::NonZeroU32::new(1);
+    let mut ir = document([directed]);
+    ir.model.pmi[0].targets = vec![unresolved("origin"), unresolved("target")];
+    assert_errors(&mut ir, "side", 0);
 }
 
 /// Under `Negated` the tolerance compares in the dimension's sign: the
@@ -808,10 +805,11 @@ fn first_side_divides_only_a_kind_that_has_sides_and_stays_in_range() {
     location.first_side = NonZeroU32::new(1);
     let mut ir = with_dimension(location);
     ir.model.pmi[0].targets = vec![unresolved("a"), unresolved("b")];
-    assert_errors(&mut ir, "restates its absence", 1);
+    assert_errors(&mut ir, "side", 0);
 
-    ir.model.pmi[0].unstated = Some(crate::topology::Unstated::Members);
-    assert_errors(&mut ir, "unused", 0);
+    let mut ir = with_dimension(PmiDimension::new(PmiDimensionKind::Location));
+    ir.model.pmi[0].targets = vec![unresolved("a"), unresolved("b")];
+    assert_errors(&mut ir, "side", 0);
 }
 
 #[test]

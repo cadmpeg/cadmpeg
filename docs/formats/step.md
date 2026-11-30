@@ -2698,11 +2698,10 @@ along which the dimension measures. `ANGULAR_SIZE.angle_selection` and
 `ANGULAR_LOCATION.angle_selection` are `EQUAL`, `LARGE` or `SMALL`.
 
 CADIR decision: the targets of a location are those of its relating aspect,
-then those of its related aspect, and the number of the first is `first_side`
-unless each side has one target. A location whose two attributes name one
-aspect has one side. A `DIRECTED_DIMENSIONAL_LOCATION` with no target on one
-side has the kind `other` with the name `directed_dimensional_location` and
-reports `pmi.location-sides-unstated`. A dimension with a path is a curve
+then those of its related aspect, and the number of the first is `first_side`.
+A location with targets on one side or none, or whose two attributes name one
+aspect, states no `first_side` and `unstated: members`, and reports
+`pmi.location-sides-unstated`. A dimension with a path is a curve
 length along the items of that path. A path, an angle selection or a side that
 the kind of the dimension does not admit is reported.
 
@@ -2761,7 +2760,8 @@ nominal and no other tolerance. Any other type qualifier and a tolerance
 principle are modifiers of the dimension. The format of the nominal is the
 number format of the one dimension presentation that depicts the dimension, and
 `step:value_format` of the dimension where there is none or several. `NR2..x.y`
-shows no zeros at the ends. Orientations or formats that disagree transfer none
+shows no zeros at the ends and states `trim_zeros`; `NR2 x.y` adds them and states
+it false. Neither states a prefix or a suffix. Orientations or formats that disagree transfer none
 and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
 
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's

@@ -100,17 +100,20 @@ fn a_lost_face_of_a_directed_location_is_not_a_pmi_finding() {
 
     let mut ir = crate::examples::unit_cube().unwrap();
     let lost = ir.geometry.faces[0].id.clone();
-    let kept_face = ir.geometry.faces[1].id.clone();
+    let mut across = PmiDimension::new(PmiDimensionKind::DirectedLocation);
+    across.first_side = std::num::NonZeroU32::new(2);
     let annotation = PmiAnnotation::new(
         PmiId::mint("test:model:pmi#across").unwrap(),
-        vec![
-            PmiTarget::Face { face: lost.clone() }.into(),
-            PmiTarget::Face {
-                face: kept_face.clone(),
-            }
-            .into(),
-        ],
-        PmiDefinition::Dimension(PmiDimension::new(PmiDimensionKind::DirectedLocation)),
+        ir.geometry.faces[..3]
+            .iter()
+            .map(|face| {
+                PmiTarget::Face {
+                    face: face.id.clone(),
+                }
+                .into()
+            })
+            .collect(),
+        PmiDefinition::Dimension(across),
     );
     let annotation_id = annotation.id.as_str().to_owned();
     ir.model.pmi.push(annotation);
@@ -121,8 +124,12 @@ fn a_lost_face_of_a_directed_location_is_not_a_pmi_finding() {
         .iter()
         .find(|item| item.id.as_str() == annotation_id)
         .expect("dimension remains");
-    assert_eq!(kept.targets.len(), 1);
+    assert_eq!(kept.targets.len(), 2);
     assert_eq!(kept.unstated, Some(Unstated::Members));
+    let PmiDefinition::Dimension(dimension) = &kept.definition else {
+        panic!("dimension");
+    };
+    assert!(dimension.first_side.is_none());
     let pmi: Vec<_> = crate::validate::validate_neutral(&ir, Vec::new())
         .expect("validation runs")
         .findings

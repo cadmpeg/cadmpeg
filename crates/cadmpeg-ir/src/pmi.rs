@@ -790,7 +790,8 @@ pub struct PmiDimension {
         deserialize_with = "deserialize_angle_selection"
     )]
     pub angle_selection: Option<AngleSelection>,
-    /// The number of initial targets on the first side.
+    /// The number of initial targets on the first side, where the side of each
+    /// target is stated.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

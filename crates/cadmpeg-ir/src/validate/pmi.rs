@@ -414,28 +414,15 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                             );
                         }
                     }
-                    if dimension.dimension.admits_first_side()
-                        && dimension.first_side.is_some_and(|side| side.get() == 1)
-                        && annotation.targets.len() == 2
-                    {
-                        error(
-                            findings,
-                            id,
-                            crate::rule!(
-                                "pmi.first-side-restates-absence",
-                                "first side of one on two targets restates its absence"
-                            ),
-                        );
-                    }
                     if dimension.dimension == PmiDimensionKind::DirectedLocation
-                        && !two_sides(annotation.targets.len(), dimension.first_side)
+                        && dimension.first_side.is_none()
                     {
                         error(
                             findings,
                             id,
                             crate::rule!(
-                                "pmi.directed-location-without-two-sides",
-                                "directed location dimension has no two sides"
+                                "pmi.directed-location-without-first-side",
+                                "directed location dimension states no first side"
                             ),
                         );
                     }
@@ -541,13 +528,6 @@ fn is_view(kind: &DrawingKind) -> bool {
 /// A sheet or a view. A group and a clip are not kinds yet.
 fn is_drawing_frame(kind: &DrawingKind) -> bool {
     matches!(kind, DrawingKind::Page) || is_view(kind)
-}
-
-fn two_sides(count: usize, first_side: Option<std::num::NonZeroU32>) -> bool {
-    match first_side {
-        None => count == 2,
-        Some(side) => usize::try_from(side.get()).is_ok_and(|side| count > side),
-    }
 }
 
 fn states_two_dimensional(presentation: &crate::pmi::Presentation) -> bool {

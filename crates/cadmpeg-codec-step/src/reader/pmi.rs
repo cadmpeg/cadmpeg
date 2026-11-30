@@ -22,6 +22,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
@@ -398,13 +399,10 @@ pub(super) fn decode(
                 definition.dimension
             )));
         }
-        if matches!(definition.dimension, PmiDimensionKind::DirectedLocation)
-            && !dimension_targets.two_sides
-        {
+        if dimension_targets.members_unstated {
             losses.push(StepLossCode::PmiLocationSidesUnstated.note(format!(
-                "directed dimension #{id} has targets on one side or none; its kind is {dimension_name}"
+                "dimension #{id} {dimension_name} does not name two sides with targets"
             )));
-            definition.dimension = PmiDimensionKind::Other(directed_location_name());
         }
         if definition.first_side.is_some() && !definition.dimension.admits_first_side() {
             losses.push(StepLossCode::PmiLocationSidesUnstated.note(format!(
@@ -443,6 +441,9 @@ pub(super) fn decode(
             },
         );
         let annotation = &mut ir.model.pmi[index.get()];
+        if dimension_targets.members_unstated {
+            annotation.unstated = Some(Unstated::Members);
+        }
         annotation.native_options = native_options;
         annotation.source_settings = source_settings;
         typed.insert(id);
@@ -1118,7 +1119,8 @@ fn mark_characteristic_representations(
 struct DimensionTargets {
     targets: Vec<InstanceTarget<PmiTarget>>,
     first_side: Option<NonZeroU32>,
-    two_sides: bool,
+    /// Whether a side of a location has no target here.
+    members_unstated: bool,
 }
 
 /// The targets of the relating aspect before those of the related aspect. An
@@ -1129,7 +1131,9 @@ fn dimension_targets(
     aspects: &mut Aspects<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<DimensionTargets, CodecError> {
-    let sides = dimensions::sides(record).filter(|sides| match sides {
+    let stated = dimensions::sides(record);
+    let members_unstated = !matches!(stated, Some(Sides::Size(_)));
+    let sides = stated.filter(|sides| match sides {
         Sides::Size(aspect) => *aspect == id || aspects.is_aspect(*aspect),
         Sides::Location(relating, related) => {
             aspects.is_aspect(*relating) && aspects.is_aspect(*related)
@@ -1139,13 +1143,13 @@ fn dimension_targets(
         Some(Sides::Size(aspect)) => Ok(DimensionTargets {
             targets: aspects.resolve(aspect, ctx)?,
             first_side: None,
-            two_sides: false,
+            members_unstated: false,
         }),
         // `dimensional_location` WR1 excludes one aspect at both ends.
         Some(Sides::Location(relating, related)) if relating == related => Ok(DimensionTargets {
             targets: aspects.resolve(relating, ctx)?,
             first_side: None,
-            two_sides: false,
+            members_unstated: true,
         }),
         Some(Sides::Location(relating, related)) => {
             let mut targets = aspects.resolve(relating, ctx)?;
@@ -1155,15 +1159,14 @@ fn dimension_targets(
                     targets.push(target);
                 }
             }
-            let one_a_side = first == 1 && targets.len() == 2;
             let first_side = u32::try_from(first)
                 .ok()
                 .and_then(NonZeroU32::new)
-                .filter(|_| !one_a_side && first < targets.len());
+                .filter(|_| first < targets.len());
             Ok(DimensionTargets {
-                two_sides: first < targets.len(),
                 targets,
                 first_side,
+                members_unstated: first_side.is_none(),
             })
         }
         None => {
@@ -1179,14 +1182,10 @@ fn dimension_targets(
             Ok(DimensionTargets {
                 targets,
                 first_side: None,
-                two_sides: false,
+                members_unstated,
             })
         }
     }
-}
-
-fn directed_location_name() -> NonBlankString {
-    cadmpeg_core::nonblank_literal!("directed_dimensional_location")
 }
 
 /// The targets that `toleranced_shape_aspect` names.

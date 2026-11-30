@@ -13,6 +13,7 @@ use cadmpeg_ir::pmi::{
     AngleSelection, DimensionModifier, MeasuredAlong, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiTarget, PresentationForm,
 };
+use cadmpeg_ir::topology::Unstated;
 
 /// Four aspects #11 to #14, each with one point, and a nominal of 5 mm.
 const ASPECTS: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
@@ -105,10 +106,13 @@ fn a_location_lists_its_relating_targets_before_its_related_targets() {
     assert_eq!(targets(&result, 60), [24, 22, 21]);
     assert_eq!(dimension(&result, 60).first_side, NonZeroU32::new(2));
     assert_eq!(targets(&result, 61), [23, 21]);
-    assert_eq!(dimension(&result, 61).first_side, None);
+    assert_eq!(dimension(&result, 61).first_side, NonZeroU32::new(1));
     assert_eq!(targets(&result, 62), [21, 24, 22]);
     assert_eq!(dimension(&result, 62).first_side, NonZeroU32::new(1));
     assert_eq!(targets(&result, 63), [21]);
+    assert_eq!(dimension(&result, 63).first_side, None);
+    assert_eq!(annotation(&result, 63).unstated, Some(Unstated::Members));
+    assert_eq!(annotation(&result, 62).unstated, None);
 }
 
 #[test]
@@ -128,12 +132,14 @@ fn a_complex_location_does_not_join_the_targets_of_its_aspects() {
 }
 
 #[test]
-fn a_directed_location_with_one_side_takes_the_name_of_its_entity() {
+fn a_directed_location_with_one_side_is_marked() {
     let result = decode("#60=DIRECTED_DIMENSIONAL_LOCATION('','',#11,#11);");
-    assert!(matches!(
-        &dimension(&result, 60).dimension,
-        PmiDimensionKind::Other(name) if name.as_str() == "directed_dimensional_location"
-    ));
+    assert_eq!(
+        dimension(&result, 60).dimension,
+        PmiDimensionKind::DirectedLocation
+    );
+    assert_eq!(dimension(&result, 60).first_side, None);
+    assert_eq!(annotation(&result, 60).unstated, Some(Unstated::Members));
     assert!(charged(
         &result,
         StepLossCode::PmiLocationSidesUnstated,
@@ -263,7 +269,8 @@ fn a_value_format_is_that_of_the_one_presentation_of_the_dimension() {
         panic!("{:?}", shown.form)
     };
     let format = display.number_format.as_ref().expect("number format");
-    assert_eq!((format.decimals, format.trim_zeros), (Some(3), true));
+    assert_eq!((format.decimals, format.trim_zeros), (Some(3), Some(true)));
+    assert_eq!((&format.prefix, &format.suffix), (&None, &None));
     assert!(annotation(&result, 60).source_settings.is_empty());
     // The format also states two digits before the decimal mark.
     assert!(opaque(&result, 52));
