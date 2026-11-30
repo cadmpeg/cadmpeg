@@ -103,7 +103,7 @@ Every neutral arena belongs to one class: `model`, `design`, or `process`. `geom
 - A class for which the format defines no part is held whenever the request includes it, with empty arenas. A container-only decode delivers empty scope.
 - `scope` is part of the document's content: the decode wrapper sets it before it records the content digest (§3.1).
 
-The request vocabulary is `DecodeDepth`: `Container → {}`, `Geometry → {model}`, `Design → {model, design}`. `scope.process` is true only where that codec's decoder reads the manufacturing data of the file, which none does, so a `design`-depth decode leaves it false and that charges no loss and no `decode/depth.not-delivered` by itself. A class the request names and the decode does not deliver charges `decode/depth.not-delivered`; so does design content that a shallower request omits from records it delivers (joints that model-class records reference, above).
+The request vocabulary is `DecodeDepth`: `Container → {}`, `Geometry → {model}`, `Design → {model, design}`. `scope.process` is true only where that codec's decoder reads the manufacturing data of the file. A design-depth decode that reads manufacturing data holds it; one that reads none leaves it false. Either charges no loss and no `decode/depth.not-delivered` by itself. A class the request names and the decode does not deliver charges `decode/depth.not-delivered`; so does design content that a shallower request omits from records it delivers (joints that model-class records reference, above).
 
 ### 2.2 Identity and order
 
