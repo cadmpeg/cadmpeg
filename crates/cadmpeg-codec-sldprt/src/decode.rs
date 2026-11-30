@@ -4404,6 +4404,13 @@ fn build_ir(
         },
         &mut pmi_losses,
     );
+    crate::resolved_features::lofts::bind_guides(
+        &mut ir.model.features,
+        &[],
+        &histories,
+        &all_lanes,
+        &mut pmi_losses,
+    );
     crate::history::bind::bind_bound_sketch_profiles(&mut ir.model.features, &ir.model.sketches);
     crate::history::bind::order_features_for_regeneration(ctx, &mut ir.model.features)?;
     let given_up_configurations = configurations_given_up(&ir, scan, &given_up_partitions);
