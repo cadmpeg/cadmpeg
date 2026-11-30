@@ -3978,7 +3978,6 @@ fn build_geometry_ir(
     crate::history::configuration::convert_refined_configuration_values(&mut ir, &refined_lengths);
     crate::history::configuration::align_configuration_parameter_kinds(&mut ir);
     complete_resolved_configuration_parameter_snapshots(&mut ir)?;
-    stamp_parameter_baseline(ctx, &mut ir)?;
     let mut sketch_streams_given_up = Vec::new();
     let crate::resolved_features::sketch_projection::ProjectedSketches {
         mut sketches,
@@ -4187,7 +4186,6 @@ fn build_geometry_ir(
         &ir.model.parameters,
         sketch_lanes,
     );
-    stamp_feature_baseline(ctx, &mut ir)?;
     let mut carriers_given_up = Vec::new();
     let mut attributes = crate::metadata::attributes(
         ctx,
@@ -4463,6 +4461,13 @@ fn build_geometry_ir(
     );
     crate::history::configuration::inherit_configuration_reference_plane_states(ctx, &mut ir)?;
     sync_active_configuration_resolutions(&mut ir)?;
+    crate::resolved_features::walked_patterns::bind_seeds(
+        &mut ir,
+        &histories,
+        lanes,
+        &walked_patterns,
+        &mut pmi_losses,
+    );
     crate::history::bind::order_model_features_for_regeneration(ctx, &mut ir)?;
     ir.model.pmi = crate::swift::annotations(
         ctx,
@@ -4473,7 +4478,6 @@ fn build_geometry_ir(
         &histories,
         &mut pmi_losses,
     )?;
-    stamp_feature_baseline(ctx, &mut ir)?;
     let native_appearance_plan = crate::appearance::visual_states::resolve(
         ctx,
         scan,
@@ -4491,16 +4495,6 @@ fn build_geometry_ir(
         pmi_dimensions,
     };
     assign_native_configuration_indices(&ir, &mut native);
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_configuration_sha256"),
-            crate::history::hash::native_configuration_hash(ctx, &native.feature_histories)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_history_sha256"),
-            crate::history::hash::history_hash(ctx, &native.feature_histories)?,
-        );
-    }
     ctx.admit_entities(
         u64_from_index(ir.entity_count()),
         admitted_entities,
@@ -4815,9 +4809,6 @@ fn build_geometry_ir(
             states.extrusions.join(", ")
         )));
     }
-    if retained.changed {
-        stamp_feature_baseline(ctx, &mut ir)?;
-    }
     crate::resolved_features::projections::note_blend_edge_generators(
         &ir.model.features,
         &native.feature_input_lanes,
@@ -4969,14 +4960,12 @@ fn build_geometry_ir(
         return Ok((ir, annotations, unknowns, retention, pmi_losses));
     }
     finish_design_projection(
-        ctx,
         &mut ir,
         &mut annotations,
         &mut unknowns,
         projection,
         &mut pmi_losses,
     )?;
-    stamp_configuration_baseline(ctx, &mut ir)?;
     snapshot_active_configuration(&mut ir);
     pmi_losses.extend(plane_bindings.note(&ir.model.sketches));
     pmi_losses.extend(
@@ -4993,7 +4982,6 @@ fn build_geometry_ir(
     );
     // Sort arenas for the order-sensitive loss scans that follow.
     ir.finalize();
-    stamp_sketch_baseline(ctx, &mut ir, &native.feature_input_lanes)?;
     Ok((ir, annotations, unknowns, retention, pmi_losses))
 }
 
@@ -5019,7 +5007,6 @@ fn project_design(
 }
 
 fn finish_design_projection(
-    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut Annotations,
     unknowns: &mut [UnknownRecord],
@@ -5030,10 +5017,7 @@ fn finish_design_projection(
     annotations
         .append(projection.annotations)
         .map_err(CodecError::from)?;
-    if projection.retired.is_empty() {
-        return Ok(());
-    }
-    stamp_feature_baseline(ctx, ir)
+    Ok(())
 }
 
 /// The bodies of the active configuration, and the bodies that only the
@@ -5725,7 +5709,6 @@ fn build_metadata_ir(
     crate::history::configuration::convert_refined_configuration_values(&mut ir, &refined_lengths);
     crate::history::configuration::align_configuration_parameter_kinds(&mut ir);
     complete_resolved_configuration_parameter_snapshots(&mut ir)?;
-    stamp_parameter_baseline(ctx, &mut ir)?;
     crate::resolved_features::profiles::bind_sketch_profiles(
         &mut ir.model.features,
         crate::resolved_features::profiles::SketchArenas {
@@ -6026,8 +6009,14 @@ fn build_metadata_ir(
         &mut pmi_losses,
     );
     crate::history::configuration::inherit_configuration_reference_plane_states(ctx, &mut ir)?;
+    crate::resolved_features::walked_patterns::bind_seeds(
+        &mut ir,
+        &histories,
+        lanes,
+        &walked_patterns,
+        &mut pmi_losses,
+    );
     crate::history::bind::order_model_features_for_regeneration(ctx, &mut ir)?;
-    stamp_feature_baseline(ctx, &mut ir)?;
     let (display_sections, _) = collect_display_sections(ctx, scan)?;
     let eligible = BTreeSet::new();
     let push = push_display_meshes(
@@ -6153,7 +6142,6 @@ fn build_metadata_ir(
             &mut pmi_losses,
         )?;
         finish_design_projection(
-            ctx,
             &mut ir,
             &mut annotations,
             &mut unknowns,
@@ -6161,7 +6149,6 @@ fn build_metadata_ir(
             &mut pmi_losses,
         )?;
     }
-    stamp_configuration_baseline(ctx, &mut ir)?;
     snapshot_active_configuration(&mut ir);
     pmi_losses.extend(plane_bindings.note(&ir.model.sketches));
     pmi_losses.extend(
@@ -6178,7 +6165,6 @@ fn build_metadata_ir(
     );
     // Sort arenas for the order-sensitive loss scans that follow.
     ir.finalize();
-    stamp_sketch_baseline(ctx, &mut ir, &native.feature_input_lanes)?;
     Ok((ir, annotations, unknowns, retention, pmi_losses))
 }
 
@@ -6291,29 +6277,6 @@ fn project_design_history(
             ),
         );
     }
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_feature_local_sha256"),
-            crate::history::hash::feature_hash(ctx, &ir.model)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_history_sha256"),
-            crate::history::hash::history_hash(ctx, histories)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_configuration_sha256"),
-            crate::history::hash::native_configuration_hash(ctx, histories)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_parameter_local_sha256"),
-            crate::history::hash::parameter_hash(ctx, &ir.model.parameters)?,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_parameter_sha256"),
-            crate::history::hash::native_parameter_hash(ctx, histories)?,
-        );
-    }
-
     if !projection.unmatched.is_empty() {
         losses.push(
             crate::loss::SldprtLossCode::DesignConfigurationParameterUnread.note(format!(
@@ -6345,17 +6308,6 @@ fn parameter_identity_lanes(
         }
     }
     selected
-}
-
-fn stamp_parameter_baseline(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
-    let hash = crate::history::hash::parameter_hash(ctx, &ir.model.parameters)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_parameter_local_sha256"),
-            hash,
-        );
-    }
-    Ok(())
 }
 
 fn complete_resolved_configuration_parameter_snapshots(ir: &mut CadIr) -> Result<(), CodecError> {
@@ -6767,17 +6719,6 @@ fn sync_active_configuration_resolutions(ir: &mut CadIr) -> Result<(), cadmpeg_c
     Ok(())
 }
 
-fn stamp_feature_baseline(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
-    let hash = crate::history::hash::feature_hash(ctx, &ir.model)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_feature_local_sha256"),
-            hash,
-        );
-    }
-    Ok(())
-}
-
 fn assign_configuration_bodies(
     ir: &mut CadIr,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
@@ -6931,60 +6872,6 @@ fn bind_active_configuration_partition(ir: &mut CadIr) -> Option<(u32, usize)> {
     // supplies its body identities.
     ir.model.configurations[position].source_index = Some(active_index);
     Some((active_index, position))
-}
-
-fn stamp_configuration_baseline(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
-    let hash = crate::history::hash::configuration_hash(ctx, &ir.model.configurations)?;
-    let parameter_value_hash =
-        crate::history::hash::configuration_parameter_value_hash(ctx, &ir.model.configurations)?;
-    let feature_state_hash =
-        crate::history::hash::configuration_feature_state_hash(ctx, &ir.model.configurations)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_configuration_local_sha256"),
-            hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_configuration_parameter_values_local_sha256"),
-            parameter_value_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_configuration_feature_states_local_sha256"),
-            feature_state_hash,
-        );
-    }
-    Ok(())
-}
-
-/// Record the sketch baselines the write path compares against.
-///
-/// Neutral sketch and constraint digests use `_local_sha256` (projected
-/// geometry through libm). `sldprt_native_sketch_sha256` has no suffix: it
-/// digests lane fields that are strings, integers, or verbatim `f64` bit
-/// patterns from the payload.
-fn stamp_sketch_baseline(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    lanes: &[crate::records::FeatureInputLane],
-) -> Result<(), CodecError> {
-    let neutral_hash = crate::resolved_features::hashes::sketch_hash(ctx, ir)?;
-    let constraint_hash = crate::resolved_features::hashes::constraint_hash(ctx, ir)?;
-    let native_hash = crate::resolved_features::hashes::lane_hash(ctx, lanes)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_sketch_local_sha256"),
-            neutral_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_native_sketch_sha256"),
-            native_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("sldprt_neutral_sketch_constraint_local_sha256"),
-            constraint_hash,
-        );
-    }
-    Ok(())
 }
 
 /// Record the B-rep partition, metadata object and PMI baselines the write

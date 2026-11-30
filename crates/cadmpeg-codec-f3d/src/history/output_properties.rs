@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistoricalTransition};
+use crate::history_records::{
+    AsmHistoricalPlane, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
+};
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::features::direct_edit::SplitBodyTool;
 use cadmpeg_ir::features::operation_settings::{BooleanKind, BooleanOp};
@@ -434,6 +436,118 @@ pub(super) fn feature_consumes_tool_body(
         }
     }
     false
+}
+
+/// The history slots of the participant bodies that a join `Extrude` merges
+/// into its target in state `state_id` of `history`: for each consumed
+/// participant whose creating scope binds `history`, the one body slot that the
+/// creating state inserts, when the join's transition neither updates nor
+/// deletes that slot.
+pub(super) fn join_consumed_participant_slots(
+    scope: &DesignParameterScope,
+    scopes: &[DesignParameterScope],
+    (histories, history): (&[AsmHistory], usize),
+    scope_histories: &HashMap<String, String>,
+    state_id: i64,
+) -> BTreeSet<i64> {
+    let mut slots = BTreeSet::new();
+    let participants = scope.join_consumed_bodies();
+    let Some(bound) = histories.get(history) else {
+        return slots;
+    };
+    if participants.is_empty() {
+        return slots;
+    }
+    let unique_state = |id: i64| {
+        let mut states = bound.states().iter().filter(|state| state.state_id == id);
+        match (states.next(), states.next()) {
+            (Some(state), None) => state.transition.as_ref(),
+            _ => None,
+        }
+    };
+    let Some(join) = unique_state(state_id) else {
+        return slots;
+    };
+    let stream = crate::ids::native_stream(&scope.id);
+    for node in participants {
+        let mut creators = scopes.iter().filter(|candidate| {
+            candidate.record_index == node.creating_scope_record_index
+                && crate::ids::native_stream(&candidate.id) == stream
+        });
+        let (Some(creator), None) = (creators.next(), creators.next()) else {
+            continue;
+        };
+        if !super::generated_bodies::scope_history(creator, scope_histories, histories)
+            .is_some_and(|candidate| std::ptr::eq(candidate, bound))
+        {
+            continue;
+        }
+        let Some(created) = creator.history_state_id().and_then(unique_state) else {
+            continue;
+        };
+        let [slot] = created.topology.bodies.inserted[..] else {
+            continue;
+        };
+        let bodies = &join.topology.bodies;
+        if !bodies.updated.contains(&slot) && !bodies.deleted.contains(&slot) {
+            slots.insert(slot);
+        }
+    }
+    slots
+}
+
+/// The indices of the patterns and Mirrors among `features` that merge the
+/// copy of a New Body seed into a target: a join `Extrude` seed consumes the
+/// body of another seed of the same feature.
+pub(super) fn patterns_merging_seed_copies(
+    features: &[cadmpeg_ir::features::Feature],
+    scopes: &[DesignParameterScope],
+) -> HashSet<usize> {
+    use cadmpeg_ir::features::patterns::PatternSeed;
+    use cadmpeg_ir::features::FeatureDefinition;
+
+    let scope_of = |feature: &cadmpeg_ir::features::Feature| {
+        let native = feature.native_ref.as_deref()?;
+        let mut matches = scopes.iter().filter(|scope| scope.id == native);
+        match (matches.next(), matches.next()) {
+            (Some(scope), None) => Some(scope),
+            _ => None,
+        }
+    };
+    let by_id: HashMap<&FeatureId, &DesignParameterScope> = features
+        .iter()
+        .filter_map(|feature| Some((&feature.id, scope_of(feature)?)))
+        .collect();
+    features
+        .iter()
+        .enumerate()
+        .filter_map(|(index, feature)| {
+            let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
+                feature.evaluation.definition()
+            else {
+                return None;
+            };
+            let seeds: Vec<&DesignParameterScope> = seeds
+                .iter()
+                .filter_map(|seed| match seed {
+                    PatternSeed::Feature(id) => by_id.get(id).copied(),
+                    _ => None,
+                })
+                .collect();
+            seeds
+                .iter()
+                .any(|join| {
+                    let stream = crate::ids::native_stream(&join.id);
+                    join.join_consumed_bodies().iter().any(|node| {
+                        seeds.iter().any(|seed| {
+                            seed.record_index == node.creating_scope_record_index
+                                && crate::ids::native_stream(&seed.id) == stream
+                        })
+                    })
+                })
+                .then_some(index)
+        })
+        .collect()
 }
 
 pub(super) struct EdgeMidpointRequest {

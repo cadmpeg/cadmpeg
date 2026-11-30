@@ -266,11 +266,9 @@ pub(super) const NAME_TABLE: &str = "NameTable";
 pub(super) const UNORDERED_PICKS: &str = "UnorderedMembers_Picked";
 
 /// The family of a schema definition: its name without the type argument
-/// after `_` and without the digits that tell apart instances of one
-/// generic type.
+/// after `_`.
 pub(super) fn family(name: &str) -> &str {
-    let base = name.split('_').next().unwrap_or(name);
-    base.trim_end_matches(|c: char| c.is_ascii_digit())
+    name.split('_').next().unwrap_or(name)
 }
 
 /// What a rewrite left of a value.
@@ -334,20 +332,18 @@ pub(crate) struct Restate<'a> {
 }
 
 impl<'a> Restate<'a> {
-    /// The rewrite of the records of the codec that minted `holder`, a record
-    /// of the `process` home where `process`.
+    /// The rewrite of the records of the codec that minted `holder`.
     pub(crate) fn new(
         schema: &'a Schema,
         gone: &'a BTreeSet<String>,
         holder: &str,
-        process: bool,
     ) -> Option<Self> {
         let codec = holder.split(':').next().unwrap_or_default();
         Some(Self {
             schema,
             gone,
             past_the_bound: false,
-            dialect: ExpressionDialect::of_codec(codec, process).and_then(|dialect| {
+            dialect: ExpressionDialect::of_codec(codec).and_then(|dialect| {
                 cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| {
                     serde::Serialize::serialize(&dialect, adapter)
                 })
@@ -580,18 +576,20 @@ impl<'a> Restate<'a> {
             return Fate::Clean;
         }
         match value.get("kind").and_then(Value::as_str) {
-            Some("source") => match value.pointer_mut("/value/tokens") {
-                Some(tokens) => {
-                    *tokens = Value::Array(Vec::new());
-                    Fate::Kept
+            Some("source") => {
+                for list in ["/value/tokens", "/value/unplaced"] {
+                    let Some(list) = value.pointer_mut(list) else {
+                        return Fate::Lost;
+                    };
+                    *list = Value::Array(Vec::new());
                 }
-                None => Fate::Lost,
-            },
+                Fate::Kept
+            }
             Some("neutral") => match &self.dialect {
                 Some(dialect) => {
                     *value = cadmpeg_core::json!({
                         "kind": "source",
-                        "value": {"dialect": dialect, "tokens": []}
+                        "value": {"dialect": dialect, "tokens": [], "unplaced": []}
                     });
                     Fate::Kept
                 }

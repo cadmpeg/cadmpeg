@@ -85,24 +85,6 @@ pub(super) fn check<'a>(
             }
         }
     }
-    for publication in &index.records.ir.design.publications {
-        let site = Site {
-            holder: Holder::Record {
-                record: publication.id.as_str(),
-                scope: Some(&publication.scope),
-            },
-            anchor: &Anchor::Current,
-            owner: Some(&publication.scope),
-        };
-        check_pick(index, matchers, site, &publication.target, moved, findings);
-        check_witness_body(
-            ctx,
-            document,
-            publication.id.as_str(),
-            &publication.target,
-            findings,
-        )?;
-    }
     for evaluation in &index.records.ir.design.evaluations {
         for path in evaluation
             .content
@@ -403,7 +385,7 @@ fn check_pick<'a>(
         }
     }
     check_datum_part(index, pick, at, findings);
-    check_principal(index, site, pick, findings);
+    check_container_target(index, site, pick, findings);
     match &pick.context {
         Some(PickContext::Occurrence(path)) => check_path(
             &index.records,
@@ -456,37 +438,6 @@ fn check_pick<'a>(
     }
     if pick.context.is_none() {
         check_anchored(index, matchers, site, pick, findings);
-    }
-}
-
-/// A pick of a process record with no context, which resolves in its
-/// setup's scope (§5.8, part 7).
-pub(in crate::validate) struct ProcessPick<'a> {
-    pub(in crate::validate) record: &'a str,
-    pub(in crate::validate) scope: &'a ProductDefinitionId,
-    pub(in crate::validate) anchor: &'a Anchor,
-    pub(in crate::validate) pick: &'a Picked,
-}
-
-/// Each process pick resolves in its anchored state by the matching rule
-/// of §5.7, as a design pick does: a `Current` pick in the current geometry
-/// of its setup's scope (§5.8).
-pub(in crate::validate) fn check_process_picks<'a>(
-    index: &DesignIndex<'a>,
-    matchers: &Matchers<'a>,
-    picks: &[ProcessPick<'_>],
-    findings: &mut Vec<Finding>,
-) {
-    for pick in picks {
-        let site = Site {
-            holder: Holder::Record {
-                record: pick.record,
-                scope: Some(pick.scope),
-            },
-            anchor: pick.anchor,
-            owner: Some(pick.scope),
-        };
-        check_anchored(index, matchers, site, pick.pick, findings);
     }
 }
 
@@ -682,9 +633,9 @@ fn target_kind(target: &PickTarget) -> &'static str {
         PickTarget::Principal { .. } => "principal container",
         PickTarget::Feature(_) => "feature",
         PickTarget::FeatureResult(_) => "result's feature",
+        PickTarget::ContainerResult(_) => "result's container",
         PickTarget::TemplateInput { .. } => "template instance",
         PickTarget::Component => "component",
-        PickTarget::Publication(_) => "publication",
     }
 }
 
@@ -707,7 +658,6 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
         | PickTarget::TemplateInput {
             instance: feature, ..
         } => index.records.features.contains_key(feature.as_str()),
-        PickTarget::Publication(publication) => index.publications.contains(publication.as_str()),
         PickTarget::Native { within } => match within {
             None => true,
             Some(NativeOwner::Sketch(sketch)) => {
@@ -719,7 +669,13 @@ fn target_exists(index: &DesignIndex<'_>, target: &PickTarget) -> bool {
             Some(NativeOwner::Feature(feature)) => {
                 index.records.features.contains_key(feature.as_str())
             }
+            Some(NativeOwner::Container(container)) => {
+                index.records.containers.contains_key(container.as_str())
+            }
         },
+        PickTarget::ContainerResult(container) => {
+            index.records.containers.contains_key(container.as_str())
+        }
         PickTarget::Principal { container, .. } => container
             .as_ref()
             .is_none_or(|container| index.records.containers.contains_key(container.as_str())),
@@ -849,18 +805,19 @@ fn check_datum_part(index: &DesignIndex<'_>, pick: &Picked, at: &str, findings: 
     }
 }
 
-/// `Principal.container` names an ordered container of the scope that spans
-/// the definition the pick resolves in (§5.1, §5.2).
-fn check_principal<'a>(
+/// `Principal.container` and `ContainerResult` name an ordered container of
+/// the scope that spans the definition the pick resolves in (§5.1, §5.2).
+fn check_container_target<'a>(
     index: &DesignIndex<'a>,
     site: Site<'a>,
     pick: &'a Picked,
     findings: &mut Vec<Finding>,
 ) {
-    let PickTarget::Principal {
+    let (PickTarget::Principal {
         container: Some(container),
         ..
-    } = &pick.target
+    }
+    | PickTarget::ContainerResult(container)) = &pick.target
     else {
         return;
     };
@@ -874,7 +831,7 @@ fn check_principal<'a>(
         if definition != scope.as_str()
             && !index.records.spanned_definitions(scope.as_str()).contains(definition));
     if !ordered || elsewhere {
-        super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a Principal pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
+        super::error(findings, site.holder.record(), crate::rule!("design.principal-pick-names-container-not-ordered", "a pick names container {}, which is not an ordered container of the scope that spans its definition", container.as_str()),
         );
     }
 }

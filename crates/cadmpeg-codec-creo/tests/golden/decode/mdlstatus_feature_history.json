@@ -42,7 +42,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "fillet"
+                "family": "fillet",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -68,7 +70,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "datum"
+                "family": "datum",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -80,7 +84,9 @@
             "operation": {
               "kind": "unresolved",
               "value": {
-                "family": "draft"
+                "family": "draft",
+                "native_options": {},
+                "source_settings": {}
               }
             }
           },
@@ -104,8 +110,6 @@
       ],
       "names": [],
       "parameters": [],
-      "programs": [],
-      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -174,7 +178,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -184,7 +187,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -194,8 +196,7 @@
       "rigid_bodies": [],
       "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "creo": {
@@ -310,23 +311,9 @@
         ]
       }
     },
-    "process": {
-      "features": [],
-      "groups": [],
-      "machines": [],
-      "operations": [],
-      "parameters": [],
-      "presets": [],
-      "programs": [],
-      "setups": [],
-      "states": [],
-      "toolpaths": [],
-      "tools": []
-    },
     "scope": {
       "design": true,
-      "model": true,
-      "process": true
+      "model": true
     },
     "source": {
       "attributes": {

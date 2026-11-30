@@ -77,12 +77,16 @@ cadmpeg_ir::loss_codes! {
     ExpressionParameterIncomplete => ("expression.parameter-incomplete", Warning, FeatureHistoryRetained),
     /// Feature-history operations remain native-only without neutral semantics.
     FeatureNativeKindRetained => ("feature.native-kind-retained", Warning, FeatureHistoryRetained),
+    /// A native operation value cannot be stated in the design layer.
+    FeatureNativeValueOmitted => ("feature.native-value-omitted", Warning, FeatureHistoryRetained),
     /// Feature family identities transferred; construction semantics unresolved.
     FeatureFamilyConstructionUnresolved => ("feature.family-construction-unresolved", Warning, FeatureHistoryRetained),
     /// Typed feature output lineage is missing, duplicated, or unresolved.
     FeatureOutputLineageIncomplete => ("feature.output-lineage-incomplete", Warning, FeatureHistoryRetained),
     /// Typed feature operations have incomplete neutral construction fields.
     FeatureConstructionIncomplete => ("feature.construction-incomplete", Warning, FeatureHistoryRetained),
+    /// A combine tool resolves to a current body, so its disposition is unstated.
+    CombineToolDispositionUnresolved => ("feature.combine-tool-disposition-unresolved", Warning, FeatureHistoryRetained),
     /// Sketch history features have no neutral sketch graph.
     SketchGraphUnresolved => ("sketch.graph-unresolved", Warning, FeatureHistoryRetained),
     /// Sketch geometry or constraint records remain native-only.
@@ -127,8 +131,6 @@ cadmpeg_ir::loss_codes! {
     /// A topology record names a record that does not resolve: it is withheld
     /// with the records that need it.
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
-    /// A semantic annotation order is past the stated annotation order width.
-    SemanticAnnotationOrderUnstatable => ("annotation.semantic-order-unstatable", Warning, MetadataNotTransferred),
     /// A record search reached its local work bound and skipped the records
     /// it was locating.
     SourceScanBounded => ("source.scan-bounded", Warning, ObjectRecordsUntransferred),
@@ -143,9 +145,6 @@ cadmpeg_ir::loss_codes! {
     DisplayJtTessellationsDropped => ("carrier.display-jt-tessellations-dropped", Warning, ObjectRecordsUntransferred),
     /// A sketch record has no design record.
     SketchDesignUnprojected => ("sketch.design-unprojected", Warning, ParametricRecordOmitted),
-    /// An arrangement stores no name or a blank name, and a design
-    /// arrangement requires a name.
-    ArrangementUnnamed => ("configuration.arrangement-unnamed", Warning, ParametricRecordOmitted),
     /// An expression stores a blank name, and a design parameter requires a
     /// name.
     ParameterUnnamed => ("expression.parameter-unnamed", Warning, ParametricRecordOmitted),
@@ -237,9 +236,11 @@ mod tests {
                 "configuration.state-unresolved",
                 "expression.parameter-incomplete",
                 "feature.native-kind-retained",
+                "feature.native-value-omitted",
                 "feature.family-construction-unresolved",
                 "feature.output-lineage-incomplete",
                 "feature.construction-incomplete",
+                "feature.combine-tool-disposition-unresolved",
                 "sketch.graph-unresolved",
                 "sketch.native-semantics",
                 "container.offset-store-control-untyped",
@@ -259,13 +260,11 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "topology.shell-withheld",
                 "topology.record-unresolved",
-                "annotation.semantic-order-unstatable",
                 "source.scan-bounded",
                 "native.record-identity-bounded",
                 "container.display-jt-arithmetic-lane-bounded",
                 "carrier.display-jt-tessellations-dropped",
                 "sketch.design-unprojected",
-                "configuration.arrangement-unnamed",
                 "expression.parameter-unnamed",
                 "body.resolution-invalid",
                 "body.resolution-unread",

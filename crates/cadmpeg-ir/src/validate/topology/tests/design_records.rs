@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,7 +73,6 @@ fn missing(home: Home) -> Vec<String> {
                     value: None,
                     display: None,
                     tolerance: None,
-                    decimals: None,
                     comment: None,
                     native_options: BTreeMap::new(),
                     source_settings: BTreeMap::new(),
@@ -85,7 +83,7 @@ fn missing(home: Home) -> Vec<String> {
                 .push(crate::design::configuration::DesignConfiguration {
                     id: configuration.clone(),
                     scope,
-                    name: "Large".into(),
+                    name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
                     position: None,
                     parent: None,
                     comment: None,

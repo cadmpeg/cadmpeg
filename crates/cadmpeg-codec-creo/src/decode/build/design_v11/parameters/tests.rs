@@ -83,6 +83,7 @@ fn source_tokens(parameter: &DesignParameter) -> &[ExpressionToken<ParameterRef>
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Creo,
             tokens,
+            ..
         }) => tokens,
         other => panic!("not a Creo source expression: {other:?}"),
     }

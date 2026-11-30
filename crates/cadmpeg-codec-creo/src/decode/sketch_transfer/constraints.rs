@@ -1945,10 +1945,176 @@ fn capture_constraint_refusal<T>(
     }
 }
 
+#[cfg(test)]
 pub(in super::super) fn section_dimension_constraints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
+) -> Result<Vec<(SketchConstraint, usize, usize)>, cadmpeg_core::CodecError> {
+    section_dimension_constraints_with_losses(ctx, definition, sketch, &mut Vec::new())
+}
+
+const EPS_SECTION_DIMENSION_BINDING: f64 = 1.0e-9;
+
+fn linear_binding_contradicts(
+    value: f64,
+    first: [f64; 2],
+    second: [f64; 2],
+    axis: Option<SectionAxis>,
+) -> bool {
+    let delta = [second[0] - first[0], second[1] - first[1]];
+    let distance = axis.map_or_else(
+        || delta[0].hypot(delta[1]),
+        |axis| delta[axis.index()].abs(),
+    );
+    (distance - value).abs()
+        > EPS_SECTION_DIMENSION_BINDING * distance.abs().max(value.abs()).max(1.0)
+}
+
+fn linear_locus_point_id(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+    locus: &SketchLocus,
+) -> Option<u32> {
+    let table = definition.segments.as_ref()?;
+    Some(match locus {
+        SketchLocus::Start(entity) | SketchLocus::End(entity) => {
+            let segment =
+                crate::decode::uniqueness::exactly_one(table.rows.ordinary().filter(|segment| {
+                    sketch_entity_id(sketch, segment.external_id).as_ref() == Some(entity)
+                }))?;
+            segment.point_ids()[usize::from(matches!(locus, SketchLocus::End(_)))]
+        }
+        SketchLocus::Entity(entity) => crate::decode::uniqueness::exactly_one(
+            table
+                .rows
+                .points()
+                .filter(|segment| {
+                    sketch_entity_id(sketch, segment.external_id).as_ref() == Some(entity)
+                })
+                .map(|segment| segment.point_id)
+                .chain(
+                    table
+                        .rows
+                        .ordinary()
+                        .filter(|segment| {
+                            sketch_entity_id(sketch, segment.external_id).as_ref() == Some(entity)
+                        })
+                        .filter_map(|segment| {
+                            if let crate::feature::definitions::FeatureSegmentKind::Point(point) =
+                                segment.kind
+                            {
+                                Some(point)
+                            } else {
+                                None
+                            }
+                        }),
+                ),
+        )?,
+        SketchLocus::Center(entity) => crate::decode::uniqueness::exactly_one(
+            table
+                .rows
+                .ordinary()
+                .filter(|segment| {
+                    sketch_entity_id(sketch, segment.external_id).as_ref() == Some(entity)
+                })
+                .filter_map(|segment| segment.center_id)
+                .chain(
+                    table
+                        .rows
+                        .circles()
+                        .filter(|segment| {
+                            sketch_entity_id(sketch, segment.external_id).as_ref() == Some(entity)
+                        })
+                        .map(|segment| segment.center_id),
+                ),
+        )?,
+    })
+}
+
+fn linear_constraint_contradicts(
+    constraint: &SketchConstraintDefinitionInput,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+    relation: &crate::feature::definitions::FeatureRelation,
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+    value: f64,
+) -> bool {
+    let entity_loci = if let SketchConstraintDefinitionInput::Distance { entities, .. } = constraint
+    {
+        if let [first, second] = entities.as_slice() {
+            Some([
+                SketchLocus::Entity(first.clone()),
+                SketchLocus::Entity(second.clone()),
+            ])
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let (first, second, axis) = match constraint {
+        SketchConstraintDefinitionInput::HorizontalDistance { first, second, .. } => {
+            (first, second, Some(SectionAxis::U))
+        }
+        SketchConstraintDefinitionInput::VerticalDistance { first, second, .. } => {
+            (first, second, Some(SectionAxis::V))
+        }
+        SketchConstraintDefinitionInput::DistanceLoci { first, second, .. } => {
+            (first, second, None)
+        }
+        SketchConstraintDefinitionInput::Distance { .. } => {
+            let Some([first, second]) = entity_loci.as_ref() else {
+                return false;
+            };
+            (first, second, None)
+        }
+        _ => return false,
+    };
+    if let Some(axis) = axis {
+        if let Some(vectors) = relation
+            .operand_vectors
+            .filter(|vectors| section_linear_distance_vectors(*vectors))
+        {
+            if let [Some(first), Some(second), _, _] = vectors[0] {
+                if let Some((first, second)) = coordinates
+                    .get(&first)
+                    .and_then(|point| point[axis.index()])
+                    .zip(
+                        coordinates
+                            .get(&second)
+                            .and_then(|point| point[axis.index()]),
+                    )
+                {
+                    return linear_binding_contradicts(
+                        value,
+                        [first, 0.0],
+                        [second, 0.0],
+                        Some(SectionAxis::U),
+                    );
+                }
+            }
+        }
+    }
+    let point = |locus: &SketchLocus| {
+        let point_id = linear_locus_point_id(definition, sketch, locus)?;
+        let point = coordinates.get(&point_id)?;
+        match axis {
+            Some(SectionAxis::U) => Some([point[0]?, 0.0]),
+            Some(SectionAxis::V) => Some([0.0, point[1]?]),
+            None => Some([point[0]?, point[1]?]),
+        }
+    };
+    point(first)
+        .zip(point(second))
+        .is_some_and(|(first, second)| linear_binding_contradicts(value, first, second, axis))
+}
+
+pub(in super::super) fn section_dimension_constraints_with_losses(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<(SketchConstraint, usize, usize)>, cadmpeg_core::CodecError> {
     let Some(relations) = &definition.relations else {
         return Ok(Vec::new());
@@ -2257,7 +2423,22 @@ pub(in super::super) fn section_dimension_constraints(
                 if coordinate_refusal.is_some() {
                     return None;
                 }
-                let constraint_definition = match typed {
+                let contradicts = typed.as_ref().zip(dimension.as_ref()).is_some_and(
+                    |(typed, (dimension, _))| {
+                        dimension.value.resolved().is_some_and(|value| {
+                            linear_constraint_contradicts(
+                                typed,
+                                definition,
+                                sketch,
+                                relation,
+                                &resolved_coordinates,
+                                value,
+                            )
+                        })
+                    },
+                );
+                let typed = if contradicts { None } else { typed };
+                let mut constraint_definition = match typed {
                     Some(typed) => typed,
                     None => capture_constraint_refusal(
                         &mut coordinate_refusal,
@@ -2266,6 +2447,16 @@ pub(in super::super) fn section_dimension_constraints(
                         ),
                     )??,
                 };
+                if contradicts {
+                    if let SketchConstraintDefinitionInput::Native { parameter, .. } =
+                        &mut constraint_definition
+                    {
+                        *parameter = None;
+                    }
+                    losses.push(crate::loss::CreoLossCode::SectionDimensionBindingContradiction.note(
+                        "Section distance parameter disagrees with solved operand distance; relation retains native operands without the parameter.",
+                    ));
+                }
                 (
                     SketchConstraint {
                         id: if unique_relation_id {

@@ -143,7 +143,7 @@ fn picks_bodies(pick: &Picked) -> bool {
         }
         PickTarget::Native { .. }
         | PickTarget::FeatureResult(_)
-        | PickTarget::Publication(_)
+        | PickTarget::ContainerResult(_)
         | PickTarget::TemplateInput { .. } => true,
         PickTarget::Sketch(_)
         | PickTarget::SketchEntity(_)

@@ -204,7 +204,6 @@ fn project_parameter(
             LegacyDisplay::Radius => DimensionDisplay::Radius,
         }),
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -397,6 +396,7 @@ fn expression(
     Expression::Source {
         dialect: ExpressionDialect::Creo,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -420,6 +420,7 @@ fn whole_reference(
     Expression::Source {
         dialect: ExpressionDialect::Creo,
         tokens: vec![ExpressionToken::Text(text.to_owned())],
+        unplaced: Vec::new(),
     }
 }
 

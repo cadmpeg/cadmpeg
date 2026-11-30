@@ -220,6 +220,9 @@ impl Typed<'_> {
 
 fn typed<'a>(target: &'a CadIr, feature: &FeatureId) -> Option<Typed<'a>> {
     let record = target.design.features.iter().find(|f| &f.id == feature)?;
+    if record.unstated.is_some() {
+        return None;
+    }
     match &record.definition.operation {
         FeatureOperation::Extrude(extrude) => Some(Typed::Extrude(extrude.as_ref())),
         FeatureOperation::Revolve(revolve) => Some(Typed::Revolve(revolve.as_ref())),

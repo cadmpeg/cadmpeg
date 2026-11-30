@@ -284,10 +284,10 @@ fn bore(ir: &CadIr, center: Construction<kinds::Point>) -> FeatureOperation {
     sheet(SheetMetalKind::ExtrudedHole {
         bore: StampOutline::Circle {
             center,
-            diameter: positive(2.0),
+            diameter: Some(positive(2.0)),
         },
         entry: Some(current(vec![face(ir, bottom(ir))])),
-        height: positive(1.0),
+        height: Some(positive(1.0)),
         root_fillet: None,
         rule: None,
     })
@@ -321,10 +321,10 @@ fn rib(ir: &CadIr, x: f64) -> FeatureOperation {
         form: StampForm::StiffeningRib {
             bend: current(vec![face(ir, bottom(ir))]),
             at: point(x, 5.0, 3.0),
-            length: positive(1.0),
-            bottom_radius: positive(1.0),
-            wall_angle: Dimension::Literal(Angle::new(0.5).unwrap()),
-            rim_radius: positive(1.0),
+            length: Some(positive(1.0)),
+            bottom_radius: Some(positive(1.0)),
+            wall_angle: Some(Dimension::Literal(Angle::new(0.5).unwrap())),
+            rim_radius: Some(positive(1.0)),
         },
         rule: None,
     })
@@ -432,7 +432,7 @@ fn setbacks(ir: &CadIr, edges: &[usize]) -> Vec<EdgeSetback> {
         .iter()
         .map(|index| EdgeSetback {
             edge: current(vec![edge(ir, *index)]),
-            distance: nonnegative(1.0),
+            distance: Some(nonnegative(1.0)),
         })
         .collect()
 }
@@ -486,8 +486,8 @@ fn flange(ir: &CadIr, second: f64) -> FeatureOperation {
         height: None,
         angle: None,
         width: Some(FlangeWidth::FromEnds {
-            first: nonnegative(4.0),
-            second: nonnegative(second),
+            first: Some(nonnegative(4.0)),
+            second: Some(nonnegative(second)),
         }),
         bend: bend(),
         rule: None,
@@ -532,7 +532,7 @@ fn a_convert_bend_face_is_a_cylindrical_face_of_the_solid() {
         sheet(SheetMetalKind::Convert(Convert {
             body: current(vec![body(ir)]),
             fixed: current(vec![face(ir, (bottom(ir) + 1) % 6)]),
-            thickness: positive(1.0),
+            thickness: Some(positive(1.0)),
             from: ConvertFrom::Faces {
                 side: None,
                 bends: vec![ConvertBend::Face {
@@ -665,7 +665,7 @@ fn a_contour_flange_profile_is_one_open_chain_bent_where_two_pieces_meet() {
             bend: bend(),
             vertex_bends: vec![VertexBend {
                 vertex: current(vec![at]),
-                radius: positive(1.0),
+                radius: Some(positive(1.0)),
                 radius_side: None,
             }],
             rule: None,
@@ -891,7 +891,7 @@ fn a_thin_wall_side_and_corners_fit_whether_its_profile_closes() {
     let revolve = |ir: &CadIr, profile: &[usize], side: WallSide, corners: Option<CornerRound>| {
         let wall = ThinWall {
             thickness: Thickness::OneSide {
-                value: positive(1.0),
+                value: Some(positive(1.0)),
                 side: Some(side),
             },
             ends: None,

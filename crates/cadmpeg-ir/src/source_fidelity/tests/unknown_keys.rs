@@ -21,9 +21,6 @@ const MAP_PATHS: &[&str] = &[
     "/fidelity/annotations/exactness",
     "/fidelity/annotations/exactness/synthetic:source:record#inline/fields",
     "/fidelity/annotations/exactness/synthetic:source:record#digest/fields",
-    "/report/coverage",
-    "/report/identity/dialects/primary/declared",
-    "/report/identity/dialects/extra/0/declared",
 ];
 
 fn fixture() -> Value {
@@ -95,31 +92,18 @@ fn object_paths(value: &Value, path: &str, paths: &mut Vec<String>) {
 
 #[test]
 fn complete_sidecar_refuses_unknown_fields_at_every_owned_object() {
-    let mut fixtures = vec![fixture()];
-    for admission in [
-        json!({"kind": "admitted"}),
-        json!({"kind": "residual"}),
-        json!({"kind": "refused"}),
-        json!({"kind": "unverified", "using": "ap242-e1"}),
-    ] {
-        let mut classified = fixture();
-        classified["report"]["identity"] = json!({
-            "kind": "classified",
-            "dialects": {
-                "primary": {"dialect": "step:ap242-e1", "declared": {"schema": "AP242"}, "admission": admission},
-                "extra": [{"dialect": "acis:asm-binaryfile-4", "declared": {}, "instance": "body", "admission": {"kind": "admitted"}}]
-            }
-        });
-        classified["report"]["transfer"] = json!({"kind": "container"});
-        fixtures.push(classified);
-    }
+    let fixtures = vec![fixture()];
     let mut visited = BTreeSet::new();
     for fixture in fixtures {
-        DecodeSidecar::from_json(&fixture.to_string())
+        DecodeSidecar::read(&fixture.to_string())
+            .map(|(sidecar, _)| sidecar)
             .expect("independent complete sidecar fixture");
         let mut paths = Vec::new();
         object_paths(&fixture, "", &mut paths);
         for path in paths {
+            if !path.starts_with("/fidelity") {
+                continue;
+            }
             visited.insert(path.clone());
             if MAP_PATHS.contains(&path.as_str()) {
                 continue;
@@ -140,17 +124,15 @@ fn complete_sidecar_refuses_unknown_fields_at_every_owned_object() {
                     "sentinel collision at {path}"
                 );
                 fields.insert("zz_bogus".into(), value);
-                let error = DecodeSidecar::from_json(&probe.to_string())
-                    .expect_err(&format!("unknown field at {path}"));
-                assert!(error.to_string().contains("zz_bogus"), "{path}: {error}");
+                let (sidecar, notes) = DecodeSidecar::read(&probe.to_string()).unwrap();
+                assert!(sidecar.fidelity.is_none(), "{path}");
+                assert!(notes[0].message.contains("zz_bogus"), "{path}");
             }
         }
     }
     for map in MAP_PATHS {
         assert!(visited.contains(*map), "unvisited map declaration {map}");
     }
-    assert!(visited.contains("/report/identity/dialects/primary/admission"));
-    assert!(visited.contains("/report/identity/dialects/extra/0/admission"));
 }
 
 #[test]
@@ -161,7 +143,9 @@ fn complete_sidecar_refuses_repeated_retained_keys_before_replacement() {
     let member = format!("{}:{record}", json::to_string(FIRST).unwrap());
     assert_eq!(text.matches(&member).count(), 1);
     let repeated = text.replace(&member, &format!("{member},{member}"));
-    let error = DecodeSidecar::from_json(&repeated).unwrap_err();
+    let error = DecodeSidecar::read(&repeated)
+        .map(|(sidecar, _)| sidecar)
+        .unwrap_err();
     assert!(
         error
             .to_string()

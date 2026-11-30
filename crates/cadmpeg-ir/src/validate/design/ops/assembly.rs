@@ -8,7 +8,7 @@ use super::picks::{self, Class};
 use super::{body, boolean_field, error, BooleanField, Site};
 use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
-use crate::design::feature::{Driver, Feature, FeatureOperation, OperationFamily};
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Place, PlaceSet,
     PlacementBase, RigidGroup,
@@ -339,6 +339,7 @@ pub(super) fn check_joint(
                         FeatureOperation::Joint(_)
                         | FeatureOperation::Unresolved {
                             family: OperationFamily::Joint,
+                            ..
                         }
                         | FeatureOperation::Native { .. },
                     ) => true,
@@ -911,51 +912,63 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
         Op::Place(_)
         | Op::Unresolved {
             family: Family::Place,
+            ..
         } => Some("Place"),
         Op::PlaceSet(_)
         | Op::Unresolved {
             family: Family::PlaceSet,
+            ..
         } => Some("PlaceSet"),
         Op::Joint(_)
         | Op::Unresolved {
             family: Family::Joint,
+            ..
         } => Some("Joint"),
         Op::RigidGroup(_)
         | Op::Unresolved {
             family: Family::RigidGroup,
+            ..
         } => Some("RigidGroup"),
         Op::ComponentPattern(_)
         | Op::Unresolved {
             family: Family::ComponentPattern,
+            ..
         } => Some("ComponentPattern"),
         Op::MirrorComponents(_)
         | Op::Unresolved {
             family: Family::MirrorComponents,
+            ..
         } => Some("MirrorComponents"),
         Op::Stored { .. } => Some("Stored"),
         Op::DeleteBodies(_)
         | Op::Unresolved {
             family: Family::DeleteBodies,
+            ..
         } => Some("DeleteBodies"),
         Op::TransformBodies(_)
         | Op::Unresolved {
             family: Family::TransformBodies,
+            ..
         } => Some("TransformBodies"),
         Op::Flex(_)
         | Op::Unresolved {
             family: Family::Flex,
+            ..
         } => Some("Flex"),
         Op::Graft(_)
         | Op::Unresolved {
             family: Family::Graft,
+            ..
         } => Some("Graft"),
         Op::Knit(_)
         | Op::Unresolved {
             family: Family::Knit,
+            ..
         } => Some("Knit"),
         Op::Mesh(_)
         | Op::Unresolved {
             family: Family::Mesh,
+            ..
         } => Some("Mesh"),
         Op::Split(split) if matches!(split.mode, SplitMode::Mutual { .. }) => {
             Some("a Split in Mutual mode")
@@ -1021,30 +1034,6 @@ pub(super) fn check_component(
                 "design.feature-component-names-no-definition-scope",
                 "Feature.component names {}, which is no definition its scope spans beside its own",
                 component.as_str()
-            ),
-        );
-    }
-}
-
-/// A feature with `driven_by` is in a scope other than its driver's.
-pub(super) fn check_driven_by(
-    index: &DesignRecords<'_>,
-    feature: &Feature,
-    findings: &mut Vec<Finding>,
-) {
-    let Some(Driver::Feature(driver)) = &feature.driven_by else {
-        return;
-    };
-    let own = index.scope_of(MemberKey::Feature(feature.id.as_str()));
-    let driver_scope = index.scope_of(MemberKey::Feature(driver.as_str()));
-    if own.is_some() && own == driver_scope {
-        error(
-            findings,
-            feature.id.as_str(),
-            crate::rule!(
-                "design.feature-driven-feature-own-scope",
-                "the feature is driven by {}, a feature of its own scope",
-                driver.as_str()
             ),
         );
     }
@@ -1428,79 +1417,6 @@ fn check_participant_operands(
             }
         }
         _ => {}
-    }
-}
-
-/// Part 10 (§6.7): "A feature whose `driven_by` names an assembly feature that
-/// holds no `Native` participants is a feature of the definition one of its
-/// `Definitions` participants resolves in." The definitions the driver's
-/// configuration overrides state are read with its own; a context with an
-/// unstated effect, or whose selections do not list their participants, is
-/// not checked.
-pub(super) fn check_driven_definition(
-    index: &DesignRecords<'_>,
-    feature: &Feature,
-    findings: &mut Vec<Finding>,
-) {
-    let Some(Driver::Feature(driver)) = &feature.driven_by else {
-        return;
-    };
-    let Some(record) = index.features.get(driver.as_str()) else {
-        return;
-    };
-    let design = &index.ir.design;
-    let overrides = design
-        .configurations
-        .iter()
-        .map(|configuration| &configuration.overrides)
-        .chain(
-            design
-                .arrangements
-                .iter()
-                .map(|arrangement| &arrangement.overrides),
-        )
-        .filter_map(|overrides| overrides.features.get(driver)?.definition.as_ref());
-    let mut targets = BTreeSet::new();
-    let mut stated = false;
-    for definition in std::iter::once(&record.definition).chain(overrides) {
-        let Some(context) = &definition.assembly else {
-            continue;
-        };
-        stated = true;
-        if context
-            .participants
-            .keys()
-            .any(|key| matches!(key, None | Some(ContextEffect::Native(_))))
-        {
-            return;
-        }
-        let Some(paths) = participant_paths(context, |key| {
-            matches!(key, Some(ContextEffect::Definitions))
-        }) else {
-            return;
-        };
-        targets.extend(
-            paths
-                .into_iter()
-                .filter_map(|path| path_prototype(index, path)),
-        );
-    }
-    let own = feature
-        .component
-        .as_ref()
-        .map(crate::ids::ProductDefinitionId::as_str)
-        .or_else(|| index.scope_of(MemberKey::Feature(feature.id.as_str())));
-    if let (true, Some(own)) = (stated, own) {
-        if !targets.contains(own) {
-            error(
-                findings,
-                feature.id.as_str(),
-                crate::rule!("design.feature-driven-definitions-participants-resolve-no", 
-                    "the feature is driven by {}, whose Definitions participants resolve in no definition it belongs to",
-                    driver.as_str()
-                ),
-            );
-        }
     }
 }
 

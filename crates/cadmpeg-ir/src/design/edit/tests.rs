@@ -40,12 +40,16 @@ use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use crate::features::geometry::FinitePoint3;
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::pmi::LimitsAndFits;
+use crate::pmi::{
+    FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
+};
 use crate::scalar::{FiniteReal, Length};
 use crate::topology::{Body, BodyKind, Region};
 use crate::CadIr;
 
+mod configuration_switch;
 mod configurations;
+mod contract;
 mod held_errors;
 mod rollback;
 
@@ -109,6 +113,7 @@ fn number(text: &str) -> (f64, Quantity) {
 
 fn operation(key: u32, operation: FeatureOperation) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
@@ -120,18 +125,12 @@ fn operation(key: u32, operation: FeatureOperation) -> Feature {
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }
 
 fn unresolved(key: u32) -> Feature {
-    operation(
-        key,
-        FeatureOperation::Unresolved {
-            family: OperationFamily::Extrude,
-        },
-    )
+    operation(key, FeatureOperation::unresolved(OperationFamily::Extrude))
 }
 
 /// A native operation bound to a parameter.
@@ -167,7 +166,6 @@ fn parameter(
         value,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -316,13 +314,84 @@ fn timeline() -> CadIr {
     document
 }
 
+#[test]
+fn pmi_fit_cache_is_cleared_only_for_dependent_dimensions() {
+    let mut document = timeline();
+    document.design.parameters[1] = length(2, neutral("5[mm]", &[], &[]), Some(5.0));
+    let deviations = Deviations {
+        upper: real(0.1),
+        lower: real(0.0),
+    };
+    let fit = |cached: FitDeviations| Tolerance::Fit {
+        fit: LimitsAndFits {
+            form_variance: "H".into(),
+            zone: FitZone::Hole,
+            grade: "7".into(),
+            source: None,
+        },
+        mate: None,
+        deviations: Some(cached),
+    };
+    let annotation = |key: u32, nominal: Dimension<_>, tolerance: Tolerance| {
+        let mut dimension = PmiDimension::new(PmiDimensionKind::Diameter);
+        dimension.nominal = Some(nominal);
+        dimension.tolerance = Some(tolerance);
+        PmiAnnotation {
+            id: id("pmi", key),
+            name: None,
+            visible: None,
+            targets: Vec::new(),
+            definition: PmiDefinition::Dimension(dimension),
+            native_ref: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    };
+    document.model.pmi = vec![
+        annotation(
+            1,
+            Dimension::Parameter(parameter_id(1)),
+            fit(FitDeviations::Cell(deviations.clone())),
+        ),
+        annotation(
+            2,
+            Dimension::Parameter(parameter_id(1)),
+            fit(FitDeviations::Own(deviations.clone())),
+        ),
+        annotation(
+            3,
+            Dimension::Parameter(parameter_id(2)),
+            fit(FitDeviations::Unchecked(deviations.clone())),
+        ),
+    ];
+    document
+        .set_dimension(
+            &parameter_id(1),
+            Literal::Number {
+                value: real(20.0),
+                unit: mm(),
+            },
+        )
+        .unwrap();
+    let cached = |key: usize| match &document.model.pmi[key].definition {
+        PmiDefinition::Dimension(dimension) => match &dimension.tolerance {
+            Some(Tolerance::Fit { deviations, .. }) => deviations.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(cached(0), None);
+    assert_eq!(cached(1), Some(FitDeviations::Own(deviations.clone())));
+    assert_eq!(cached(2), Some(FitDeviations::Unchecked(deviations)));
+}
+
 /// Gives the timeline's scope configuration 9, a base with no overrides,
 /// as its active configuration, and makes every evaluation one of it.
 fn with_base(document: &mut CadIr) {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(9),
         scope: definition(),
-        name: "Base".to_owned(),
+        name: NonBlankString::new("Base".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -462,7 +531,7 @@ fn a_dimension_resolves_through_the_active_configuration() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Long".to_owned(),
+        name: NonBlankString::new("Long".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -489,6 +558,48 @@ fn a_dimension_resolves_through_the_active_configuration() {
     document.design.parameters[0].value = None;
     let unbound = Dimension::<Length>::Parameter(parameter_id(1));
     assert_eq!(document.dimension_value(&unbound), Ok(None));
+}
+
+#[test]
+fn a_dimension_inherits_the_nearest_configured_cache() {
+    let mut document = timeline();
+    let base = DesignConfiguration {
+        id: configuration(1),
+        scope: definition(),
+        name: NonBlankString::new("parent".to_owned()),
+        position: None,
+        parent: None,
+        comment: None,
+        overrides: Overrides {
+            parameters: BTreeMap::from([(
+                parameter_id(2),
+                ParameterOverride {
+                    expression: None,
+                    value: Some(ParameterValue::Number(real(35.0))),
+                },
+            )]),
+            ..Overrides::default()
+        },
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        native_ref: None,
+    };
+    let mut child = base.clone();
+    child.id = configuration(2);
+    child.parent = Some(configuration(1));
+    child.overrides = Overrides::default();
+    document.design.configurations = vec![base, child];
+    document.design.scopes[0].active_configuration = Some(configuration(2));
+    let dimension = Dimension::<Length>::Negated(parameter_id(2));
+    assert_eq!(
+        document.dimension_value(&dimension),
+        Ok(Some(Length::new(-35.0).unwrap()))
+    );
+    document.design.configurations[1].parent = Some(configuration(2));
+    assert!(matches!(
+        document.dimension_value(&dimension),
+        Err(EditError::ConfigurationCycle(_))
+    ));
 }
 
 #[test]
@@ -536,7 +647,7 @@ fn stateless_features_follow_their_configuration() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Lean".to_owned(),
+        name: NonBlankString::new("Lean".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -566,15 +677,36 @@ fn stateless_features_follow_their_configuration() {
 }
 
 #[test]
+fn unresolved_stateless_families_do_not_produce_a_state() {
+    let mut document = timeline();
+    for (family, expected) in [
+        (OperationFamily::Sketch, true),
+        (OperationFamily::SpatialSketch, true),
+        (OperationFamily::Spreadsheet, true),
+        (OperationFamily::Datum, true),
+        (OperationFamily::TemplateInstance, true),
+        (OperationFamily::Decal, true),
+        (OperationFamily::Extrude, false),
+        (OperationFamily::Pattern, false),
+    ] {
+        document.design.features[0] = operation(1, FeatureOperation::unresolved(family));
+        assert_eq!(document.is_stateless(&feature(1), None), Ok(expected));
+    }
+}
+
+#[test]
 fn set_dimension_refuses_a_driven_parameter() {
     let mut document = timeline();
-    let refused = document.edit().unwrap().set_dimension(
-        &parameter_id(2),
-        Literal::Number {
-            value: real(5.0),
-            unit: mm(),
-        },
-    );
+    let refused = document
+        .edit(&crate::report::strictness::Strictness::default())
+        .unwrap()
+        .set_dimension(
+            &parameter_id(2),
+            Literal::Number {
+                value: real(5.0),
+                unit: mm(),
+            },
+        );
     assert_eq!(
         refused,
         Err(EditError::DrivenParameter {
@@ -585,7 +717,7 @@ fn set_dimension_refuses_a_driven_parameter() {
     document.design.parameters[1].definition = ParameterDefinition::Driven;
     assert!(matches!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .set_dimension(&parameter_id(2), Literal::Boolean(true)),
         Err(EditError::DrivenParameter {
@@ -595,7 +727,7 @@ fn set_dimension_refuses_a_driven_parameter() {
     ));
     assert!(matches!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .set_dimension(&parameter_id(1), Literal::Boolean(true)),
         Err(EditError::KindMismatch { .. })
@@ -643,7 +775,7 @@ fn an_edit_whose_result_holds_an_error_is_refused() {
     let before = document.clone();
     let stateless = operation(2, FeatureOperation::Spreadsheet(id("spreadsheet", 2))).definition;
     match document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_feature_definition(&feature(2), stateless)
     {
@@ -674,7 +806,7 @@ fn set_dimension_takes_a_whole_number_with_no_unit_for_an_integer() {
     };
     for refused in [number(2.5, Unit(Vec::new())), number(2.0, mm())] {
         let result = document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .set_dimension(&parameter_id(7), refused.clone());
         assert!(
@@ -684,7 +816,7 @@ fn set_dimension_takes_a_whole_number_with_no_unit_for_an_integer() {
         assert_eq!(document, before, "refusing {refused:?} changes nothing");
     }
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_dimension(&parameter_id(7), number(4.0, Unit(Vec::new())))
         .unwrap();
@@ -696,7 +828,7 @@ fn an_integer_expression_whose_value_is_not_whole_has_no_cache() {
     let mut document = timeline();
     counted(&mut document);
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_parameter_expression(&parameter_id(7), neutral("5 / 2", &[], &[]))
         .unwrap();
@@ -732,7 +864,7 @@ fn an_edit_clears_the_resolved_transformation_its_parameter_binds() {
         .evaluations
         .retain(|evaluation| evaluation.of != Evaluated::Tool(feature(3)));
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_dimension(
             &parameter_id(1),
@@ -757,7 +889,7 @@ fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: definition(),
-            name: format!("C{key}"),
+            name: NonBlankString::new(format!("C{key}")),
             position: None,
             parent: Some(configuration(parent)),
             comment: None,
@@ -803,7 +935,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Other".to_owned(),
+        name: NonBlankString::new("Other".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -833,7 +965,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
     with_base(&mut document);
 
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_dimension(
             &parameter_id(1),
@@ -905,15 +1037,30 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
 #[test]
 fn set_feature_definition_marks_the_states_after_the_feature() {
     let mut document = timeline();
+    document
+        .design
+        .features
+        .iter_mut()
+        .find(|record| record.id == feature(2))
+        .unwrap()
+        .unstated = Some(crate::topology::Unstated::Members);
     for evaluation in &mut document.design.evaluations {
         evaluation.status = EvaluationStatus::Current;
         evaluation.content.get_or_insert_with(|| with_bodies(&[]));
     }
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_feature_definition(&feature(2), unresolved(2).definition)
         .unwrap();
+    assert!(document
+        .design
+        .features
+        .iter()
+        .find(|record| record.id == feature(2))
+        .unwrap()
+        .unstated
+        .is_none());
     assert_eq!(status(&document, 1), EvaluationStatus::Current);
     assert_eq!(status(&document, 2), EvaluationStatus::Stale);
     assert_eq!(status(&document, 3), EvaluationStatus::Stale);
@@ -926,7 +1073,7 @@ fn set_feature_definition_marks_the_states_after_the_feature() {
     }
     let replacement = unresolved(2).definition;
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_feature_definition(&feature(3), replacement)
         .unwrap();
@@ -943,8 +1090,8 @@ fn arrangement(key: u32, parameters: BTreeMap<ParameterId, ParameterOverride>) -
     Arrangement {
         id: id("arrangement", key),
         scope: definition(),
-        name: NonBlankString::new(format!("A{key}")).unwrap(),
-        kind: ArrangementKind::Positional,
+        name: NonBlankString::new(format!("A{key}")),
+        kind: Some(ArrangementKind::Positional),
         configuration: None,
         overrides: Overrides {
             parameters,
@@ -978,7 +1125,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Seven".to_owned(),
+        name: NonBlankString::new("Seven".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1043,7 +1190,7 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
     ]);
 
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_parameter_expression(&parameter_id(1), neutral("10[mm]", &[], &[]))
         .unwrap();
@@ -1085,7 +1232,7 @@ fn set_parameter_expression_refuses_an_ill_typed_tree() {
         ("$0", &[reference(9)][..]),
     ] {
         let refused = document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .set_parameter_expression(&parameter_id(1), neutral(text, refs, &[]));
         assert!(refused.is_err(), "{text} is refused");
@@ -1101,7 +1248,7 @@ fn set_parameter_expression_refuses_an_ill_typed_tree() {
         "max(1[mm], 2[mm], 3[mm])",
     ] {
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .set_parameter_expression(&parameter_id(1), neutral(text, &[], &[]))
             .unwrap();
@@ -1114,6 +1261,7 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Nx,
         tokens,
+        unplaced: Vec::new(),
     };
     let mut document = timeline();
     document.design.parameters.push(parameter(
@@ -1125,7 +1273,7 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
     let before = document.clone();
     for text in ["$0", "$0 + 1[mm]", "if(true, $0, 1[mm])"] {
         let refused = document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .set_parameter_expression(&parameter_id(1), neutral(text, &[reference(5)], &[]));
         assert!(
@@ -1135,7 +1283,7 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
         assert_eq!(document, before, "refusing {text} changes nothing");
     }
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_parameter_expression(
             &parameter_id(5),
@@ -1143,7 +1291,7 @@ fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
         )
         .unwrap();
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .set_parameter_expression(
             &parameter_id(1),
@@ -1164,7 +1312,7 @@ fn inserting_a_member_marks_later_states_and_moves_folders() {
         evaluation.content.get_or_insert_with(|| with_bodies(&[]));
     }
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .insert_member(&id("container", 1), 1, owning(4, 40))
         .unwrap();
@@ -1185,14 +1333,14 @@ fn inserting_a_member_marks_later_states_and_moves_folders() {
     assert_eq!(status(&document, 2), EvaluationStatus::Stale);
     assert_eq!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .insert_member(&id("container", 1), 0, owning(4, 41)),
         Err(EditError::DuplicateId(feature(4).as_str().to_owned()))
     );
     assert!(matches!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .insert_member(&id("container", 1), 9, owning(5, 50)),
         Err(EditError::IndexOutOfRange { index: 9, .. })
@@ -1219,7 +1367,7 @@ fn insertion_takes_one_member_and_what_it_owns() {
     two.features.push(unresolved(5));
     assert!(matches!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .insert_member(&id("container", 1), 1, two),
         Err(EditError::NotOneMember(_))
@@ -1228,7 +1376,7 @@ fn insertion_takes_one_member_and_what_it_owns() {
     stray.parameters[0].owner = None;
     assert!(matches!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .insert_member(&id("container", 1), 1, stray),
         Err(EditError::NotOneMember(_))
@@ -1237,7 +1385,7 @@ fn insertion_takes_one_member_and_what_it_owns() {
     with_configurations.configurations = configured().design.configurations;
     assert!(matches!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .insert_member(&id("container", 1), 1, with_configurations),
         Err(EditError::NotOneMember(_))
@@ -1253,7 +1401,7 @@ fn insertion_takes_one_member_and_what_it_owns() {
     });
     assert_eq!(document, before, "a refused insertion changes nothing");
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .insert_member(&id("container", 1), 1, nested)
         .unwrap();
@@ -1295,7 +1443,7 @@ fn removing_a_member_rebases_and_retargets() {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(1),
         scope: definition(),
-        name: "Only".to_owned(),
+        name: NonBlankString::new("Only".to_owned()),
         position: None,
         parent: None,
         comment: None,
@@ -1321,7 +1469,7 @@ fn removing_a_member_rebases_and_retargets() {
     let before = document.resolved(&id("evaluation", 4)).unwrap();
 
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .remove_member(&Member::Feature(feature(2)))
         .unwrap();
@@ -1381,7 +1529,7 @@ fn removing_a_member_rebases_and_retargets() {
     );
     assert_eq!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .remove_member(&Member::Feature(feature(2))),
         Err(EditError::NotAMember(Member::Feature(feature(2))))
@@ -1403,7 +1551,7 @@ fn removal_refuses_while_a_kept_record_names_a_deleted_one() {
     let before = document.clone();
     assert_eq!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .remove_member(&Member::Feature(feature(2))),
         Err(EditError::Referenced(vec![parameter_id(6)
@@ -1455,7 +1603,7 @@ fn removal_strips_the_names_that_mention_a_deleted_feature() {
     ]);
 
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .remove_member(&Member::Feature(feature(2)))
         .unwrap();
@@ -1504,7 +1652,7 @@ fn removal_keeps_a_pick_whose_name_mentions_the_deleted_feature() {
     let kept = document.design.parameters[2].clone();
 
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .remove_member(&Member::Feature(feature(2)))
         .unwrap();
@@ -1601,7 +1749,7 @@ fn removing_an_unordered_member_removes_its_own_result() {
     let resolved = document.resolved(&id("evaluation", 5)).unwrap();
 
     document
-        .edit()
+        .edit(&crate::report::strictness::Strictness::default())
         .unwrap()
         .remove_member(&Member::Feature(feature(2)))
         .unwrap();
@@ -1659,7 +1807,7 @@ fn unordered_removal_refuses_a_record_that_also_targets_kept_geometry() {
     let before = document.clone();
     assert_eq!(
         document
-            .edit()
+            .edit(&crate::report::strictness::Strictness::default())
             .unwrap()
             .remove_member(&Member::Feature(feature(2))),
         Err(EditError::Referenced(vec![id::<String>(
@@ -1680,7 +1828,7 @@ fn configured() -> CadIr {
         document.design.configurations.push(DesignConfiguration {
             id: configuration(key),
             scope: definition(),
-            name: format!("C{key}"),
+            name: NonBlankString::new(format!("C{key}")),
             position: None,
             parent: None,
             comment: None,
@@ -1730,184 +1878,6 @@ fn configured() -> CadIr {
         Some(chained),
     ));
     document
-}
-
-#[test]
-fn switching_the_active_configuration_exchanges_each_extent() {
-    let mut document = configured();
-    let chained = document.resolved(&id("evaluation", 6)).unwrap();
-    document
-        .edit()
-        .unwrap()
-        .set_active_configuration(&definition(), &configuration(2))
-        .unwrap();
-
-    let bodies: Vec<BodyId> = document
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    assert_eq!(bodies, vec![id("body", 2), id("body", 9)]);
-    assert!(document.geometry.regions.is_empty());
-    let scope = &document.design.scopes[0];
-    assert_eq!(scope.active_configuration, Some(configuration(2)));
-    assert_eq!(scope.current[0].bodies, vec![id("body", 2)]);
-    assert_eq!(
-        document
-            .design
-            .names
-            .entries()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![EntityRef::Body(id("body", 2))]
-    );
-    let listed = &document.model.product_definitions[0].bodies;
-    assert_eq!(listed, &vec![id::<BodyId>("body", 2)]);
-    assert!(document
-        .design
-        .evaluations
-        .iter()
-        .all(|evaluation| evaluation.id != id("evaluation", 5)));
-    let written = document
-        .design
-        .evaluations
-        .iter()
-        .find(|evaluation| {
-            evaluation.configuration == Some(configuration(1))
-                && evaluation.of == Evaluated::State(after(3))
-        })
-        .unwrap();
-    let content = written.content.as_ref().unwrap();
-    assert_eq!(content.base, StateBase::Empty);
-    assert_eq!(content.delta.records.bodies, vec![body(1)]);
-    assert_eq!(content.delta.records.regions.len(), 1);
-    assert!(content
-        .delta
-        .names
-        .contains_key(&EntityRef::Body(id("body", 1))));
-    let rebased = document
-        .design
-        .evaluations
-        .iter()
-        .find(|evaluation| evaluation.id == id("evaluation", 6))
-        .unwrap();
-    assert_eq!(
-        rebased.content.as_ref().unwrap().base,
-        StateBase::Evaluation(written.id.clone())
-    );
-    assert_eq!(document.resolved(&id("evaluation", 6)).unwrap(), chained);
-
-    document
-        .edit()
-        .unwrap()
-        .set_active_configuration(&definition(), &configuration(1))
-        .unwrap();
-    let bodies: Vec<BodyId> = document
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    assert_eq!(bodies, vec![id("body", 1), id("body", 9)]);
-    assert_eq!(document.geometry.regions.len(), 1);
-    assert_eq!(document.resolved(&id("evaluation", 6)).unwrap(), chained);
-}
-
-#[test]
-fn switching_exchanges_every_current_state_of_the_scope() {
-    let mut document = configured();
-    document
-        .design
-        .evaluations
-        .retain(|evaluation| evaluation.id != id("evaluation", 6));
-    document.geometry.bodies.push(body(3));
-    document.model.product_definitions[0]
-        .bodies
-        .push(id("body", 3));
-    document.design.containers.push(Container::Ordered {
-        id: id("container", 2),
-        kind: OrderedKind::Body,
-        members: vec![Member::Feature(feature(4))],
-        folders: Vec::new(),
-        rollback: Some(Rollback::End),
-        placement: None,
-    });
-    document.design.scopes[0].roots.push(id("container", 2));
-    document.design.features.push(unresolved(4));
-    document.design.scopes[0].current.push(CurrentState {
-        at: after(4),
-        bodies: vec![id("body", 3)],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    });
-    document.design.evaluations.push(evaluation(
-        7,
-        Evaluated::State(after(4)),
-        Some(configuration(2)),
-        Some(with_bodies(&[4])),
-    ));
-    document.finalize();
-    document
-        .edit()
-        .unwrap()
-        .set_active_configuration(&definition(), &configuration(2))
-        .unwrap();
-    let bodies: Vec<BodyId> = document
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    assert_eq!(bodies, vec![id("body", 2), id("body", 4), id("body", 9)]);
-    let current = &document.design.scopes[0].current;
-    assert_eq!(current[0].bodies, vec![id("body", 2)]);
-    assert_eq!(current[1].bodies, vec![id("body", 4)]);
-    let written: Vec<_> = document
-        .design
-        .evaluations
-        .iter()
-        .filter(|evaluation| evaluation.configuration == Some(configuration(1)))
-        .map(|evaluation| evaluation.of.clone())
-        .collect();
-    assert_eq!(written.len(), 2);
-    assert!(written.contains(&Evaluated::State(after(4))));
-    assert!(written.contains(&Evaluated::State(after(3))));
-}
-
-#[test]
-fn switching_to_a_configuration_with_no_state_keeps_the_geometry() {
-    let mut document = configured();
-    document
-        .design
-        .evaluations
-        .retain(|evaluation| evaluation.id != id("evaluation", 5));
-    document
-        .edit()
-        .unwrap()
-        .set_active_configuration(&definition(), &configuration(2))
-        .unwrap();
-    assert_eq!(document.geometry.bodies.len(), 2);
-    let scope = &document.design.scopes[0];
-    assert_eq!(scope.current[0].status, EvaluationStatus::Stale);
-    assert_eq!(scope.current[0].bodies, vec![id("body", 1)]);
-    assert!(document
-        .design
-        .evaluations
-        .iter()
-        .any(
-            |evaluation| evaluation.configuration == Some(configuration(1))
-                && evaluation.of == Evaluated::State(after(3))
-        ));
-    assert_eq!(
-        document
-            .edit()
-            .unwrap()
-            .set_active_configuration(&definition(), &configuration(7)),
-        Err(EditError::UnknownConfiguration(configuration(7)))
-    );
 }
 
 mod feature_overrides;

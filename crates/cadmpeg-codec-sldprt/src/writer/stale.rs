@@ -11,10 +11,11 @@ use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::codec::write::evaluation_stale;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::history::write::brep_agreement::ShapingEdit;
+use super::patch::ShapingEdit;
 
 /// The states of one write that take the stale mark.
 #[derive(Default)]
@@ -37,6 +38,20 @@ impl StaleStates {
     /// document states `Stale` or `Failed`.
     pub(super) fn of(ir: &CadIr, shaped: &[ShapingEdit]) -> Self {
         let mut states = Self::default();
+        let names = ir
+            .design
+            .configurations
+            .iter()
+            .map(|configuration| {
+                (
+                    &configuration.id,
+                    configuration
+                        .name
+                        .as_ref()
+                        .map(cadmpeg_core::text::NonBlankString::as_str),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
         for (configuration, record) in shaped {
             let name = match configuration {
                 Some(id) => ir
@@ -44,7 +59,8 @@ impl StaleStates {
                     .configurations
                     .iter()
                     .find(|candidate| &candidate.id == id)
-                    .and_then(|configuration| configuration.name.clone()),
+                    .and_then(|configuration| configuration.name.clone())
+                    .or_else(|| names.get(id).copied().flatten().map(str::to_owned)),
                 None => Some(super::active_configuration_name(ir)),
             };
             states.configurations.extend(name.clone());
@@ -54,12 +70,6 @@ impl StaleStates {
                 .or_default()
                 .insert(record.clone());
         }
-        let names = ir
-            .design
-            .configurations
-            .iter()
-            .map(|configuration| (&configuration.id, configuration.name.as_str()))
-            .collect::<BTreeMap<_, _>>();
         for evaluation in &ir.design.evaluations {
             if evaluation.status == EvaluationStatus::Current {
                 continue;
@@ -67,14 +77,35 @@ impl StaleStates {
             let name = evaluation
                 .configuration
                 .as_ref()
-                .and_then(|id| names.get(id))
-                .map(|name| (*name).to_owned());
+                .and_then(|id| names.get(id).copied().flatten())
+                .map(str::to_owned);
             states.configurations.extend(name.clone());
             states
                 .evaluations
                 .entry(name)
                 .or_default()
                 .push(evaluation.id.as_str().to_owned());
+        }
+        for scope in &ir.design.scopes {
+            let name = match &scope.active_configuration {
+                Some(id) => names.get(id).copied().flatten().map(str::to_owned),
+                None => Some(super::active_configuration_name(ir)),
+            };
+            for current in &scope.current {
+                if current.status == EvaluationStatus::Current {
+                    continue;
+                }
+                let id = match &current.at {
+                    Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
+                    Position::After(Member::Feature(id)) => id.as_str(),
+                };
+                states.configurations.extend(name.clone());
+                states
+                    .evaluations
+                    .entry(name.clone())
+                    .or_default()
+                    .push(id.to_owned());
+            }
         }
         states
     }

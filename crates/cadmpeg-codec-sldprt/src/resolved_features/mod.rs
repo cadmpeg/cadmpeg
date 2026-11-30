@@ -89,8 +89,6 @@ mod drafts;
 
 mod endpoints;
 
-pub(crate) mod hashes;
-
 mod helix;
 
 pub(crate) mod holes;
@@ -142,7 +140,7 @@ pub(crate) mod side_generators;
 
 pub(crate) mod stream_readings;
 
-mod sketch_write;
+pub(crate) mod sketch_write;
 
 pub(crate) mod terminations;
 
@@ -158,7 +156,5 @@ pub(crate) mod turn_sense;
 pub(crate) mod typed_relations;
 
 pub(crate) mod validate;
-
-pub(crate) mod write_generate;
 
 pub(crate) mod write_prepare;

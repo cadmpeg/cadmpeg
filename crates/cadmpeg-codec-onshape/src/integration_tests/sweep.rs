@@ -375,7 +375,7 @@ fn disabled_sweep_twist_and_scale_expressions_are_unused() {
 }
 
 #[test]
-fn sweep_design_keeps_cut_intersect_twist_scale_and_profile_lock() {
+fn sweep_design_keeps_cut_intersect_scale_and_profile_lock_and_leaves_twist_unstated() {
     for (operation, boolean) in [("REMOVE", "cut"), ("INTERSECT", "intersect")] {
         let bytes = crate::test_support::review::edit(
             &sweep_bundle(operation, Some("KEEP_ORIENTATION")),
@@ -411,7 +411,16 @@ fn sweep_design_keeps_cut_intersect_twist_scale_and_profile_lock() {
             .unwrap_or_else(|| panic!("{:?}", result.report().losses));
         assert_eq!(op["value"]["output"]["boolean"]["op"]["kind"], boolean);
         assert_eq!(op["value"]["controls"]["orientation"]["kind"], "fixed");
-        assert_eq!(op["value"]["controls"]["twist"]["kind"], "angle");
+        assert!(op["value"]["controls"].get("twist").is_none());
+        for key in ["twistType", "angle", "ccw"] {
+            assert!(
+                result.report().losses.iter().any(|loss| {
+                    OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                        && loss.message.contains(&format!("parameter {key} "))
+                }),
+                "{key}"
+            );
+        }
         assert_eq!(
             op["value"]["controls"]["scaling"]["value"]["value"]["end"]["value"],
             2.0
@@ -426,7 +435,7 @@ fn sweep_design_keeps_cut_intersect_twist_scale_and_profile_lock() {
 }
 
 #[test]
-fn pitch_twist_uses_the_sweep_path_length() {
+fn a_stated_pitch_twist_stays_untyped() {
     let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
         if path.ends_with("/features.json") {
             let feature = source["features"]
@@ -444,23 +453,16 @@ fn pitch_twist_uses_the_sweep_path_length() {
     });
     let result = review::decode(&bytes);
     let operation = review::design_operation(result.ir(), "swept-body");
-    let twist = &operation["value"]["controls"]["twist"];
-    assert_eq!(twist["kind"], "angle");
-    assert_eq!(twist["value"]["kind"], "parameter");
-    let view = review::wire(&result);
-    let parameter = view["design"]["parameters"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|parameter| parameter["id"] == twist["value"]["value"])
-        .unwrap();
-    let measures = &parameter["definition"]["value"]["value"]["measures"];
-    assert_eq!(measures[0]["kind"], json!({"kind":"length"}), "{parameter}");
-    let selection = &measures[0]["of"];
-    assert_eq!(selection["kind"], "selection");
-    assert_eq!(selection["at"], operation["value"]["path"]["at"]);
-    assert_eq!(selection["picks"], operation["value"]["path"]["picks"]);
-    assert!(measures[0].get("cached").is_none());
+    assert!(operation["value"]["controls"].get("twist").is_none());
+    for key in ["twistType", "pitch", "ccw"] {
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                    && loss.message.contains(&format!("parameter {key} "))
+            }),
+            "{key}"
+        );
+    }
     review::validate(result);
 }
 

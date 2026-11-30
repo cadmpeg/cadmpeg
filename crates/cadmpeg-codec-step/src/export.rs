@@ -1544,7 +1544,30 @@ impl<'a> Builder<'a> {
 
         let ir = self.ir;
         let graph = instances::lower(ir);
-        for path in &graph.split {
+        for occurrence in &graph.suppressed {
+            self.loss(
+                StepLossCode::OccurrenceSuppressedOmitted,
+                format!("suppressed occurrence '{occurrence}' was not written to STEP"),
+            );
+        }
+        for occurrence in &graph.occurrences {
+            if occurrence.visible == Some(false) {
+                self.loss(
+                    StepLossCode::OccurrenceMetadataOmitted,
+                    format!(
+                        "visibility of occurrence '{}' was not represented in STEP",
+                        occurrence.id
+                    ),
+                );
+            }
+        }
+        for path in &graph.metadata {
+            self.loss(
+                StepLossCode::OccurrenceMetadataOmitted,
+                format!("visibility of instance '{path}' was not represented in STEP"),
+            );
+        }
+        for (_, path) in &graph.split {
             self.loss(
                 StepLossCode::InstanceDefinitionSplit,
                 format!("instance '{path}' was written as an occurrence of a product definition of its own"),
@@ -1557,7 +1580,7 @@ impl<'a> Builder<'a> {
             );
         }
         for (definition, bodies) in &graph.omitted {
-            if !bodies.is_empty() {
+            if !bodies.is_empty() && !graph.suppressed_definitions.contains(definition) {
                 self.loss(
                     StepLossCode::InstancePrototypeBodiesOmitted,
                     format!(
@@ -1582,6 +1605,35 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|occurrence| &**occurrence)
             .collect::<Vec<_>>();
+        for (code, empty) in [
+            (StepLossCode::OccurrenceExternalProduct, false),
+            (StepLossCode::OccurrenceNoWritableProduct, true),
+        ] {
+            let count = occurrences
+                .iter()
+                .filter(|occurrence| {
+                    graph
+                        .definitions
+                        .iter()
+                        .find(|product| product.id == occurrence.prototype)
+                        .is_some_and(|product| match &product.storage {
+                            Storage::External(document) => {
+                                (*document == cadmpeg_ir::products::ExternalDocument::default())
+                                    == empty
+                            }
+                            _ => false,
+                        })
+                })
+                .count();
+            if count > 0 {
+                let reason = if empty {
+                    "have no writable product definition"
+                } else {
+                    "reference external product definitions and were not represented in STEP"
+                };
+                self.loss(code, format!("{count} occurrence(s) {reason}"));
+            }
+        }
         let emitted_product_definitions = products
             .iter()
             .map(|product| product.id.clone())
@@ -6721,31 +6773,44 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
+        // Count `design`, which a CADIR JSON rewrite keeps. The old model
+        // arenas are not on that wire, so a count of them made a direct write
+        // and a JSON write disagree. Feature input and result topologies have
+        // no design arena.
+        let joints = self
+            .ir
+            .design
+            .features
+            .iter()
+            .filter(|feature| {
+                matches!(
+                    feature.definition.operation,
+                    cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+                )
+            })
+            .count();
         let design_arenas = [
-            ("feature", self.ir.model.features.len()),
-            (
-                "feature input topology",
-                self.ir.model.feature_input_topologies.len(),
-            ),
-            (
-                "feature result topology",
-                self.ir.model.feature_result_topologies.len(),
-            ),
-            ("configuration", self.ir.model.configurations.len()),
-            ("parameter", self.ir.model.parameters.len()),
-            ("sketch", self.ir.model.sketches.len()),
-            ("sketch entity", self.ir.model.sketch_entities.len()),
-            ("sketch constraint", self.ir.model.sketch_constraints.len()),
-            ("spatial sketch", self.ir.model.spatial_sketches.len()),
+            ("scope", self.ir.design.scopes.len()),
+            ("container", self.ir.design.containers.len()),
+            ("feature", self.ir.design.features.len() - joints),
+            ("sketch", self.ir.design.sketches.len()),
+            ("sketch entity", self.ir.design.sketch_entities.len()),
+            ("sketch constraint", self.ir.design.sketch_constraints.len()),
+            ("spatial sketch", self.ir.design.spatial_sketches.len()),
             (
                 "spatial sketch entity",
-                self.ir.model.spatial_sketch_entities.len(),
+                self.ir.design.spatial_sketch_entities.len(),
             ),
             (
                 "spatial sketch constraint",
-                self.ir.model.spatial_sketch_constraints.len(),
+                self.ir.design.spatial_sketch_constraints.len(),
             ),
-            ("spreadsheet", self.ir.model.spreadsheets.len()),
+            ("parameter", self.ir.design.parameters.len()),
+            ("spreadsheet", self.ir.design.spreadsheets.len()),
+            ("sheet metal rule", self.ir.design.sheet_metal_rules.len()),
+            ("configuration", self.ir.design.configurations.len()),
+            ("arrangement", self.ir.design.arrangements.len()),
+            ("evaluation", self.ir.design.evaluations.len()),
         ];
         let design_record_count = design_arenas.iter().map(|(_, count)| count).sum::<usize>();
         if design_record_count > 0 {
@@ -6762,14 +6827,7 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        let presentation_arenas = [
-            ("drawing", self.ir.model.drawings.len()),
-            (
-                "presentation document",
-                self.ir.model.presentation_documents.len(),
-            ),
-            ("view presentation", self.ir.model.view_presentations.len()),
-        ];
+        let presentation_arenas = [("drawing", self.ir.model.drawings.len())];
         let presentation_record_count = presentation_arenas
             .iter()
             .map(|(_, count)| count)
@@ -6806,13 +6864,10 @@ impl<'a> Builder<'a> {
                 ),
             );
         }
-        if !self.ir.model.assembly_joints.is_empty() {
+        if joints > 0 {
             self.loss(
                 StepLossCode::AssemblyJointOmitted,
-                format!(
-                    "{} assembly joint(s) were not represented in STEP",
-                    self.ir.model.assembly_joints.len()
-                ),
+                format!("{joints} joint(s) were not represented in STEP"),
             );
         }
         let non_part_products = self
@@ -6850,83 +6905,6 @@ impl<'a> Builder<'a> {
                 StepLossCode::ProductBomPropertyOmitted,
                 format!(
                     "{bom_property_count} product BOM property value(s) were not represented in STEP"
-                ),
-            );
-        }
-        let external_document = |occurrence: &cadmpeg_ir::products::Occurrence| {
-            self.ir
-                .model
-                .product_definitions
-                .iter()
-                .find(|product| product.id == occurrence.prototype)
-                .and_then(|product| match &product.storage {
-                    Storage::External(document) => Some(document),
-                    Storage::Embedded | Storage::File { .. } => None,
-                })
-        };
-        let external_occurrences = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                external_document(occurrence).is_some_and(|document| {
-                    *document != cadmpeg_ir::products::ExternalDocument::default()
-                })
-            })
-            .count();
-        if external_occurrences > 0 {
-            self.loss(
-                StepLossCode::OccurrenceExternalProduct,
-                format!(
-                    "{external_occurrences} occurrence(s) reference external product definitions and were not represented in STEP"
-                ),
-            );
-        }
-        let unresolved_occurrences = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                external_document(occurrence).is_some_and(|document| {
-                    *document == cadmpeg_ir::products::ExternalDocument::default()
-                })
-            })
-            .count();
-        if unresolved_occurrences > 0 {
-            self.loss(
-                StepLossCode::OccurrenceNoWritableProduct,
-                format!(
-                    "{unresolved_occurrences} occurrence(s) have no writable product definition"
-                ),
-            );
-        }
-        let occurrence_metadata = self
-            .ir
-            .model
-            .occurrences
-            .iter()
-            .map(|occurrence| {
-                usize::from(occurrence.visible.is_some())
-                    + usize::from(occurrence.suppressed.is_some())
-                    + usize::from(occurrence.representation.is_some())
-                    + occurrence
-                        .overrides
-                        .iter()
-                        .map(|nested| {
-                            usize::from(nested.suppressed.is_some())
-                                + usize::from(nested.visible.is_some())
-                                + usize::from(nested.representation.is_some())
-                        })
-                        .sum::<usize>()
-            })
-            .sum::<usize>();
-        if occurrence_metadata > 0 {
-            self.loss(
-                StepLossCode::OccurrenceMetadataOmitted,
-                format!(
-                    "{occurrence_metadata} occurrence metadata value(s) were not represented in STEP"
                 ),
             );
         }
@@ -7383,6 +7361,8 @@ fn is_identity(rows: &[[f64; 4]; 4]) -> bool {
 mod accounting_tests;
 #[cfg(test)]
 mod construction_tests;
+#[cfg(test)]
+mod design_counts;
 #[cfg(test)]
 mod non_manifold_tests;
 #[cfg(test)]

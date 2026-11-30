@@ -244,7 +244,12 @@ fn spline_point_relation_retains_ordered_native_operands() {
         })
         .expect("synthetic spline fixture"),
     );
-    let entities = HashMap::from([(("segment", 7), &spline), (("segment", 3), &point)]);
+    let spline_read = crate::sketch::read::entity_read(&spline);
+    let point_read = crate::sketch::read::entity_read(&point);
+    let entities = HashMap::from([
+        (("segment", 7), &spline_read),
+        (("segment", 3), &point_read),
+    ]);
     with_view(&[], |ctx, _| {
         let projected = project_constraint(
             ctx,
@@ -260,14 +265,14 @@ fn spline_point_relation_retains_ordered_native_operands() {
             operands,
             native_kind,
             ..
-        } = projected.definition.kind()
+        } = projected.arena.definition.kind()
         else {
             panic!("native relation");
         };
         assert_eq!(native_kind.as_str(), "spline_point");
         assert_eq!(entities, &vec![spline.id().clone(), point.id().clone()]);
         assert_eq!(operands.len(), 2);
-        let missing = HashMap::from([(("segment", 7), &spline)]);
+        let missing = HashMap::from([(("segment", 7), &spline_read)]);
         assert!(project_constraint(
             ctx,
             &raw,

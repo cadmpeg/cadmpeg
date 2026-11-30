@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Configurations, arrangements, and publications.
+//! Configurations and arrangements.
 //!
 //! A configuration's value for a parameter, feature state, occurrence state,
 //! or material is its own where it states one, else its parent's resolved
 //! value, else the base's. An arrangement is a named set of overrides that
-//! the user activates independently of a configuration. A publication is a
-//! named entry point into a scope.
+//! the user activates independently of a configuration.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,12 +16,11 @@ use serde::{Deserialize, Serialize};
 use super::dimension::RefTarget;
 use super::expr::{print, Expression, Neutral};
 use super::feature::FeatureDefinition;
-use super::ids::{ArrangementId, ParameterProgramId, PublicationId};
+use super::ids::ArrangementId;
 use super::ops::body::TransformStep;
 use super::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
-use super::selection::{OccurrencePath, Picked, SetSelection};
+use super::selection::{OccurrencePath, SetSelection};
 use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::products::NestedOverride;
@@ -38,8 +36,13 @@ pub struct DesignConfiguration {
     pub id: ConfigurationId,
     /// The product definition whose scope holds the configuration.
     pub scope: ProductDefinitionId,
-    /// The configuration's name, which identifies it.
-    pub name: String,
+    /// The configuration's name. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_name"
+    )]
+    pub name: Option<NonBlankString>,
     /// The configuration's place, from 0, in the one list where the source
     /// lists the configurations of its scope. It orders display only. `None`
     /// where the source lists none.
@@ -115,24 +118,22 @@ impl Stated {
 
 /// Whether a parameter's own `value` holds where overrides apply (§5.13):
 /// nothing it rests on can differ there from the base. `overridden` tells
-/// whether an override that applies states a parameter; `parameter` and
-/// `program` look up records of the design.
+/// whether an override that applies states a parameter; `parameter` looks up
+/// records of the design.
 ///
 /// It does not hold where the parameter's definition reads, directly or
 /// through other parameters, an overridden parameter. Where `stated`
 /// holds anything it also does not hold where the parameter or one it reads
-/// is `Driven`, is assigned by a `Source` program, or has a `Source`
+/// is `Driven` or has a `Source`
 /// expression; where a definition among them reads a measure or a reference
 /// `through` an occurrence path; or, where `stated` holds an occurrence
-/// override, an `External` reference. An `Assigned` parameter reads what its
-/// `Neutral` program's conditions and assigned values read. A record that
+/// override, an `External` reference. A record that
 /// does not resolve or print does not let the value hold.
 pub(crate) fn own_value_holds<'a>(
     record: &'a DesignParameter,
     stated: Stated,
     overridden: &dyn Fn(&ParameterId) -> bool,
     parameter: &dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
-    program: &dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
 ) -> bool {
     if !stated.anything {
         return true;
@@ -147,29 +148,6 @@ pub(crate) fn own_value_holds<'a>(
             | ParameterDefinition::Expression(Expression::Source { .. }) => return false,
             ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
                 nodes.push(node);
-            }
-            ParameterDefinition::Assigned(id) => {
-                let Some(ParameterProgram {
-                    body: ProgramBody::Neutral(statements),
-                    ..
-                }) = program(id)
-                else {
-                    return false;
-                };
-                let mut statements: Vec<&Statement> = statements.iter().collect();
-                while let Some(statement) = statements.pop() {
-                    match statement {
-                        Statement::Assign { value, .. } => nodes.push(&value.0),
-                        Statement::If {
-                            condition,
-                            then,
-                            otherwise,
-                        } => {
-                            nodes.push(&condition.0);
-                            statements.extend(then.iter().chain(otherwise));
-                        }
-                    }
-                }
             }
         }
         for node in nodes {
@@ -390,13 +368,6 @@ pub struct OccurrenceOverride {
         deserialize_with = "deserialize_flexible"
     )]
     pub flexible: Option<bool>,
-    /// The representation of its prototype that the occurrence shows.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_representation"
-    )]
-    pub representation: Option<NonBlankString>,
     /// The configuration's nested overrides of the occurrences below this
     /// one.
     pub nested: Vec<NestedOverride>,
@@ -435,21 +406,6 @@ pub enum MaterialRef {
     Named(NonBlankString),
 }
 
-/// A named entry point into a scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct Publication {
-    /// The publication's identity.
-    pub id: PublicationId,
-    /// The product definition whose scope the publication enters.
-    pub scope: ProductDefinitionId,
-    /// The publication's name.
-    pub name: NonBlankString,
-    /// What the publication names, resolved in the scope's current geometry.
-    pub target: Picked,
-}
-
 /// A named set of overrides of a scope's occurrences, constraint values, and
 /// display that the user activates independently of a configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -460,10 +416,20 @@ pub struct Arrangement {
     pub id: ArrangementId,
     /// The product definition whose scope holds the arrangement.
     pub scope: ProductDefinitionId,
-    /// The arrangement's name.
-    pub name: NonBlankString,
-    /// What the arrangement overrides.
-    pub kind: ArrangementKind,
+    /// The arrangement's name. Absent when the source states none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_name"
+    )]
+    pub name: Option<NonBlankString>,
+    /// What the arrangement overrides. Absent when the source states no kind.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind"
+    )]
+    pub kind: Option<ArrangementKind>,
     /// The configuration the arrangement belongs to. `None` is an arrangement
     /// available in every configuration.
     #[serde(
@@ -489,6 +455,14 @@ pub struct Arrangement {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<String>,
+}
+
+impl Arrangement {
+    /// Whether this arrangement stands in for `other` because both state the same kind.
+    /// An arrangement that states no kind replaces nothing.
+    pub(crate) fn replaces(&self, other: &Self) -> bool {
+        self.kind.is_some() && self.kind == other.kind
+    }
 }
 
 /// What an arrangement overrides.
@@ -599,12 +573,13 @@ cadmpeg_core::named_optional_field!(deserialize_expression<T>, T, "expression");
 cadmpeg_core::named_optional_field!(deserialize_flexible<T>, T, "flexible");
 cadmpeg_core::named_optional_field!(deserialize_grounded<T>, T, "grounded");
 cadmpeg_core::named_optional_field!(deserialize_label<T>, T, "label");
+cadmpeg_core::named_optional_field!(deserialize_kind<T>, T, "kind");
+cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_parent<T>, T, "parent");
 cadmpeg_core::named_optional_field!(deserialize_position<T>, T, "position");
 cadmpeg_core::named_optional_field!(deserialize_part_number<T>, T, "part_number");
 cadmpeg_core::named_optional_field!(deserialize_prototype<T>, T, "prototype");
-cadmpeg_core::named_optional_field!(deserialize_representation<T>, T, "representation");
 cadmpeg_core::named_optional_field!(deserialize_source_name<T>, T, "source_name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_target<T>, T, "target");

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 design layer of decoded CATIA parts.
 
-#![allow(clippy::unwrap_used)]
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
@@ -157,7 +155,7 @@ fn container<'ir>(ir: &'ir CadIr, prefix: &str, entity_id: u32) -> &'ir Containe
 fn operation(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
-        FeatureOperation::Unresolved { family } => format!("unresolved {family:?}"),
+        FeatureOperation::Unresolved { family, .. } => format!("unresolved {family:?}"),
         other => panic!("an untyped operation: {other:?}"),
     }
 }
@@ -283,8 +281,8 @@ fn a_part_root_states_its_group_and_its_bodies_in_list_order() {
             .collect::<Vec<_>>(),
         [
             ("catia:outer:feature-group", 2),
-            ("catia:outer:feature-container", 3),
-            ("catia:outer:feature-container", 7),
+            ("catia:outer:container", 3),
+            ("catia:outer:container", 7),
         ]
     );
     let Container::Unordered { kind, members, .. } = container(ir, "catia:outer:feature-group", 2)
@@ -298,7 +296,7 @@ fn a_part_root_states_its_group_and_its_bodies_in_list_order() {
     );
     for (entity_id, listed) in [(3, vec![("feature", 5), ("feature", 6)]), (7, vec![])] {
         let Container::Ordered { kind, members, .. } =
-            container(ir, "catia:outer:feature-container", entity_id)
+            container(ir, "catia:outer:container", entity_id)
         else {
             panic!("a body is ordered");
         };
@@ -417,7 +415,7 @@ fn an_in_work_body_keeps_its_end_rollback_when_a_wide_field_follows_its_list() {
     );
     let Container::Ordered {
         members, rollback, ..
-    } = container(result.ir(), "catia:outer:feature-container", 3)
+    } = container(result.ir(), "catia:outer:container", 3)
     else {
         panic!("the in-work body is ordered");
     };
@@ -463,12 +461,11 @@ fn a_set_whose_kind_is_unread_is_an_unordered_geometrical_set() {
             .collect::<Vec<_>>(),
         [
             ("catia:outer:feature-group", 2),
-            ("catia:outer:feature-container", 3),
-            ("catia:outer:feature-container", 7),
+            ("catia:outer:container", 3),
+            ("catia:outer:container", 7),
         ]
     );
-    let Container::Unordered { kind, members, .. } =
-        container(ir, "catia:outer:feature-container", 3)
+    let Container::Unordered { kind, members, .. } = container(ir, "catia:outer:container", 3)
     else {
         panic!("the set is unordered");
     };
@@ -519,7 +516,7 @@ fn a_hybrid_body_that_lists_a_solid_feature_is_a_body() {
         members,
         rollback,
         ..
-    } = container(ir, "catia:outer:feature-container", 3)
+    } = container(ir, "catia:outer:container", 3)
     else {
         panic!("the body is ordered");
     };
@@ -563,9 +560,7 @@ fn a_set_no_list_holds_is_a_root_after_the_listed_sets() {
             .collect::<Vec<_>>(),
         [2, 3, 7, 8]
     );
-    let Container::Ordered { kind, members, .. } =
-        container(ir, "catia:outer:feature-container", 8)
-    else {
+    let Container::Ordered { kind, members, .. } = container(ir, "catia:outer:container", 8) else {
         panic!("a set that lists a pad is a body");
     };
     assert_eq!(*kind, OrderedKind::Body);
@@ -598,8 +593,7 @@ fn a_member_whose_class_is_blank_keeps_its_place() {
         &DecodeOptions::default(),
     );
     let ir = result.ir();
-    let Container::Ordered { members, .. } = container(ir, "catia:outer:feature-container", 3)
-    else {
+    let Container::Ordered { members, .. } = container(ir, "catia:outer:container", 3) else {
         panic!("the main body is ordered");
     };
     assert_eq!(
@@ -635,8 +629,7 @@ fn a_rollback_before_an_unread_member_is_charged() {
         outer_container_catpart(&stream(&records)).0,
         &DecodeOptions::default(),
     );
-    let Container::Ordered { rollback, .. } =
-        container(result.ir(), "catia:outer:feature-container", 3)
+    let Container::Ordered { rollback, .. } = container(result.ir(), "catia:outer:container", 3)
     else {
         panic!("the main body is ordered");
     };
@@ -763,7 +756,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
             .collect::<Vec<_>>(),
         [2, 3, 7, 9]
     );
-    let tool = container(ir, "catia:outer:feature-container", 9);
+    let tool = container(ir, "catia:outer:container", 9);
     let Container::Ordered { kind, members, .. } = tool else {
         panic!("the tool is a body");
     };
@@ -772,8 +765,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         members.iter().map(member).collect::<Vec<_>>(),
         [("feature", 10)]
     );
-    let Container::Ordered { members, .. } = container(ir, "catia:outer:feature-container", 3)
-    else {
+    let Container::Ordered { members, .. } = container(ir, "catia:outer:container", 3) else {
         panic!("the main body is ordered");
     };
     assert_eq!(
@@ -847,7 +839,8 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     assert!(matches!(
         boolean_operation(&conflict),
         FeatureOperation::Unresolved {
-            family: OperationFamily::Combine
+            family: OperationFamily::Combine,
+            ..
         }
     ));
     assert!(has_loss(
@@ -866,7 +859,8 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     assert!(matches!(
         boolean_operation(&reversed),
         FeatureOperation::Unresolved {
-            family: OperationFamily::Combine
+            family: OperationFamily::Combine,
+            ..
         }
     ));
     assert!(!has_loss(
@@ -881,7 +875,8 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     assert!(matches!(
         boolean_operation(&geometrical_set),
         FeatureOperation::Unresolved {
-            family: OperationFamily::Combine
+            family: OperationFamily::Combine,
+            ..
         }
     ));
     assert!(!has_loss(
@@ -916,7 +911,7 @@ fn a_body_with_only_imports_keeps_its_end_rollback() {
         &DecodeOptions::default(),
     );
     assert!(matches!(
-        container(result.ir(), "catia:outer:feature-container", 7),
+        container(result.ir(), "catia:outer:container", 7),
         Container::Ordered { rollback: Some(Rollback::End), members, .. } if members.is_empty()
     ));
     assert!(!has_loss(&result, CatiaLossCode::DesignMembersUnread, ""));
@@ -934,7 +929,7 @@ fn a_body_with_only_imports_keeps_its_end_rollback() {
         &DecodeOptions::default(),
     );
     assert!(matches!(
-        container(unread_list.ir(), "catia:outer:feature-container", 7),
+        container(unread_list.ir(), "catia:outer:container", 7),
         Container::Ordered { rollback: Some(Rollback::End), members, .. } if members.is_empty()
     ));
     assert!(has_loss(
@@ -960,8 +955,7 @@ fn duplicate_membership_identifies_the_omitted_position() {
         outer_container_catpart(&stream(&records)).0,
         &DecodeOptions::default(),
     );
-    let Container::Ordered { members, .. } =
-        container(result.ir(), "catia:outer:feature-container", 3)
+    let Container::Ordered { members, .. } = container(result.ir(), "catia:outer:container", 3)
     else {
         panic!("the first body placement survives");
     };
@@ -1032,7 +1026,7 @@ fn solid_kind_survives_a_conflicting_earlier_membership() {
         &DecodeOptions::default(),
     );
     assert!(matches!(
-        container(result.ir(), "catia:outer:feature-container", 7),
+        container(result.ir(), "catia:outer:container", 7),
         Container::Ordered { kind: OrderedKind::Body, members, .. } if members.is_empty()
     ));
     assert!(has_loss(
@@ -1055,7 +1049,7 @@ fn a_conflicting_current_feature_charges_the_unread_rollback() {
         &DecodeOptions::default(),
     );
     assert!(matches!(
-        container(result.ir(), "catia:outer:feature-container", 3),
+        container(result.ir(), "catia:outer:container", 3),
         Container::Ordered { rollback: None, .. }
     ));
     assert!(has_loss(

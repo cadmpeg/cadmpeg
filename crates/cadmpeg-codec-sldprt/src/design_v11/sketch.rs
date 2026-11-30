@@ -437,6 +437,7 @@ fn outside(
         };
         restate(&id, record, context, holder, out)?;
         owners.push(Feature {
+            unstated: None,
             name: source
                 .and_then(|feature| feature.name.clone())
                 .or_else(|| record.name.clone()),
@@ -451,7 +452,6 @@ fn outside(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: source.and_then(|feature| feature.native_ref.clone()),
             id,
         });
@@ -477,6 +477,7 @@ fn outside(
             });
         spatial(&id, record, context, &Anchor::Current, out);
         owners.push(Feature {
+            unstated: None,
             name: source
                 .and_then(|feature| feature.name.clone())
                 .or_else(|| record.name.clone()),
@@ -491,7 +492,6 @@ fn outside(
             },
             placement: None,
             component: None,
-            driven_by: None,
             native_ref: source.and_then(|feature| feature.native_ref.clone()),
             id,
         });
@@ -571,6 +571,7 @@ fn timeline_sketch<'a>(
     let legacy = match &feature.definition.operation {
         FeatureOperation::Unresolved {
             family: OperationFamily::SpatialSketch,
+            ..
         } => {
             return source(model, &feature.id)
                 .and_then(owned_spatial_sketch)
@@ -579,6 +580,7 @@ fn timeline_sketch<'a>(
         }
         FeatureOperation::Unresolved {
             family: OperationFamily::Sketch,
+            ..
         } => {
             let Some(legacy) = source(model, &feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");
@@ -1020,6 +1022,9 @@ fn standing(
     locus: &SketchLocus,
     point: &cadmpeg_ir::sketches::SketchEntity,
 ) -> Option<u8> {
+    if point.projection_instance() != curve.projection_instance() {
+        return None;
+    }
     let named = match (locus, curve.endpoint_refs.as_slice(), &curve.center_ref) {
         (SketchLocus::Start(_), [first, _], _) => first,
         (SketchLocus::End(_), [_, second], _) => second,
@@ -1039,7 +1044,7 @@ fn endpoint_points(
     let carried = entities
         .iter()
         .filter(|entity| matches!(entity.geometry.definition(), Geometry::Point { .. }))
-        .filter_map(|entity| entity.native_ref.as_deref())
+        .filter_map(|entity| Some((entity.projection_instance(), entity.native_ref.as_deref()?)))
         .collect::<HashSet<_>>();
     let mut points = Vec::<cadmpeg_ir::sketches::SketchEntity>::new();
     for curve in entities {
@@ -1050,10 +1055,11 @@ fn endpoint_points(
             continue;
         };
         for (native, [u, v], side) in [(first, start, "start"), (second, end, "end")] {
-            if carried.contains(native.as_str())
-                || points
-                    .iter()
-                    .any(|point| point.native_ref.as_ref() == Some(native))
+            if carried.contains(&(curve.projection_instance(), native.as_str()))
+                || points.iter().any(|point| {
+                    point.projection_instance() == curve.projection_instance()
+                        && point.native_ref.as_ref() == Some(native)
+                })
             {
                 continue;
             }
@@ -1072,6 +1078,7 @@ fn endpoint_points(
             };
             points.push(
                 cadmpeg_ir::sketches::SketchEntity::new(id, curve.sketch.clone(), geometry)
+                    .with_projection_instance(curve.projection_instance().map(str::to_owned))
                     .with_native_ref(Some(native.clone())),
             );
         }
@@ -1638,5 +1645,44 @@ fn native_quantity(native_kind: &str) -> Option<Quantity> {
         Some(Quantity::ANGLE)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::endpoint_points;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
+
+    #[test]
+    fn coincident_block_instances_keep_separate_endpoint_points() {
+        let sketch = SketchId::mint("synthetic:test:sketch#one").unwrap();
+        let line = |instance: &str| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:entity#{instance}")).unwrap(),
+                sketch.clone(),
+                SketchGeometryDefinition::Line {
+                    start: Point2::new(0.0, 0.0),
+                    end: Point2::new(1.0, 0.0),
+                }
+                .try_into()
+                .unwrap(),
+            )
+            .with_projection_instance(Some(instance.to_owned()))
+            .with_endpoint_refs(vec!["start".to_owned(), "end".to_owned()])
+        };
+        let first = line("first");
+        let second = line("second");
+        let points = endpoint_points(&[&first, &second]);
+        assert_eq!(points.len(), 4);
+        for instance in ["first", "second"] {
+            assert_eq!(
+                points
+                    .iter()
+                    .filter(|point| point.projection_instance() == Some(instance))
+                    .count(),
+                2
+            );
+        }
     }
 }

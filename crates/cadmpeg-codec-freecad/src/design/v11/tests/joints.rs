@@ -915,18 +915,7 @@ fn a_joint_stored_deactivated_is_a_suppressed_joint_feature() {
             "{activated}"
         );
         assert_eq!(option(&hinge.source_settings, "Activated"), None);
-        let legacy = ir
-            .model
-            .assembly_joints
-            .iter()
-            .find(|joint| {
-                joint
-                    .native_ref
-                    .as_deref()
-                    .is_some_and(|native| native.ends_with("Hinge"))
-            })
-            .unwrap_or_else(|| panic!("{:?}", ir.model.assembly_joints));
-        assert_eq!(legacy.suppressed, expected, "{activated}");
+        assert!(ir.model.assembly_joints.is_empty());
     }
 }
 
@@ -966,18 +955,7 @@ fn a_joint_flag_of_another_type_is_charged() {
                 )
                 .unwrap();
             let ir = decoded.ir();
-            let legacy = ir
-                .model
-                .assembly_joints
-                .iter()
-                .find(|joint| {
-                    joint
-                        .native_ref
-                        .as_deref()
-                        .is_some_and(|native| native.ends_with("Hinge"))
-                })
-                .unwrap();
-            assert!(legacy.suppressed, "{type_name} {depth}");
+            assert!(ir.model.assembly_joints.is_empty());
             if depth >= DecodeDepth::Design {
                 let (feature, _) = joint_feature(ir, "Hinge");
                 assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
@@ -1031,4 +1009,25 @@ fn a_direct_joint_reference_picks_the_primary_occurrence_of_a_listed_link() {
         frame_picks(&joint.connectors[1]),
         [(Some("Edge3".to_owned()), vec![primary.to_owned()])]
     );
+}
+
+#[test]
+fn geometry_depth_charges_omitted_joints() {
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(ASSEMBLY)),
+            &DecodeOptions {
+                depth: DecodeDepth::Geometry,
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(decoded.ir().model.assembly_joints.is_empty());
+    assert!(decoded.ir().design.features.is_empty());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "decode/depth.not-delivered"
+            && loss.message.contains("design")));
 }

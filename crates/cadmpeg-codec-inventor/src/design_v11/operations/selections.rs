@@ -195,7 +195,7 @@ fn historical_edges<'a>(
             if samples.next().is_some() {
                 return Err("the selected edge sample is ambiguous");
             }
-            pick.witness = Some(cadmpeg_ir::design::selection::Witness::edge_sample(sample));
+            pick.witness = Some(crate::design_v11::topologies::edge_witness(sample));
         }
         picks.push(pick);
     }

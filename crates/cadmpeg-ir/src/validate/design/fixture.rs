@@ -44,18 +44,18 @@ pub(in crate::validate) fn after(key: &str) -> Position {
 
 pub(in crate::validate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
     Feature {
+        unstated: None,
         id: feature(key),
         name: None,
         suppressed: None,
         definition: FeatureDefinition {
-            operation: FeatureOperation::Unresolved { family },
+            operation: FeatureOperation::unresolved(family),
             assembly: None,
             refine: None,
             fuzzy_tolerance: None,
         },
         placement: None,
         component: None,
-        driven_by: None,
         native_ref: None,
     }
 }
@@ -64,7 +64,7 @@ pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> Des
     DesignConfiguration {
         id: id("configuration", key),
         scope: id("definition", "part"),
-        name: key.to_owned(),
+        name: NonBlankString::new(key.to_owned()),
         position: None,
         parent: parent.map(|parent| id("configuration", parent)),
         comment: None,
@@ -115,8 +115,8 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     Arrangement {
         id: id("arrangement", key),
         scope: id("definition", "part"),
-        name: NonBlankString::new(key).unwrap(),
-        kind,
+        name: NonBlankString::new(key.to_owned()),
+        kind: Some(kind),
         configuration: None,
         overrides: Overrides::default(),
         appearances: Vec::new(),
@@ -139,7 +139,6 @@ pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
         value: None,
         display: None,
         tolerance: None,
-        decimals: None,
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -239,11 +238,12 @@ pub(in crate::validate) fn family_findings(
 }
 
 pub(in crate::validate) fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    family_findings(
-        ir,
-        Check::Design,
-        crate::validate::process::check_design_and_process,
-    )
+    family_findings(ir, Check::Design, |ctx, ir, ids, findings| {
+        let records = std::rc::Rc::new(super::records::DesignRecords::new(ir));
+        let states = super::states::States::new(ir);
+        let matchers = super::matching::Matchers::new(&states);
+        super::check_design(ctx, records, ids, &matchers, findings).map(|_| ())
+    })
 }
 
 #[track_caller]

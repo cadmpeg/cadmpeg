@@ -177,6 +177,10 @@ pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<()
                 && matches!(
                     feature.definition.operation,
                     FeatureOperation::Native { .. }
+                        | FeatureOperation::Unresolved {
+                            family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                            ..
+                        }
                 )
         }) else {
             continue;
@@ -219,7 +223,7 @@ fn witness(input: &FeatureInputTopology, token: &str, selector: u32) -> Option<W
         .iter()
         .filter(|sample| sample.edge.as_str() == edge);
     match (samples.next(), samples.next()) {
-        (Some(sample), None) => Some(Witness::edge_sample(sample)),
+        (Some(sample), None) => Some(crate::design_v11::topologies::edge_witness(sample)),
         _ => None,
     }
 }

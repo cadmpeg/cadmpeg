@@ -80,6 +80,7 @@ pub(super) struct BlendInputs<'a> {
 }
 
 /// A solved cache and its largest distance from the blend.
+#[derive(Clone)]
 pub(super) struct BlendCache {
     pub(super) surface: NurbsSurface,
     pub(super) fit_tolerance: f64,
@@ -111,6 +112,7 @@ pub(super) fn edge_samples(
 }
 
 /// A cache solved from the blend's own data.
+#[derive(Clone)]
 pub(super) struct SolvedBlend {
     pub(super) cache: BlendCache,
     /// Whether every face vertex lies on the cache within its fit tolerance
