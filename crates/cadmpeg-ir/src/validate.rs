@@ -41,7 +41,6 @@ mod presentation;
 pub(crate) mod process;
 mod products;
 mod referential_integrity;
-mod semantic_annotations;
 mod sketches;
 mod spreadsheets;
 mod topology;
@@ -179,7 +178,6 @@ fn validate_model_with_index<'ir>(
     appearance_attributes::check_appearance_attributes_with(ir, ids, &doc_records, &mut findings);
     native_links::check_native_links(ir, ids, &mut findings);
     drawings::check_drawings(ir, ids, &mut findings);
-    semantic_annotations::check_semantic_annotations_with(ir, ids, &doc_records, &mut findings);
     referential_integrity::check_typed_references_with(
         ctx,
         ir,

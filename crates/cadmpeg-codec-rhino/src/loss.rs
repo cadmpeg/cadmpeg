@@ -193,8 +193,8 @@ pub(crate) enum RhinoLossCode {
     HatchFillNotTransferred,
     /// Polyedge segment references are retained without resolved edge identities.
     PolyedgeReferencesNotResolved,
-    /// Detail-view projection state is retained as a digest, not a decoded view.
-    DetailViewNotTransferred,
+    /// A fact of a page, a detail view, or an annotation has no home.
+    DrawingFactUnstated,
     /// Space-morph deformation is retained as native parameters, not applied.
     MorphDeformationNotApplied,
     /// An insert of a native object states only some of the object's values.
@@ -317,7 +317,7 @@ impl RhinoLossCode {
             Self::TopologyBrepFallback => "topology.brep-fallback",
             Self::HatchFillNotTransferred => "hatch.fill-not-transferred",
             Self::PolyedgeReferencesNotResolved => "polyedge.references-not-resolved",
-            Self::DetailViewNotTransferred => "detail.view-not-transferred",
+            Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::MorphDeformationNotApplied => "morph.deformation-not-applied",
             Self::CurveOnSurfaceBindingNotTransferred => "curve-on-surface.binding-not-transferred",
             Self::DimensionStyleUnresolved => "dimension.style-unresolved",
@@ -393,7 +393,7 @@ impl RhinoLossCode {
             Self::TopologyBrepFallback => LossTaxonomy::TopologyNotTransferred,
             Self::HatchFillNotTransferred
             | Self::PolyedgeReferencesNotResolved
-            | Self::DetailViewNotTransferred
+            | Self::DrawingFactUnstated
             | Self::MorphDeformationNotApplied
             | Self::ReferenceNativeValuesNotStated
             | Self::CurveOnSurfaceBindingNotTransferred
@@ -525,7 +525,7 @@ mod tests {
                 "topology.brep-fallback",
                 "hatch.fill-not-transferred",
                 "polyedge.references-not-resolved",
-                "detail.view-not-transferred",
+                "drawing.fact-unstated",
                 "morph.deformation-not-applied",
                 "reference.native-values-not-stated",
                 "curve-on-surface.binding-not-transferred",

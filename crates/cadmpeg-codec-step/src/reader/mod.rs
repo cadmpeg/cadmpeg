@@ -534,6 +534,7 @@ fn decode_exchange_mode(
         exchange,
         &geometry.value,
         &product.value.product_definition_ids_by_shape,
+        &pmi.value.flat_items(),
         &mut session.ir,
         session.ctx,
     )?;

@@ -1163,69 +1163,32 @@ fn a_target_into_the_evaluation_its_path_selects_states_none() {
 }
 
 #[test]
-fn drawing_and_annotation_references_take_the_one_spelling() {
+fn what_a_view_shows_takes_the_one_spelling() {
     use crate::drawings::{Drawing, DrawingDefinition, View};
-    use crate::references::{ReferenceEntity, ReferenceSelection, ReferenceTarget};
-    use crate::semantic_annotations::{SemanticAnnotation, SemanticAnnotationKind};
-    let reference = |configuration: &str| {
-        vec![ReferenceSelection::new(ReferenceTarget::Entity(
-            InstanceTarget {
-                state: Some(state(Some(configuration), after_body())),
-                ..InstanceTarget::new(ReferenceEntity::Definition(id("definition", "part")))
-            },
-        ))]
-    };
-    let role = NonBlankString::new("References").unwrap();
-    let mut ir = placed();
-    let mut view = View::default();
-    view.shows.push(InstanceTarget {
-        state: Some(state(Some("base"), after_body())),
+    let shown = |configuration: &str| InstanceTarget {
+        state: Some(state(Some(configuration), after_body())),
         ..InstanceTarget::new(PmiTarget::unresolved(
             crate::codec_id!("test"),
             cadmpeg_core::nonblank_literal!("part"),
         ))
-    });
+    };
+    let mut ir = placed();
+    let view = View {
+        shows: vec![shown("base"), shown("large")],
+        ..View::default()
+    };
     ir.model.drawings.push(Drawing::new(
         id("drawing", "view"),
         DrawingDefinition::View(Box::new(view)),
     ));
-    let mut note = SemanticAnnotation::new(
-        id("annotation", "note"),
-        crate::ids::Identity::new("test:source:object#note").unwrap(),
-        SemanticAnnotationKind::Text,
-        Some("Note".to_owned()),
-        Some("note".to_owned()),
-    );
-    note.references.insert(role.clone(), reference("base"));
-    note.references
-        .insert(NonBlankString::new("Other").unwrap(), reference("large"));
-    ir.model.semantic_annotations.push(note);
     normalize(&mut ir).unwrap();
-    let states = |selections: &[ReferenceSelection]| -> Vec<Option<StateRef>> {
-        selections
-            .iter()
-            .map(|selection| match &selection.target {
-                ReferenceTarget::Entity(target) => target.state.clone(),
-                other => panic!("an entity target, not {other:?}"),
-            })
-            .collect()
-    };
-    let annotation = &ir.model.semantic_annotations[0].references;
     assert_eq!(
-        [
-            ir.model.drawings[0]
-                .shows()
-                .iter()
-                .map(|target| target.state.clone())
-                .collect::<Vec<_>>(),
-            states(&annotation[&role]),
-            states(&annotation[&NonBlankString::new("Other").unwrap()]),
-        ],
-        [
-            vec![None],
-            vec![None],
-            vec![Some(state(Some("large"), after_feature("fillet")))]
-        ]
+        ir.model.drawings[0]
+            .shows()
+            .iter()
+            .map(|target| target.state.clone())
+            .collect::<Vec<_>>(),
+        [None, Some(state(Some("large"), after_feature("fillet")))]
     );
 }
 
