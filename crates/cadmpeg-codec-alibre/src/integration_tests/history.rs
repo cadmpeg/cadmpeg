@@ -458,13 +458,10 @@ fn a_sketch_on_a_face_resolves_the_face_of_the_body() {
     let [pick] = members.as_slice() else {
         panic!("one face");
     };
-    let Some([EntityRef::Face(face)]) = pick.resolved.as_deref() else {
-        panic!("one resolved face");
-    };
     let PickTarget::Entity(name) = &pick.target else {
         panic!("a named face");
     };
-    assert_eq!(face_of_name(ir, name), Some(face));
+    let face = face_of_name(ir, name).expect("the name table names the face");
     // The face is the top face of the box, in the plane of the sketch.
     let face = ir.geometry.faces.iter().find(|f| &f.id == face).unwrap();
     let surface = ir

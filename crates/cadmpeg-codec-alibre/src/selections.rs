@@ -206,8 +206,10 @@ impl Selections {
             .collect()
     }
 
-    /// The face that `signature` selects, as a pick of the face by its name
-    /// that resolves to the face of the body. `frame` is the frame of a
+    /// The face that `signature` selects, as a pick of the face by its name,
+    /// which the name table of the design gives to the face of the body (a
+    /// pick states `resolved` only where the document stores the state it
+    /// anchors in). `frame` is the frame of a
     /// sketch that lies on the face: the face must be planar and hold the
     /// frame's origin, with the frame's normal along its own.
     pub(crate) fn face(&self, signature: &str, frame: Option<&Frame>) -> Option<Picked> {
@@ -231,7 +233,7 @@ impl Selections {
             native: native(&format!("#{record}")),
             domain: None,
             witness: None,
-            resolved: Some(vec![EntityRef::Face(entry.face.clone())]),
+            resolved: None,
         })
     }
 
