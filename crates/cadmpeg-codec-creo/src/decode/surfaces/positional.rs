@@ -133,7 +133,6 @@ pub(in super::super) fn transfer_paired_envelope_spheres(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -255,7 +254,6 @@ pub(in super::super) fn transfer_positional_tori(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -379,7 +377,6 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         ctx.charge_entities(1, "admit Creo model surfaces")?;
@@ -398,7 +395,6 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         source_carriers.admit_procedural_surface(
@@ -409,7 +405,7 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
                 None,
                 Vector3::from(frame.direction),
                 None,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .map(|admitted_payload| {
                 ProceduralSurface::new(
@@ -598,7 +594,6 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         ctx.charge_entities(1, "admit Creo model surfaces")?;
@@ -617,7 +612,6 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         source_carriers.admit_procedural_surface(
@@ -628,7 +622,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
                 Some([0.0, 1.0]),
                 Vector3::from(sweep),
                 None,
-                cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .map(|admitted_payload| {
                 ProceduralSurface::new(

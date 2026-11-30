@@ -335,7 +335,7 @@ pub(crate) fn give_up_table_record(
 
 /// Losses, opaque records and given-up parts from one native-arena install
 /// pass.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct NativeInstall {
     /// Losses from records that could not be transferred.
     pub(crate) losses: Vec<LossNote>,

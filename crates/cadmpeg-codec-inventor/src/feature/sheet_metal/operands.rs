@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attached-plate dimensions and retained construction controls.
 
-use cadmpeg_ir::features::sheet_metal_forms::{
-    SheetMetalRelief, SheetMetalReliefForm, SheetMetalThicknessSide, SheetMetalTransition,
-    SheetMetalTransitionForm,
-};
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::{style::Style, SheetMetalProperty};
+use crate::feature::operation::operands::{BendRelief, PlateSide};
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily,
@@ -25,10 +22,10 @@ const EPS_OBLIQUE_SECOND_DIRECTION: f64 = 1.0e-6;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PlateOperands {
     pub(crate) thickness: PositiveLength,
-    pub(crate) side: SheetMetalThicknessSide,
+    pub(crate) side: PlateSide,
     pub(crate) inside_radius: PositiveLength,
-    pub(crate) relief: SheetMetalRelief,
-    pub(crate) transition: SheetMetalTransition,
+    pub(crate) relief: BendRelief,
+    pub(crate) transition: NonNegativeLength,
 }
 
 /// The property layout of an attached plate.
@@ -109,14 +106,14 @@ pub(crate) fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> 
     }
 }
 
-fn flange_side(property: &PmDcFeatureProperty) -> Option<SheetMetalThicknessSide> {
+fn flange_side(property: &PmDcFeatureProperty) -> Option<PlateSide> {
     match property.kind {
         PmDcFeaturePropertyKind::Boolean { value: false, .. }
         | PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::PlateSide,
             type_value: 2,
             value: 0,
-        } => Some(SheetMetalThicknessSide::Forward),
+        } => Some(PlateSide::Forward),
         _ => None,
     }
 }
@@ -339,7 +336,7 @@ pub(crate) fn relief<'a>(
     attachment: [PmDcReference; 2],
     property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     length: &impl Fn(PmDcReference) -> Option<Length>,
-) -> Result<SheetMetalRelief, PlateRefusal> {
+) -> Result<BendRelief, PlateRefusal> {
     let Some(SheetMetalProperty::Relief {
         control,
         width,
@@ -360,8 +357,7 @@ pub(crate) fn relief<'a>(
             && property(*form).and_then(enumeration) == style_relief,
         PlateRefusal::Relief,
     )?;
-    Ok(SheetMetalRelief {
-        form: SheetMetalReliefForm::StyleDefault,
+    Ok(BendRelief {
         width: length(*width)
             .and_then(|v| PositiveLength::try_from(v).ok())
             .refuse(PlateRefusal::Length)?,
@@ -384,7 +380,7 @@ pub(crate) fn transition<'a>(
     style: &Style,
     property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
     length: &impl Fn(PmDcReference) -> Option<Length>,
-) -> Result<SheetMetalTransition, PlateRefusal> {
+) -> Result<NonNegativeLength, PlateRefusal> {
     let Some(SheetMetalProperty::Transition {
         form,
         control,
@@ -400,12 +396,9 @@ pub(crate) fn transition<'a>(
             && property(*form).and_then(enumeration) == style_transition,
         PlateRefusal::Transition,
     )?;
-    Ok(SheetMetalTransition {
-        form: SheetMetalTransitionForm::StyleDefault,
-        radius: length(*radius)
-            .and_then(|v| NonNegativeLength::try_from(v).ok())
-            .refuse(PlateRefusal::Length)?,
-    })
+    length(*radius)
+        .and_then(|v| NonNegativeLength::try_from(v).ok())
+        .refuse(PlateRefusal::Length)
 }
 
 pub(crate) fn corner<'a>(

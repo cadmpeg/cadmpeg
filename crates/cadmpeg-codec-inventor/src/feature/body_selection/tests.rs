@@ -135,6 +135,19 @@ fn split_and_body_motion_resolve_and_validate_only_complete_distinct_selections(
     }
 }
 
+/// The losses of the result wrappers of `model` and the records of its
+/// features.
+pub(crate) fn losses_of(
+    model: &cadmpeg_ir::document::Model,
+    bodies: &HashMap<String, BodyId>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    native_losses(
+        &model.feature_result_topologies,
+        &crate::test_support::records::records(&model.features),
+        bodies,
+    )
+}
+
 #[test]
 fn unresolved_result_wrappers_emit_the_pinned_loss() {
     let mut ir = CadIr::empty();
@@ -153,14 +166,14 @@ fn unresolved_result_wrappers_emit_the_pinned_loss() {
             .expect("members"),
             Some("selection".into()),
         ));
-    let losses = native_losses(&ir.model, &HashMap::new());
+    let losses = losses_of(&ir.model, &HashMap::new());
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
     assert_eq!(
         losses[0].code,
         crate::loss::InventorLossCode::FeatureBodySelectionNative.kind()
     );
-    assert!(native_losses(&ir.model, &joins()).is_empty());
+    assert!(losses_of(&ir.model, &joins()).is_empty());
     let feature = ir.model.feature_result_topologies[0].output_of.clone();
     assert!(outputs(
         &feature,
@@ -178,7 +191,7 @@ fn unresolved_result_wrappers_emit_the_pinned_loss() {
         .feature_result_topologies
         .push(ir.model.feature_result_topologies[0].clone());
     assert!(outputs(&feature, &ir.model.feature_result_topologies, &joins()).is_none());
-    assert_eq!(native_losses(&ir.model, &joins()).len(), 1);
+    assert_eq!(losses_of(&ir.model, &joins()).len(), 1);
 }
 
 pub(crate) fn metadata() -> crate::native::SegmentMetaRecord {
@@ -336,7 +349,6 @@ fn shared_body_join_requires_one_wrapper_link_key_and_document_body() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     let metadata = [metadata()];
@@ -676,7 +688,7 @@ fn producing_outputs_keep_exact_joins_in_member_order_and_report_missing_wrapper
         &[body("body:other"), body("body:target")]
     );
     assert_eq!(
-        native_losses(&ir.model, &joins())[0].code,
+        losses_of(&ir.model, &joins())[0].code,
         crate::loss::InventorLossCode::FeatureBodySelectionNative.kind()
     );
     assert_eq!(ir.model.feature_result_topologies[0].bodies().len(), 3);
@@ -729,7 +741,7 @@ fn trim_body_selections_resolve_distinct_bodies_and_report_native_operands() {
             native_ref: None,
             product_definition: None,
         });
-        let losses = native_losses(&ir.model, &bodies);
+        let losses = losses_of(&ir.model, &bodies);
         assert_eq!(losses.len(), usize::from(missing));
         if missing {
             assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
@@ -764,7 +776,6 @@ fn model_with_bodies(names: &[(&str, Option<&str>)]) -> CadIr {
             name: name.map(str::to_owned),
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }
@@ -1036,11 +1047,11 @@ fn body_mirror_pattern_seeds_resolve_with_the_wrapper_joins_and_stay_local_witho
         });
         ir.model
     };
-    assert!(native_losses(&model_of(actual), &joins()).is_empty());
-    let losses = native_losses(&model_of(unresolved), &missing);
+    assert!(losses_of(&model_of(actual), &joins()).is_empty());
+    let losses = losses_of(&model_of(unresolved), &missing);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
-    assert!(native_losses(&model_of(feature_seed), &joins()).is_empty());
+    assert!(losses_of(&model_of(feature_seed), &joins()).is_empty());
 }
 
 fn plain_feature(
@@ -1280,10 +1291,10 @@ fn local_plane_trim_target_counts_in_the_unjoined_body_loss() {
         source_text: None,
         source_content: FeatureContent::default(),
         evaluation: FeatureEvaluation::from_definition(actual),
-        native_ref: None,
+        native_ref: Some("inventor:pmdc:feature#trim".to_owned()),
         product_definition: None,
     });
-    let losses = native_losses(&ir.model, &HashMap::new());
+    let losses = losses_of(&ir.model, &HashMap::new());
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.body-selection-native");
 }
@@ -1541,11 +1552,11 @@ fn local_split_body_target_preserves_unjoined_loss_count() {
         feature.evaluation =
             cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(original);
         ir.model.features.push(feature);
-        let before = native_losses(&ir.model, &HashMap::new());
+        let before = losses_of(&ir.model, &HashMap::new());
         ir.model.features[0].evaluation.edit(|definition, _| {
             split_local(definition, &earlier, true);
         });
-        let after = native_losses(&ir.model, &HashMap::new());
+        let after = losses_of(&ir.model, &HashMap::new());
         assert_eq!(before.len(), 1);
         assert_eq!(after.len(), 1);
         assert_eq!(before[0].code, after[0].code);

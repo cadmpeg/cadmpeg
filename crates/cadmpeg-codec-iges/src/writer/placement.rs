@@ -2020,7 +2020,6 @@ fn mapped_pcurve(pcurve: &Pcurve, map: UvMap) -> Result<Pcurve, String> {
         id: pcurve.id.clone(),
         geometry: PcurveGeometry::Nurbs { nurbs },
         metadata: PcurveMetadata::general(None, Some(range), None),
-        native_ref: pcurve.native_ref.clone(),
     })
 }
 

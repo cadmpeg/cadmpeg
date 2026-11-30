@@ -31,7 +31,7 @@ fn indexed_edges_resolve_only_one_topology_identity() {
         occurrence("base", 2, "second"),
         occurrence("other", 1, "other"),
     ];
-    let index = super::super::index_occurrences(&occurrences);
+    let index = super::super::resolve::index_occurrences(&occurrences);
     assert_eq!(
         index.get(&("base", "Edge", 1)).copied().flatten(),
         Some("first")
@@ -42,7 +42,7 @@ fn indexed_edges_resolve_only_one_topology_identity() {
     );
     assert_eq!(index.get(&("base", "Edge", 3)).copied().flatten(), None);
     occurrences.push(occurrence("base", 1, "ambiguous"));
-    let index = super::super::index_occurrences(&occurrences);
+    let index = super::super::resolve::index_occurrences(&occurrences);
     assert_eq!(index.get(&("base", "Edge", 1)).copied().flatten(), None);
 }
 

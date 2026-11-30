@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::construction::{kinds, Construction};
 use super::dimension::Dimension;
 use super::names::CodecName;
+use super::names::NativeName;
 use super::ops::assembly::{
     AssemblyContext, ComponentPattern, MirrorComponents, Place, PlaceSet, RigidGroup,
 };
@@ -83,6 +84,14 @@ pub struct Feature {
         deserialize_with = "deserialize_component"
     )]
     pub component: Option<ProductDefinitionId>,
+    /// The feature in another scope that defines this one. `None` means the
+    /// source states no such feature.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_driven_by"
+    )]
+    pub driven_by: Option<Driver>,
     /// The source states operation operands that this feature does not state.
     #[serde(
         default,
@@ -97,6 +106,22 @@ pub struct Feature {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<String>,
+}
+
+/// The feature that defines a feature generated in another scope.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Driver {
+    /// A feature of this document.
+    Feature(FeatureId),
+    /// A feature this document does not state, by the source's name.
+    Native(NativeName),
 }
 
 /// A feature's one operation, the assembly context it runs in, and the
@@ -284,6 +309,13 @@ pub enum FeatureOperation {
         tessellations: Vec<TessellationId>,
         /// Where the geometry came from.
         origin: StoredOrigin,
+        /// Options of the feature whose meaning or typed home is not
+        /// established.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        native_options: NativeOptions,
+        /// Options of the feature that have no design meaning.
+        #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+        source_settings: NativeOptions,
     },
     /// An operation whose kind is known and whose typed form the decoder
     /// could not build.
@@ -604,6 +636,7 @@ cadmpeg_core::named_optional_field!(deserialize_associative<T>, T, "associative"
 cadmpeg_core::named_optional_field!(deserialize_bodies<T>, T, "bodies");
 cadmpeg_core::named_optional_field!(deserialize_component<T>, T, "component");
 cadmpeg_core::named_optional_field!(deserialize_document<T>, T, "document");
+cadmpeg_core::named_optional_field!(deserialize_driven_by<T>, T, "driven_by");
 cadmpeg_core::named_optional_field!(deserialize_fuzzy_tolerance<T>, T, "fuzzy_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");

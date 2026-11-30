@@ -309,10 +309,20 @@ pub struct LineDirections {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NumberFormat {
-    /// The text before the number.
-    pub prefix: String,
-    /// The text after the number.
-    pub suffix: String,
+    /// The text before the number; empty where the source states no text there.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_prefix"
+    )]
+    pub prefix: Option<String>,
+    /// The text after the number; empty where the source states no text there.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_suffix"
+    )]
+    pub suffix: Option<String>,
     /// The digits after the point.
     #[serde(
         default,
@@ -321,7 +331,12 @@ pub struct NumberFormat {
     )]
     pub decimals: Option<u8>,
     /// Whether trailing zeros and a trailing point are removed.
-    pub trim_zeros: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_trim_zeros"
+    )]
+    pub trim_zeros: Option<bool>,
     /// The increment the number is rounded to.
     #[serde(
         default,
@@ -339,7 +354,10 @@ pub struct NumberFormat {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_holes_excluded, bool, "holes_excluded");
+cadmpeg_core::named_optional_field!(deserialize_prefix, String, "prefix");
+cadmpeg_core::named_optional_field!(deserialize_suffix, String, "suffix");
 cadmpeg_core::named_optional_field!(deserialize_decimals, u8, "decimals");
+cadmpeg_core::named_optional_field!(deserialize_trim_zeros, bool, "trim_zeros");
 cadmpeg_core::named_optional_field!(deserialize_round_to, crate::scalar::FiniteReal, "round_to");
 cadmpeg_core::named_optional_field!(deserialize_unit_shown, bool, "unit_shown");
 cadmpeg_core::named_optional_field!(deserialize_number_format, NumberFormat, "number_format");

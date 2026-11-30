@@ -199,7 +199,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     .unwrap(),
                 )),
                 source_object: None::<SourceObjectAssociation>,
-                native_ref: None,
             });
             geometry.faces.push(Face {
                 id: FaceId::mint(format!("test:model:entity#face-{ordinal}"))
@@ -216,7 +215,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             for boundary in 0..2 {
                 let loop_id = LoopId::mint(format!("test:model:entity#loop-{ordinal}-{boundary}"))
@@ -244,7 +242,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         .unwrap(),
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
                 geometry.edges.push(Edge {
                     id: edge.clone(),
@@ -254,7 +251,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
                     )),
                     tolerance: None,
-                    native_ref: None,
                 });
                 geometry.coedges.push(Coedge {
                     id: coedge.clone(),
@@ -264,7 +260,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     sense: Sense::Forward,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
             }
         }
@@ -276,7 +271,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         geometry.regions.push(Region::new(
@@ -650,7 +644,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             assert_eq!(
                 simple_hole_diameters(
@@ -670,7 +663,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             });
             distinct.geometry.regions.push(Region::new(
@@ -809,7 +801,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                             .unwrap(),
                         )),
                         source_object: None,
-                        native_ref: None,
                     });
                     chamfered.geometry.faces.push(Face {
                         id: face,
@@ -820,7 +811,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         name: None,
                         color: None,
                         tolerance: None,
-                        native_ref: None,
                     });
                     for (boundary, (loop_id, radius)) in
                         loops.into_iter().zip([2.55, 3.55]).enumerate()
@@ -850,7 +840,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                                 .unwrap(),
                             )),
                             source_object: None,
-                            native_ref: None,
                         });
                         chamfered.geometry.edges.push(Edge {
                             id: edge.clone(),
@@ -862,7 +851,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                                     .expect("identity grammar"),
                             )),
                             tolerance: None,
-                            native_ref: None,
                         });
                         chamfered.geometry.coedges.push(Coedge {
                             id: coedge.clone(),
@@ -872,7 +860,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                             sense: Sense::Forward,
                             pcurves: Vec::new(),
                             use_curve: None,
-                            native_ref: None,
                         });
                     }
                 }
@@ -937,7 +924,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         .unwrap(),
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
                 unrelated.geometry.faces.push(Face {
                     id: FaceId::mint("test:model:entity#unrelated-cone-face")
@@ -954,7 +940,6 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 });
                 assert_eq!(
                     simple_hole_chamfers(default_ctx, &unrelated, &templates, &outputs).unwrap(),

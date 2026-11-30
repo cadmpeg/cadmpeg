@@ -23,7 +23,9 @@ use crate::ids::ProductDefinitionId;
 use crate::products::Storage;
 use crate::report::check::Finding;
 use crate::validate::design::selections::{check_path, check_unconfigured};
-use crate::validate::products::definitions::last_prototype;
+use crate::validate::products::definitions::{
+    check_representation, last_prototype, settled_prototype,
+};
 
 /// What holds a set of overrides.
 #[derive(Clone, Copy)]
@@ -269,7 +271,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
 
 /// A `ConfigurationRef::Local` names a configuration of the prototype's
 /// scope; `Named` occurs only where that scope is absent or lacks the name.
-pub(super) fn check_configuration_ref(
+pub(in crate::validate) fn check_configuration_ref(
     index: &DesignRecords<'_>,
     configuration: &ConfigurationRef,
     prototype: Option<&str>,
@@ -769,6 +771,42 @@ fn check_spanned_owner(
     }
 }
 
+/// The prototype of `occurrence` under the overrides of `holder`: the one the
+/// nearest configuration of its parent chain states, else the base one. `None`
+/// where `holder` is an arrangement and a configuration replaces the
+/// prototype, which the configuration in force then decides.
+fn settled_override_prototype<'a>(
+    index: &DesignRecords<'a>,
+    holder: &str,
+    occurrence: &str,
+    kind: Holder,
+) -> Option<&'a str> {
+    if !index.prototype_is_replaced(occurrence) {
+        return index.prototype(occurrence);
+    }
+    if matches!(kind, Holder::Arrangement) {
+        return None;
+    }
+    let stated = std::iter::successors(index.configurations.get(holder).copied(), |at| {
+        index
+            .configurations
+            .get(at.parent.as_ref()?.as_str())
+            .copied()
+    })
+    .take(index.configurations.len())
+    .find_map(|at| {
+        let (_, value) = at
+            .overrides
+            .occurrences
+            .iter()
+            .find(|(id, _)| id.as_str() == occurrence)?;
+        value.prototype.as_ref()
+    });
+    stated
+        .map(ProductDefinitionId::as_str)
+        .or_else(|| index.prototype(occurrence))
+}
+
 fn check_occurrence_override(
     index: &DesignRecords<'_>,
     holder: &str,
@@ -812,24 +850,27 @@ fn check_occurrence_override(
             );
         }
     }
-    if let Some(configuration) = &value.configuration {
-        let prototype = value
-            .prototype
-            .as_ref()
-            .map(ProductDefinitionId::as_str)
-            .or_else(|| index.prototype(occurrence));
-        check_configuration_ref(index, configuration, prototype, holder, findings);
+    let prototype = settled_override_prototype(index, holder, occurrence, kind);
+    if let (Some(configuration), Some(prototype)) = (&value.configuration, prototype) {
+        check_configuration_ref(index, configuration, Some(prototype), holder, findings);
+    }
+    if let Some(shown) = &value.representation {
+        check_representation(index, prototype, shown, holder, findings);
     }
     let mut paths = BTreeSet::new();
     let moved = index.moved_occurrences();
-    let prototype = value
-        .prototype
-        .as_ref()
-        .map(ProductDefinitionId::as_str)
-        .or_else(|| index.prototype(occurrence));
     for nested in &value.nested {
         check_path(index, prototype, &nested.path, moved, holder, findings);
         check_unconfigured(&nested.path, holder, "a nested override's path", findings);
+        if let Some(shown) = &nested.representation {
+            check_representation(
+                index,
+                settled_prototype(index, &nested.path),
+                shown,
+                holder,
+                findings,
+            );
+        }
         if !paths.insert(&nested.path) {
             super::error(
                 findings,
@@ -964,7 +1005,7 @@ fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Fin
                 | FitDeviations::Unchecked(deviations) => deviations,
             })
         }
-        Tolerance::Basic | Tolerance::SingleLimit(_) => None,
+        Tolerance::General | Tolerance::Basic | Tolerance::SingleLimit(_) => None,
     };
     if let Some(Deviations { lower, upper }) = deviations {
         if lower.get() >= upper.get() {

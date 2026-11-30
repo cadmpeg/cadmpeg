@@ -3,30 +3,26 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::sweeps::FaceMaker;
 use cadmpeg_ir::scalar::SlopeAngle;
 
 use crate::design::extrude::{
-    ExtrudeClass, ReadBoolean, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude,
-    ReadInnerTaper, ReadProfile, ReadSide, ReadTermination,
+    ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude, ReadInnerTaper,
+    ReadSide, ReadTermination,
 };
+use crate::design::operand::ReadProfile;
 
 use super::{
-    dimension, face_maker_loops, kinds, picked, targets, unread, Anchor, Angle, BodyForm, Boolean,
-    BooleanOp, Construction, ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft,
-    ExtrudeOrigin, Feature, FeatureOperation, FreecadLossCode, HoleDraft, InputReference, Length,
-    Limit, LimitOffset, LoopNesting, LossNote, NativeOption, PickTarget, Sketch, SketchPlane,
-    SolidOutput, Span, SymmetricMeasure, UnitVector3, Vector3, PROFILE_NORMAL_PARALLEL_TOLERANCE,
+    face_maker_loops, kinds, stated_boolean, unread, Angle, BodyForm, Construction,
+    ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin,
+    FeatureOperation, HoleDraft, InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote,
+    NativeOption, SketchPlane, SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, Vector3,
+    PROFILE_NORMAL_PARALLEL_TOLERANCE,
 };
 
 /// The design extrude of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadExtrude,
-    feature: &Feature,
-    ordered: bool,
-    parameters: &[super::DesignParameter],
-    sketches: &[Sketch],
+    stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
     let part_extrusion = matches!(read.class, ExtrudeClass::PartExtrusion);
@@ -35,95 +31,62 @@ pub(super) fn state(
     } else {
         ("Length", "Length2")
     };
-    let anchor = if ordered {
-        Anchor::Input
-    } else {
-        Anchor::Current
-    };
     let mut dropped = Vec::new();
-    let (profile, partial) = stated_profile(&read.profile, sketches, &anchor);
+    let (profile, partial) = stating.profile(&read.profile);
     if partial {
         dropped.push("profile");
     }
-    let direction = stated_direction(
-        &read.direction,
-        &read.profile,
-        sketches,
-        read.along_profile_normal,
-        read.profile_normal,
-        &anchor,
-        &mut dropped,
-    );
+    let direction = stated_direction(&read.direction, read, stating, &mut dropped);
     let (span, first_draft, second_draft) = match &read.extent {
         ReadExtent::OneSided { side } => (
-            side_limit(side, feature, parameters, first_length, &anchor).map(|end| Span::Between {
+            Some(Span::Between {
                 start: Box::new(Limit::AtOrigin),
-                end: Box::new(end),
+                end: Box::new(side_limit(side, stating, first_length)),
             }),
             side.draft,
             None,
         ),
         ReadExtent::TwoSided { first, second } => (
-            side_limit(first, feature, parameters, first_length, &anchor)
-                .zip(side_limit(
-                    second,
-                    feature,
-                    parameters,
-                    second_length,
-                    &anchor,
-                ))
-                .map(|(end, start)| Span::Between {
-                    start: Box::new(start),
-                    end: Box::new(end),
-                }),
+            Some(Span::Between {
+                start: Box::new(side_limit(second, stating, second_length)),
+                end: Box::new(side_limit(first, stating, first_length)),
+            }),
             first.draft,
             second.draft,
         ),
         ReadExtent::Symmetric { side } => (
-            match side_limit(side, feature, parameters, first_length, &anchor) {
-                Some(Limit::Amount(amount)) => Some(Span::Symmetric {
+            match side_limit(side, stating, first_length) {
+                Limit::Amount(amount) => Some(Span::Symmetric {
                     amount: Some(amount),
                     measure: Some(SymmetricMeasure::Total),
                 }),
-                Some(Limit::ThroughAll) => Some(Span::Between {
+                Limit::ThroughAll => Some(Span::Between {
                     start: Box::new(Limit::ThroughAll),
                     end: Box::new(Limit::ThroughAll),
                 }),
-                Some(_) => {
+                _ => {
                     dropped.push("mirrored termination");
                     None
                 }
-                None => None,
             },
             side.draft,
             None,
         ),
     };
-    if span.is_none() && matches!(read.extent, ReadExtent::TwoSided { .. }) {
-        dropped.push("two-sided extent");
-    }
     let draft = stated_draft(
         read,
-        feature,
-        parameters,
+        stating,
         part_extrusion,
         span.as_ref(),
         first_draft,
         second_draft,
     );
-    let maker = read
-        .face_maker
-        .as_deref()
-        .and_then(|class| FaceMaker::new(class.to_owned()));
+    let class = read.face_maker.as_deref();
+    let mapped = class.and_then(face_maker_loops);
     let mut native_options = BTreeMap::new();
-    if maker
-        .as_ref()
-        .is_some_and(|maker| face_maker_loops(maker).is_none())
-    {
-        dropped.push("face maker");
-        if let Some(name) = maker
-            .as_ref()
-            .and_then(|maker| cadmpeg_core::text::NonBlankString::new(maker.as_str().to_owned()))
+    if class.is_some() && mapped.is_none() {
+        if let Some(name) =
+            class.and_then(|class| cadmpeg_core::text::NonBlankString::new(class.to_owned()))
         {
             native_options.insert(
                 cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
@@ -143,8 +106,8 @@ pub(super) fn state(
             );
         }
     }
-    let loops = maker.as_ref().and_then(face_maker_loops).or_else(|| {
-        if maker.is_some() {
+    let loops = mapped.or_else(|| {
+        if class.is_some() {
             None
         } else if part_extrusion {
             Some(LoopNesting::OneLevel)
@@ -158,17 +121,12 @@ pub(super) fn state(
             })
         }
     });
-    for operand in &dropped {
-        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
-            "{}: {operand} has no complete design projection",
-            feature.id
-        )));
-    }
+    stating.note(&dropped, losses);
     let unstated = span.is_none() || dropped.iter().any(|operand| *operand != "profile");
     let operation = FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops,
-        direction,
+        direction: Some(direction),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span,
         draft,
@@ -183,7 +141,7 @@ pub(super) fn state(
                     BodyForm::Sheet
                 }
             }),
-            boolean: Some(stated_boolean(read.boolean, &anchor)),
+            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
         },
         native_options,
         source_settings: BTreeMap::new(),
@@ -191,44 +149,27 @@ pub(super) fn state(
     (operation, unstated)
 }
 
-fn stated_profile(
-    profile: &ReadProfile,
-    sketches: &[Sketch],
-    anchor: &Anchor,
-) -> (cadmpeg_ir::design::selection::OrderedSelection, bool) {
-    match profile {
-        ReadProfile::Sketch(id) if sketches.iter().any(|sketch| sketch.id == *id) => {
-            (picked(PickTarget::Sketch(id.clone()), anchor), false)
-        }
-        ReadProfile::Feature(id) => (picked(PickTarget::FeatureResult(id.clone()), anchor), false),
-        ReadProfile::Native(name) => (unread(Some(name), anchor), false),
-        ReadProfile::Unresolved(_) => (unread(None, anchor), false),
-        ReadProfile::Sketch(_) => (unread(None, anchor), true),
-    }
-}
-
 fn stated_direction(
     direction: &ReadDirection,
-    profile: &ReadProfile,
-    sketches: &[Sketch],
-    along_normal: Option<bool>,
-    source_normal: Option<Vector3>,
-    anchor: &Anchor,
+    read: &ReadExtrude,
+    stating: &Stating<'_>,
     dropped: &mut Vec<&'static str>,
-) -> Option<ExtrudeDirection> {
+) -> ExtrudeDirection {
     match direction {
-        ReadDirection::ProfileNormal => Some(ExtrudeDirection::ProfileNormal {
+        ReadDirection::ProfileNormal => ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(false)),
-        }),
-        ReadDirection::ReversedProfileNormal => Some(ExtrudeDirection::ProfileNormal {
+        },
+        ReadDirection::ReversedProfileNormal => ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(true)),
-        }),
+        },
         ReadDirection::Explicit {
             vector,
             source: ReadDirectionSource::ProfileNormal,
         } => {
-            let normal = match profile {
-                ReadProfile::Sketch(id) => sketches
+            let normal = match read.profile.whole() {
+                ReadProfile::Sketch(id) => stating
+                    .context
+                    .sketches
                     .iter()
                     .find(|sketch| sketch.id == *id)
                     .and_then(|sketch| match &sketch.plane {
@@ -237,95 +178,78 @@ fn stated_direction(
                         }
                         SketchPlane::Block => None,
                     }),
-                _ => source_normal.and_then(UnitVector3::normalized),
+                _ => read.profile_normal.and_then(UnitVector3::normalized),
             };
-            let stored = FeatureDirection3::from(*vector);
             let reverse = normal
-                .or_else(|| source_normal.and_then(UnitVector3::normalized))
+                .or_else(|| read.profile_normal.and_then(UnitVector3::normalized))
                 .and_then(|normal| {
-                    let vector = UnitVector3::normalized_nonzero(stored.into())?;
-                    let dot = Vector3::from(normal).dot(Vector3::from(vector));
+                    let dot = Vector3::from(normal).dot(Vector3::from(*vector));
                     ((dot.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE)
                         .then_some(Dimension::Literal(dot < 0.0))
                 });
             if reverse.is_none() {
                 dropped.push("resolved extrusion direction");
             }
-            Some(ExtrudeDirection::ProfileNormal { reversed: reverse })
+            ExtrudeDirection::ProfileNormal { reversed: reverse }
         }
         ReadDirection::Explicit { vector, source } => {
-            let resolved = UnitVector3::normalized_nonzero(FeatureDirection3::from(*vector).into());
             let inputs = match source {
                 ReadDirectionSource::Edge(name) => vec![ConstructionInput {
                     role: None,
-                    reference: Some(InputReference::Picks(unread(Some(name), anchor))),
+                    reference: Some(InputReference::Picks(unread(Some(name), &stating.anchor))),
                     value: None,
                     reversed: None,
                 }],
                 ReadDirectionSource::Custom | ReadDirectionSource::ProfileNormal => Vec::new(),
             };
-            resolved.map(|resolved| ExtrudeDirection::Along {
+            ExtrudeDirection::Along {
                 direction: Box::new(Construction::<kinds::Direction> {
                     inputs,
-                    resolved: Some(resolved),
+                    resolved: Some(*vector),
                     after: Vec::new(),
                     solution: None,
                     mode: None,
                     resolved_in: BTreeMap::new(),
                 }),
-                lengths_along_normal: along_normal.map(Dimension::Literal),
-            })
+                lengths_along_normal: read.along_profile_normal.map(Dimension::Literal),
+            }
         }
     }
 }
 
-fn side_limit(
-    side: &ReadSide,
-    feature: &Feature,
-    parameters: &[super::DesignParameter],
-    name: &str,
-    anchor: &Anchor,
-) -> Option<Limit<Length>> {
-    Some(match &side.termination {
+fn side_limit(side: &ReadSide, stating: &Stating<'_>, name: &str) -> Limit<Length> {
+    match &side.termination {
         ReadTermination::Blind(length) => {
-            let value = Length::new(length.get())?;
-            Limit::Amount(dimension(feature, parameters, name, value, value.get()))
+            Limit::Amount(stating.dimension(name, Length::from(*length), length.get()))
         }
         ReadTermination::ThroughAll => Limit::ThroughAll,
         ReadTermination::ToFirst => Limit::Next,
         ReadTermination::ToLast => Limit::Last,
         ReadTermination::ToFace { property, offset } => Limit::ToGeometry {
-            target: unread(Some(property), anchor),
+            target: unread(Some(property), &stating.anchor),
             offset: offset.filter(|value| value.get() != 0.0).map(|value| {
                 let offset_name = if name == "Length2" {
                     "Offset2"
                 } else {
                     "Offset"
                 };
-                LimitOffset::Translated(dimension(
-                    feature,
-                    parameters,
-                    offset_name,
-                    value,
-                    value.get(),
-                ))
+                LimitOffset::Translated(stating.dimension(offset_name, value, value.get()))
             }),
             extend: None,
             far: None,
         },
         ReadTermination::ToShape { property } => Limit::ToGeometry {
-            target: unread(Some(property), anchor),
+            target: unread(Some(property), &stating.anchor),
             offset: None,
             extend: None,
             far: None,
         },
-    })
+    }
 }
 
 fn stated_draft(
     read: &ReadExtrude,
-    feature: &Feature,
-    parameters: &[super::DesignParameter],
+    stating: &Stating<'_>,
     part_extrusion: bool,
     span: Option<&Span<Length>>,
     first_draft: Option<SlopeAngle>,
@@ -333,7 +257,7 @@ fn stated_draft(
 ) -> Option<ExtrudeDraft> {
     let draft_angle = |angle: SlopeAngle, name| {
         let value = Angle::from(angle).negated();
-        dimension(feature, parameters, name, value, value.get())
+        stating.dimension(name, value, value.get())
     };
     let mirrored = matches!(read.extent, ReadExtent::Symmetric { .. })
         && matches!(span, Some(Span::Between { .. }));
@@ -363,16 +287,4 @@ fn stated_draft(
             Some(HoleDraft::WithOuter)
         },
     })
-}
-
-fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
-    let apply = |op| Boolean::Apply {
-        op,
-        targets: targets(anchor),
-    };
-    match op {
-        ReadBoolean::NewBody => Boolean::NewBody,
-        ReadBoolean::Join => apply(BooleanOp::Join),
-        ReadBoolean::Cut => apply(BooleanOp::Cut),
-    }
 }

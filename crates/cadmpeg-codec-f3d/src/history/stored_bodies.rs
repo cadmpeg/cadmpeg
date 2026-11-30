@@ -160,29 +160,26 @@ pub(super) fn bind_history_outputs(
     slots: &[i64],
     source: Option<&str>,
     active: &ActiveBodies<'_>,
-) -> bool {
+) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
     if scope.kind() != DesignFeatureKind::BaseFeature
         && !crate::records::feature::derived_base::is_derived_base(scope)
     {
-        return false;
+        return None;
     }
     let native = match feature.evaluation.definition() {
         FeatureDefinition::Operation(FeatureOperation::Native { .. }) => scope.id.clone(),
         FeatureDefinition::Operation(FeatureOperation::BaseFeature {
             bodies: BodySelection::Native(native),
         }) => native.clone(),
-        _ => return false,
+        _ => return None,
     };
     if scope
         .base_feature_construction()
         .is_some_and(|construction| construction.body_entity_suffixes().len() != slots.len())
     {
-        return false;
+        return None;
     }
-    let Some(bodies) = active.resolve(slots, source) else {
-        return false;
-    };
-    feature.evaluation.set_outputs(bodies);
+    let bodies = active.resolve(slots, source)?;
     feature
         .evaluation
         .set_definition(FeatureDefinition::Operation(
@@ -190,7 +187,7 @@ pub(super) fn bind_history_outputs(
                 bodies: BodySelection::Native(native),
             },
         ));
-    true
+    Some(bodies)
 }
 
 pub(super) fn finalize_body_sets(feature: &mut Feature, base_scope: Option<&str>) {

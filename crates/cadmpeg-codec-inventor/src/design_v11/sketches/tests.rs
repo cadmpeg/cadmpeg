@@ -2,15 +2,12 @@
 use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::features::datums::{DatumPointConstruction, SketchPointSelection};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, SketchFeatureBinding,
+    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation as LegacyOperation,
+    SketchFeatureBinding,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
@@ -164,10 +161,14 @@ fn project_reads(ir: &mut CadIr, constraints: Vec<crate::sketch::read::ReadConst
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let owner = model.features[0].id.clone();
     let reads = reads_of(&model.sketches, &model.sketch_entities, constraints, &owner);
-    crate::design_v11::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
-    project(&ctx, ir, &reads).expect("sketches");
+    let reads = crate::design_v11::Reads {
+        sketches: &reads,
+        nodes: crate::test_support::records::read(&model.features),
+        ..crate::design_v11::Reads::EMPTY
+    };
+    crate::design_v11::project_history(&ctx, ir, reads, false).expect("history");
+    project(&ctx, ir, reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
-    crate::design_v11::datums::project(&ctx, ir).expect("datums");
     assert_eq!(ir.model, model);
     assert_eq!(
         ir.design
@@ -264,7 +265,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
 }
 
 #[test]
-fn arc_circle_and_point_keep_geometry_and_sketch_point_datum() {
+fn arc_circle_and_point_keep_geometry() {
     let mut ir = fixture();
     add_entity(
         &mut ir,
@@ -294,19 +295,6 @@ fn arc_circle_and_point_keep_geometry_and_sketch_point_datum() {
         },
         false,
     );
-    ir.model.features.push(feature(
-        LegacyOperation::DatumPoint {
-            position: FinitePoint3::new(Point3::new(2.0, 3.0, 0.0)).expect("point"),
-            construction: Some(Box::new(DatumPointConstruction::SketchPoint {
-                point: SketchPointSelection::Planar {
-                    sketch: sketch_id(),
-                    point: entity_id("point"),
-                    native: "inventor:pmdc:entity#point".into(),
-                },
-            })),
-        },
-        "datum",
-    ));
     run(&mut ir);
     let EntityDefinition::Free(PlanarCurve::Arc {
         center,
@@ -333,32 +321,6 @@ fn arc_circle_and_point_keep_geometry_and_sketch_point_datum() {
         .sketch_entities
         .iter()
         .all(|entity| entity.construction.is_none()));
-    let FeatureOperation::Datum(datum) = &ir
-        .design
-        .features
-        .iter()
-        .find(|item| item.id == ir.model.features[1].id)
-        .expect("datum")
-        .definition
-        .operation
-    else {
-        panic!("datum")
-    };
-    let DatumElement::Points(points) = &datum.element else {
-        panic!("points")
-    };
-    let cadmpeg_ir::design::construction::InputReference::Picks(selection) =
-        points[0].inputs[0].reference.as_ref().expect("reference")
-    else {
-        panic!("picks")
-    };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("named")
-    };
-    assert_eq!(
-        picks.as_slice()[0].target,
-        PickTarget::SketchEntity(entity_id("point"))
-    );
 }
 
 #[test]
@@ -534,37 +496,15 @@ fn shared_endpoint_roles_survive_legacy_arena_sorting() {
             },
         ]
     );
-    ir.model.finalize();
-    assert_check_accepts(&mut ir);
-}
-
-/// Asserts that the check finds the design of `ir` to be the projection of
-/// its records.
-fn assert_check_accepts(ir: &mut CadIr) {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
-        .set_arena(
-            &ctx,
-            "pm_dc_features",
-            Vec::<crate::feature::PmDcFeature>::new().as_slice(),
-        )
-        .expect("native arena");
-    assert!(crate::design_v11::tests::validate_from_native(&ctx, ir)
-        .expect("validation")
-        .is_empty());
 }
 
 #[test]
-fn the_check_accepts_a_feature_that_took_the_name_of_its_sketch() {
+fn a_feature_without_a_name_takes_the_name_of_its_sketch() {
     let mut ir = fixture();
     ir.model.features[0].name = None;
     run(&mut ir);
     assert_eq!(ir.design.features[0].name.as_deref(), Some("Profile"));
     assert_eq!(ir.design.sketches[0].name, None);
-    assert_check_accepts(&mut ir);
 }
 
 #[test]

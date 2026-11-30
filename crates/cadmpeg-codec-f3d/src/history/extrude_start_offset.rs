@@ -106,6 +106,21 @@ fn historical_outward(topology: &AsmHistoricalTopology, slot: i64) -> Option<Vec
     Some(if forward { normal } else { normal.scale(-1.0) })
 }
 
+/// The distance along `travel` at which a start at `stored` from the face
+/// `slot` lies.
+pub(super) fn along_face(
+    topology: &AsmHistoricalTopology,
+    slot: i64,
+    stored: f64,
+    travel: Vector3,
+    angular_tolerance: f64,
+) -> f64 {
+    historical_outward(topology, slot)
+        .zip(Length::new(stored))
+        .and_then(|(outward, stored)| along_travel(stored, outward, travel, angular_tolerance))
+        .map_or(stored, |along| along.offset.get())
+}
+
 fn start_slot(face: &FaceSelection) -> Option<i64> {
     match face {
         FaceSelection::Resolved { faces, .. } => match faces.as_slice() {

@@ -35,17 +35,8 @@
         {
           "definition": {
             "distance": 2.0,
-            "extension": {
-              "flags": {
-                "kind": "absent"
-              },
-              "kind": "legacy"
-            },
             "kind": "offset",
-            "linear_support_extension": false,
-            "support": "iges:model:surface#D1",
-            "u_sense": 0,
-            "v_sense": 0
+            "support": "iges:model:surface#D1"
           },
           "id": "iges:model:procedural-surface#D3",
           "surface": "iges:model:surface#D3"

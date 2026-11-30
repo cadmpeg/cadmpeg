@@ -355,7 +355,7 @@ one semantic result.
 **Question.** Which datum references survive when a `DATUM_SYSTEM` holds
 compartments the decoder cannot order?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/pmi.rs:175-244` decodes each
+**Known.** `crates/cadmpeg-codec-step/src/reader/pmi.rs` decodes each
 `DATUM_SYSTEM` record. When its datum references do not convert to the
 expected compartment structure, the decoder gives up the whole system with
 `record.undecoded`. `step.md` §8 defines datum, datum-feature, and

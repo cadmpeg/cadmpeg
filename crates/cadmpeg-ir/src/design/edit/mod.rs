@@ -38,6 +38,7 @@ mod caches;
 mod configuration;
 mod eval;
 mod history;
+pub(crate) mod listed;
 mod members;
 mod removal;
 mod resolve;

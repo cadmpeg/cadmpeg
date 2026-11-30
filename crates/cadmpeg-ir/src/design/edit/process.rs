@@ -341,7 +341,7 @@ impl CadIr {
             Some(Tooling::Preset(preset)) => {
                 found.insert(preset.as_str().to_owned());
                 if let Some(held) = self.process.presets.iter().find(|held| &held.id == preset) {
-                    found.insert(held.tool.as_str().to_owned());
+                    found.extend(held.tool.iter().map(|tool| tool.as_str().to_owned()));
                 }
             }
             None => {}

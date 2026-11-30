@@ -8,17 +8,30 @@ use cadmpeg_ir::ids::IdentityKey;
 
 #[test]
 fn retained_features_report_unresolved_construction_controls_by_family() {
+    use crate::feature::node::{Node, NodeKind, Nodes};
     use crate::loss::InventorLossCode;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
 
-    let definitions = ["Sweep", "Loft", "LoftSurface", "Sweep", "Revolve"].map(|kind| {
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Other(kind.into()),
-            parameters: std::collections::BTreeMap::new(),
-        })
-    });
+    let nodes = |kinds: &[&str], record: &str| Nodes {
+        nodes: Box::leak(
+            kinds
+                .iter()
+                .map(|kind| Node {
+                    id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#native")
+                        .expect("feature"),
+                    record: record.to_owned(),
+                    ordinal: 0,
+                    name: None,
+                    suppressed: None,
+                    below_end: false,
+                    flat_pattern: false,
+                    kind: NodeKind::Feature((*kind).to_owned()),
+                })
+                .collect(),
+        ),
+        ..Nodes::EMPTY
+    };
     let losses = retained_control_losses(
-        definitions.iter().map(|definition| (definition, None)),
+        nodes(&["Sweep", "Loft", "LoftSurface", "Sweep", "Revolve"], "any"),
         &std::collections::HashSet::new(),
     );
     assert_eq!(losses.len(), 3);
@@ -49,16 +62,14 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
         .starts_with("Retained 1 native Inventor surface loft"));
     // A surface loft the wrapper guard refused is charged elsewhere.
     let refused = std::collections::HashSet::from(["surface".to_owned()]);
-    assert!(retained_control_losses([(&definitions[2], Some("surface"))], &refused).is_empty());
+    assert!(retained_control_losses(nodes(&["LoftSurface"], "surface"), &refused).is_empty());
     assert_eq!(
-        retained_control_losses([(&definitions[2], Some("other"))], &refused).len(),
+        retained_control_losses(nodes(&["LoftSurface"], "other"), &refused).len(),
         1
     );
-    assert!(
-        retained_control_losses(std::iter::empty(), &std::collections::HashSet::new()).is_empty()
-    );
+    assert!(retained_control_losses(Nodes::EMPTY, &std::collections::HashSet::new()).is_empty());
     assert!(retained_control_losses(
-        definitions[4..].iter().map(|definition| (definition, None)),
+        nodes(&["Revolve"], "any"),
         &std::collections::HashSet::new()
     )
     .is_empty());

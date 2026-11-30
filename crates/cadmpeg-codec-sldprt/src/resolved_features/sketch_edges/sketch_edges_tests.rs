@@ -66,7 +66,6 @@ fn projected_sketch_nurbs_edge_projects() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let points = HashMap::from([
@@ -146,7 +145,6 @@ fn a_nurbs_edge_whose_carrier_misses_its_vertices_projects_as_its_chord() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let points = HashMap::from([
@@ -251,7 +249,6 @@ fn sketch_projection_projects_opaque_curve() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let points = HashMap::from([
@@ -352,7 +349,6 @@ fn closed_square_edge(
             vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(
@@ -430,7 +426,6 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let points = HashMap::from([
@@ -510,7 +505,6 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
             end_vertex.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     };
     let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
     let start_position = Point3::new(0.75, 0.0, 0.0);

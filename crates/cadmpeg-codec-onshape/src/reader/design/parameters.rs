@@ -14,6 +14,8 @@ use std::num::NonZeroI8;
 use serde_json::Value;
 
 use super::{expression, Sources};
+use crate::reader::expression::{Definition, SourceText};
+use crate::reader::parameter::{self, Kind, Parameter, Row};
 use crate::reader::{features, id};
 
 use cadmpeg_core::text::NonBlankString;
@@ -26,240 +28,190 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::features::parameters::{
-    DesignParameter as ModelParameter, ParameterValue as ModelValue,
-};
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
-/// The design parameter of each model parameter of `parameters`, in the
-/// scope `scope`, and the ids of those whose expression stays source text.
+/// The design parameter of each quantity of `parameters` and of the
+/// features, in the scope `scope`, and the ids of those whose expression
+/// stays source text.
 pub(super) fn project(
-    parameters: &[ModelParameter],
+    parameters: &[Parameter],
     scope: &ProductDefinitionId,
     sources: &Sources<'_>,
 ) -> (Vec<DesignParameter>, Vec<ParameterId>) {
-    let rows = quantity_rows(sources);
-    let assignments: Vec<ModelParameter> = sources
-        .values()
-        .filter_map(|source| {
-            if source.kind() != Some("assignVariable")
-                || super::super::suppression(source.record) != Ok(false)
-                || source.tag("mode").is_some_and(|mode| mode != "ASSIGNED")
-            {
-                return None;
-            }
-            let native = source
-                .record
-                .get("featureId")?
-                .as_str()
-                .and_then(NonBlankString::new)?;
-            let parameter_id = id("parameter", native.as_str());
-            if parameters
-                .iter()
-                .any(|parameter| parameter.id.as_str() == parameter_id)
-            {
-                return None;
-            }
-            let name = source.tag("name").and_then(NonBlankString::new)?;
-            let (key, kind) = match source.tag("variableType")? {
-                "LENGTH" => ("lengthValue", "length"),
-                "ANGLE" => ("angleValue", "angle"),
-                "NUMBER" => ("numberValue", "real"),
-                _ => return None,
-            };
-            let row = features::parameter(source.record, key).ok()?;
-            let expression = row.get("expression")?.as_str()?;
-            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "id": parameter_id, "ordinal": source.ordinal, "name": name.as_str(),
-                "owner": id("feature", native.as_str()),
-                "expression": expression, "dependencies": [], "properties": {"quantity_kind": kind}
-            }))
-            .ok()
-        })
+    let assignments: Vec<Parameter> = sources
+        .features
+        .iter()
+        .filter_map(|source| assignment(source, parameters))
         .collect();
     let (variables, barriers) = variables(sources, parameters, &assignments);
     let mut texts = Vec::new();
-    let all = || {
-        parameters
-            .iter()
-            .chain(sources.values().flat_map(|source| &source.parameters))
-            .chain(assignments.iter())
-    };
-    let mut lists = BTreeMap::new();
-    for parameter in all() {
-        if let Some(row) = rows.get(parameter.id.as_str()) {
-            lists
-                .entry(parameter.owner.as_ref())
-                .and_modify(|list| {
-                    if *list != Some(row.list) {
-                        *list = None;
-                    }
-                })
-                .or_insert(Some(row.list));
-        }
-    }
-    let projected = all()
+    let projected = parameters
+        .iter()
+        .chain(
+            sources
+                .features
+                .iter()
+                .flat_map(|source| &source.parameters),
+        )
+        .chain(&assignments)
         .map(|parameter| {
-            let property_value = |key: &str| {
-                parameter
-                    .properties
-                    .iter()
-                    .find(|(name, _)| name.as_str() == key)
-                    .map(|(_, value)| value.as_str())
-            };
-            let source = rows.get(parameter.id.as_str());
-            let row = source.map(|source| source.row);
-            let raw = row
-                .and_then(|row| row.get("expression"))
-                .and_then(Value::as_str)
-                .or_else(|| property_value("source_expression"));
-            let ordinal = source.map(|source| source.feature_index);
+            let feature = parameter.row.feature;
             let resolve = |name: &str| {
                 let bindings = variables.get(name)?;
-                let end =
-                    bindings.partition_point(|(at, _)| ordinal.is_none_or(|ordinal| *at < ordinal));
+                let end = bindings.partition_point(|(at, _)| *at < feature);
                 let (at, binding) = bindings.get(end.checked_sub(1)?)?;
                 if barriers
                     .iter()
-                    .any(|barrier| *at < *barrier && ordinal.is_none_or(|end| *barrier < end))
+                    .any(|barrier| at < barrier && *barrier < feature)
                 {
                     return None;
                 }
                 *binding
             };
-            let (kind, value) = match parameter.value.as_ref() {
-                Some(ModelValue::Length(length)) => (
-                    ValueKind::Quantity(Quantity::LENGTH),
-                    FiniteReal::new(length.get()).map(ParameterValue::Number),
-                ),
-                Some(ModelValue::Angle(angle)) => (
-                    ValueKind::Quantity(Quantity::ANGLE),
-                    FiniteReal::new(angle.get()).map(ParameterValue::Number),
-                ),
-                Some(ModelValue::Real(real)) => (
-                    ValueKind::Quantity(Quantity::REAL),
-                    Some(ParameterValue::Number(*real)),
-                ),
-                Some(ModelValue::Integer(integer)) => {
-                    (ValueKind::Integer, Some(ParameterValue::Integer(*integer)))
-                }
-                Some(ModelValue::Boolean(flag)) => {
-                    (ValueKind::Boolean, Some(ParameterValue::Boolean(*flag)))
-                }
-                Some(ModelValue::String(text)) => {
-                    (ValueKind::Text, Some(ParameterValue::Text(text.clone())))
-                }
-                None => (
-                    ValueKind::Quantity(match property_value("quantity_kind") {
-                        Some("length") => Quantity::LENGTH,
-                        Some("angle") => Quantity::ANGLE,
-                        _ => Quantity::REAL,
-                    }),
-                    None,
-                ),
-            };
-            let expected = match kind {
-                ValueKind::Quantity(Quantity::LENGTH) => Some(expression::Dimension::Length),
-                ValueKind::Quantity(Quantity::ANGLE) => Some(expression::Dimension::Angle),
-                ValueKind::Quantity(Quantity::REAL) => Some(expression::Dimension::Scalar),
-                _ => None,
-            };
-            let tree = expected
-                .and_then(|kind| neutral(raw.unwrap_or(&parameter.expression), kind, &resolve));
-            let unit = row
-                .and_then(|row| row.get("units"))
-                .and_then(Value::as_str)
-                .and_then(|unit| {
-                    expression::unit(unit).and_then(|(_, _, canonical)| symbol(canonical))
-                })
-                .and_then(unit)
-                .or_else(|| tree.as_ref().and_then(declared));
-            let definition = match tree {
-                Some(tree) => Expression::Neutral(Neutral(tree)),
-                None => {
-                    texts.push(parameter.id.clone());
-                    self::source(parameter, raw)
-                }
-            };
-            let value = match (expected, row) {
-                (Some(dimension), Some(row)) => expression::stored(row, dimension)
-                    .and_then(FiniteReal::new)
-                    .map(ParameterValue::Number),
-                _ => value,
-            };
-            let property = |key: &str| {
-                parameter
-                    .properties
-                    .iter()
-                    .find(|(name, _)| name.as_str() == key)
-                    .and_then(|(_, value)| NonBlankString::new(value.clone()))
-                    .map(|value| NativeOption::Text(Dimension::Literal(value)))
-            };
-            let option = |key: &'static str, name| property(key).map(|value| (name, value));
-            DesignParameter {
-                id: parameter.id.clone(),
-                scope: scope.clone(),
-                owner: parameter.owner.clone().map(ParameterOwner::Feature),
-                position: source
-                    .filter(|row| lists[&parameter.owner.as_ref()] == Some(row.list))
-                    .and_then(|row| u32::try_from(row.index).ok()),
-                name: NonBlankString::new(parameter.name.clone()),
-                unit: unit.filter(|unit| {
-                    matches!(
-                        (&kind, unit.0.first().map(|factor| factor.symbol)),
-                        (
-                            ValueKind::Quantity(Quantity::LENGTH),
-                            Some(
-                                UnitSymbol::Mm
-                                    | UnitSymbol::Cm
-                                    | UnitSymbol::M
-                                    | UnitSymbol::In
-                                    | UnitSymbol::Ft
-                            )
-                        ) | (
-                            ValueKind::Quantity(Quantity::ANGLE),
-                            Some(UnitSymbol::Rad | UnitSymbol::Deg)
-                        )
-                    )
-                }),
-                kind,
-                definition: ParameterDefinition::Expression(definition),
-                value,
-                display: None,
-                tolerance: None,
-                comment: ordinal
-                    .and_then(|ordinal| {
-                        sources.values().find(|source| {
-                            source.ordinal == ordinal && source.kind() == Some("assignVariable")
-                        })
-                    })
-                    .and_then(|source| source.tag("description"))
-                    .map(str::to_owned),
-                native_options: option(
-                    "source_kind",
-                    cadmpeg_ir::codec_name!("onshape:source_kind"),
-                )
-                .into_iter()
-                .collect(),
-                source_settings: option(
-                    "display_unit",
-                    cadmpeg_ir::codec_name!("onshape:display_unit"),
-                )
-                .into_iter()
-                .chain(raw.and_then(NonBlankString::new).map(|raw| {
-                    (
-                        cadmpeg_ir::codec_name!("onshape:source_expression"),
-                        NativeOption::Text(Dimension::Literal(raw)),
-                    )
-                }))
-                .collect(),
-                native_ref: parameter.native_ref.clone(),
+            let projected = project_one(parameter, scope, &resolve);
+            if matches!(
+                projected.definition,
+                ParameterDefinition::Expression(Expression::Source { .. })
+            ) {
+                texts.push(projected.id.clone());
             }
+            projected
         })
         .collect();
     (projected, texts)
+}
+
+/// The variable an assignment states whose value the reader does not admit.
+fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Parameter> {
+    if source.kind() != Some("assignVariable")
+        || super::super::suppression(source.record) != Ok(false)
+        || source.tag("mode").is_some_and(|mode| mode != "ASSIGNED")
+    {
+        return None;
+    }
+    let native = source
+        .record
+        .get("featureId")?
+        .as_str()
+        .filter(|native| !native.trim().is_empty())?;
+    let id = parameter::mint(native).ok()?;
+    if parameters.iter().any(|parameter| parameter.id == id) {
+        return None;
+    }
+    let name = source.tag("name").filter(|name| !name.trim().is_empty())?;
+    let (key, dimension) = match source.tag("variableType")? {
+        "LENGTH" => ("lengthValue", expression::Dimension::Length),
+        "ANGLE" => ("angleValue", expression::Dimension::Angle),
+        "NUMBER" => ("numberValue", expression::Dimension::Scalar),
+        _ => return None,
+    };
+    let row = features::parameter(source.record, key).ok()?;
+    Some(Parameter {
+        id,
+        owner: Some(parameter::owner(native).ok()?),
+        ordinal: source.ordinal,
+        name: name.to_owned(),
+        dimension,
+        value: None,
+        definition: Definition {
+            expression: row.get("expression")?.as_str()?.to_owned(),
+            dependencies: Vec::new(),
+            text: SourceText::Untranslated,
+        },
+        kind: Kind::Variable {
+            display_unit: None,
+            description: source.tag("description").map(str::to_owned),
+        },
+        row: Row::new(row, dimension, source.ordinal, source.ordinal),
+    })
+}
+
+/// The design parameter of `parameter`, whose expression names variables that
+/// `resolve` gives.
+fn project_one<'a>(
+    parameter: &Parameter,
+    scope: &ProductDefinitionId,
+    resolve: &impl Fn(&str) -> Option<Variable<'a>>,
+) -> DesignParameter {
+    let row = &parameter.row;
+    let stated = row.expression.as_deref();
+    let text = stated.unwrap_or(&parameter.definition.expression);
+    let tree = neutral(text, parameter.dimension, resolve);
+    let unit = row
+        .units
+        .as_deref()
+        .and_then(expression::unit)
+        .and_then(|(_, _, canonical)| symbol(canonical))
+        .and_then(unit)
+        .or_else(|| tree.as_ref().and_then(declared));
+    let (quantity, units): (_, &[UnitSymbol]) = match parameter.dimension {
+        expression::Dimension::Length => (
+            Quantity::LENGTH,
+            &[
+                UnitSymbol::Mm,
+                UnitSymbol::Cm,
+                UnitSymbol::M,
+                UnitSymbol::In,
+                UnitSymbol::Ft,
+            ],
+        ),
+        expression::Dimension::Angle => (Quantity::ANGLE, &[UnitSymbol::Rad, UnitSymbol::Deg]),
+        expression::Dimension::Scalar => (Quantity::REAL, &[]),
+    };
+    let option = |value: &str| {
+        NonBlankString::new(value).map(|value| NativeOption::Text(Dimension::Literal(value)))
+    };
+    let (role, display_unit, comment) = match &parameter.kind {
+        Kind::Variable {
+            display_unit,
+            description,
+        } => (None, display_unit.as_deref(), description.clone()),
+        Kind::Quantity(role) => (Some(*role), None, None),
+        Kind::SketchDimension => (None, None, None),
+    };
+    DesignParameter {
+        id: parameter.id.clone(),
+        scope: scope.clone(),
+        owner: parameter.owner.clone().map(ParameterOwner::Feature),
+        position: u32::try_from(row.index).ok(),
+        name: NonBlankString::new(parameter.name.clone()),
+        unit: unit.filter(|unit| {
+            unit.0
+                .first()
+                .is_some_and(|factor| units.contains(&factor.symbol))
+        }),
+        kind: ValueKind::Quantity(quantity),
+        definition: ParameterDefinition::Expression(match tree {
+            Some(tree) => Expression::Neutral(Neutral(tree)),
+            None => source(parameter, text),
+        }),
+        value: row
+            .value
+            .and_then(FiniteReal::new)
+            .map(ParameterValue::Number),
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment,
+        native_options: role
+            .and_then(option)
+            .map(|role| (cadmpeg_ir::codec_name!("onshape:source_kind"), role))
+            .into_iter()
+            .collect(),
+        source_settings: display_unit
+            .and_then(option)
+            .map(|unit| (cadmpeg_ir::codec_name!("onshape:display_unit"), unit))
+            .into_iter()
+            .chain(
+                stated
+                    .and_then(option)
+                    .map(|text| (cadmpeg_ir::codec_name!("onshape:source_expression"), text)),
+            )
+            .collect(),
+        native_ref: None,
+    }
 }
 
 type Variable<'a> = (&'a ParameterId, expression::Dimension);
@@ -267,10 +219,10 @@ type Bindings<'a> = BTreeMap<&'a str, Vec<(usize, Option<Variable<'a>>)>>;
 
 fn variables<'a>(
     sources: &'a Sources<'_>,
-    parameters: &'a [ModelParameter],
-    assignments: &'a [ModelParameter],
+    parameters: &'a [Parameter],
+    assignments: &'a [Parameter],
 ) -> (Bindings<'a>, Vec<usize>) {
-    let by_id: BTreeMap<&str, &ModelParameter> = parameters
+    let by_id: BTreeMap<&str, &Parameter> = parameters
         .iter()
         .filter(|parameter| parameter.owner.is_none())
         .chain(assignments)
@@ -278,140 +230,32 @@ fn variables<'a>(
         .collect();
     let mut bindings = Bindings::new();
     let mut barriers = Vec::new();
-    for source in sources
-        .values()
+    let records = sources
+        .features
+        .iter()
         .filter(|source| source.kind() == Some("assignVariable"))
-    {
-        if super::super::suppression(source.record) != Ok(false) {
+        .map(|source| (source.ordinal, source.record))
+        .chain(sources.unidentified.iter().copied());
+    for (ordinal, record) in records {
+        if super::super::suppression(record) != Ok(false) {
             continue;
         }
-        let Some(name) = source.tag("name").filter(|name| !name.trim().is_empty()) else {
-            barriers.push(source.ordinal);
+        let Some(name) = features::value(record, "name").filter(|name| !name.trim().is_empty())
+        else {
+            barriers.push(ordinal);
             continue;
         };
-        let binding = source
-            .record
+        let binding = record
             .get("featureId")
             .and_then(Value::as_str)
             .and_then(|feature| by_id.get(id("parameter", feature).as_str()))
-            .and_then(|parameter| {
-                let dimension = match source.tag("variableType") {
-                    Some("LENGTH") => expression::Dimension::Length,
-                    Some("ANGLE") => expression::Dimension::Angle,
-                    Some("NUMBER") => expression::Dimension::Scalar,
-                    _ => return None,
-                };
-                Some((&parameter.id, dimension))
-            });
-        bindings
-            .entry(name)
-            .or_default()
-            .push((source.ordinal, binding));
+            .map(|parameter| (&parameter.id, parameter.dimension));
+        bindings.entry(name).or_default().push((ordinal, binding));
     }
     for bindings in bindings.values_mut() {
         bindings.sort_unstable_by_key(|(ordinal, _)| *ordinal);
     }
     (bindings, barriers)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ParameterList {
-    Variables,
-    FeatureParameters(usize),
-    SketchConstraints(usize),
-}
-
-struct QuantityRow<'a> {
-    row: &'a Value,
-    feature_index: usize,
-    list: ParameterList,
-    index: usize,
-}
-
-fn quantity_rows<'a>(sources: &Sources<'a>) -> BTreeMap<String, QuantityRow<'a>> {
-    let mut result = BTreeMap::new();
-    for source in sources.values() {
-        let row = source.record;
-        let Some(feature) = row.get("featureId").and_then(Value::as_str) else {
-            continue;
-        };
-        for (index, parameter) in row
-            .get("parameters")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let Some(key) = parameter.get("parameterId").and_then(Value::as_str) else {
-                continue;
-            };
-            result.insert(
-                id("parameter", &format!("{feature}/{key}")),
-                QuantityRow {
-                    row: parameter,
-                    feature_index: source.ordinal,
-                    list: ParameterList::FeatureParameters(source.ordinal),
-                    index,
-                },
-            );
-        }
-        if source.kind() == Some("assignVariable") {
-            let key = match source.tag("variableType") {
-                Some("LENGTH") => "lengthValue",
-                Some("ANGLE") => "angleValue",
-                Some("NUMBER") => "numberValue",
-                _ => continue,
-            };
-            if let Ok(parameter) = features::parameter(row, key) {
-                result.insert(
-                    id("parameter", feature),
-                    QuantityRow {
-                        row: parameter,
-                        feature_index: source.ordinal,
-                        list: ParameterList::Variables,
-                        index: source.ordinal,
-                    },
-                );
-            }
-        }
-        if source.kind() == Some("newSketch") {
-            for (index, constraint) in row
-                .get("constraints")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                let Some(name) = constraint.get("entityId").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Some(key) = constraint.get("constraintType").and_then(Value::as_str) else {
-                    continue;
-                };
-                let parameter = match key {
-                    "LENGTH" => features::parameter(constraint, "length"),
-                    "DIAMETER" => features::parameter(constraint, "length")
-                        .or_else(|_| features::parameter(constraint, "diameter")),
-                    "DISTANCE" => features::parameter(constraint, "distance"),
-                    "RADIUS" => features::parameter(constraint, "radius"),
-                    "ANGLE" => features::parameter(constraint, "angle"),
-                    _ => continue,
-                };
-                if let Ok(parameter) = parameter {
-                    result.insert(
-                        id("parameter", &format!("{feature}/{name}")),
-                        QuantityRow {
-                            row: parameter,
-                            feature_index: source.ordinal,
-                            list: ParameterList::SketchConstraints(source.ordinal),
-                            index,
-                        },
-                    );
-                }
-            }
-        }
-    }
-    result
 }
 
 fn symbol(unit: &str) -> Option<UnitSymbol> {
@@ -457,13 +301,11 @@ fn declared(tree: &Node<ParameterRef>) -> Option<Unit> {
         .then(|| (*first).clone())
 }
 
-/// The source text of `parameter`, with each variable it reads a
+/// The source text `text` of `parameter`, with each variable it reads a
 /// reference.
-fn source(parameter: &ModelParameter, raw: Option<&str>) -> Expression {
-    let mut tokens = vec![ExpressionToken::Text(
-        raw.unwrap_or(&parameter.expression).to_owned(),
-    )];
-    tokens.extend(parameter.dependencies.iter().map(|id| {
+fn source(parameter: &Parameter, text: &str) -> Expression {
+    let mut tokens = vec![ExpressionToken::Text(text.to_owned())];
+    tokens.extend(parameter.definition.dependencies.iter().map(|id| {
         ExpressionToken::Reference(ParameterRef {
             target: RefTarget::Parameter(id.clone()),
             through: None,

@@ -628,6 +628,7 @@ fn decode_e5_stream_transfers_reference_closed_torus_topology() {
         result.ir().geometry.procedural_curves[0].definition(),
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
             family: cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric { .. },
+            ..
         }
     ));
     assert!(result

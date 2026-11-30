@@ -992,7 +992,6 @@ fn mixed_current_and_generated_edges_remain_native() {
                 .expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
 
     assert_eq!(
@@ -1285,17 +1284,15 @@ fn geometry_signal_excludes_opaque_carriers() {
         id: surface_id.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: CurveId::mint("test:model:entity#curve".to_string()).expect("identity grammar"),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
 
-    assert!(!has_transferred_geometry(&ir));
+    assert!(!has_transferred_geometry(&ir, &[]));
 
     let _attached = ir.geometry.add_procedural_surface(
         &surface_id,
@@ -1304,11 +1301,8 @@ fn geometry_signal_excludes_opaque_carriers() {
                 .expect("identity grammar"),
             ProceduralSurfaceDefinition::Exact(
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges: [[0.0, 1.0], [0.0, 1.0]],
-                        extension: 0,
-                        cache: None,
-                    },
+                    Some([[0.0, 1.0], [0.0, 1.0]]),
+                    None,
                 )
                 .expect("finite ordered exact-spline fixture ranges"),
             ),
@@ -1316,7 +1310,7 @@ fn geometry_signal_excludes_opaque_carriers() {
         ),
     );
 
-    assert!(has_transferred_geometry(&ir));
+    assert!(has_transferred_geometry(&ir, &[]));
 }
 
 #[test]

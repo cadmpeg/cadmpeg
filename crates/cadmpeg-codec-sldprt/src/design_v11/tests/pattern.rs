@@ -1,45 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::f64::consts::{PI, TAU};
-
-use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ops::body::{PatternInstances, PatternSeeds};
-use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed, PatternTransform};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, Spacing};
+use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveAngle;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{assert_no_design_findings, part_with_history, timeline_feature, typed_timeline};
-use crate::native::SldprtNative;
+use super::{
+    assert_no_design_findings, feature_named, objects, part_with_history, timeline_feature,
+    typed_timeline_with,
+};
+use crate::carchive::PatternSeeds as SeedList;
+use crate::loss::SldprtLossCode;
+use crate::resolved_features::axes::TypedRun;
+use crate::resolved_features::patterns::PatternOperands;
+use crate::resolved_features::walked_patterns::WalkedPatterns;
 
-/// A part whose history holds `Sketch1` and `CirPattern1`, whose decoded
-/// record repeats `Sketch1` six times about the axis through (0, 5, 0) mm
-/// along +Z over `angle`.
-fn part(angle: f64) -> (CadIr, SldprtNative, FeatureId) {
-    let keywords = br#"<Keywords Name="Spin">
-        <Feature Name="Front" id="2"/>
-        <Feature Name="Top" id="3"/>
-        <Feature Name="Right" id="4"/>
-        <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
-        <Sketch Name="Sketch1" Type="ProfileFeature" id="8"/>
-        <Feature Name="CirPattern1" Type="CirPattern" id="30"/>
-    </Keywords>"#;
-    let mut ir = part_with_history(
-        keywords,
+/// What the objects of a pattern store, besides what its record states.
+#[derive(Default)]
+struct Stored<'a> {
+    operands: PatternOperands<'a>,
+    /// The names of its seed list.
+    seeds: Vec<Option<&'a str>>,
+    /// The tail of its axis: a value, a point in metres and a direction.
+    axis: Option<[f64; 7]>,
+}
+
+/// The pattern of a part whose sketch `Sketch1` precedes it, with the
+/// feature of the sketch, the pattern's parameters and its losses.
+fn pattern(
+    class: &str,
+    dimensions: &[(&str, &str)],
+    stored: Stored<'_>,
+    check: impl FnOnce(&Pattern, &FeatureId, &dyn Fn(&str) -> ParameterId, bool),
+) {
+    let dimensions = dimensions
+        .iter()
+        .map(|(name, text)| [r#"<Dimension Name=""#, name, r#"">"#, text, "</Dimension>"].concat())
+        .collect::<String>();
+    let history = [
+        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/><Feature Name="Pattern1" id="30">"#,
+        &dimensions,
+        "</Feature></Keywords>",
+    ]
+    .concat();
+    let ir = part_with_history(
+        history.as_bytes(),
         &[
-            ("moRefPlane_c", "Front", 2),
-            ("moRefPlane_c", "Top", 3),
-            ("moRefPlane_c", "Right", 4),
-            ("moOriginProfileFeature_c", "Origin", 106),
             ("moProfileFeature_c", "Sketch1", 8),
-            ("moCirPattern_c", "CirPattern1", 30),
+            (class, "Pattern1", 30),
         ],
     );
     let native = crate::test_support::native::load_under(
@@ -48,111 +65,344 @@ fn part(angle: f64) -> (CadIr, SldprtNative, FeatureId) {
         ir.tolerances.linear,
     )
     .unwrap();
-    let id = |name: &str| {
-        ir.model
-            .features
+    let list = SeedList {
+        at: 40,
+        pattern: Some("Pattern1".into()),
+        seeds: stored
+            .seeds
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap()
-            .id
-            .clone()
+            .map(|seed| seed.map(str::to_owned))
+            .collect(),
+        parameters: Vec::new(),
+        axis: stored.axis.map(|tail| (tail, 0)),
+        other_sources: false,
     };
-    let (seed, pattern) = (id("Sketch1"), id("CirPattern1"));
-    let definition =
-        FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Pattern {
-            seeds: vec![PatternSeed::Feature(seed.clone())],
-            pattern: PatternKind::new(PatternTransform::Circular {
-                axis_origin: FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap(),
-                axis_dir: FeatureDirection3::new(Vector3::new(0.0, 0.0, 2.0)).unwrap(),
-                angle: PositiveAngle::try_from(angle).unwrap(),
-                count: 6,
-            })
-            .unwrap(),
-        });
-    let feature = ir
-        .model
-        .features
-        .iter_mut()
-        .find(|feature| feature.id == pattern)
-        .unwrap();
-    feature
-        .evaluation
-        .edit(|current, _| *current = definition.clone());
-    (ir, native, seed)
+    let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.patterns = &walked;
+    let record = &native.feature_histories[0].features[1];
+    objects.patterns.insert(record.id.clone(), stored.operands);
+    let (timeline, entries, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Pattern1");
+    let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+        panic!("expected pattern")
+    };
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(typed.operations.iter().any(|note| note.code
+        == SldprtLossCode::DesignOperandUnread.kind()
+        && note.message.contains(feature.id.as_str())));
+    let assumed = typed
+        .operations
+        .iter()
+        .any(|note| note.code == SldprtLossCode::DesignPatternAngleAssumed.kind());
+    let parameter = |name: &str| entries.owned(&feature.id, name).unwrap().clone();
+    let sketch = &timeline_feature(&timeline, "Sketch1").id;
+    check(pattern, sketch, &parameter, assumed);
+}
+
+fn seeds(pattern: &Pattern) -> &OrderedSelection {
+    let PatternSeeds::Features { features, .. } = &pattern.seeds else {
+        panic!("the pattern repeats features");
+    };
+    features
+}
+
+fn reference_unread<K: ConstructionKind>(construction: &Construction<K>) -> bool {
+    matches!(&construction.inputs[..], [input]
+        if matches!(&input.reference, Some(InputReference::Picks(selection))
+            if selection.picks == Picks::Unread))
+}
+
+const AXIS: [f64; 7] = [0.0, 0.0, 0.005, 0.0, 0.0, 0.0, 1.0];
+
+#[test]
+fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
+    let stored = Stored {
+        seeds: vec![Some("Sketch1")],
+        axis: Some(AXIS),
+        ..Stored::default()
+    };
+    let dimensions = [("D1", "6"), ("D3", "360°")];
+    pattern(
+        "moCirPattern_c",
+        &dimensions,
+        stored,
+        |pattern, sketch, parameter, assumed| {
+            let Picks::Named(picks) = &seeds(pattern).picks else {
+                panic!("the seeds are named");
+            };
+            assert!(matches!(picks.as_slice(),
+            [pick] if pick.target == PickTarget::FeatureResult(sketch.clone())));
+            let PatternLayout::Circular(layout) = &pattern.layout else {
+                panic!("the layout is circular");
+            };
+            assert_eq!(
+                layout.axis.resolved,
+                Some(AxisValue {
+                    origin: FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap(),
+                    direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+                })
+            );
+            assert!(reference_unread(&layout.axis));
+            assert_eq!(
+                layout.angular.spacing,
+                Spacing::Fit {
+                    count: Some(Dimension::Parameter(parameter("D1")))
+                }
+            );
+            assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
+            assert!(!assumed);
+        },
+    );
 }
 
 #[test]
-fn a_full_turn_circular_pattern_of_features_fits_its_count_in_the_turn() {
-    let (mut ir, native, seed) = part(TAU);
-    let (timeline, entries, typed) = typed_timeline(&ir, &native);
-    let FeatureOperation::Pattern(pattern) = &timeline_feature(&timeline, "CirPattern1")
-        .definition
-        .operation
+fn an_angle_d2_that_is_no_full_turn_is_read_as_the_angle_between_neighbours() {
+    for (name, neighbours) in [("D2", true), ("D3", false)] {
+        let dimensions = [("D1", "3"), (name, "45°")];
+        pattern(
+            "moCirPattern_c",
+            &dimensions,
+            Stored::default(),
+            |pattern, _, parameter, assumed| {
+                let PatternLayout::Circular(layout) = &pattern.layout else {
+                    panic!("the layout is circular");
+                };
+                assert_eq!(
+                    layout.angular.spacing,
+                    Spacing::Pitch {
+                        count: Some(Dimension::Parameter(parameter("D1"))),
+                        pitch: neighbours.then(|| Dimension::Parameter(parameter(name))),
+                    }
+                );
+                assert_eq!(assumed, neighbours);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unread() {
+    let stored = Stored::default();
+    pattern("moCirPattern_c", &[], stored, |pattern, _, _, assumed| {
+        assert_eq!(seeds(pattern).picks, Picks::Unread);
+        let PatternLayout::Circular(layout) = &pattern.layout else {
+            panic!("the layout is circular");
+        };
+        assert!(reference_unread(&layout.axis));
+        assert_eq!(layout.axis.resolved, None);
+        assert_eq!(
+            layout.angular.spacing,
+            Spacing::Pitch {
+                count: None,
+                pitch: None
+            }
+        );
+        assert!(!assumed);
+    });
+}
+
+fn x() -> UnitVector3 {
+    UnitVector3::X_AXIS
+}
+
+fn runs(pattern: &Pattern) -> [Option<&LinearRun>; 2] {
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("the layout is linear");
+    };
+    [Some(&layout.first), layout.second.as_ref()]
+}
+
+fn pitch(
+    parameter: &dyn Fn(&str) -> ParameterId,
+    count: &str,
+    pitch: &str,
+) -> Spacing<cadmpeg_ir::scalar::Length> {
+    Spacing::Pitch {
+        count: Some(Dimension::Parameter(parameter(count))),
+        pitch: Some(Dimension::Parameter(parameter(pitch))),
+    }
+}
+
+#[test]
+fn the_dimensions_of_a_linear_pattern_hold_its_two_runs() {
+    let stored = Stored {
+        operands: PatternOperands {
+            directions: vec![x()],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    let dimensions = [("D1", "3"), ("D2", "4"), ("D3", "10"), ("D4", "20")];
+    pattern(
+        "moLPattern_c",
+        &dimensions,
+        stored,
+        |pattern, _, parameter, _| {
+            let [Some(first), Some(second)] = runs(pattern) else {
+                panic!("the layout has two runs");
+            };
+            assert_eq!(first.run.spacing, pitch(parameter, "D1", "D3"));
+            assert_eq!(
+                first.direction.resolved.map(Vector3::from),
+                Some(Vector3::new(1.0, 0.0, 0.0))
+            );
+            assert_eq!(second.run.spacing, pitch(parameter, "D2", "D4"));
+            assert!(reference_unread(&second.direction));
+            assert_eq!(second.direction.resolved, None);
+        },
+    );
+}
+
+#[test]
+fn the_typed_dimension_objects_name_the_run_of_a_linear_pattern() {
+    let stored = Stored {
+        operands: PatternOperands {
+            run: Some(TypedRun {
+                count: ("e", 5),
+                spacing: ("z", PositiveLength::new(8.0).unwrap()),
+            }),
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    let dimensions = [("e", "5"), ("z", "8")];
+    pattern(
+        "moLPattern_c",
+        &dimensions,
+        stored,
+        |pattern, _, parameter, _| {
+            let [Some(first), None] = runs(pattern) else {
+                panic!("the layout has one run");
+            };
+            assert_eq!(first.run.spacing, pitch(parameter, "e", "z"));
+        },
+    );
+}
+
+#[test]
+fn the_seed_list_keeps_an_entry_that_names_no_earlier_feature() {
+    let stored = Stored {
+        seeds: vec![Some("Sketch1"), None],
+        ..Stored::default()
+    };
+    let dimensions = [("D1", "3"), ("D3", "10")];
+    pattern(
+        "moLPattern_c",
+        &dimensions,
+        stored,
+        |pattern, sketch, _, _| {
+            let Picks::Named(picks) = &seeds(pattern).picks else {
+                panic!("the seeds are named");
+            };
+            let [seed, native] = picks.as_slice() else {
+                panic!("the list has two entries");
+            };
+            assert_eq!(seed.target, PickTarget::FeatureResult(sketch.clone()));
+            assert_eq!(native.target, PickTarget::Native { within: None });
+            assert!(native.native.is_some());
+        },
+    );
+}
+
+#[test]
+fn the_frame_of_a_mirror_is_its_plane() {
+    let stored = Stored {
+        operands: PatternOperands {
+            planes: vec![(
+                Point3::new(1.0, 2.0, 3.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )],
+            ..PatternOperands::default()
+        },
+        ..Stored::default()
+    };
+    pattern("moMirrorPattern_c", &[], stored, |pattern, _, _, _| {
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("the layout is a mirror");
+        };
+        assert!(reference_unread(&layout.plane));
+        let plane = layout.plane.resolved.as_ref().unwrap();
+        assert_eq!(plane.origin.get(), Point3::new(1.0, 2.0, 3.0));
+        assert_eq!(Vector3::from(plane.normal), Vector3::new(0.0, 1.0, 0.0));
+        assert_eq!(Vector3::from(plane.x_axis), Vector3::new(1.0, 0.0, 0.0));
+    });
+}
+
+#[test]
+fn a_mirror_of_bodies_with_no_objects_keeps_its_operands_unread() {
+    pattern(
+        "moMirrorSolid_c",
+        &[],
+        Stored::default(),
+        |pattern, _, _, _| {
+            let PatternSeeds::Bodies { bodies, join } = &pattern.seeds else {
+                panic!("the mirror repeats bodies");
+            };
+            assert_eq!(bodies.picks, Picks::Unread);
+            assert_eq!(*join, None);
+            let PatternLayout::Mirror(layout) = &pattern.layout else {
+                panic!("the layout is a mirror");
+            };
+            assert!(reference_unread(&layout.plane));
+            assert_eq!(layout.plane.resolved, None);
+        },
+    );
+}
+
+#[test]
+fn the_path_of_a_curve_pattern_that_its_objects_do_not_name_is_unread() {
+    let dimensions = [("D1", "16"), ("D3", "20")];
+    pattern(
+        "moCurvePattern_c",
+        &dimensions,
+        Stored::default(),
+        |pattern, _, parameter, _| {
+            let PatternLayout::Path { path, run, .. } = &pattern.layout else {
+                panic!("the layout follows a path");
+            };
+            assert_eq!(path.picks, Picks::Unread);
+            assert_eq!(run.spacing, pitch(parameter, "D1", "D3"));
+        },
+    );
+}
+
+#[test]
+fn the_count_of_a_pattern_is_an_integer_parameter() {
+    let ir = part_with_history(
+        "<Keywords Name=\"Part\"><Sketch Name=\"Sketch1\" id=\"8\"/>\
+         <Feature Name=\"Pattern1\" id=\"30\"><Dimension Name=\"D1\">6</Dimension>\
+         <Dimension Name=\"D3\">360°</Dimension></Feature></Keywords>"
+            .as_bytes(),
+        &[
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moCirPattern_c", "Pattern1", 30),
+        ],
+    );
+    let FeatureOperation::Pattern(pattern) = &feature_named(&ir, "Pattern1").definition.operation
     else {
-        panic!("the pattern is typed");
+        panic!("expected pattern")
     };
-    let PatternSeeds::Features { features, method } = &pattern.seeds else {
-        panic!("the pattern repeats features");
-    };
-    assert_eq!(*method, None);
-    let Picks::Named(picks) = &features.picks else {
-        panic!("the seeds are named");
-    };
-    assert!(matches!(picks.as_slice(),
-        [pick] if pick.target == PickTarget::FeatureResult(seed.clone())));
     let PatternLayout::Circular(layout) = &pattern.layout else {
         panic!("the layout is circular");
     };
-    assert_eq!(
-        layout.axis.resolved,
-        Some(AxisValue {
-            origin: FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap(),
-            direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        })
-    );
-    assert_eq!(
-        layout.angular.spacing,
-        Spacing::Fit {
-            count: Some(Dimension::Literal(6))
-        }
-    );
-    assert_eq!(layout.radial, None);
-    assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
-    let definition = ir.design.scopes[0].definition.clone();
-    let (parameters, _, _) = entries.parameters(
-        &definition,
-        &super::super::parameters::Readings {
-            decoded: super::super::parameters::Decoded::new(
-                &ir.model.parameters,
-                &[],
-                &crate::resolved_features::assembly::ConfigurationMaps::new(),
-            ),
-            length_unit: Some(cadmpeg_ir::design::units::UnitSymbol::Mm),
-            length_places: None,
-            bound: typed.bound,
-            measured: typed.measured,
-            driven: typed.references,
-            manager: std::collections::HashMap::new(),
-            confirmed: std::collections::HashSet::new(),
-        },
-    );
-    ir.design.features = timeline.features;
-    ir.design.parameters = parameters;
-    ir.design.sketches = typed.sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
-    ir.design.sketch_entities = typed.sketches.entities;
-    ir.design.sketch_constraints = typed.sketches.constraints;
+    let Spacing::Fit {
+        count: Some(Dimension::Parameter(count)),
+    } = &layout.angular.spacing
+    else {
+        panic!("the count fits the turn");
+    };
+    let parameter = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == count)
+        .unwrap();
+    assert_eq!(parameter.kind, ValueKind::Integer);
+    assert_eq!(parameter.value, Some(ParameterValue::Integer(6)));
     assert_no_design_findings(&ir);
-}
-
-#[test]
-fn a_partial_turn_circular_pattern_stays_unresolved() {
-    let (ir, native, _) = part(PI);
-    let (timeline, _, _) = typed_timeline(&ir, &native);
-    assert_eq!(
-        timeline_feature(&timeline, "CirPattern1")
-            .definition
-            .operation,
-        FeatureOperation::unresolved(OperationFamily::Pattern)
-    );
 }

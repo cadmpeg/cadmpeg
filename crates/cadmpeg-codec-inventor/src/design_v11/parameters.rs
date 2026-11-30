@@ -71,6 +71,7 @@ pub(super) fn project(
             value,
             display: None,
             tolerance: None,
+            decimals: None,
             comment: None,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),

@@ -8,6 +8,7 @@ use cadmpeg_ir::features::operation_settings::BooleanOp;
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::operation::{Extent, ExtrudeOrigin, Operation, PlaneSource, PlaneTarget, Termination};
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
     resolve_direction, resolve_property, ExtrusionSideSlots, PmDcFeature, PmDcFeatureEnumFamily,
@@ -33,49 +34,26 @@ pub(super) fn project(
     >,
 > {
     let projected = super::project_extrusion(ctx, source, label, index);
-    match &projected {
-        Some(Ok((feature, _))) if has_native_profile(feature.evaluation.definition()) => {
+    if projected.is_none() {
+        losses.push(operand_loss());
+    }
+    let operations = index.operations.borrow();
+    if let (Some(Ok(_)), Some(operation)) = (&projected, operations.get(&source.id())) {
+        if operation.has_native_section() {
             losses.push(profile_loss());
         }
-        None => losses.push(operand_loss()),
-        _ => {}
-    }
-    if let Some(Ok((feature, _))) = &projected {
-        for _ in 0..native_face_targets(feature.evaluation.definition()) {
+        for _ in 0..stored_face_targets(operation) {
             losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
                 "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
             ));
         }
-        for _ in 0..native_selected_face_targets(feature.evaluation.definition()) {
+        for _ in 0..selected_face_targets(operation) {
             losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
                 "Extrusion target retains its parametric surface record as a native face selection; the stored parameters do not identify the body face.",
             ));
         }
     }
     projected
-}
-
-pub(super) fn native_selected_face_targets(
-    definition: &cadmpeg_ir::features::FeatureDefinition,
-) -> usize {
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { extent, .. }) = definition else {
-        return 0;
-    };
-    let is_native = |side: &cadmpeg_ir::features::extents::ExtrudeSide| {
-        usize::from(matches!(
-            side.termination,
-            LinearTermination::ToFace {
-                face: FaceSelection::Native(_),
-                ..
-            }
-        ))
-    };
-    match extent {
-        ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => is_native(side),
-        ExtrudeExtent::TwoSided { first, second } => is_native(first) + is_native(second),
-    }
 }
 
 pub(super) fn project_surface(
@@ -94,11 +72,12 @@ pub(super) fn project_surface(
     >,
 > {
     let projected = super::project_surface_extrusion(ctx, source, label, index);
-    if let Some(Ok((feature, _))) = &projected {
+    let operations = index.operations.borrow();
+    if let (Some(Ok(_)), Some(operation)) = (&projected, operations.get(&source.id())) {
         losses.push(crate::loss::InventorLossCode::FeatureExtrusionProfileNative.note(
             "Surface extrusion retains its boundary-patch profile selection; the selected curves have no resolved neutral profile.",
         ));
-        for _ in 0..native_face_targets(feature.evaluation.definition()) {
+        for _ in 0..stored_face_targets(operation) {
             losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
                 "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
             ));
@@ -120,32 +99,41 @@ pub(super) fn project_surface(
     projected
 }
 
-pub(super) fn native_face_targets(definition: &cadmpeg_ir::features::FeatureDefinition) -> usize {
-    use cadmpeg_ir::features::extents::PlaneTargetSource;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let FeatureDefinition::Operation(FeatureOperation::Extrude { start, extent, .. }) = definition
-    else {
-        return 0;
+/// The terminations of an extrusion record.
+fn terminations(operation: &Operation) -> Vec<&Termination> {
+    let Operation::Extrude { extent, .. } = operation else {
+        return Vec::new();
     };
-    let is_face = |side: &cadmpeg_ir::features::extents::ExtrudeSide| {
-        usize::from(matches!(
-            side.termination,
-            LinearTermination::ToPlane {
-                source: Some(PlaneTargetSource::FaceSurface),
-                ..
-            }
-        ))
-    };
-    usize::from(matches!(
-        start,
-        ExtrudeStart::FromPlane {
-            source: Some(PlaneTargetSource::FaceSurface),
-            ..
-        }
-    )) + match extent {
-        ExtrudeExtent::OneSided { side } | ExtrudeExtent::Symmetric { side } => is_face(side),
-        ExtrudeExtent::TwoSided { first, second } => is_face(first) + is_face(second),
+    match extent.as_ref() {
+        Extent::One(side) | Extent::Symmetric(side) => vec![&side.termination],
+        Extent::Two { first, second } => vec![&first.termination, &second.termination],
     }
+}
+
+/// The start and end planes that the record reads from a stored planar face.
+fn stored_face_targets(operation: &Operation) -> usize {
+    let is_face =
+        |target: &PlaneTarget| usize::from(matches!(target.source, PlaneSource::FaceSurface));
+    let start = match operation {
+        Operation::Extrude {
+            origin: ExtrudeOrigin::Plane(target),
+            ..
+        } => is_face(target),
+        _ => 0,
+    };
+    let ends = terminations(operation).into_iter().map(|end| match end {
+        Termination::ToPlane(target) => is_face(target),
+        _ => 0,
+    });
+    start + ends.sum::<usize>()
+}
+
+/// The ends of the record that select a face by its parametric surface.
+fn selected_face_targets(operation: &Operation) -> usize {
+    terminations(operation)
+        .into_iter()
+        .filter(|end| matches!(end, Termination::ToFace { .. }))
+        .count()
 }
 
 /// The body kind that an extrusion produces.
@@ -504,20 +492,6 @@ pub(super) fn native_direction_controls(
     extension: Option<u32>,
 ) -> bool {
     flags == 0 && parameter == 0.0 && extension.is_none_or(|value| value == 0)
-}
-
-pub(crate) fn has_native_profile(definition: &cadmpeg_ir::features::FeatureDefinition) -> bool {
-    matches!(
-        definition,
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude {
-                profile: cadmpeg_ir::features::profiles::ProfileRef::Planar(
-                    PlanarProfileRef::Native(_)
-                ),
-                ..
-            }
-        )
-    )
 }
 
 pub(super) fn profile_loss() -> cadmpeg_ir::report::loss::LossNote {

@@ -14,10 +14,11 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 
-pub(in crate::design) fn project_fixed_revolve_with_entities(
+pub(crate) fn project_fixed_revolve_with_entities(
     scope: &DesignParameterScope,
     construction_groups: &[DesignConstructionOperandGroup],
     edge_operands: &[DesignEdgeOperand],
@@ -125,42 +126,23 @@ pub(in crate::design) fn project_fixed_revolve_with_entities(
     else {
         return None;
     };
-    let mut matching = edge_operands.iter().filter(|operand| {
-        native_stream(&operand.id) == Some(stream)
-            && operand.scope_record_index == scope.record_index
-            && operand.record_index() == *axis_member
-    });
-    let first = matching.next();
-    let second = matching.next();
-    let axis = if let (Some(axis_operand), None) = (first, second) {
-        axis_operand.resolved_axis.map(|axis| RevolutionAxis {
-            origin: axis.origin,
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(axis.direction),
-            reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(
-                axis_operand.id.clone(),
-            )),
-        })
-    } else if first.is_none() {
-        let resolved = resolve_sketch_axis_selection(
-            scope,
-            axis_group,
-            *axis_member,
-            entity_selection_operands,
+    let axis = record_axis(
+        scope,
+        axis_group,
+        *axis_member,
+        &AxisSources {
+            edges: edge_operands,
+            entities: entity_selection_operands,
             placements,
-            curve_identities,
+            curves: curve_identities,
             foot_origin,
-        )
-        .or_else(|| {
-            design_geometry_axis_selection(
-                scope,
-                axis_group,
-                *axis_member,
-                entity_selection_operands,
-                placements,
-                design_types,
-            )
-        });
-        if resolved.is_none()
+            types: design_types,
+        },
+    );
+    let edges = scope_edges(scope, *axis_member, edge_operands).count();
+    if edges > 1
+        || edges == 0
+            && axis.is_none()
             && !unresolved_historical_face_axis_selection(
                 scope,
                 axis_group,
@@ -168,13 +150,14 @@ pub(in crate::design) fn project_fixed_revolve_with_entities(
                 entity_selection_operands,
             )
             && revolve_face_axis_operand(scope, axis_group, *axis_member, face_operands).is_none()
-        {
-            return None;
-        }
-        resolved
-    } else {
+    {
         return None;
-    };
+    }
+    let axis = axis.map(|(axis, reference)| RevolutionAxis {
+        origin: axis.origin,
+        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(axis.direction),
+        reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(reference)),
+    });
     let revolve_profile: cadmpeg_ir::features::profiles::PlanarProfileRef =
         PlanarProfileRef::Native(profile.id.clone());
     let extent = match (travel, second_side) {
@@ -228,6 +211,70 @@ pub(in crate::design) fn project_fixed_revolve_with_entities(
         },
         op: fixed_boolean_operation(*operation),
     }))
+}
+
+/// The records that show which line an axis operand names.
+pub(crate) struct AxisSources<'a> {
+    pub(crate) edges: &'a [DesignEdgeOperand],
+    pub(crate) entities:
+        &'a [crate::records::topology::entity_selection::DesignEntitySelectionOperand],
+    pub(crate) placements: &'a [DesignSketchPlacement],
+    pub(crate) curves: &'a [SketchCurveIdentity],
+    pub(crate) foot_origin: &'a std::collections::BTreeSet<String>,
+    pub(crate) types: &'a [crate::records::entity_header::SegmentType],
+}
+
+fn scope_edges<'a>(
+    scope: &DesignParameterScope,
+    member: u32,
+    edges: &'a [DesignEdgeOperand],
+) -> impl Iterator<Item = &'a DesignEdgeOperand> {
+    let (id, record_index) = (scope.id.clone(), scope.record_index);
+    edges.iter().filter(move |operand| {
+        native_stream(&operand.id) == native_stream(&id)
+            && operand.scope_record_index == record_index
+            && operand.record_index() == member
+    })
+}
+
+/// The line that the edge, the sketch line or the origin axis of an axis
+/// operand lies on, and the operand that names it.
+pub(crate) fn record_axis(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+    member: u32,
+    sources: &AxisSources<'_>,
+) -> Option<(AxisValue, String)> {
+    let mut edges = scope_edges(scope, member, sources.edges);
+    match (edges.next(), edges.next()) {
+        (Some(edge), None) => edge.resolved_axis.map(|axis| {
+            let axis = AxisValue {
+                origin: axis.origin,
+                direction: axis.direction,
+            };
+            (axis, edge.id.clone())
+        }),
+        (Some(_), Some(_)) => None,
+        (None, _) => resolve_sketch_axis_selection(
+            scope,
+            group,
+            member,
+            sources.entities,
+            sources.placements,
+            sources.curves,
+            sources.foot_origin,
+        )
+        .or_else(|| {
+            design_geometry_axis_selection(
+                scope,
+                group,
+                member,
+                sources.entities,
+                sources.placements,
+                sources.types,
+            )
+        }),
+    }
 }
 
 pub(super) fn unresolved_historical_face_axis_selection(
@@ -328,8 +375,9 @@ pub(crate) fn orient_revolve_axes(
                     .iter()
                     .find(|sketch| &sketch.id == sketch_id)
                     .and_then(|sketch| {
-                        oriented_revolve_axis(
-                            &axis,
+                        runs_against(
+                            axis.origin.get(),
+                            axis.direction.get(),
                             sketch,
                             profile,
                             sketch_entities,
@@ -338,6 +386,17 @@ pub(crate) fn orient_revolve_axes(
                         )
                     })
             });
+            let oriented = match oriented {
+                Some(true) => cadmpeg_ir::units::UnitVector3::normalized(
+                    axis.direction.reversed().get(),
+                )
+                .map(|direction| cadmpeg_ir::features::revolve::RevolutionAxis {
+                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::from_unit_without_small_components(direction),
+                    ..axis
+                }),
+                Some(false) => Some(axis),
+                None => None,
+            };
             construction.set_axis(oriented);
         });
     }
@@ -397,23 +456,24 @@ pub(super) fn selected_revolve_profile_entities<'a>(
     Some(entities)
 }
 
-/// The axis directed so that a right-handed turn carries the selected profile
-/// toward the sketch normal, or toward its reverse when `reversed`, or
-/// `None` when the axis is not parallel to the sketch plane or the profile does
-/// not lie on one side of the axis.
-pub(super) fn oriented_revolve_axis(
-    axis: &cadmpeg_ir::features::revolve::RevolutionAxis,
+/// Whether an axis runs against the direction in which a right-handed turn
+/// carries the selected profile toward the sketch normal, or toward its
+/// reverse when `reversed`. `None` when the axis is not parallel to the sketch
+/// plane or the profile does not lie on one side of the axis.
+pub(crate) fn runs_against(
+    axis_origin: Point3,
+    direction: Vector3,
     sketch: &cadmpeg_ir::sketches::Sketch,
     profile: &cadmpeg_ir::features::profiles::PlanarProfileRef,
     sketch_entities: &[cadmpeg_ir::sketches::SketchEntity],
     reversed: bool,
     (linear_tolerance, angular_tolerance): (f64, f64),
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<bool> {
     let (origin, normal, u_axis) = sketch.resolved_placement()?;
     let normal = normal.get().unit()?;
     let u_axis = u_axis.get().unit()?;
     let v_axis = normal.cross(u_axis);
-    let direction = axis.direction.get().unit()?;
+    let direction = direction.unit()?;
     if direction.dot(normal).abs() > angular_tolerance {
         return None;
     }
@@ -429,7 +489,7 @@ pub(super) fn oriented_revolve_axis(
                 .get()
                 .translated(u_axis, point.u)
                 .translated(v_axis, point.v)
-                .vector_from(axis.origin.get())
+                .vector_from(axis_origin)
                 .dot(across);
             // A profile can touch its axis; only points off the axis name a side.
             if offset.abs() <= linear_tolerance {
@@ -440,17 +500,7 @@ pub(super) fn oriented_revolve_axis(
             }
         }
     }
-    Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-        direction: if positive_side? == reversed {
-            // Reversing a zero component gives -0.0; keep it a plain zero.
-            cadmpeg_ir::features::geometry::FeatureDirection3::from_unit_without_small_components(
-                cadmpeg_ir::units::UnitVector3::normalized(axis.direction.reversed().get())?,
-            )
-        } else {
-            axis.direction
-        },
-        ..axis.clone()
-    })
+    Some(positive_side? == reversed)
 }
 
 /// Sketch points that lie on a profile curve or, for a closed conic, inside
@@ -528,77 +578,104 @@ pub(crate) fn bind_revolve_face_axes(
             let [crate::records::identity::Located { value: member, .. }] = group.members() else {
                 break 'feature_edit;
             };
-            let selection =
-                unique_feature_match(entity_selection_operands.iter().filter(|operand| {
-                    native_stream(&operand.id) == Some(stream)
-                        && operand.scope_record_index == scope.record_index
-                        && operand.group_record_index == group.record_index
-                        && operand.group_member_ordinal == 0
-                        && operand.record_index() == *member
-                }));
-            let entity_face_slot = match selection {
-                Some(selection)
-                    if crate::design::decode::meta::classify_origin_entity(
-                        design_types,
-                        stream,
-                        selection.primary_identity,
-                    ) == crate::design::decode::meta::OriginClassification::NotOrigin =>
-                {
+            let axis = face_axis(
+                scope,
+                group,
+                *member,
+                entity_selection_operands,
+                face_operands,
+                (faces, surfaces),
+                design_types,
+            );
+            construction.set_axis(
+                axis.map(|axis| cadmpeg_ir::features::revolve::RevolutionAxis {
+                    origin: axis.origin,
+                    direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
+                        axis.direction,
+                    ),
+                    reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(
+                        group.id.clone(),
+                    )),
+                }),
+            );
+        });
+    }
+}
+
+/// The axis of the analytic face that an axis operand selects in the history.
+pub(crate) fn face_axis(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+    member: u32,
+    entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
+    face_operands: &[crate::records::topology::face::DesignFaceOperand],
+    (faces, surfaces): (
+        &[cadmpeg_ir::topology::Face],
+        &[cadmpeg_ir::geometry::Surface],
+    ),
+    design_types: &[crate::records::entity_header::SegmentType],
+) -> Option<AxisValue> {
+    let stream = native_stream(&scope.id)?;
+    let selection = unique_feature_match(entity_selection_operands.iter().filter(|operand| {
+        native_stream(&operand.id) == Some(stream)
+            && operand.scope_record_index == scope.record_index
+            && operand.group_record_index == group.record_index
+            && operand.group_member_ordinal == 0
+            && operand.record_index() == member
+    }));
+    let entity_face_slot = match selection {
+        Some(selection)
+            if crate::design::decode::meta::classify_origin_entity(
+                design_types,
+                stream,
+                selection.primary_identity,
+            ) == crate::design::decode::meta::OriginClassification::NotOrigin =>
+        {
+            selection
+                .historical_face_candidates
+                .first()
+                .map(|candidate| candidate.face_slot)
+                .filter(|slot| {
                     selection
                         .historical_face_candidates
-                        .first()
-                        .map(|candidate| candidate.face_slot)
-                        .filter(|slot| {
-                            selection
-                                .historical_face_candidates
-                                .iter()
-                                .all(|candidate| candidate.face_slot == *slot)
-                        })
-                }
-                _ => None,
-            };
-            let entity_axis = entity_face_slot.and_then(|face_slot| {
-                analytic_axis_for_face(&ids::brep_face_id(face_slot), faces, surfaces)
-            });
-            let recipe_axis = revolve_face_axis_operand(scope, group, *member, face_operands)
-                .and_then(|operand| {
-                    let first_face =
-                        crate::design::face_resolve::historical_face_operand_candidate_iter(
-                            operand,
+                        .iter()
+                        .all(|candidate| candidate.face_slot == *slot)
+                })
+        }
+        _ => None,
+    };
+    let entity_axis = entity_face_slot.and_then(|face_slot| {
+        analytic_axis_for_face(&ids::brep_face_id(face_slot), faces, surfaces)
+    });
+    let recipe_axis =
+        revolve_face_axis_operand(scope, group, member, face_operands).and_then(|operand| {
+            let first_face =
+                crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
+                    .min_by(|left, right| left.as_str().cmp(right.as_str()))?;
+            let first = analytic_axis_for_face(first_face, faces, surfaces)?;
+            crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
+                .map(|face_id| analytic_axis_for_face(face_id, faces, surfaces))
+                .all(|axis| {
+                    axis.is_some_and(|axis| {
+                        crate::history::body_closures::same_axis_line(
+                            (first.origin.get(), *first.direction.as_raw()),
+                            (axis.origin.get(), *axis.direction.as_raw()),
                         )
-                        .min_by(|left, right| left.as_str().cmp(right.as_str()))?;
-                    let first = analytic_axis_for_face(first_face, faces, surfaces)?;
-                    crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
-                        .map(|face_id| analytic_axis_for_face(face_id, faces, surfaces))
-                        .all(|axis| {
-                            axis.is_some_and(|axis| {
-                                crate::history::body_closures::same_axis_line(
-                                    (first.origin.get(), first.direction.get()),
-                                    (axis.origin.get(), axis.direction.get()),
-                                )
-                            })
-                        })
-                        .then_some(first)
-                });
-            let axis = match (entity_axis, recipe_axis) {
-                (Some(entity), Some(recipe))
-                    if crate::history::body_closures::same_axis_line(
-                        (entity.origin.get(), entity.direction.get()),
-                        (recipe.origin.get(), recipe.direction.get()),
-                    ) =>
-                {
-                    Some(entity)
-                }
-                (Some(axis), None) | (None, Some(axis)) => Some(axis),
-                _ => None,
-            };
-            construction.set_axis(axis.map(|mut axis| {
-                axis.reference = Some(cadmpeg_ir::features::profiles::PathRef::Native(
-                    group.id.clone(),
-                ));
-                axis
-            }));
+                    })
+                })
+                .then_some(first)
         });
+    match (entity_axis, recipe_axis) {
+        (Some(entity), Some(recipe))
+            if crate::history::body_closures::same_axis_line(
+                (entity.origin.get(), *entity.direction.as_raw()),
+                (recipe.origin.get(), *recipe.direction.as_raw()),
+            ) =>
+        {
+            Some(entity)
+        }
+        (Some(axis), None) | (None, Some(axis)) => Some(axis),
+        _ => None,
     }
 }
 
@@ -606,7 +683,7 @@ pub(super) fn analytic_axis_for_face(
     face_id: &cadmpeg_ir::ids::FaceId,
     faces: &[cadmpeg_ir::topology::Face],
     surfaces: &[cadmpeg_ir::geometry::Surface],
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<AxisValue> {
     let face = unique_feature_match(faces.iter().filter(|face| &face.id == face_id))?;
     let surface =
         unique_feature_match(surfaces.iter().filter(|surface| surface.id == face.surface))?;
@@ -615,7 +692,7 @@ pub(super) fn analytic_axis_for_face(
 
 pub(super) fn analytic_surface_axis(
     geometry: &cadmpeg_ir::geometry::SurfaceGeometry,
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<AxisValue> {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
     let (origin, direction) = match geometry {
@@ -633,11 +710,7 @@ pub(super) fn analytic_surface_axis(
         }
         _ => return None,
     };
-    Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-        origin,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
-        reference: None,
-    })
+    Some(AxisValue { origin, direction })
 }
 
 /// Resolve a Revolve axis selection that names a Design Geometry origin axis.
@@ -652,7 +725,7 @@ pub(super) fn design_geometry_axis_selection(
     entity_selection_operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     placements: &[DesignSketchPlacement],
     design_types: &[crate::records::entity_header::SegmentType],
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<(AxisValue, String)> {
     let stream = native_stream(&scope.id)?;
     let selection = unique_feature_match(entity_selection_operands.iter().filter(|operand| {
         native_stream(&operand.id) == Some(stream)
@@ -683,13 +756,11 @@ pub(super) fn design_geometry_axis_selection(
         2 => cadmpeg_ir::units::UnitVector3::Z_AXIS,
         _ => return None,
     };
-    Some(cadmpeg_ir::features::revolve::RevolutionAxis {
+    let axis = AxisValue {
         origin: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(direction),
-        reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(
-            selection.id.clone(),
-        )),
-    })
+        direction,
+    };
+    Some((axis, selection.id.clone()))
 }
 
 pub(super) fn resolve_sketch_axis_selection(
@@ -700,7 +771,7 @@ pub(super) fn resolve_sketch_axis_selection(
     placements: &[DesignSketchPlacement],
     curve_identities: &[SketchCurveIdentity],
     foot_origin: &std::collections::BTreeSet<String>,
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<(AxisValue, String)> {
     let stream = native_stream(&scope.id)?;
     let selection = unique_feature_match(entity_selection_operands.iter().filter(|operand| {
         native_stream(&operand.id) == Some(stream)
@@ -725,13 +796,13 @@ pub(super) fn resolve_sketch_axis_selection(
     else {
         return None;
     };
-    sketch_line_axis(
+    let axis = sketch_line_axis(
         placement,
         foot_origin.contains(&placement.id),
         start.as_raw(),
         direction.as_raw(),
-        &selection.id,
-    )
+    )?;
+    Some((axis, selection.id.clone()))
 }
 
 /// The revolution axis along a sketch line, in model space.
@@ -740,17 +811,11 @@ pub(super) fn sketch_line_axis(
     foot_origin: bool,
     start: &Point3,
     direction: &Vector3,
-    reference: &str,
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
+) -> Option<AxisValue> {
     let origin = crate::design::face_resolve::placement_point(placement, foot_origin, start);
     let direction = crate::design::face_resolve::placement_vector(placement, direction);
-    Some(cadmpeg_ir::features::revolve::RevolutionAxis {
+    Some(AxisValue {
         origin: cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
-        direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
-            cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(direction)?,
-        ),
-        reference: Some(cadmpeg_ir::features::profiles::PathRef::Native(
-            reference.to_owned(),
-        )),
+        direction: cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(direction)?,
     })
 }

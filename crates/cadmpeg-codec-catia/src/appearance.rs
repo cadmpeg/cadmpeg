@@ -284,7 +284,6 @@ fn insert_appearance(
             base_color: Some(Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3])),
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         });
     }
     Ok(id)
@@ -426,7 +425,6 @@ mod tests {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         for index in 0..face_count {
@@ -440,7 +438,6 @@ mod tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
         }
         ir

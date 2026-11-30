@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::native_losses;
 use crate::feature::tests::{reference, reference_list, test_feature, test_label, test_property};
 use crate::feature::{
     native_feature, ClassId, FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
@@ -9,6 +8,13 @@ use crate::feature::{
 use crate::pmdc::PmDcU32List;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
+
+fn native_losses(
+    inventory: &FeatureInventory,
+    features: &[Feature],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    super::super::native_losses(inventory, crate::test_support::records::read(features))
+}
 
 fn fixture(
     ctx: &DecodeContext<'_>,

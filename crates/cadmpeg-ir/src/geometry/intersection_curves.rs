@@ -179,7 +179,10 @@ impl LawCurveVersionForm {
 pub struct IntcurveSupportContext {
     pub(super) sides: [IntcurveSupportSide; 2],
     pub(super) parameter_range: crate::topology::ParameterInterval,
-    pub(super) discontinuities: [Vec<FiniteReal>; 3],
+    /// Discontinuity arrays a reader took. `None` means the source did not
+    /// state them. A stated empty list stays empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) discontinuities: Option<[Vec<FiniteReal>; 3]>,
 }
 
 #[derive(Deserialize)]
@@ -190,30 +193,38 @@ pub(super) struct IntcurveSupportContextWire {
     pub(super) sides: [IntcurveSupportSide; 2],
     /// Solved-curve interval.
     pub(super) parameter_range: [f64; 2],
-    /// Ordered discontinuity arrays.
-    pub(super) discontinuities: [Vec<f64>; 3],
+    /// Discontinuity arrays a reader took. Absent when the source did not state them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_discontinuities"
+    )]
+    pub(super) discontinuities: Option<[Vec<f64>; 3]>,
 }
 
 impl TryFrom<IntcurveSupportContextWire> for IntcurveSupportContext {
     type Error = &'static str;
 
     fn try_from(wire: IntcurveSupportContextWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.sides, wire.parameter_range, wire.discontinuities)
+        Self::admit(wire.sides, wire.parameter_range, wire.discontinuities)
     }
 }
 
 impl IntcurveSupportContext {
-    /// Construct a support context with a finite ordered interval and finite discontinuities.
-    pub fn try_new(
+    fn admit(
         sides: [IntcurveSupportSide; 2],
         parameter_range: [f64; 2],
-        discontinuities: [Vec<f64>; 3],
+        discontinuities: Option<[Vec<f64>; 3]>,
     ) -> Result<Self, &'static str> {
         let parameter_range = crate::topology::ParameterInterval::new(parameter_range)
             .map_err(|_| "support context parameter_range must be finite and ordered")?;
         require_mapped_interval(&sides, parameter_range)?;
-        let discontinuities = FiniteReal::lanes(discontinuities)
-            .ok_or("support context discontinuities must be finite")?;
+        let discontinuities = match discontinuities {
+            None => None,
+            Some(lanes) => Some(
+                FiniteReal::lanes(lanes).ok_or("support context discontinuities must be finite")?,
+            ),
+        };
         Ok(Self {
             sides,
             parameter_range,
@@ -221,8 +232,27 @@ impl IntcurveSupportContext {
         })
     }
 
-    /// Construct a support context from an admitted interval and admitted
-    /// discontinuities. Only the interval's width against an explicit pcurve
+    /// Construct a support context with a finite ordered interval and a stated
+    /// discontinuity list. An empty list is stated: the reader took arrays and
+    /// they were empty.
+    pub fn try_new(
+        sides: [IntcurveSupportSide; 2],
+        parameter_range: [f64; 2],
+        discontinuities: [Vec<f64>; 3],
+    ) -> Result<Self, &'static str> {
+        Self::admit(sides, parameter_range, Some(discontinuities))
+    }
+
+    /// Construct a support context that does not state discontinuity arrays.
+    pub fn without_discontinuities(
+        sides: [IntcurveSupportSide; 2],
+        parameter_range: [f64; 2],
+    ) -> Result<Self, &'static str> {
+        Self::admit(sides, parameter_range, None)
+    }
+
+    /// Construct a support context from an admitted interval and a stated
+    /// discontinuity list. Only the interval's width against an explicit pcurve
     /// mapping is tested.
     pub fn from_parts(
         sides: [IntcurveSupportSide; 2],
@@ -233,14 +263,14 @@ impl IntcurveSupportContext {
         Ok(Self {
             sides,
             parameter_range,
-            discontinuities,
+            discontinuities: Some(discontinuities),
         })
     }
 
-    /// Build a support context over an increasing interval with no
-    /// discontinuities. The interval type states finite, ordered and nonzero
-    /// endpoints, which is the whole interval condition of [`Self::try_new`],
-    /// so nothing is checked.
+    /// Build a support context over an increasing interval that does not state
+    /// discontinuity arrays. The interval type states finite, ordered and
+    /// nonzero endpoints, which is the whole interval condition of
+    /// [`Self::try_new`], so nothing is checked.
     #[must_use]
     pub fn over_interval(
         sides: [IntcurveSupportSide; 2],
@@ -249,7 +279,7 @@ impl IntcurveSupportContext {
         Self {
             sides,
             parameter_range: parameter_range.into(),
-            discontinuities: std::array::from_fn(|_| Vec::new()),
+            discontinuities: None,
         }
     }
 
@@ -287,10 +317,19 @@ impl IntcurveSupportContext {
         self.parameter_range
     }
 
-    /// Return the ordered discontinuity arrays.
+    /// Discontinuity arrays a reader took. `None` means the source did not
+    /// state them. A stated empty list is `Some`.
     #[must_use]
-    pub const fn discontinuities(&self) -> &[Vec<FiniteReal>; 3] {
-        &self.discontinuities
+    pub fn discontinuities(&self) -> Option<&[Vec<FiniteReal>; 3]> {
+        self.discontinuities.as_ref()
+    }
+
+    /// Length of each stated discontinuity array.
+    #[must_use]
+    pub fn discontinuity_lane_lengths(&self) -> Option<[usize; 3]> {
+        self.discontinuities
+            .as_ref()
+            .map(|lanes| lanes.each_ref().map(Vec::len))
     }
 }
 
@@ -440,4 +479,9 @@ cadmpeg_core::named_optional_field!(
     deserialize_intcurve_support_side_pcurve,
     SupportPcurve,
     "pcurve"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_discontinuities,
+    [Vec<f64>; 3],
+    "discontinuities"
 );

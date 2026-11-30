@@ -396,8 +396,6 @@ fn inspect_source_body(
 pub(crate) struct Projection {
     pub(crate) transferred: usize,
     pub(crate) losses: Vec<LossNote>,
-    /// Stored-body joins recorded when a base feature is admitted.
-    pub(crate) joins: Vec<super::maps::StoredJoin>,
 }
 
 /// Records that the Base projection reads.
@@ -417,6 +415,7 @@ pub(crate) struct Inputs<'a> {
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inputs: &Inputs<'_>,
+    operations: &mut super::operation::Operations,
     ir: &mut cadmpeg_ir::CadIr,
 ) -> Result<Projection, CodecError> {
     let Inputs {
@@ -740,10 +739,13 @@ pub(crate) fn project(
             .set_definition(FeatureDefinition::Operation(
                 FeatureOperation::StoredGeometry {},
             ));
-        projection.joins.push(super::maps::StoredJoin {
-            feature: feature.id.clone(),
-            keys: vec![output.id()],
-        });
+        operations.insert(
+            source.id(),
+            super::operation::Operation::Stored {
+                keys: vec![output.id()],
+                bodies: Vec::new(),
+            },
+        );
         projection.transferred += 1;
     }
     Ok(projection)

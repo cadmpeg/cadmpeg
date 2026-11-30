@@ -4,13 +4,13 @@
 //! Design states these. The v10 selections and profiles filled afterwards are
 //! copies of the same reads.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
+use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::features::profiles::{
     PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, NativeSelections};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
@@ -172,20 +172,22 @@ fn form_wrappers(form: &BodyForm, group: Option<&str>) -> Option<(Vec<String>, S
     }
 }
 
-/// Wrapper keys of one stored body, recorded when the feature is admitted.
-/// The body map resolves `keys` into [`Maps::stored`].
-#[derive(Clone)]
-pub(crate) struct StoredJoin {
-    pub(crate) feature: FeatureId,
-    pub(crate) keys: Vec<String>,
-}
-
 /// One directed piece of a trimmed profile boundary.
 #[derive(Clone)]
 pub(crate) struct BoundaryPiece {
     pub(crate) entity: SketchEntityId,
     pub(crate) parameter_range: DirectedParameterRange,
     pub(crate) reversed: bool,
+}
+
+impl<'a> From<&'a BoundaryPiece> for TrimmedUse<'a> {
+    fn from(piece: &'a BoundaryPiece) -> Self {
+        Self {
+            entity: &piece.entity,
+            interval: piece.parameter_range.endpoints(),
+            reversed: piece.reversed,
+        }
+    }
 }
 
 /// One region of a profile read. Loop members are entity ids in profile-table order.
@@ -273,37 +275,6 @@ impl ProfileRead {
             }
         }
     }
-}
-
-/// Stored bodies keyed by the feature id both copies use.
-/// Operation records live beside this map: they are not an operand list.
-#[derive(Clone, Default)]
-pub(crate) struct Maps {
-    pub(crate) stored: BTreeMap<FeatureId, Vec<BodyId>>,
-}
-
-impl Maps {
-    pub(crate) const EMPTY: Self = Self {
-        stored: BTreeMap::new(),
-    };
-}
-
-/// Resolve stored-body joins through the wrapper map. Duplicate body ids are
-/// dropped, as the arena output list drops them.
-pub(crate) fn resolve_stored(
-    joins: impl IntoIterator<Item = StoredJoin>,
-    bodies: &HashMap<String, BodyId>,
-) -> BTreeMap<FeatureId, Vec<BodyId>> {
-    let mut stored = BTreeMap::new();
-    for join in joins {
-        let ids: DistinctMembers<BodyId> = join
-            .keys
-            .iter()
-            .filter_map(|key| bodies.get(key).cloned())
-            .collect();
-        stored.insert(join.feature, ids.as_slice().to_vec());
-    }
-    stored
 }
 
 impl ProjectionIndex<'_> {

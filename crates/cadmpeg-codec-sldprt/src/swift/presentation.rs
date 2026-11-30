@@ -617,8 +617,12 @@ pub(super) fn annotations(
         {
             internal_flatness = internal_flatness.checked_add(1).ok_or_else(overflow)?;
         }
-        let id = PmiId::mint(format!("sldprt:model:pmi#display-{:x}", display.offset))
-            .map_err(|_| CodecError::malformed("invalid SWIFT display ID"))?;
+        let id = PmiId::mint(format!(
+            "{}display-{:x}",
+            super::PMI_ID_PREFIX,
+            display.offset
+        ))
+        .map_err(|_| CodecError::malformed("invalid SWIFT display ID"))?;
         presentations.push(PmiAnnotation {
             unstated: semantics
                 .is_none()
@@ -829,7 +833,7 @@ impl<'a> SemanticIndex<'a> {
                 .composite_of
                 .unwrap_or(tolerance.id)
                 .as_str()
-                .strip_prefix("sldprt:model:pmi#")
+                .strip_prefix(super::PMI_ID_PREFIX)
                 == Some(source)
         })
     }

@@ -212,7 +212,9 @@ fn every_name<'a>(
         }
     }
     for publication in &ir.design.publications {
-        if let PickTarget::Entity(name) = &publication.target.target {
+        if let Some(PickTarget::Entity(name)) =
+            publication.target.as_ref().map(|target| &target.target)
+        {
             found.push((name, publication.id.as_str()));
         }
     }

@@ -183,6 +183,7 @@ impl Walk for Feature {
             definition,
             placement,
             component: _,
+            driven_by: _,
             unstated: _,
             native_ref: _,
         } = self;
@@ -264,7 +265,14 @@ impl Walk for FeatureOperation {
                 bodies: _,
                 tessellations: _,
                 origin,
-            } => origin.walk(into),
+                native_options,
+                source_settings,
+            } => {
+                origin.walk(into)?;
+                native_options.walk(into)?;
+                source_settings.walk(into)?;
+                Ok(())
+            }
             Self::Unresolved {
                 family: _,
                 native_options,
@@ -442,6 +450,7 @@ impl Walk for DesignParameter {
             value: _,
             display: _,
             tolerance: _,
+            decimals: _,
             comment: _,
             native_options,
             source_settings,
