@@ -20,10 +20,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
 #[cfg(test)]
-use cadmpeg_ir::sketches::{SketchEntity as LegacyEntity, SketchGeometryDefinition as Geometry};
-
-#[cfg(test)]
-mod constraints;
+use cadmpeg_ir::sketches::SketchGeometryDefinition as Geometry;
 
 /// Curve ends by sketch, endpoint record and placement.
 type EndpointRoles<'a> =

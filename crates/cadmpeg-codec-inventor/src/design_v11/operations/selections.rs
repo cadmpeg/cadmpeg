@@ -8,22 +8,74 @@ use cadmpeg_ir::design::selection::{
     Picks, Selection, SetSelection, SketchRegion,
 };
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileBoundaryUse};
+use cadmpeg_ir::features::selections::{
+    BodySelection, EdgeSelection, FaceSelection, NonEmptyMembers,
+};
+use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityId};
 
 use super::Projected;
 
 use cadmpeg_ir::design::regions;
 
+use crate::feature::maps::{BodyDecision, BodyOperand, BoundaryPiece, ProfileRead, RegionRead};
+
+/// Body and profile operands of one feature, in the order its operation reads them.
+///
+/// A missing operand is absent. It is not replaced from the arena selection.
+#[derive(Clone, Copy)]
+pub(super) struct ReadOperands<'a> {
+    bodies: &'a [BodyOperand],
+    profiles: &'a [ProfileRead],
+    body_at: usize,
+    profile_at: usize,
+    pub(super) missed: bool,
+}
+
+impl<'a> ReadOperands<'a> {
+    pub(super) fn new(bodies: &'a [BodyOperand], profiles: &'a [ProfileRead]) -> Self {
+        Self {
+            bodies,
+            profiles,
+            body_at: 0,
+            profile_at: 0,
+            missed: false,
+        }
+    }
+
+    fn next_body(&mut self) -> Option<BodyOperand> {
+        let item = self.bodies.get(self.body_at).cloned();
+        if item.is_some() {
+            self.body_at += 1;
+        } else {
+            self.missed = true;
+        }
+        item
+    }
+
+    fn next_profile(&mut self) -> Option<ProfileRead> {
+        let item = self.profiles.get(self.profile_at).cloned();
+        if item.is_some() {
+            self.profile_at += 1;
+        } else {
+            self.missed = true;
+        }
+        item
+    }
+}
+
 /// The planar sketches of the feature layer and their entities, and the
 /// arrangements built from them so far. Without a cache, each use builds its
 /// own.
+///
+/// `operands` is the record read. Tests that still state an arena selection
+/// pass `None`.
 #[derive(Clone, Copy, Default)]
 pub(super) struct SketchData<'a> {
     pub(super) sketches: &'a [Sketch],
     pub(super) entities: &'a [SketchEntity],
     pub(super) arrangements: Option<&'a regions::Arrangements>,
+    pub(super) operands: Option<&'a std::cell::RefCell<ReadOperands<'a>>>,
 }
 
 impl SketchData<'_> {
@@ -266,6 +318,45 @@ pub(super) fn support_face(
     selection(vec![source_pick(face.as_str())?])
 }
 
+fn absent() -> OrderedSelection {
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Unread,
+        native: None,
+    }
+}
+
+fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSelection> {
+    let Some(operand) = operand else {
+        return Ok(absent());
+    };
+    match &operand.decision {
+        BodyDecision::Unread { native: text } => native(text),
+        BodyDecision::Named { native, .. } => selection(vec![named(native, None)?]),
+        BodyDecision::Set { names } => selection(
+            names
+                .iter()
+                .map(|name| named(name, None))
+                .collect::<Projected<_>>()?,
+        ),
+        BodyDecision::Local { native, names } => {
+            named_group(native, names.iter().map(String::as_str))
+        }
+    }
+}
+
+/// The next body operand of the record read, or the arena selection when the
+/// caller is a test that has no read.
+pub(super) fn take_body(
+    cursor: Option<&std::cell::RefCell<ReadOperands<'_>>>,
+    arena: &BodySelection,
+) -> Projected<OrderedSelection> {
+    match cursor {
+        Some(cursor) => state_body(cursor.borrow_mut().next_body().as_ref()),
+        None => bodies(arena),
+    }
+}
+
 pub(super) fn bodies(value: &BodySelection) -> Projected<OrderedSelection> {
     match value {
         BodySelection::Native(text) => native(text),
@@ -317,6 +408,109 @@ pub(super) fn path(value: &cadmpeg_ir::features::profiles::PathRef) -> Projected
         }
         _ => Err("the path selection has unresolved members"),
     }
+}
+
+fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {
+    ids.iter()
+        .map(|entity| BoundaryUse {
+            entity: entity.clone(),
+            fragment: None,
+        })
+        .collect()
+}
+
+fn piece_use(piece: &BoundaryPiece) -> SketchProfileBoundaryUse {
+    SketchProfileBoundaryUse {
+        entity: piece.entity.clone(),
+        parameter_range: piece.parameter_range,
+        reversed: piece.reversed,
+    }
+}
+
+fn state_profile(read: Option<&ProfileRead>, data: SketchData<'_>) -> Projected<OrderedSelection> {
+    let Some(read) = read else {
+        return Ok(absent());
+    };
+    match read {
+        ProfileRead::Native(text) => native(text),
+        ProfileRead::Selection { sketch, names } => selection(
+            names
+                .iter()
+                .map(|text| named(text, Some(NativeOwner::Sketch(sketch.clone()))))
+                .collect::<Projected<_>>()?,
+        ),
+        ProfileRead::Entities { entities } => selection(
+            entities
+                .iter()
+                .map(|id| picked(PickTarget::SketchEntity(id.clone())))
+                .collect(),
+        ),
+        ProfileRead::Regions { sketch, regions } => {
+            let mut arrangement = None;
+            let mut picks = Vec::new();
+            for region in regions {
+                picks.push(match region {
+                    RegionRead::Loops { outer, holes } => picked(PickTarget::SketchRegion {
+                        sketch: sketch.clone(),
+                        region: SketchRegion {
+                            outer: boundary_of(outer),
+                            holes: holes.iter().map(|ring| boundary_of(ring)).collect(),
+                        },
+                    }),
+                    RegionRead::Trimmed { outer, holes } => {
+                        let built = match &arrangement {
+                            Some(built) => built,
+                            None => arrangement.insert(data.arrangement(sketch)?),
+                        };
+                        let outer = outer.iter().map(piece_use).collect::<Vec<_>>();
+                        let holes = holes
+                            .iter()
+                            .map(|ring| {
+                                NonEmptyMembers::try_from(
+                                    ring.iter().map(piece_use).collect::<Vec<_>>(),
+                                )
+                                .map_err(|_| "a trimmed hole is empty")
+                            })
+                            .collect::<Projected<Vec<_>>>()?;
+                        picked(PickTarget::SketchRegion {
+                            sketch: sketch.clone(),
+                            region: built.region(&outer, &holes)?,
+                        })
+                    }
+                });
+            }
+            selection(picks)
+        }
+    }
+}
+
+fn take_read(data: SketchData<'_>) -> Option<ProfileRead> {
+    data.operands
+        .and_then(|cursor| cursor.borrow_mut().next_profile())
+}
+
+/// The next profile of the record read, or the arena profile when the caller
+/// is a test that has no read.
+pub(super) fn take_profile(
+    value: &cadmpeg_ir::features::profiles::ProfileRef,
+    data: SketchData<'_>,
+) -> Projected<OrderedSelection> {
+    if data.operands.is_some() {
+        let read = take_read(data);
+        return state_profile(read.as_ref(), data);
+    }
+    profile(value, data)
+}
+
+pub(super) fn take_planar(
+    value: &PlanarProfileRef,
+    data: SketchData<'_>,
+) -> Projected<OrderedSelection> {
+    if data.operands.is_some() {
+        let read = take_read(data);
+        return state_profile(read.as_ref(), data);
+    }
+    planar(value, data)
 }
 
 pub(super) fn profile(

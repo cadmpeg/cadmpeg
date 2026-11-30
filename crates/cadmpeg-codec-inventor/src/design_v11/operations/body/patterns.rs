@@ -72,7 +72,11 @@ fn run(
     })
 }
 
-pub(super) fn project(seeds: &[PatternSeed], pattern: &PatternKind) -> Projected<new::Pattern> {
+pub(super) fn project(
+    seeds: &[PatternSeed],
+    pattern: &PatternKind,
+    cursor: Option<&std::cell::RefCell<super::super::selections::ReadOperands<'_>>>,
+) -> Projected<new::Pattern> {
     let seeds = if seeds
         .iter()
         .all(|seed| matches!(seed, PatternSeed::Feature(_)))
@@ -93,7 +97,7 @@ pub(super) fn project(seeds: &[PatternSeed], pattern: &PatternKind) -> Projected
         }
     } else if let [PatternSeed::Bodies(bodies)] = seeds {
         new::PatternSeeds::Bodies {
-            bodies: selections::set(selections::bodies(bodies)?)?,
+            bodies: selections::set(selections::take_body(cursor, bodies)?)?,
             join: None,
         }
     } else if let [PatternSeed::Faces(faces)] = seeds {

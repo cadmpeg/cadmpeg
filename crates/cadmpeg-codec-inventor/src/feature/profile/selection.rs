@@ -64,11 +64,19 @@ impl ProfileIndex<'_> {
             return None;
         }
         super::chain(&curves)?;
-        PlanarProfileRef::sketch_regions(
+        let profile = PlanarProfileRef::sketch_regions(
             sketch.id.clone(),
             vec![cadmpeg_ir::features::profiles::SketchProfileRegion::loops(0, Vec::new()).ok()?],
         )
-        .ok()
+        .ok()?;
+        self.store(crate::feature::maps::ProfileRead::Regions {
+            sketch: sketch.id.clone(),
+            regions: vec![crate::feature::maps::RegionRead::Loops {
+                outer: curves.iter().map(|curve| curve.id().clone()).collect(),
+                holes: Vec::new(),
+            }],
+        });
+        Some(profile)
     }
 
     fn wire(&self, token: &str, ordinal: u32) -> Option<(&PmDcKernelEntityLink, &ProfileWire)> {

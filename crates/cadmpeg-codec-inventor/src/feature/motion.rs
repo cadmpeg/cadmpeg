@@ -338,6 +338,15 @@ pub(super) fn project(
         return None;
     }
     let motion = decode(source, &index.properties, &index.transforms)?;
+    if matches!(motion.operation, FeatureOperation::MoveBody { .. }) {
+        index.note_bodies(
+            &source.id(),
+            vec![super::maps::BodyOperand::local(
+                motion.selection.id(),
+                motion.bodies.clone(),
+            )],
+        );
+    }
     let members = FeatureResultMembers::new(
         motion
             .bodies

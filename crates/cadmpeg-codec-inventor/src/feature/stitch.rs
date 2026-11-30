@@ -56,7 +56,11 @@ pub(crate) fn operation<'a>(
     source: &PmDcFeature,
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     length: impl Fn(u32) -> Option<Length>,
-) -> Option<(FeatureOperation, &'a PmDcFeatureProperty)> {
+) -> Option<(
+    FeatureOperation,
+    &'a PmDcFeatureProperty,
+    super::maps::BodyOperand,
+)> {
     let slots = source.properties.references();
     if slots.len() != SLOT_COUNT || slots[1].index() != 0 {
         return None;
@@ -95,6 +99,10 @@ pub(crate) fn operation<'a>(
         return None;
     }
     let gap_tolerance = PositiveLength::new(length(slots[TOLERANCE_SLOT].index())?.get())?;
+    let operand = match wrappers.as_slice() {
+        [one] => super::maps::BodyOperand::one(one.clone()),
+        _ => super::maps::BodyOperand::set(wrappers.clone()),
+    };
     let bodies = match wrappers.as_slice() {
         [one] => BodySelection::Native(one.clone()),
         _ => BodySelection::NativeSet(NativeSelections::try_from(wrappers).ok()?),
@@ -105,6 +113,7 @@ pub(crate) fn operation<'a>(
             gap_tolerance: Some(gap_tolerance),
         },
         result,
+        operand,
     ))
 }
 
@@ -116,11 +125,12 @@ pub(super) fn project(
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
     let token = source.identity.segment_token.as_str();
-    let (operation, wrapper) = operation(
+    let (operation, wrapper, operand) = operation(
         source,
         |reference| super::resolve_property(token, reference, index),
         |reference| super::raw_length_reference(token, reference, index),
     )?;
+    index.note_bodies(&source.id(), vec![operand]);
     let members = FeatureResultMembers::new(
         vec![cadmpeg_core::text::NonBlankString::new(wrapper.id())?],
         Vec::new(),

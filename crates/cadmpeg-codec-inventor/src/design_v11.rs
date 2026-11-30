@@ -41,6 +41,10 @@ pub(crate) struct ParameterRecords<'a> {
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
     pub(crate) sketches: &'a crate::sketch::read::SketchReads,
+    /// Body operands, profiles, and stored bodies read from the feature records.
+    pub(crate) maps: &'a crate::feature::maps::Maps,
+    /// The decode path. A test that states arena selections passes `false`.
+    pub(crate) recorded: bool,
 }
 
 impl Reads<'static> {
@@ -48,6 +52,8 @@ impl Reads<'static> {
     pub(crate) const EMPTY: Self = Self {
         parameters: &[],
         sketches: &crate::sketch::read::SketchReads::EMPTY,
+        maps: &crate::feature::maps::Maps::EMPTY,
+        recorded: false,
     };
 }
 
@@ -65,7 +71,7 @@ pub(crate) fn project(
     project_history(ctx, ir, &flags, !features.sheet_metal_styles.is_empty())?;
     parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(sketches::project(ctx, ir, reads.sketches)?);
-    finish(ctx, ir, features, parameters, losses)
+    finish(ctx, ir, features, parameters, reads, losses)
 }
 
 fn record_flags(
@@ -102,11 +108,12 @@ fn finish(
     ir: &mut CadIr,
     features: &crate::feature::FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
+    reads: Reads<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     datums::project(ctx, ir)?;
     sheet_metal::project(ctx, ir, features, parameters, losses)?;
-    operations::project(ctx, ir, &features.features, parameters, losses)?;
+    operations::project(ctx, ir, &features.features, parameters, reads, losses)?;
     sheet_metal::attachments::project(ir, features)?;
     losses.extend(sheet_metal::feature_reliefs(ir, features, parameters));
     place_current_bodies(ir)?;
@@ -311,6 +318,7 @@ pub(crate) fn validate_operations(
         &mut expected,
         features,
         records.parameters,
+        Reads::EMPTY,
         &mut Vec::new(),
     )?;
     // The evaluations and the current states' native records come from the

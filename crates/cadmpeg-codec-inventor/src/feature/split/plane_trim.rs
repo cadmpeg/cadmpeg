@@ -23,7 +23,7 @@ pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     plane: impl Fn(u32) -> Option<FeatureId>,
-) -> Option<FeatureDefinition> {
+) -> Option<(FeatureDefinition, Vec<super::super::maps::BodyOperand>)> {
     if source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
     {
@@ -119,12 +119,14 @@ pub(super) fn definition<'a>(
         }
         _ => return None,
     }
-    Some(FeatureDefinition::Operation(
-        FeatureOperation::TrimBodiesAtPlane {
-            targets: BodySelection::Native(target.id()),
+    let name = target.id();
+    Some((
+        FeatureDefinition::Operation(FeatureOperation::TrimBodiesAtPlane {
+            targets: BodySelection::Native(name.clone()),
             plane: plane(work_plane.record_ordinal()?)?,
             keep,
-        },
+        }),
+        vec![super::super::maps::BodyOperand::one(name)],
     ))
 }
 

@@ -10,9 +10,8 @@ use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::sketches::{
-    NativeOperandField, Sketch, SketchConstraint, SketchConstraintId, SketchEntity, SketchEntityId,
-    SketchEntityUse, SketchGeometry, SketchGeometryDefinition, SketchId, SketchNativeOperand,
-    SketchPlacement,
+    Sketch, SketchConstraint, SketchConstraintId, SketchEntity, SketchEntityId, SketchEntityUse,
+    SketchGeometry, SketchGeometryDefinition, SketchId, SketchPlacement,
 };
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
@@ -2207,7 +2206,7 @@ pub(crate) fn project(
         .count();
     let read_constraints = pending_constraints
         .iter()
-        .filter_map(|pending| read::design_constraint(pending, &read_entities, &parameter_kinds))
+        .map(|pending| read::design_constraint(pending, &read_entities, &parameter_kinds))
         .collect();
     Ok(SketchProjection {
         sketches,
@@ -2375,7 +2374,7 @@ fn project_constraint(
     let native = |kind: cadmpeg_core::text::NonBlankString,
                   members: [&read::ReadEntity; 2],
                   parameter: Option<ParameterId>,
-                  operands: Vec<SketchNativeOperand>,
+                  operands: Vec<read::NativeOperand>,
                   flags: u64| {
         read::RelationDecision::Native {
             native_kind: kind,
@@ -2869,15 +2868,12 @@ fn native_operand(
     constraint: &PmDcSketchConstraint,
     field: cadmpeg_core::text::NonBlankString,
     reference: PmDcReference,
-) -> SketchNativeOperand {
-    SketchNativeOperand {
-        native_kind: cadmpeg_core::nonblank_literal!("record_reference"),
-        field: Some(NativeOperandField {
-            name: field,
-            role: None,
-        }),
-        object_index: Some(reference.index()),
-        native_ref: reference.index().checked_sub(1).map(|ordinal| {
+) -> read::NativeOperand {
+    read::NativeOperand {
+        kind: cadmpeg_core::nonblank_literal!("record_reference"),
+        field,
+        index: reference.index(),
+        record: reference.index().checked_sub(1).map(|ordinal| {
             format!(
                 "inventor:pmdc:sketch-entity#{}-{ordinal}",
                 constraint.identity.segment_token

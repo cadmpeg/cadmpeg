@@ -425,6 +425,8 @@ pub(crate) struct Projection {
     pub(crate) losses: Vec<LossNote>,
     /// Result link identifiers with the current bodies they join.
     pub(crate) bodies: HashMap<String, BodyId>,
+    /// Stored-body joins recorded when a composite feature is admitted.
+    pub(crate) joins: Vec<super::maps::StoredJoin>,
 }
 
 /// Project every composite whose body join resolves as a stored-geometry
@@ -443,6 +445,7 @@ pub(crate) fn project(
         transferred: 0,
         losses: Vec::new(),
         bodies: HashMap::new(),
+        joins: Vec::new(),
     };
     if !inventory
         .labels
@@ -559,15 +562,23 @@ pub(crate) fn project(
         ) {
             continue;
         }
+        let mut keys = Vec::new();
         let ids = bodies
             .iter()
-            .map(|(link, _)| cadmpeg_core::text::NonBlankString::new(link.clone()))
+            .map(|(link, _)| {
+                keys.push(link.clone());
+                cadmpeg_core::text::NonBlankString::new(link.clone())
+            })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| CodecError::malformed("Inventor composite result link is blank"))?;
         let result_members = FeatureResultMembers::new(ids, Vec::new(), Vec::new(), Vec::new())
             .map_err(CodecError::malformed)?;
         ctx.charge_entities(1, "project Inventor composite result identity")?;
         let owner_id = target.id.clone();
+        projection.joins.push(super::maps::StoredJoin {
+            feature: owner_id.clone(),
+            keys,
+        });
         for (key, value) in [
             (
                 cadmpeg_core::nonblank_literal!("source_body_set"),

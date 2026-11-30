@@ -26,7 +26,7 @@ pub(super) fn operation(
     let kind = match value {
         LegacyOperation::SheetMetalBaseFlange { profile, thickness, side } => (|| {
             Ok(SheetMetalKind::Wall {
-                profile: selections::planar(profile, sketches)?,
+                profile: selections::take_planar(profile, sketches)?,
                 thickness: thickness.map(Dimension::Literal),
                 side: side.map(|side| match side {
                     SheetMetalThicknessSide::Forward => NormalSide::Along,
@@ -151,7 +151,7 @@ fn contour(
         })
         .transpose()?;
     Ok(SheetMetalKind::ContourFlange {
-        profile: selections::planar(profile, sketches)?,
+        profile: selections::take_planar(profile, sketches)?,
         edges: None,
         width: None,
         extent: Some(Span::Between {

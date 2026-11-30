@@ -22,6 +22,7 @@ pub(super) fn project(
     ir: &mut CadIr,
     records: &[crate::feature::PmDcFeature],
     parameters: &[crate::design::PmDcParameter],
+    reads: super::Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     if ir.model.product_definitions.is_empty() {
@@ -29,6 +30,17 @@ pub(super) fn project(
     }
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let stated_entities = reads.recorded.then(|| {
+        reads
+            .sketches
+            .entities
+            .iter()
+            .filter_map(crate::sketch::read::arena_entity)
+            .collect::<Vec<_>>()
+    });
+    let entities = stated_entities
+        .as_deref()
+        .unwrap_or(ir.model.sketch_entities.as_slice());
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
     let parameters = cadmpeg_core::decode::unique_index(parameters.iter().map(|p| {
         (
@@ -65,14 +77,26 @@ pub(super) fn project(
             })?;
         let target = &mut ir.design.features[index];
         ctx.charge_entities(1, "project Inventor v11 operation")?;
-        let (mut definition, reason) = definition(
+        let key = source.native_ref.as_deref().unwrap_or("");
+        let cursor = std::cell::RefCell::new(selections::ReadOperands::new(
+            reads.maps.selections.get(key).map_or(&[], Vec::as_slice),
+            reads.maps.profiles.get(key).map_or(&[], Vec::as_slice),
+        ));
+        let (mut definition, reason, partial) = definition(
             source,
             selections::SketchData {
                 sketches: ir.model.sketches.as_slice(),
-                entities: ir.model.sketch_entities.as_slice(),
+                entities,
                 arrangements: Some(&arrangements),
+                operands: reads.recorded.then_some(&cursor),
             },
             &ir.model.feature_input_topologies,
+            reads
+                .recorded
+                .then(|| match reads.maps.stored.get(&source.id) {
+                    Some(ids) => ids.as_slice(),
+                    None => &[],
+                }),
         )?;
         if let Some(record) = source
             .native_ref
@@ -119,6 +143,9 @@ pub(super) fn project(
             );
         }
         target.definition = definition;
+        if partial || (reads.recorded && cursor.borrow().missed) {
+            target.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        }
         if let Some(reason) = reason {
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(
                 "Feature {} has an incomplete operation: {reason}.",
@@ -216,21 +243,30 @@ fn projects(operation: &LegacyOperation) -> bool {
     )
 }
 
+fn restore<'a>(sketches: selections::SketchData<'a>, saved: Option<selections::ReadOperands<'a>>) {
+    if let (Some(cursor), Some(saved)) = (sketches.operands, saved) {
+        *cursor.borrow_mut() = saved;
+    }
+}
+
 fn definition(
     source: &cadmpeg_ir::features::Feature,
     sketches: selections::SketchData<'_>,
     inputs: &[cadmpeg_ir::features::evaluation::FeatureInputTopology],
-) -> Result<(FeatureDefinition, Option<&'static str>), CodecError> {
+    stored: Option<&[cadmpeg_ir::ids::BodyId]>,
+) -> Result<(FeatureDefinition, Option<&'static str>, bool), CodecError> {
     let operation = source.evaluation.definition().operation();
-    let (mut operation, reason) = match typed(operation, sketches, inputs) {
-        Ok(value) => (value, None),
+    let saved = sketches.operands.map(|cursor| *cursor.borrow());
+    let (mut operation, reason, partial) = match typed(operation, sketches, inputs) {
+        Ok(value) => (value, None, false),
         Err(reason) => {
-            let mut partial = operation.clone();
+            restore(sketches, saved);
+            let mut partial_operation = operation.clone();
             if let LegacyOperation::Extrude {
                 extent,
                 inner_wire_taper,
                 ..
-            } = &mut partial
+            } = &mut partial_operation
             {
                 match extent {
                     cadmpeg_ir::features::extents::ExtrudeExtent::OneSided { side }
@@ -243,12 +279,17 @@ fn definition(
                     }
                 }
                 *inner_wire_taper = None;
-                match typed(&partial, sketches, inputs) {
-                    Ok(value) if reason == "the extrusion draft sign and neutral plane require a source reading" => (value, Some(reason)),
-                    _ => (super::operation(operation)?, Some(reason)),
+                match typed(&partial_operation, sketches, inputs) {
+                    Ok(value) if reason == "the extrusion draft sign and neutral plane require a source reading" => {
+                        (value, Some(reason), true)
+                    }
+                    _ => {
+                        restore(sketches, saved);
+                        (super::operation(operation)?, Some(reason), false)
+                    }
                 }
             } else {
-                let removed = match &mut partial {
+                let removed = match &mut partial_operation {
                     LegacyOperation::SheetMetalUnfold { construction } => {
                         construction.neutral_factor.take().is_some()
                     }
@@ -260,16 +301,22 @@ fn definition(
                     }
                     _ => false,
                 };
-                match (removed, typed(&partial, sketches, inputs)) {
-                    (true, Ok(value)) => (value, Some(reason)),
-                    _ => (super::operation(operation)?, Some(reason)),
+                match (removed, typed(&partial_operation, sketches, inputs)) {
+                    (true, Ok(value)) => (value, Some(reason), true),
+                    _ => {
+                        restore(sketches, saved);
+                        (super::operation(operation)?, Some(reason), false)
+                    }
                 }
             }
         }
     };
     if let FeatureOperation::Stored { bodies, .. } = &mut operation {
-        *bodies =
-            (!source.evaluation.outputs().is_empty()).then(|| source.evaluation.outputs().clone());
+        *bodies = match stored {
+            Some(ids) => (!ids.is_empty()).then(|| ids.to_vec()),
+            None => (!source.evaluation.outputs().is_empty())
+                .then(|| source.evaluation.outputs().clone()),
+        };
     }
     let mut result = FeatureDefinition {
         operation,
@@ -297,7 +344,7 @@ fn definition(
             }
         });
     }
-    Ok((result, reason))
+    Ok((result, reason, partial))
 }
 
 type Projected<T> = Result<T, &'static str>;
@@ -313,7 +360,7 @@ fn typed(
     if let Some(value) = dressup::operation(operation, sketches, inputs) {
         return value;
     }
-    if let Some(value) = body::operation(operation) {
+    if let Some(value) = body::operation(operation, sketches.operands) {
         return value;
     }
     if let Some(value) = sheet_metal::operation(operation, sketches) {

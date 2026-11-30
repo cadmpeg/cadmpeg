@@ -414,7 +414,7 @@ pub(super) fn operation(
                     *allow_multi_profile_faces,
                 );
                 FeatureOperation::Extrude(Box::new(new::Extrude {
-                    profile: selections::profile(profile, sketches)?,
+                    profile: selections::take_profile(profile, sketches)?,
                     loops: None,
                     direction: travel,
                     origin,
@@ -455,7 +455,7 @@ pub(super) fn operation(
                     *allow_multi_profile_faces,
                 );
                 FeatureOperation::Revolve(Box::new(new::Revolve {
-                    profile: selections::planar(profile, sketches)?,
+                    profile: selections::take_planar(profile, sketches)?,
                     loops: None,
                     axis: Some(about_axis),
                     span: Some(revolve_span(extent)?),
@@ -552,7 +552,9 @@ pub(super) fn operation(
                     );
                 }
                 FeatureOperation::Sweep(Box::new(new::Sweep {
-                    section: new::SweepSection::Profile(selections::planar(section, sketches)?),
+                    section: new::SweepSection::Profile(selections::take_planar(
+                        section, sketches,
+                    )?),
                     path: selections::path(path.as_ref().ok_or("the sweep path is absent")?)?,
                     controls: new::SweepControls {
                         orientation: orient,
@@ -616,7 +618,9 @@ pub(super) fn operation(
                         return Err("the loft point section requires a v11 end construction");
                     };
                     profiles.push(new::Section {
-                        form: new::SectionForm::Profile(selections::profile(profile, sketches)?),
+                        form: new::SectionForm::Profile(selections::take_profile(
+                            profile, sketches,
+                        )?),
                         flip: None,
                         seam: None,
                         condition: None,

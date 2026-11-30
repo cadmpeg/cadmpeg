@@ -92,6 +92,14 @@ pub(crate) fn definition<'a>(
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
     plane: impl Fn(u32) -> Option<FeatureId>,
 ) -> Result<FeatureDefinition, NativeReason> {
+    noted(source, resolve, plane).map(|(definition, _)| definition)
+}
+
+pub(crate) fn noted<'a>(
+    source: &PmDcFeature,
+    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
+    plane: impl Fn(u32) -> Option<FeatureId>,
+) -> Result<(FeatureDefinition, Vec<super::maps::BodyOperand>), NativeReason> {
     if source.properties.marker() != 2 {
         return Err(NativeReason::Slots);
     }
@@ -116,7 +124,9 @@ pub(crate) fn definition<'a>(
             .ok_or(NativeReason::Mode(1));
     }
     if mode == 2 {
-        return face::definition(source, &resolve, &plane).ok_or(NativeReason::Mode(2));
+        return face::definition(source, &resolve, &plane)
+            .map(|definition| (definition, Vec::new()))
+            .ok_or(NativeReason::Mode(2));
     }
     if mode != SPLIT_SOLID {
         return Err(NativeReason::Mode(mode));
@@ -196,11 +206,14 @@ pub(crate) fn definition<'a>(
         }
         _ => return Err(NativeReason::Tool),
     };
-    Ok(FeatureDefinition::Operation(FeatureOperation::SplitBody {
-        extend_tool: None,
-        targets: BodySelection::Native(target),
-        tool,
-    }))
+    Ok((
+        FeatureDefinition::Operation(FeatureOperation::SplitBody {
+            extend_tool: None,
+            targets: BodySelection::Native(target.clone()),
+            tool,
+        }),
+        vec![super::maps::BodyOperand::one(target)],
+    ))
 }
 
 pub(crate) fn output_slot(definition: &FeatureDefinition) -> usize {
@@ -247,7 +260,7 @@ pub(super) fn project(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<(Feature, FeatureResultTopology), CodecError>> {
     let token = source.identity.segment_token.as_str();
-    let definition = match definition(
+    let (definition, operands) = match noted(
         source,
         |reference| super::resolve_property(token, reference, index),
         |ordinal| {
@@ -323,6 +336,9 @@ pub(super) fn project(
             crate::loss::InventorLossCode::FeatureSplitTrimSideNative
                 .note("Retained the Split surface-trim kept side natively."),
         );
+    }
+    if !operands.is_empty() {
+        index.note_bodies(&source.id(), operands);
     }
     Some(Ok((
         Feature {

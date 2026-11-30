@@ -564,7 +564,12 @@ fn combine_target_and_producing_feature_outputs_share_the_result_wrapper_join() 
             .expect("members"),
             Some("selector".into()),
         ));
-    project(&mut ir, &joins(), &FeatureInventory::default());
+    project(
+        &mut ir,
+        &joins(),
+        &FeatureInventory::default(),
+        &mut std::collections::BTreeMap::new(),
+    );
     let feature = &ir.model.features[0];
     assert_eq!(feature.evaluation.outputs(), &[body("body:target")]);
     assert!(outputs_match(
@@ -785,7 +790,12 @@ fn named(
         labels,
         ..FeatureInventory::default()
     };
-    project(ir, &joins, &inventory);
+    project(
+        ir,
+        &joins,
+        &inventory,
+        &mut std::collections::BTreeMap::new(),
+    );
 }
 
 #[test]
@@ -936,7 +946,12 @@ fn a_composite_member_link_join_does_not_count_as_a_second_wrapper() {
         labels: vec![name_label(7, 3)],
         ..FeatureInventory::default()
     };
-    project(&mut ir, &joins, &inventory);
+    project(
+        &mut ir,
+        &joins,
+        &inventory,
+        &mut std::collections::BTreeMap::new(),
+    );
     assert_eq!(names(&ir), [Some("Feature 3")]);
 }
 
@@ -1317,7 +1332,12 @@ fn check_derived_selection(trim: bool, ordinal: u64, suppressed: Option<bool>, j
     } else {
         HashMap::new()
     };
-    project(&mut ir, &bodies, &inventory);
+    project(
+        &mut ir,
+        &bodies,
+        &inventory,
+        &mut std::collections::BTreeMap::new(),
+    );
     assert!(ir.model.feature_result_topologies.is_empty());
     let actual = ir.model.features[1].evaluation.definition();
     let expected = if joined {
@@ -1598,7 +1618,12 @@ fn split_body_projection_and_validator_share_producer_and_qualification_rules() 
             properties,
             ..FeatureInventory::default()
         };
-        project(&mut ir, &HashMap::new(), &inventory);
+        project(
+            &mut ir,
+            &HashMap::new(),
+            &inventory,
+            &mut std::collections::BTreeMap::new(),
+        );
         let expected = if qualified {
             BodySelection::local(vec![wrapper.clone()], wrapper.clone()).expect("local")
         } else {
@@ -1647,7 +1672,12 @@ fn native_derived_result_makes_split_body_target_local() {
     inventory.properties.extend(properties);
     let mut ir = CadIr::empty();
     ir.model.features = vec![producer, consumer];
-    project(&mut ir, &HashMap::new(), &inventory);
+    project(
+        &mut ir,
+        &HashMap::new(),
+        &inventory,
+        &mut std::collections::BTreeMap::new(),
+    );
     let actual = ir.model.features[1].evaluation.definition();
     assert_eq!(
         split_targets(actual),
@@ -1739,7 +1769,12 @@ fn check_native_base_split(
             HashSet::new()
         }
     );
-    project(&mut ir, &bodies, &inventory);
+    project(
+        &mut ir,
+        &bodies,
+        &inventory,
+        &mut std::collections::BTreeMap::new(),
+    );
     let expected = if joined {
         BodySelection::Resolved {
             bodies: vec![body("base")].try_into().expect("body"),

@@ -227,10 +227,13 @@ pub(super) fn project(
             .profiles
             .circle(token, *ordinal, sketch, links.section.record_ordinal()?)
     });
-    let (profile, radius, name) = circles.next().ok_or(NativeReason::CircularSection)?;
+    let first = circles.next();
+    let section_read = index.profiles.take_stated();
     if circles.next().is_some() {
+        let _ = index.profiles.take_stated();
         return Err(NativeReason::CircularSection);
     }
+    let (profile, radius, name) = first.ok_or(NativeReason::CircularSection)?;
     let path_property =
         crate::feature::slot_property(source, 1, index).ok_or(NativeReason::PathSelection)?;
     let path = index
@@ -256,6 +259,9 @@ pub(super) fn project(
         path.endpoints,
     )
     .ok_or(NativeReason::ResultTopology)?;
+    if let Some(read) = section_read {
+        index.note_profile(&source.id(), read);
+    }
     Ok(FeatureOperation::Sweep {
         shape: SweepShape::Solid {
             op: SolidSweepOperation::NewBody,

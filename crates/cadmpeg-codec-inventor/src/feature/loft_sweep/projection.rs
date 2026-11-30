@@ -228,9 +228,12 @@ fn surface_loft<'a>(
         .profiles
         .regions(token, *ordinal, sketch, &[sketch_link])
         .ok_or(NativeReason::Profile)?;
+    let _regions_read = index.profiles.take_stated();
     if index.profiles.whole_sketch(token, *ordinal, sketch) != Some(profile.clone()) {
+        let _ = index.profiles.take_stated();
         return Err(NativeReason::Profile);
     }
+    let sketch_read = index.profiles.take_stated();
     index
         .profiles
         .numbered_edge_count(token, loop_link)
@@ -245,6 +248,18 @@ fn surface_loft<'a>(
     } else {
         vec![loop_section, sketch_section]
     };
+    let native_read = super::super::maps::ProfileRead::Native(section.id());
+    if admitted.sketch_first {
+        if let Some(read) = sketch_read {
+            index.note_profile(&source.id(), read);
+        }
+        index.note_profile(&source.id(), native_read);
+    } else {
+        index.note_profile(&source.id(), native_read);
+        if let Some(read) = sketch_read {
+            index.note_profile(&source.id(), read);
+        }
+    }
     Ok(FeatureOperation::Loft {
         sections,
         guidance: LoftGuidance::default(),
@@ -273,6 +288,7 @@ fn loft(
     let sketches = participant_sketches(source, label, index);
     let mut selected = Vec::new();
     let mut section_sources = Vec::new();
+    let mut section_reads = Vec::new();
     for entity_link in links {
         let profiles = sketches
             .iter()
@@ -290,8 +306,10 @@ fn loft(
             })
             .collect::<Vec<_>>();
         let [(ordinal, sketch, profile)] = profiles.as_slice() else {
+            let _ = index.profiles.take_stated();
             return Err(NativeReason::Profile.into());
         };
+        section_reads.push(index.profiles.take_stated());
         section_sources.push(
             index
                 .sketches
@@ -343,6 +361,9 @@ fn loft(
         .into_iter()
         .map(|entry| LoftSection::Profile(ProfileRef::Planar(entry.2)))
         .collect();
+    for read in section_reads.into_iter().flatten() {
+        index.note_profile(&source.id(), read);
+    }
 
     Ok(FeatureOperation::Loft {
         sections,

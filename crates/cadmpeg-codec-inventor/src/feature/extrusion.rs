@@ -494,9 +494,11 @@ pub(super) fn native_profile(
     ) {
         return None;
     }
-    Some(PlanarProfileRef::Native(
-        super::slot_property(source, 1, index)?.id(),
-    ))
+    let text = super::slot_property(source, 1, index)?.id();
+    index
+        .profiles
+        .store(super::maps::ProfileRead::Native(text.clone()));
+    Some(PlanarProfileRef::Native(text))
 }
 
 pub(super) fn native_direction_controls(

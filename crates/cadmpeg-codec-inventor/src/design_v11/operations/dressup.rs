@@ -253,7 +253,9 @@ pub(super) fn operation(
                 FeatureOperation::Shell(Box::new(new::ShellFeature {
                     bodies: bodies
                         .as_ref()
-                        .map(|value| selections::set(selections::bodies(value)?))
+                        .map(|value| {
+                            selections::set(selections::take_body(sketches.operands, value)?)
+                        })
                         .transpose()?,
                     removed: selections::face(removed_faces)?,
                     thickness: wall.map(|value| thickness(value, *outward)),
@@ -311,7 +313,7 @@ pub(super) fn operation(
                                         }
                                     },
                                     targets: Some(cadmpeg_ir::design::options::Targets::Selected(
-                                        selections::set(selections::bodies(targets)?)?,
+                                        selections::set(selections::take_body(sketches.operands, targets)?)?,
                                     )),
                                 }
                             }
@@ -390,7 +392,7 @@ pub(super) fn operation(
                     });
                     (
                         new::HolePositions::Points {
-                            points: selections::planar(profile, sketches)?,
+                            points: selections::take_planar(profile, sketches)?,
                             centers,
                         },
                         direction.map(swept::direction).transpose()?,

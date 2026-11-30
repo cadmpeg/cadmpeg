@@ -56,6 +56,7 @@ pub(crate) mod history_states;
 pub(crate) mod history_views;
 mod hole;
 pub(crate) mod loft_sweep;
+pub(crate) mod maps;
 pub(crate) mod mirror;
 pub(crate) mod motion;
 pub(crate) mod pattern;
@@ -251,6 +252,10 @@ pub(crate) struct FeatureProjection {
     /// Closed loops that resolved extrusion profiles append to sketch
     /// profile tables, by sketch id, in table order.
     pub(crate) added_profiles: HashMap<String, Vec<Vec<cadmpeg_ir::sketches::SketchEntityUse>>>,
+    /// Body operands noted from feature records, before the body map resolves them.
+    pub(crate) body_reads: BTreeMap<String, Vec<maps::BodyOperand>>,
+    /// Profiles noted where each selection is decided, in feature operand order.
+    pub(crate) profile_reads: BTreeMap<String, Vec<maps::ProfileRead>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2272,6 +2277,10 @@ pub(crate) struct ProjectionIndex<'a> {
     /// Profile sketch ordinal of each sheet-metal plate, from the face label
     /// whose participants are that sketch and that plate.
     plate_sketches: HashMap<(&'a str, u32), u32>,
+    /// Body operands noted from feature records, before the body map resolves them.
+    body_reads: std::cell::RefCell<BTreeMap<String, Vec<maps::BodyOperand>>>,
+    /// Profiles noted where each selection is decided.
+    profile_reads: std::cell::RefCell<BTreeMap<String, Vec<maps::ProfileRead>>>,
 }
 
 /// The projected sketch model that features consume.
@@ -2340,6 +2349,8 @@ pub(crate) fn project(
                 .collect(),
             mirror_losses: mirror::native_losses(&inventory.pattern_features, &[], &[]),
             added_profiles: HashMap::new(),
+            body_reads: BTreeMap::new(),
+            profile_reads: BTreeMap::new(),
         });
     }
 
@@ -2501,6 +2512,8 @@ pub(crate) fn project(
             sketch_entities,
         ),
         plate_sketches: plate_sketches(inventory, sketch),
+        body_reads: std::cell::RefCell::new(BTreeMap::new()),
+        profile_reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     // The label owner is a one-based reference. Keying on the optional record
     // ordinal keeps the null reference out of the ordinal space, so a label
@@ -3049,6 +3062,8 @@ pub(crate) fn project(
         result_topologies,
         input_topologies,
         added_profiles: index.profiles.into_added_profiles(),
+        body_reads: index.body_reads.into_inner(),
+        profile_reads: index.profile_reads.into_inner(),
     })
 }
 
@@ -3533,8 +3548,15 @@ impl<'a> BoundaryProfile<'a> {
 
     /// The native selection of the profile curves. A surface extrusion keeps
     /// the selection: it does not state whether a closed ring is filled.
-    fn selection(self) -> Option<PlanarProfileRef> {
-        PlanarProfileRef::sketch_selection(self.sketch_id, self.selections).ok()
+    fn selection(self, index: &ProjectionIndex<'_>) -> Option<PlanarProfileRef> {
+        let profile =
+            PlanarProfileRef::sketch_selection(self.sketch_id.clone(), self.selections.clone())
+                .ok()?;
+        index.profiles.store(maps::ProfileRead::Selection {
+            sketch: self.sketch_id,
+            names: self.selections,
+        });
+        Some(profile)
     }
 
     /// The selected sketch regions, or the native selection when they do not
@@ -3554,7 +3576,18 @@ impl<'a> BoundaryProfile<'a> {
             });
         match regions {
             Some(profile) => Some(profile),
-            None => PlanarProfileRef::sketch_selection(self.sketch_id, self.selections).ok(),
+            None => {
+                let profile = PlanarProfileRef::sketch_selection(
+                    self.sketch_id.clone(),
+                    self.selections.clone(),
+                )
+                .ok()?;
+                index.profiles.store(maps::ProfileRead::Selection {
+                    sketch: self.sketch_id,
+                    names: self.selections,
+                });
+                Some(profile)
+            }
         }
     }
 }
@@ -3570,7 +3603,8 @@ fn project_extrusion(
     }
     let boundary = BoundaryProfile::new(source, label, 1, index);
     let native_profile = if boundary.is_none() {
-        Some(extrusion::native_profile(source, label, index)?)
+        let profile = extrusion::native_profile(source, label, index)?;
+        Some((profile, index.profiles.take_stated()))
     } else {
         None
     };
@@ -3589,8 +3623,18 @@ fn project_extrusion(
         return Some(Err(error));
     }
     let profile = match boundary {
-        Some(boundary) => boundary.resolve(index)?,
-        None => native_profile?,
+        Some(boundary) => {
+            let profile = boundary.resolve(index)?;
+            index.keep_profile(&source.id());
+            profile
+        }
+        None => {
+            let (profile, read) = native_profile?;
+            if let Some(read) = read {
+                index.note_profile(&source.id(), read);
+            }
+            profile
+        }
     };
     let feature = Feature {
         product_definition: None,
@@ -3661,10 +3705,12 @@ fn surface_extrusion_profile(
     if !zero_control {
         return None;
     }
-    match BoundaryProfile::new(source, label, 1, index) {
-        Some(boundary) => boundary.selection(),
-        None => extrusion::native_profile(source, label, index),
-    }
+    let profile = match BoundaryProfile::new(source, label, 1, index) {
+        Some(boundary) => boundary.selection(index)?,
+        None => extrusion::native_profile(source, label, index)?,
+    };
+    index.keep_profile(&source.id());
+    Some(profile)
 }
 
 fn project_surface_extrusion(
@@ -3752,6 +3798,7 @@ fn project_revolve(
         losses.push(revolve::NativeReason::ProfileCrossesAxis.note());
         return None;
     }
+    index.keep_profile(&source.id());
     let feature = Feature {
         product_definition: None,
         id: feature_id,
@@ -3965,6 +4012,7 @@ fn plate_profile(
     let profile = index
         .profiles
         .material(token, sketch_ordinal, neutral_sketch, &[link])?;
+    index.keep_profile(&source.id());
     let (_, normal, _) = neutral_sketch.resolved_placement()?;
     Some((profile, normal))
 }
@@ -5830,6 +5878,8 @@ pub(crate) mod tests {
             positions: std::collections::HashMap::new(),
             profiles: super::profile::ProfileIndex::new(&[], &[], entity_style_links, &[], &[]),
             plate_sketches: std::collections::HashMap::new(),
+            body_reads: std::cell::RefCell::new(BTreeMap::new()),
+            profile_reads: std::cell::RefCell::new(BTreeMap::new()),
         }
     }
 

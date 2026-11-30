@@ -847,6 +847,9 @@ fn project<'a>(
             sketch,
         )
         .refuse(ContourRefusal::Profile)?;
+    let profile_read = crate::feature::maps::ProfileRead::Entities {
+        entities: curves.clone(),
+    };
     let profile = PlanarProfileRef::sketch_entities(sketch.id.clone(), curves)
         .ok()
         .refuse(ContourRefusal::Profile)?;
@@ -856,6 +859,7 @@ fn project<'a>(
     let (id, result) = crate::feature::plate_result(ctx, children.plate, index)
         .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
+    index.note_profile(&children.plate.id(), profile_read);
     let mut source_properties = BTreeMap::new();
     for (name, value) in [
         ("owning_flange", flange.id()),

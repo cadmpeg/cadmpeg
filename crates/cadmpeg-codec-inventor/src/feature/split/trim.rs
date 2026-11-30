@@ -18,7 +18,7 @@ use crate::{
 pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<FeatureDefinition> {
+) -> Option<(FeatureDefinition, Vec<super::super::maps::BodyOperand>)> {
     if source.save_version_major != 19
         || source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
@@ -115,14 +115,20 @@ pub(super) fn definition<'a>(
     if target == surface {
         return None;
     }
-    Some(FeatureDefinition::Operation(FeatureOperation::TrimBodies {
-        operands: TrimBodyOperands::new(
-            BodySelection::Native(target),
-            BodySelection::Native(surface),
-        )
-        .ok()?,
-        keep: BodyTrimSide::Unresolved,
-    }))
+    Some((
+        FeatureDefinition::Operation(FeatureOperation::TrimBodies {
+            operands: TrimBodyOperands::new(
+                BodySelection::Native(target.clone()),
+                BodySelection::Native(surface.clone()),
+            )
+            .ok()?,
+            keep: BodyTrimSide::Unresolved,
+        }),
+        vec![
+            super::super::maps::BodyOperand::one(target),
+            super::super::maps::BodyOperand::one(surface),
+        ],
+    ))
 }
 
 #[cfg(test)]

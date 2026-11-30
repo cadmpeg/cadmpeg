@@ -298,12 +298,16 @@ pub(in crate::feature) fn project_plate(
         .profiles
         .whole_sketch(token, sketch_ordinal, sketch)
         .refuse(PlateRefusal::Profile)?;
+    let profile_read = index.profiles.take_stated();
     let (_, normal, u_axis) = sketch.resolved_placement().refuse(PlateRefusal::Profile)?;
     let values = plate_values(source, normal, u_axis, index, inventory)?;
     let (id, result) = plate_result(ctx, source, index)
         .refuse(PlateRefusal::Result)?
         .map_err(PlateError::Codec)?;
     ctx.charge_entities(1, "project Inventor attached plate")?;
+    if let Some(read) = profile_read {
+        index.note_profile(&source.id(), read);
+    }
     Ok((
         Feature {
             product_definition: None,

@@ -784,6 +784,7 @@ fn decode_container<'a>(
         needs_parameter = needs;
     }
     let mut stored_body_losses = Vec::new();
+    let mut stored_joins = Vec::new();
     if delivered >= DecodeDepth::Design && (!body_keys.is_empty() || result_states.is_some()) {
         let projection = crate::feature::base::project(
             ctx,
@@ -804,6 +805,7 @@ fn decode_container<'a>(
                 CodecError::malformed("Inventor Base projection exceeds unresolved feature count")
             })?;
         stored_body_losses = projection.losses;
+        stored_joins = projection.joins;
     }
     let composite_links = if delivered >= DecodeDepth::Design {
         crate::feature::composite::links(
@@ -837,6 +839,7 @@ fn decode_container<'a>(
         .ok_or_else(|| {
             CodecError::malformed("Inventor Composite projection exceeds unresolved feature count")
         })?;
+    stored_joins.extend(composite.joins);
     let composite_losses = composite.losses;
     if !composite_links.is_empty() {
         ir.native
@@ -863,7 +866,22 @@ fn decode_container<'a>(
             },
         );
         joined.extend(composite.bodies);
-        crate::feature::body_selection::project(&mut ir, &joined, &feature_inventory);
+        if let Some(projected) = projected.as_mut() {
+            projected.maps.stored = crate::feature::maps::resolve_stored(stored_joins, &joined);
+            crate::feature::body_selection::project(
+                &mut ir,
+                &joined,
+                &feature_inventory,
+                &mut projected.maps.selections,
+            );
+        } else {
+            crate::feature::body_selection::project(
+                &mut ir,
+                &joined,
+                &feature_inventory,
+                &mut std::collections::BTreeMap::new(),
+            );
+        }
         if !links.is_empty() {
             ir.native
                 .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
@@ -1796,6 +1814,8 @@ fn decode_container<'a>(
             Some(projected) => crate::design_v11::Reads {
                 parameters: projected.parameters.as_slice(),
                 sketches: &projected.sketches.reads,
+                maps: &projected.maps,
+                recorded: true,
             },
             // A container delivery never ran the record read. Design then
             // states no parameters and no sketches.
@@ -1911,6 +1931,7 @@ struct ProjectedDesign {
     unresolved: UnresolvedDesign,
     parameters: Vec<crate::design::ReadParameter>,
     sketches: crate::sketch::SketchProjection,
+    maps: crate::feature::maps::Maps,
 }
 
 /// Projects the design inventories into the document's design arenas and
@@ -2010,6 +2031,11 @@ fn project_design(
         },
         parameters: parameters.reads,
         sketches,
+        maps: crate::feature::maps::Maps {
+            selections: features.body_reads,
+            profiles: features.profile_reads,
+            stored: std::collections::BTreeMap::new(),
+        },
     })
 }
 

@@ -13,7 +13,10 @@ use super::{selections, swept, Projected};
 
 mod patterns;
 
-pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOperation>> {
+pub(super) fn operation(
+    value: &LegacyOperation,
+    cursor: Option<&std::cell::RefCell<selections::ReadOperands<'_>>>,
+) -> Option<Projected<FeatureOperation>> {
     if !matches!(
         value,
         LegacyOperation::Combine { .. }
@@ -44,8 +47,11 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                     return Err("the combine destination has no resolved v11 component");
                 }
                 FeatureOperation::Combine(Box::new(new::Combine {
-                    target: Some(selections::set(selections::bodies(operands.target())?)?),
-                    tools: selections::bodies(operands.tools())?,
+                    target: Some(selections::set(selections::take_body(
+                        cursor,
+                        operands.target(),
+                    )?)?),
+                    tools: selections::take_body(cursor, operands.tools())?,
                     op: Some(match op {
                         cadmpeg_ir::features::operation_settings::BooleanKind::Join => {
                             cadmpeg_ir::design::options::BooleanOp::Join
@@ -72,7 +78,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                 tool,
                 extend_tool,
             } => split(
-                selections::set(selections::bodies(targets)?)?,
+                selections::set(selections::take_body(cursor, targets)?)?,
                 match tool {
                     cadmpeg_ir::features::direct_edit::SplitBodyTool::Plane { .. }
                         if extend_tool.is_some() =>
@@ -137,9 +143,9 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                 )
             }
             LegacyOperation::TrimBodies { operands, keep } => split(
-                selections::set(selections::bodies(operands.targets())?)?,
+                selections::set(selections::take_body(cursor, operands.targets())?)?,
                 new::SplitTool::Geometry {
-                    tools: selections::set(selections::bodies(operands.tools())?)?,
+                    tools: selections::set(selections::take_body(cursor, operands.tools())?)?,
                     extend: None,
                 },
                 kept(*keep),
@@ -149,7 +155,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                 plane,
                 keep,
             } => split(
-                selections::set(selections::bodies(targets)?)?,
+                selections::set(selections::take_body(cursor, targets)?)?,
                 new::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
                 kept(*keep),
             ),
@@ -195,7 +201,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                     None => vec![components],
                 };
                 FeatureOperation::TransformBodies(Box::new(new::TransformBodies {
-                    bodies: selections::set(selections::bodies(bodies)?)?,
+                    bodies: selections::set(selections::take_body(cursor, bodies)?)?,
                     transformation: new::Transformation {
                         steps,
                         resolved: None,
@@ -279,7 +285,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                 bodies,
                 gap_tolerance,
             } => FeatureOperation::Knit(Box::new(cadmpeg_ir::design::ops::surface::Knit {
-                elements: selections::bodies(bodies)?,
+                elements: selections::take_body(cursor, bodies)?,
                 tolerance: gap_tolerance.as_ref().map(|gap| {
                     Dimension::Literal(cadmpeg_ir::scalar::NonNegativeLength::from(*gap))
                 }),
@@ -294,7 +300,7 @@ pub(super) fn operation(value: &LegacyOperation) -> Option<Projected<FeatureOper
                 source_settings: BTreeMap::default(),
             })),
             LegacyOperation::Pattern { seeds, pattern } => {
-                FeatureOperation::Pattern(Box::new(patterns::project(seeds, pattern)?))
+                FeatureOperation::Pattern(Box::new(patterns::project(seeds, pattern, cursor)?))
             }
             _ => return Err("unhandled body operation"),
         })

@@ -962,9 +962,14 @@ fn body_seed(source: &PmDcPatternFeature, index: &ProjectionIndex<'_>) -> Option
         }
         wrappers.push(wrapper.id());
     }
-    Some(PatternSeed::Bodies(
-        cadmpeg_ir::features::selections::BodySelection::local(wrappers, collection.id()).ok()?,
-    ))
+    let seed =
+        cadmpeg_ir::features::selections::BodySelection::local(wrappers.clone(), collection.id())
+            .ok()?;
+    index.note_bodies(
+        &source.id(),
+        vec![super::maps::BodyOperand::local(collection.id(), wrappers)],
+    );
+    Some(PatternSeed::Bodies(seed))
 }
 
 pub(super) fn project(

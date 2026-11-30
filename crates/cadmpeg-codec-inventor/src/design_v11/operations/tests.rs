@@ -486,7 +486,7 @@ fn project_part(ir: &mut CadIr) -> Vec<LossNote> {
     super::super::project_history(&ctx, ir, &BTreeMap::default(), false).expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
-    project(&ctx, ir, &[], &[], &mut losses).expect("operations");
+    project(&ctx, ir, &[], &[], super::super::Reads::EMPTY, &mut losses).expect("operations");
     assert_eq!(ir.model, original);
     losses
 }
@@ -507,7 +507,15 @@ fn extrusion_sides_bind_their_source_parameter_slots() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
     let mut losses = Vec::new();
-    project(&ctx, &mut ir, &[record], &[first, second], &mut losses).expect("operations");
+    project(
+        &ctx,
+        &mut ir,
+        &[record],
+        &[first, second],
+        super::super::Reads::EMPTY,
+        &mut losses,
+    )
+    .expect("operations");
     assert!(losses.is_empty());
     let FeatureOperation::Extrude(value) = &ir.design.features[0].definition.operation else {
         panic!("extrude")
@@ -552,7 +560,15 @@ fn hole_binds_its_source_dimensions_and_keeps_ambiguous_references_literal() {
     super::super::project_history(&ctx, &mut ir, &BTreeMap::default(), false).expect("history");
     let mut raw: Vec<_> = pairs.iter().map(|(p, _)| p.clone()).collect();
     raw.push(raw[3].clone());
-    project(&ctx, &mut ir, &[record], &raw, &mut Vec::new()).expect("operations");
+    project(
+        &ctx,
+        &mut ir,
+        &[record],
+        &raw,
+        super::super::Reads::EMPTY,
+        &mut Vec::new(),
+    )
+    .expect("operations");
     let FeatureOperation::Hole(hole) = &ir.design.features[0].definition.operation else {
         panic!("hole")
     };
@@ -1161,6 +1177,7 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
             sketches: &[source],
             entities: &[],
             arrangements: None,
+            operands: None,
         },
         &[],
     )
