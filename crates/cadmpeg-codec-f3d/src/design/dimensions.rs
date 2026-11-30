@@ -470,6 +470,7 @@ fn project_all_dimension_constraints(
     let exact_definition = |scope: &str,
                             source_parameter: &DesignParameter,
                             indices: &[u32],
+                            kind_mask: Option<u64>,
                             parameter: cadmpeg_ir::features::ParameterId|
      -> Option<Definition> {
         if !design_dimension_unit(source_parameter) {
@@ -497,6 +498,14 @@ fn project_all_dimension_constraints(
         }
         if source_kind.starts_with("Linear Dimension") && entities.len() == 2 {
             let evaluated_mm = evaluated_value * 10.0;
+            if kind_mask == Some(LINEAR_DIAMETER_KIND) {
+                return linear_diameter(
+                    [entities[0], entities[1]],
+                    evaluated_mm,
+                    parameter,
+                    linear_tolerance,
+                );
+            }
             let copied = parameter.clone();
             if let Some(definition) =
                 directional_point_dimension(&entities, evaluated_mm, copied, linear_tolerance)
@@ -593,7 +602,7 @@ fn project_all_dimension_constraints(
                 indices.push(locus.geometry_record_index);
             }
             let copied = parameter_id.clone();
-            if let Some(definition) = exact_definition(scope, parameter, &indices, copied) {
+            if let Some(definition) = exact_definition(scope, parameter, &indices, None, copied) {
                 return Some(definition);
             }
         }
@@ -662,7 +671,15 @@ fn project_all_dimension_constraints(
                 return Some(definition);
             }
             if group.state == 0 {
-                return two_locus_distance_dimension(&locus_entities, parameter_id);
+                if let ([kind], 1..) = (group.owner_kinds().as_slice(), group.owner_role) {
+                    return exact_atomic_constraint(*kind, &locus_entities);
+                }
+                let indices = group
+                    .loci
+                    .iter()
+                    .map(|locus| locus.geometry_record_index)
+                    .collect::<Vec<_>>();
+                return exact_definition(scope, parameter, &indices, None, parameter_id);
             }
         }
         None
@@ -722,7 +739,7 @@ fn project_all_dimension_constraints(
             pair.loci()[0].geometry_index(),
             pair.loci()[1].geometry_index(),
         ];
-        if exact_definition(scope, parameter, &indices, parameter_id).is_some() {
+        if exact_definition(scope, parameter, &indices, pair.kind_mask(), parameter_id).is_some() {
             exact_pair_companions.insert((scope, pair.governing_companion_record_index));
         }
     }
@@ -861,19 +878,7 @@ fn project_all_dimension_constraints(
         };
         let constraint_id = crate::ids::neutral_dimension_constraint_id(&parameter_id, "pair");
         let copied = parameter_id.clone();
-        let definition = exact_definition(scope, parameter, &indices, copied).or_else(|| {
-            let [first_index, second_index] = indices;
-            let first = projected.get(&(scope, first_index))?;
-            let second = projected.get(&(scope, second_index))?;
-            symmetric_parallel_line_dimension_definition(
-                first,
-                second,
-                (pair.loci()[0].role, pair.loci()[1].role),
-                parameter,
-                parameter_id.clone(),
-                linear_tolerance,
-            )
-        });
+        let definition = exact_definition(scope, parameter, &indices, pair.kind_mask(), copied);
         let definition = if let Some(definition) = definition {
             definition
         } else {
@@ -924,7 +929,7 @@ fn project_all_dimension_constraints(
             let constraint_id =
                 crate::ids::neutral_dimension_constraint_id(&parameter_id, "annotation");
             let copied = parameter_id.clone();
-            let exact = exact_definition(scope, parameter, &indices, copied)
+            let exact = exact_definition(scope, parameter, &indices, frame.kind_mask(), copied)
                 .or_else(|| {
                     annotation_offset_dimension_definition(
                         frame,
@@ -2480,6 +2485,7 @@ pub(crate) fn constraint_parameters(
         ],
         Definition::Native { parameter, .. } => [parameter.as_ref(), None, None, None],
         Definition::Distance { parameter, .. }
+        | Definition::LinearDiameter { parameter, .. }
         | Definition::DistanceLoci { parameter, .. }
         | Definition::HorizontalDistance { parameter, .. }
         | Definition::VerticalDistance { parameter, .. }
@@ -3826,6 +3832,9 @@ fn annotation_offset_dimension_definition(
 
     let (parameter, parameter_id) = parameter;
 
+    if frame.kind_mask() == Some(LINEAR_DIAMETER_KIND) {
+        return None;
+    }
     if !parameter.source_kind_str().starts_with("Linear Dimension")
         || !design_dimension_unit(parameter)
         || !linear_tolerance.is_finite()
@@ -4709,6 +4718,9 @@ fn oriented_annotation_point_dimension(
     use crate::design::sketches::SketchConstraintDefinition as Definition;
     use crate::layout::dimension_annotation_payload_points as payload_points;
 
+    if frame.kind_mask() == Some(LINEAR_DIAMETER_KIND) {
+        return None;
+    }
     if !parameter.source_kind_str().starts_with("Linear Dimension")
         || !design_dimension_unit(parameter)
         || first.id() == second.id()
@@ -5060,36 +5072,20 @@ fn parallel_line_separation(
     linear_measurement_matches(separation, evaluated_mm, linear_tolerance)
 }
 
-/// Resolve the symmetric line-width form of a paired linear dimension.
-///
-/// A nonzero role on both parallel line loci selects a width dimension: the
-/// stored value is twice the perpendicular carrier separation. Zero roles use
-/// the ordinary direct separation rules in `exact_definition`.
-fn symmetric_parallel_line_dimension_definition(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-    roles: (u32, u32),
-    parameter: &DesignParameter,
-    parameter_id: cadmpeg_ir::features::ParameterId,
+/// The linear diameter that measures `expected_mm` from a centreline to a
+/// point or a line of one side: twice the distance of the two.
+fn linear_diameter(
+    [first, second]: [&crate::design::sketches::SketchEntity; 2],
+    expected_mm: f64,
+    parameter: cadmpeg_ir::features::ParameterId,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
-
-    let (first_role, second_role) = roles;
-
-    if first_role == 0
-        || second_role == 0
-        || !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let separation = parallel_line_distance(first, second)?;
-    let expected = parameter.evaluated_value().get() * 10.0;
-    linear_measurement_matches(2.0 * separation, expected, linear_tolerance).then(|| {
-        Definition::Distance {
-            entities: vec![first.id().clone(), second.id().clone()],
-            parameter: parameter_id,
+    let distance =
+        point_line_distance(first, second).or_else(|| parallel_line_distance(first, second))?;
+    linear_measurement_matches(2.0 * distance, expected_mm, linear_tolerance).then(|| {
+        crate::design::sketches::SketchConstraintDefinition::LinearDiameter {
+            entities: [first.id().clone(), second.id().clone()],
+            parameter,
         }
     })
 }
@@ -5192,6 +5188,17 @@ fn point_line_separation(
     evaluated_mm: f64,
     linear_tolerance: f64,
 ) -> bool {
+    point_line_distance(first, second).is_some_and(|measured| {
+        linear_measurement_matches(measured, evaluated_mm, linear_tolerance)
+    })
+}
+
+/// The distance of a point from the carrier of a line, the two in either
+/// order.
+fn point_line_distance(
+    first: &crate::design::sketches::SketchEntity,
+    second: &crate::design::sketches::SketchEntity,
+) -> Option<f64> {
     let (point, line) = match (&first.geometry, &second.geometry) {
         (
             SketchGeometry::Curve(PlanarCurve::Point(position)),
@@ -5201,16 +5208,13 @@ fn point_line_separation(
             SketchGeometry::Curve(PlanarCurve::Line { start, end }),
             SketchGeometry::Curve(PlanarCurve::Point(position)),
         ) => (*position, (*start, *end)),
-        _ => return false,
+        _ => return None,
     };
     let direction = Point2::new(line.1.u - line.0.u, line.1.v - line.0.v);
     let length = direction.u.hypot(direction.v);
-    if length <= EPS_DIMENSIONS_POINT_LINE_SEPARATION_E12 || !evaluated_mm.is_finite() {
-        return false;
-    }
     let offset = Point2::new(point.u - line.0.u, point.v - line.0.v);
-    let measured = (offset.u * direction.v - offset.v * direction.u).abs() / length;
-    linear_measurement_matches(measured, evaluated_mm, linear_tolerance)
+    (length > EPS_DIMENSIONS_POINT_LINE_SEPARATION_E12)
+        .then(|| (offset.u * direction.v - offset.v * direction.u).abs() / length)
 }
 
 fn linear_measurement_matches(measured: f64, expected: f64, linear_tolerance: f64) -> bool {
@@ -5225,21 +5229,6 @@ fn linear_measurement_matches(measured: f64, expected: f64, linear_tolerance: f6
     let scale = 1.0 + measured.abs().max(expected);
     (measured.abs() - expected).abs()
         <= linear_tolerance.max(EPS_DIMENSIONS_LINEAR_MEASUREMENT_MATCHES_E9 * scale)
-}
-
-fn two_locus_distance_dimension(
-    entities: &[&crate::design::sketches::SketchEntity],
-    parameter: cadmpeg_ir::features::ParameterId,
-) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
-
-    if entities.len() != 2 || entities[0].id() == entities[1].id() {
-        return None;
-    }
-    Some(Definition::Distance {
-        entities: entities.iter().map(|entity| entity.id().clone()).collect(),
-        parameter,
-    })
 }
 
 #[cfg(test)]
@@ -5481,6 +5470,9 @@ fn circular_entity_contains_point(
         _ => false,
     }
 }
+
+/// The kind mask of a linear diameter (f3d.md §3.1, Sketch dimensions).
+const LINEAR_DIAMETER_KIND: u64 = 0x2_0000_0000;
 
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;

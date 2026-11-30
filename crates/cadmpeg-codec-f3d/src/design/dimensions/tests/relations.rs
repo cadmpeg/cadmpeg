@@ -1031,8 +1031,17 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
     .is_none());
 }
 
-#[test]
-fn counted_angular_group_projects_unique_point_selected_line() {
+/// A counted group with `owner_role` of a point at `position` and the line from
+/// the origin to (2, 0), in a sketch that also holds a line from the origin at
+/// 60 degrees, and the constraints of the dimension that owns the group.
+fn counted_group(
+    (source_kind, unit, value): (&str, &str, f64),
+    position: Point2,
+    owner_role: u32,
+) -> (
+    [SketchEntityId; 3],
+    Vec<crate::design::sketches::SketchConstraint>,
+) {
     let stream = "f3d:A";
     let placement = DesignSketchPlacement {
         display_name: None,
@@ -1064,7 +1073,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
             record_index: 20,
             source_ordinal: 4,
             source: crate::records::parameters::DesignParameterSource::new(
-                "Angular Dimension-4".into(),
+                source_kind.into(),
                 Some(21),
                 Some(crate::records::identity::Located {
                     value: crate::records::parameters::DesignParameterDiscriminator::Code0,
@@ -1072,17 +1081,17 @@ fn counted_angular_group_projects_unique_point_selected_line() {
                 }),
             )
             .unwrap(),
-            expression: "1.0471975512 rad".into(),
+            expression: format!("{value} {unit}"),
             expression_offset: 40,
             source_kind_offset: 60,
 
             unit: Some(crate::records::identity::RecordedValue {
-                value: "rad".into(),
+                value: unit.into(),
                 offset: 70,
             }),
             name: "d4".into(),
             name_offset: 80,
-            evaluated_value: std::f64::consts::FRAC_PI_3,
+            evaluated_value: value,
             evaluated_value_offset: 90,
         },
     )
@@ -1097,7 +1106,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: std::f64::consts::FRAC_PI_3,
+            evaluated_value: value,
             evaluated_value_offset: 40,
             parameter_record_index: 20,
             owned_ordinal: 0,
@@ -1151,7 +1160,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
         ],
         owner_reference: 100,
         owner_reference_offset: 0,
-        owner_role: 1,
+        owner_role,
         owner_role_offset: 0,
         state: 0,
         state_offset: 0,
@@ -1178,7 +1187,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
             0.0,
         ),
         paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
+        coordinates: position,
     })
     .unwrap();
     let curve = |record_index: u32, start: Point2, end: Point2| {
@@ -1251,7 +1260,15 @@ fn counted_angular_group_projects_unique_point_selected_line() {
         },
         &[],
     );
+    let ids = [0, 1, 2].map(|at: usize| entities[at].id().clone());
+    (ids, constraints)
+}
 
+#[test]
+fn counted_angular_group_projects_unique_point_selected_line() {
+    let dimension = ("Angular Dimension-4", "rad", std::f64::consts::FRAC_PI_3);
+    let ([_, explicit, candidate], constraints) =
+        counted_group(dimension, Point2::new(0.0, 0.0), 1);
     assert_eq!(constraints.len(), 1);
     assert!(matches!(
         &constraints[0].definition,
@@ -1259,10 +1276,46 @@ fn counted_angular_group_projects_unique_point_selected_line() {
             first,
             second,
             parameter: actual_parameter,
-        } if first == entities[2].id()
-            && second == entities[1].id()
-            && actual_parameter == &neutral_parameter_id_parts(stream, 20)
+        } if first == &candidate
+            && second == &explicit
+            && actual_parameter == &neutral_parameter_id_parts("f3d:A", 20)
     ));
+}
+
+#[test]
+fn a_counted_group_with_an_owner_role_states_the_relation_of_the_role() {
+    let dimension = ("Linear Dimension-4", "mm", 0.3175);
+    let ([point, line, _], constraints) = counted_group(dimension, Point2::new(-3.0, 0.0), 1);
+    let [constraint] = constraints.as_slice() else {
+        panic!("one constraint: {constraints:#?}");
+    };
+    assert_eq!(
+        constraint.definition,
+        SketchConstraintDefinition::Coincident {
+            entities: vec![point, line],
+        }
+    );
+}
+
+#[test]
+fn a_counted_group_without_an_owner_role_states_the_distance_that_its_members_have() {
+    let dimension = ("Linear Dimension-4", "mm", 0.4);
+    let ([point, line, _], constraints) = counted_group(dimension, Point2::new(-3.0, 4.0), 0);
+    let [constraint] = constraints.as_slice() else {
+        panic!("one constraint: {constraints:#?}");
+    };
+    assert_eq!(
+        constraint.definition,
+        SketchConstraintDefinition::Distance {
+            entities: vec![point, line],
+            parameter: neutral_parameter_id_parts("f3d:A", 20),
+        }
+    );
+    let (_, constraints) = counted_group(dimension, Point2::new(-3.0, 5.0), 0);
+    assert!(constraints.iter().all(|constraint| matches!(
+        constraint.definition,
+        SketchConstraintDefinition::Native { .. }
+    )));
 }
 
 #[test]

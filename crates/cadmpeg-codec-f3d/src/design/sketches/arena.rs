@@ -321,6 +321,13 @@ fn definition(definition: &read::SketchConstraintDefinition) -> Option<SketchCon
             entities,
             parameter,
         },
+        Read::LinearDiameter {
+            entities,
+            parameter,
+        } => Arena::Distance {
+            entities: entities.into(),
+            parameter,
+        },
         Read::DistanceLoci {
             first,
             second,

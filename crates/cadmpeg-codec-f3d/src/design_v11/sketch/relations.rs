@@ -71,6 +71,7 @@ pub(super) fn measure(
 ) -> Measure<'_> {
     match kind {
         Kind::Distance { parameter, .. }
+        | Kind::LinearDiameter { parameter, .. }
         | Kind::DistanceLoci { parameter, .. }
         | Kind::HorizontalDistance { parameter, .. }
         | Kind::VerticalDistance { parameter, .. }
@@ -195,6 +196,7 @@ pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
                 .collect(),
         ),
         Kind::Distance { entities: ids, .. } => ("distance", entities(ids)),
+        Kind::LinearDiameter { entities: ids, .. } => ("linear_diameter", entities(ids)),
         Kind::DistanceLoci { first, second, .. } => ("distance_loci", pair(first, second)),
         Kind::HorizontalDistance { first, second, .. } => {
             ("horizontal_distance", pair(first, second))
@@ -354,6 +356,15 @@ pub(super) fn dimension(
             };
             distance(points.entity(a), points.entity(b), DistanceAxis::Aligned)
         }
+        Kind::LinearDiameter {
+            entities: [a, b], ..
+        } => Some(SketchRelation::Distance {
+            a: points.entity(a),
+            b: points.entity(b),
+            along: Some(DistanceAxis::Aligned),
+            doubled: Some(true),
+            value: value.length()?,
+        }),
         Kind::DistanceLoci { first, second, .. } => {
             distance(at(first)?, at(second)?, DistanceAxis::Aligned)
         }

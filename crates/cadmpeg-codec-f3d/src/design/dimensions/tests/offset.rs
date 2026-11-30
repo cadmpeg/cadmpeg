@@ -786,6 +786,7 @@ fn paired_dimensions_bind_geometry_with_stream_local_record_indices() {
                         role_offset: 65,
                     },
                 ],
+                kind_mask: None,
                 paired_class_tag: crate::records::references::DesignClassTag::try_from(
                     "273".to_owned(),
                 )

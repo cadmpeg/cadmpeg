@@ -20,6 +20,44 @@ use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::HashSet;
 
 #[test]
+fn a_dimension_locus_pair_states_the_kind_mask_before_its_owner_reference() {
+    let reference = |record: u32| {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&record.to_le_bytes());
+        bytes.extend_from_slice(&[0; 6]);
+        bytes
+    };
+    let mut bytes = 3u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(b"277");
+    bytes.extend_from_slice(&233u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(1);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    for (record, role) in [(0, 4u32), (192, 1), (194, 1)] {
+        bytes.extend_from_slice(&reference(record));
+        bytes.extend_from_slice(&role.to_le_bytes());
+    }
+    let kind = bytes.len();
+    bytes.extend_from_slice(&0x2_0000_0000_u64.to_le_bytes());
+    bytes.extend_from_slice(&reference(300));
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&reference(194));
+    bytes.extend_from_slice(&reference(192));
+    bytes.push(0);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"273");
+    bytes.extend_from_slice(&233u32.to_le_bytes());
+    let mask = |bytes: &[u8]| {
+        parse_dimension_locus_pair(bytes, 0, 228, &HashSet::from([192, 194]))
+            .expect("paired dimension locus frame")
+            .kind_mask()
+    };
+    assert_eq!(mask(&bytes), Some(0x2_0000_0000));
+    bytes[kind + 8] = 2;
+    assert_eq!(mask(&bytes), None);
+}
+
+#[test]
 fn dimension_locus_pair_resolves_two_typed_geometry_records() {
     let mut bytes = vec![0; 80];
     bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
@@ -50,6 +88,7 @@ fn dimension_locus_pair_resolves_two_typed_geometry_records() {
     assert_eq!(pair.loci()[1].geometry_index(), 194);
     assert_eq!(pair.loci()[1].role, 1);
     assert_eq!(pair.paired_class_tag.as_str(), "273");
+    assert_eq!(pair.kind_mask(), None);
     let mut parameter = parse_design_parameter_record(&parameter_record(
         Some(300),
         "40 mm",

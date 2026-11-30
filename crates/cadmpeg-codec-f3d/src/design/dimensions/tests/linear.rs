@@ -5,7 +5,6 @@ use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::dimensions::directional_point_dimension;
 use crate::design::dimensions::exact_counted_dimension_relation;
 use crate::design::dimensions::repeated_linear_dimension;
-use crate::design::dimensions::two_locus_distance_dimension;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
@@ -441,65 +440,46 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
 }
 
 #[test]
-fn symmetric_parallel_line_dimension_uses_twice_the_carrier_gap() {
+fn a_linear_diameter_is_twice_the_distance_from_the_centreline() {
     let entity = |id: &str, geometry| {
         crate::design::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#symmetric-distance").unwrap(),
+            SketchId::mint("generated:test:sketch#linear-diameter").unwrap(),
             geometry,
         )
     };
-    let first = entity(
-        "generated:test:line#first",
+    let centreline = entity(
+        "generated:test:line#centreline",
         SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(0.0, 10.0)).unwrap(),
     );
-    let second = entity(
-        "generated:test:line#second",
+    let line = entity(
+        "generated:test:line#side",
         SketchGeometry::line(Point2::new(5.0, 2.0), Point2::new(5.0, 8.0)).unwrap(),
     );
-    let parameter = parse_design_parameter_record(&parameter_record(
-        Some(44),
-        "value",
-        "Linear Dimension-3",
-        Some("mm"),
-        "d1",
-        1.0,
-    ))
-    .expect("symmetric line-width parameter");
-    let parameter_id =
-        cadmpeg_ir::features::ParameterId::mint("generated:test:parameter#symmetric")
-            .expect("identity grammar");
-
-    assert!(matches!(
-        crate::design::dimensions::symmetric_parallel_line_dimension_definition(&first, &second, (1, 1), &parameter, parameter_id.clone(), 1.0e-6),
-        Some(SketchConstraintDefinition::Distance { entities, parameter: actual })
-            if entities == vec![first.id().clone(), second.id().clone()] && actual == parameter_id
-    ));
-
-    let mut direct_parameter = parameter.clone();
-    direct_parameter.try_set_evaluated_value(0.5).unwrap();
-    assert!(
-        crate::design::dimensions::symmetric_parallel_line_dimension_definition(
-            &first,
-            &second,
-            (1, 1),
-            &direct_parameter,
+    let point = entity(
+        "generated:test:point#side",
+        SketchGeometry::point(Point2::new(-5.0, 12.0)).unwrap(),
+    );
+    let parameter_id = cadmpeg_ir::features::ParameterId::mint("generated:test:parameter#diameter")
+        .expect("identity grammar");
+    let diameter = |side, value| {
+        crate::design::dimensions::linear_diameter(
+            [&centreline, side],
+            value,
             parameter_id.clone(),
-            1.0e-6
+            1.0e-6,
         )
-        .is_none()
-    );
-    assert!(
-        crate::design::dimensions::symmetric_parallel_line_dimension_definition(
-            &first,
-            &second,
-            (0, 1),
-            &parameter,
-            parameter_id,
-            1.0e-6
-        )
-        .is_none()
-    );
+    };
+    for side in [&line, &point] {
+        assert_eq!(
+            diameter(side, 10.0),
+            Some(SketchConstraintDefinition::LinearDiameter {
+                entities: [centreline.id().clone(), side.id().clone()],
+                parameter: parameter_id.clone(),
+            })
+        );
+        assert_eq!(diameter(side, 5.0), None);
+    }
 }
 
 #[test]
@@ -548,36 +528,6 @@ fn counted_linear_graph_selects_one_parameter_backed_direction() {
         0.0
     )
     .is_none());
-}
-
-#[test]
-fn unclassified_two_locus_linear_group_is_parameter_backed_distance() {
-    let entity = |id: &str, geometry| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let point = entity(
-        "generated:test:point#dimension",
-        SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
-    );
-    let line = entity(
-        "generated:test:line#dimension",
-        SketchGeometry::line(Point2::new(-10.0, 0.0), Point2::new(-50.0, 0.0)).unwrap(),
-    );
-    let parameter = cadmpeg_ir::features::ParameterId::mint("generated:test:parameter#distance")
-        .expect("identity grammar");
-
-    assert!(exact_counted_dimension_relation(&[&point, &line]).is_none());
-    assert!(matches!(
-        two_locus_distance_dimension(&[&point, &line], parameter.clone()),
-        Some(SketchConstraintDefinition::Distance {
-            ref entities,
-            parameter: ref actual_parameter,
-        }) if entities == &[point.id().clone(), line.id().clone()] && actual_parameter == &parameter
-    ));
 }
 
 #[test]
@@ -782,6 +732,7 @@ fn exact_pair() -> ExactPair {
                     role_offset: 95,
                 },
             ],
+            kind_mask: None,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "273".to_owned(),
             )

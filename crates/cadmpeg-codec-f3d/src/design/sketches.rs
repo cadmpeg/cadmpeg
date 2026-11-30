@@ -452,6 +452,12 @@ pub(crate) enum SketchConstraintDefinition {
         entities: Vec<SketchEntityId>,
         parameter: ParameterId,
     },
+    /// The parameter is twice the distance of the two entities, one of which is
+    /// a centreline.
+    LinearDiameter {
+        entities: [SketchEntityId; 2],
+        parameter: ParameterId,
+    },
     DistanceLoci {
         first: SketchLocus,
         second: SketchLocus,
@@ -578,6 +584,7 @@ impl SketchConstraintDefinition {
             | Self::Tangent { .. }
             | Self::Curvature { .. }
             | Self::Equal { .. }
+            | Self::LinearDiameter { .. }
             | Self::DistanceLoci { .. }
             | Self::HorizontalDistance { .. }
             | Self::VerticalDistance { .. }

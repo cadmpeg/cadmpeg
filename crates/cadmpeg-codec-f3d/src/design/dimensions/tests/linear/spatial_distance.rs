@@ -122,6 +122,7 @@ fn spatial_distance_projects_vertical_distance_and_skips_spatial_sketches() {
                     role_offset: 95,
                 },
             ],
+            kind_mask: None,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "273".to_owned(),
             )

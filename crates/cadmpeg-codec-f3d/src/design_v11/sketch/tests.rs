@@ -212,6 +212,13 @@ fn model() -> Sketches {
                 },
             ),
             related(
+                "linear_diameter",
+                SketchConstraintDefinition::LinearDiameter {
+                    entities: [eid("line"), eid("side")],
+                    parameter: bind("width"),
+                },
+            ),
+            related(
                 "radius",
                 SketchConstraintDefinition::Radius {
                     entity: eid("circle"),
@@ -503,6 +510,16 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
         F3dLossCode::DesignSketchDimensionUnbound,
         &constraint("width")
     ));
+    assert_eq!(
+        relation("linear_diameter"),
+        &SketchRelation::Distance {
+            a: point("line"),
+            b: point("side"),
+            along: Some(DistanceAxis::Aligned),
+            doubled: Some(true),
+            value: Dimension::Parameter(ParameterId::mint(parameter_id("width")).unwrap()),
+        }
+    );
     let SketchRelation::Radial {
         measure: RadialMeasure::Radius,
         value: Dimension::Literal(radius),

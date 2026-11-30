@@ -965,6 +965,7 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
                     role_offset: 343,
                 },
             ],
+            kind_mask: None,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
@@ -1022,6 +1023,7 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
                     role_offset: 328,
                 },
             ],
+            kind_mask: None,
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
