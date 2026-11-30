@@ -6,7 +6,7 @@ use crate::feature::{
     tests::{test_feature, test_property},
     PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
 };
-use cadmpeg_ir::features::edge_treatments::ChamferGroup;
+use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferGroup};
 use cadmpeg_ir::features::evaluation::FeatureEvaluation;
 use cadmpeg_ir::features::selections::NonEmptyMembers;
 use cadmpeg_ir::math::Point3;
@@ -142,9 +142,11 @@ fn fixture() -> (FeatureInventory, Feature) {
 
 fn run(inventory: &FeatureInventory, feature: &Feature) -> (Feature, Vec<FeatureInputTopology>) {
     let mut features = vec![feature.clone()];
+    let mut operations = crate::test_support::records::records(&features);
     let states = project(
         &context(),
         &mut features,
+        &mut operations,
         inventory,
         |token, reference| {
             inventory.properties.iter().find(|property| {

@@ -6,13 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{AngularTermination, LinearTermination};
 use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::patterns::{PatternKind, PatternTransform};
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::selections::VertexSelection;
-use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-use cadmpeg_ir::features::surface_inputs::SurfaceBoundary;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -39,6 +33,7 @@ use super::ir_features::{emit_model_features, finish_feature_transfers};
 use super::ir_geometry::transfer_and_record_scanned_geometry;
 use super::meta::source_meta;
 use super::passthrough::{emit_legacy_arenas, preserve_passthrough_sections};
+use super::report::has_transferred_geometry;
 use crate::decode::analytic::planes::placed_plane_surfaces;
 use crate::decode::source_carriers::SourceUnitCarriers;
 
@@ -48,6 +43,8 @@ pub(in super::super) struct BuiltIr {
     pub(in super::super) unknowns: Vec<(UnknownRecord, BTreeSet<cadmpeg_core::decode::ArenaClass>)>,
     pub(in super::super) coverage: cadmpeg_ir::report::decode::Coverage,
     pub(in super::super) brep_diagnostics: BrepTransferDiagnostics,
+    /// Whether the decoder read geometry beyond unread carriers.
+    pub(in super::super) transferred_geometry: bool,
     pub(in super::super) transfer_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// The source parts the build gives up, for the decode to commit after it
     /// attaches the retained records that contain them.
@@ -72,125 +69,10 @@ pub(in super::super) fn build_container_ir(
         unknowns,
         coverage,
         brep_diagnostics: BrepTransferDiagnostics::default(),
+        transferred_geometry: false,
         transfer_losses,
         given_up: Vec::new(),
     })
-}
-
-pub(super) fn face_selection_has_unresolved_operands(selection: &FaceSelection) -> bool {
-    matches!(
-        selection,
-        FaceSelection::Unresolved
-            | FaceSelection::HistoricalPartial { .. }
-            | FaceSelection::Native(_)
-    )
-}
-
-pub(super) fn body_selection_has_unresolved_operands(selection: &BodySelection) -> bool {
-    matches!(
-        selection,
-        BodySelection::Unresolved | BodySelection::Native(_) | BodySelection::NativeSet(_)
-    )
-}
-
-fn edge_selection_has_unresolved_operands(selection: &EdgeSelection) -> bool {
-    matches!(
-        selection,
-        EdgeSelection::Unresolved
-            | EdgeSelection::HistoricalPartial { .. }
-            | EdgeSelection::Native(_)
-    )
-}
-
-fn path_has_unresolved_operands(path: &PathRef) -> bool {
-    matches!(
-        path,
-        PathRef::Unresolved(_) | PathRef::Native(_) | PathRef::SpatialSketchSelection { .. }
-    )
-}
-
-pub(super) fn surface_boundary_has_unresolved_operands(boundary: &SurfaceBoundary) -> bool {
-    match boundary {
-        SurfaceBoundary::Edges(edges) => edge_selection_has_unresolved_operands(edges),
-        SurfaceBoundary::Path(path) => path_has_unresolved_operands(path),
-    }
-}
-
-pub(super) fn pattern_kind_has_unresolved_operands<
-    C: cadmpeg_ir::features::patterns::CompositeStages,
->(
-    pattern: &PatternKind<C>,
-) -> bool {
-    match pattern.definition() {
-        PatternTransform::Unresolved { .. } | PatternTransform::CurveDrivenPartial { .. } => true,
-        PatternTransform::Linear { direction, .. }
-        | PatternTransform::LinearOffsets { direction, .. } => direction.is_none(),
-        PatternTransform::CurveDriven { path, .. } => {
-            path.as_ref().is_none_or(path_has_unresolved_operands)
-        }
-        PatternTransform::Scale { center, .. } => {
-            matches!(
-                center,
-                cadmpeg_ir::features::patterns::PatternScaleCenter::Native(_)
-            )
-        }
-        PatternTransform::Composite { stages } => stages
-            .stages()
-            .iter()
-            .any(|stage| pattern_kind_has_unresolved_operands(&stage.pattern)),
-        PatternTransform::Circular { .. }
-        | PatternTransform::CircularAngles { .. }
-        | PatternTransform::Mirror { .. } => false,
-        PatternTransform::MirrorReference { .. } => true,
-    }
-}
-
-pub(super) fn linear_termination_has_unresolved_operands(termination: &LinearTermination) -> bool {
-    match termination {
-        LinearTermination::Unresolved {} => true,
-        LinearTermination::ToFace { face, .. }
-        | LinearTermination::OffsetFromFace { face, .. }
-        | LinearTermination::ToShape { target: face } => {
-            face_selection_has_unresolved_operands(face)
-        }
-        LinearTermination::ToVertex { vertex } => {
-            matches!(
-                vertex,
-                VertexSelection::Unresolved | VertexSelection::Native(_)
-            )
-        }
-        LinearTermination::Blind { .. }
-        | LinearTermination::ThroughAll {}
-        | LinearTermination::ThroughNext {}
-        | LinearTermination::ToFirst {}
-        | LinearTermination::ToLast {}
-        | LinearTermination::ToPlane { .. } => false,
-    }
-}
-
-pub(super) fn angular_termination_has_unresolved_operands(
-    termination: &AngularTermination,
-) -> bool {
-    match termination {
-        AngularTermination::Unresolved {} => true,
-        AngularTermination::ToFace { face, .. }
-        | AngularTermination::OffsetFromFace { face, .. }
-        | AngularTermination::ToShape { target: face } => {
-            face_selection_has_unresolved_operands(face)
-        }
-        AngularTermination::ToVertex { vertex } => {
-            matches!(
-                vertex,
-                VertexSelection::Unresolved | VertexSelection::Native(_)
-            )
-        }
-        AngularTermination::ThroughAll {}
-        | AngularTermination::ThroughNext {}
-        | AngularTermination::ToFirst {}
-        | AngularTermination::ToLast {}
-        | AngularTermination::ToPlane { .. }
-        | AngularTermination::Angle { .. } => false,
-    }
 }
 
 fn transfer_reference_lines(
@@ -796,7 +678,7 @@ pub(in super::super) fn build_ir(
         &mut annotations,
         &mut transfer_losses,
     )?;
-    let (feature_result_topology_count, feature_result_edge_count) = finish_feature_transfers(
+    finish_feature_transfers(
         ctx,
         scan,
         &mut ir,
@@ -834,10 +716,9 @@ pub(in super::super) fn build_ir(
     }
     collect_feature_coverage(
         scan,
-        &ir,
+        source_carriers.features(),
+        source_carriers.results(),
         geometry_generator_feature_count,
-        feature_result_topology_count,
-        feature_result_edge_count,
         &mut coverage,
     );
     let definition =
@@ -852,13 +733,16 @@ pub(in super::super) fn build_ir(
                 super::design_v11::project(ctx, scan, &source_carriers, ir, &definition, losses)
             },
         )?;
+        super::design_v11::mark_inferred(scan, &source_carriers, &ir, &mut annotations)?;
     }
+    let transferred_geometry = has_transferred_geometry(&ir, source_carriers.sections());
     Ok(BuiltIr {
         ir,
         annotations: annotations.build(),
         unknowns,
         coverage,
         brep_diagnostics,
+        transferred_geometry,
         transfer_losses,
         given_up,
     })

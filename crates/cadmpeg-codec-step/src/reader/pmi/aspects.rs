@@ -426,16 +426,24 @@ impl<'a> Aspects<'a> {
         }) {
             return Vec::new();
         }
-        let datum = self.has_partial(aspect, |name| name == "DATUM");
-        let links = self.relating.get(&aspect).into_iter().flatten();
+        let links = self.relating.get(&aspect).map_or(&[][..], Vec::as_slice);
+        let part_of_composite = !self.has_partial(aspect, |name| name == "DATUM")
+            && links
+                .iter()
+                .any(|link| self.has_partial(link.aspect, is_composite_name));
+        if part_of_composite {
+            return Vec::new();
+        }
         links
+            .iter()
             .copied()
             .filter(|link| {
                 self.usages.contains_key(&link.aspect)
                     && !self.has_partial(link.aspect, |name| {
-                        name.starts_with("DATUM") && name != "DATUM_FEATURE"
+                        name == "COMMON_DATUM"
+                            || name.contains("DATUM_TARGET")
+                            || name.starts_with("DATUM") && name != "DATUM_FEATURE"
                     })
-                    && (datum || !self.has_partial(link.aspect, is_composite_name))
             })
             .collect()
     }

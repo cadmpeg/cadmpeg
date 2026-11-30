@@ -336,6 +336,7 @@ fn record(
             LegacyDisplay::Radius => DimensionDisplay::Radius,
         }),
         tolerance: None,
+        decimals: None,
         comment: property(COMMENT).map(str::to_owned),
         native_options: NativeOptions::new(),
         source_settings,

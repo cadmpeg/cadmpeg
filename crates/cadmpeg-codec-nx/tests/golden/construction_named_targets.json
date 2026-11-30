@@ -50,7 +50,8 @@
             },
             "id": "nx:feature-history:feature#0000000000-0000000000",
             "name": "EXTRUDE",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000"
+            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000",
+            "unstated": "members"
           },
           {
             "definition": {
@@ -830,6 +831,42 @@
             }
           },
           "message": "1 of 1 bounded offset-store control block(s) have no admitted complete grammar.",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.suppression-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no suppression state of the 2 NX feature operation(s).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.family-construction-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads the family and no operand of these NX feature operations: Pattern Feature (1).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.construction-incomplete",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder does not read every operand of these NX feature operations: EXTRUDE (1).",
           "severity": "warning"
         }
       ],

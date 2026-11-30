@@ -7,6 +7,7 @@ use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use crate::declared_measures::DeclaredTarget;
 use crate::physics::solver::{SolverTarget, SolverValue};
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
+use crate::products::RepresentationContent;
 use crate::references::{InstanceTarget, ReferenceSelection, ReferenceTarget};
 use crate::schema::ArenaRecord;
 
@@ -14,10 +15,10 @@ use crate::schema::ArenaRecord;
 /// class: an instance target's or a tessellation's state, a declared
 /// measure of a state, a reference to a feature, a solver target that names
 /// a joint feature, an attribute on a
-/// configuration, a feature, a sketch, or a parameter, or an attribute's
-/// parameter value or expression.
+/// configuration, a feature, a sketch, or a parameter, an attribute's
+/// parameter value or expression, or a representation's features.
 pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
-    let arenas: [(&str, Vec<&str>); 13] = [
+    let arenas: [(&str, Vec<&str>); 14] = [
         (
             "appearance_bindings",
             reading(&model.appearance_bindings, |binding| {
@@ -91,6 +92,20 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
             "semantic_annotations",
             reading(&model.semantic_annotations, |annotation| {
                 references_read_design(annotation.references.values())
+            }),
+        ),
+        (
+            "product_definitions",
+            reading(&model.product_definitions, |definition| {
+                definition
+                    .representations
+                    .iter()
+                    .flatten()
+                    .filter_map(|representation| representation.content.as_ref())
+                    .any(|content| {
+                        matches!(content, RepresentationContent::Listed(listed)
+                            if !listed.features.is_empty())
+                    })
             }),
         ),
     ];
@@ -280,6 +295,19 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
         "semantic_annotations",
         fates(&mut model.semantic_annotations, |annotation| {
             kept_if(references(annotation.references.values_mut()))
+        }),
+    );
+    each(
+        "product_definitions",
+        fates(&mut model.product_definitions, |definition| {
+            let mut changed = false;
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    changed |= !listed.features.is_empty();
+                    listed.features.clear();
+                }
+            }
+            kept_if(changed)
         }),
     );
     (kept, left_out)

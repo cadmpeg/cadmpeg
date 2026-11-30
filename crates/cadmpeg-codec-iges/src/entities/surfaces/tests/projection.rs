@@ -97,14 +97,12 @@ fn decode_retains_nurbs_surface_parameter_subranges() {
     else {
         panic!("expected exact Type 128 construction")
     };
-    let (cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy { ranges, .. },) =
-        (definition_payload.spline(),)
-    else {
-        panic!("expected exact Type 128 construction")
-    };
+    let ranges = definition_payload
+        .parameter_ranges()
+        .expect("expected exact Type 128 construction");
 
     assert_eq!(
-        cadmpeg_ir::scalar::FiniteReal::raw_grid(*ranges),
+        cadmpeg_ir::scalar::FiniteReal::raw_grid(ranges),
         [[0.2, 0.8], [-1.0, 1.0]]
     );
     assert!(

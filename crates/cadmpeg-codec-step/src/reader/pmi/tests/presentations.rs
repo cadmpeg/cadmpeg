@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::fmt::Write as _;
+
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
 use cadmpeg_ir::codec::DecodeResult;
@@ -411,6 +413,71 @@ fn strokes_at_two_placements_belong_to_no_presentation() {
         StepLossCode::TessellationPlacementAmbiguous
     ));
     assert!(opaque(&result, 54));
+}
+
+#[test]
+fn strokes_at_two_placements_have_one_loss() {
+    let result = decode(
+        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
+#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
+#53=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
+#54=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#51);",
+    );
+    assert!(presentation(&result, 53).curves.is_empty());
+    assert!(presentation(&result, 54).curves.is_empty());
+    let ambiguous = losses_of(&result, StepLossCode::TessellationPlacementAmbiguous);
+    assert_eq!(ambiguous.len(), 1, "{ambiguous:?}");
+    assert!(losses_of(&result, StepLossCode::PmiPresentationElementOmitted).is_empty());
+}
+
+#[test]
+fn a_shared_set_of_strokes_is_followed_once() {
+    let mut records = String::from(
+        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#100=TESSELLATED_CURVE_SET('',#50,((1,2)));\n",
+    );
+    for id in 101..=140 {
+        let below = id - 1;
+        writeln!(
+            records,
+            "#{id}=TESSELLATED_GEOMETRIC_SET('',(#{below},#{below}));"
+        )
+        .expect("write set");
+    }
+    records.push_str("#150=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#140);");
+    let result = decode(&records);
+    assert_eq!(presentation(&result, 150).curves.len(), 1);
+    assert!(!opaque(&result, 150));
+}
+
+#[test]
+fn a_set_of_strokes_that_lists_itself_is_followed_once() {
+    let result = decode(
+        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
+#52=TESSELLATED_GEOMETRIC_SET('',(#51,#52));
+#53=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);",
+    );
+    assert_eq!(presentation(&result, 53).curves.len(), 1);
+}
+
+#[test]
+fn each_unheld_fact_of_an_occurrence_is_charged() {
+    let result = decode(
+        "#50=ANNOTATION_FILL_AREA('',(#40));
+#51=ANNOTATION_FILL_AREA_OCCURRENCE('other',(),#50,#12);
+#52=DRAUGHTING_CALLOUT('t',(#42,#51));",
+    );
+    let omitted = losses_of(&result, StepLossCode::PmiPresentationElementOmitted);
+    for fact in ["fills an area", "is named \"other\""] {
+        assert!(
+            omitted
+                .iter()
+                .any(|loss| loss.contains("#51") && loss.contains(fact)),
+            "{omitted:?}"
+        );
+    }
 }
 
 #[test]

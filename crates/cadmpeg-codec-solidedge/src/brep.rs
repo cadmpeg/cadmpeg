@@ -934,22 +934,18 @@ pub(crate) fn project(
                                     ));
                                 }
                             }
-                            match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                                chart.supports.map(|support| {
+                            match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(chart.supports.map(|support| {
                                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                                         surface: Some(surface_id(stream, support)),
                                         pcurve: None,
                                     }
-                                }),
-                                chart.range,
-                                [Vec::new(), Vec::new(), Vec::new()],
-                            ) {
+                                }), chart.range) {
                                 Ok(context) => {
                                     definition = Some(cadmpeg_ir::geometry::ProceduralCurve::new(
                                         construction_id(stream, curve_index),
                                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
                                             context,
-                                            discontinuity_flag: false,
+                                            asm: None,
                                             cache: chart.fit,
                                         },
                                     ));

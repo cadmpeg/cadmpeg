@@ -202,8 +202,13 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
+            general_tolerance: None,
             unstated: None,
+            active: None,
+            generated_from: None,
         });
 
     let report = write_step(
@@ -1908,7 +1913,7 @@ fn procedural_construction_reduction_is_reported() {
                 std::array::from_fn(|_| Vec::new()),
             )
             .unwrap(),
-            discontinuity_flag: false,
+            asm: None,
             cache: Some(
                 cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.01)
                     .expect("fit tolerance"),

@@ -1490,3 +1490,36 @@ fn a_file_definition_with_a_source_that_no_occurrence_places_is_the_root() {
     assert_eq!(written, ["test:new", "test:old"]);
     assert_eq!(target_losses(&report), []);
 }
+
+/// The factory of a table-driven member that no output holds with it leaves
+/// the member whole, and the report charges its own loss once.
+#[test]
+fn a_member_whose_factory_is_in_no_output_is_held_whole() {
+    use crate::products::{ExternalDocument, GeneratedFrom, ProductDefinition, Storage};
+
+    let mut ir = two_file_document();
+    ir.model.product_definitions.push(ProductDefinition::new(
+        definition_id("factory"),
+        Storage::External(ExternalDocument::path("factory.part")),
+    ));
+    ir.model.product_definitions[1].generated_from = Some(GeneratedFrom {
+        definition: Some(definition_id("factory")),
+        configuration: None,
+    });
+    let names = two_names();
+    let report = PerFileEncoder
+        .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
+        .unwrap()
+        .write_each(|_, _| Ok(()))
+        .unwrap();
+    let charged = |fragment: &str| {
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains(fragment))
+            .count()
+    };
+    assert_eq!(charged("the factory a table-driven member came from"), 1);
+    assert_eq!(charged("omits members of these records"), 0);
+    assert_eq!(charged("without the records of other outputs they name"), 0);
+}

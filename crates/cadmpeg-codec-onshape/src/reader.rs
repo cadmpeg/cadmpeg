@@ -1495,6 +1495,7 @@ fn feature_inputs(field: FeatureField) -> &'static [ModelFeatureField] {
         FeatureField::Definition
         | FeatureField::Placement
         | FeatureField::Component
+        | FeatureField::DrivenBy
         | FeatureField::NativeRef
         | FeatureField::Unstated => &[],
     }
@@ -1521,6 +1522,7 @@ fn parameter_inputs(field: ParameterField) -> &'static [ModelParameterField] {
         | ParameterField::Position
         | ParameterField::Display
         | ParameterField::Tolerance
+        | ParameterField::Decimals
         | ParameterField::Comment => &[],
     }
 }

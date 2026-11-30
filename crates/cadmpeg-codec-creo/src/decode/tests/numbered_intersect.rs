@@ -1295,7 +1295,7 @@ fn geometry_signal_excludes_opaque_carriers() {
         native_ref: None,
     });
 
-    assert!(!has_transferred_geometry(&ir));
+    assert!(!has_transferred_geometry(&ir, &[]));
 
     let _attached = ir.geometry.add_procedural_surface(
         &surface_id,
@@ -1304,11 +1304,8 @@ fn geometry_signal_excludes_opaque_carriers() {
                 .expect("identity grammar"),
             ProceduralSurfaceDefinition::Exact(
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges: [[0.0, 1.0], [0.0, 1.0]],
-                        extension: 0,
-                        cache: None,
-                    },
+                    Some([[0.0, 1.0], [0.0, 1.0]]),
+                    None,
                 )
                 .expect("finite ordered exact-spline fixture ranges"),
             ),
@@ -1316,7 +1313,7 @@ fn geometry_signal_excludes_opaque_carriers() {
         ),
     );
 
-    assert!(has_transferred_geometry(&ir));
+    assert!(has_transferred_geometry(&ir, &[]));
 }
 
 #[test]

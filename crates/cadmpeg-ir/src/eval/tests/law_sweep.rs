@@ -284,7 +284,7 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
         id: construction_id,
         definition: ProceduralSurfaceDefinition::Sweep(crate::geometry::surface_payloads::SweepSurfacePayload::try_new(profile_id, spine_id, Some(Box::new(SweepSurfaceConstruction {
                 primary_kind: 0,
-                cache: crate::geometry::legacy_cache::CacheContract::Revision { form: SweepRevisionForm {
+                cache: Some(crate::geometry::legacy_cache::CacheContract::Revision { form: SweepRevisionForm {
                     revision: crate::scalar::PositiveI64::new(22601).expect("positive revision"),
                     primary_flag: true,
                     profile_endpoints: [None, None],
@@ -292,7 +292,7 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
                     cache: crate::geometry::revision_forms::RevisionCacheForm::Parameterization(
                         RevisionSurfaceParameterization::default(),
                     ),
-                } },
+                } }),
                 layout: SweepSurfaceLayout::LawDriven {
                     mode: -2,
                     profile_range: [-1.0, 0.0],
@@ -385,7 +385,11 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
             unreachable!()
         };
 
-        let form = native.cache.form_mut().expect("revision sweep form");
+        let form = native
+            .cache
+            .as_mut()
+            .and_then(crate::geometry::legacy_cache::CacheContract::form_mut)
+            .expect("revision sweep form");
         form.cache = crate::geometry::revision_forms::RevisionCacheForm::SolvedCache {
             fit_tolerance: crate::geometry::legacy_cache::FitTolerance::try_new(0.0).unwrap(),
         };
@@ -433,7 +437,11 @@ fn law_sweep_evaluation_applies_profile_scale_and_current_cache() {
             unreachable!()
         };
 
-        let form = native.cache.form_mut().expect("revision sweep form");
+        let form = native
+            .cache
+            .as_mut()
+            .and_then(crate::geometry::legacy_cache::CacheContract::form_mut)
+            .expect("revision sweep form");
         form.cache = crate::geometry::revision_forms::RevisionCacheForm::Parameterization(
             RevisionSurfaceParameterization::default(),
         );
@@ -583,7 +591,7 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
         id: ProceduralSurfaceId::mint("test:model:entity#cacheless-sweep-construction").expect("valid identity"),
         definition: ProceduralSurfaceDefinition::Sweep(crate::geometry::surface_payloads::SweepSurfacePayload::try_new(profile_id, spine_id, Some(Box::new(SweepSurfaceConstruction {
                 primary_kind: 0,
-                cache: crate::geometry::legacy_cache::CacheContract::Revision { form: SweepRevisionForm {
+                cache: Some(crate::geometry::legacy_cache::CacheContract::Revision { form: SweepRevisionForm {
                     revision: crate::scalar::PositiveI64::new(23100).expect("positive revision"),
                     primary_flag: false,
                     profile_endpoints: [Some(0.0), Some(1.0)],
@@ -591,7 +599,7 @@ pub(super) fn law_sweep_model(first_law: LawExpression) -> (CadIr, SurfaceId) {
                     cache: RevisionCacheForm::Parameterization(
                         RevisionSurfaceParameterization::default(),
                     ),
-                } },
+                } }),
                 layout: SweepSurfaceLayout::LawDriven {
                     mode: 10,
                     profile_range: [0.0, 1.0],

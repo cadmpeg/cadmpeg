@@ -720,6 +720,7 @@ fn the_cadir_writer_states_the_annotations_of_the_records_it_writes() {
         },
         placement: None,
         component: None,
+        driven_by: None,
         native_ref: None,
     });
     ir.finalize();

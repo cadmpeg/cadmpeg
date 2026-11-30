@@ -125,6 +125,7 @@ pub(in crate::reader) fn project(
                     },
                     placement: None,
                     component: paths.component.clone(),
+                    driven_by: None,
                     native_ref: joint.native_ref.clone(),
                 });
             }
