@@ -1074,7 +1074,7 @@ fn parameter(
         owner: entry.owner.clone().map(ParameterOwner::Feature),
         position: entry.position,
         name: Some(entry.name.clone()),
-        kind: reading.kind,
+        kind: Some(reading.kind),
         unit: None,
         definition: if readings.driven.contains(&entry.id) {
             ParameterDefinition::Driven

@@ -784,7 +784,7 @@ fn turn_parameter(degrees: f64) -> DesignParameter {
         neutral(number(degrees, Some(UnitSymbol::Deg))),
         Some(degrees.to_radians()),
     );
-    turn.kind = ValueKind::Quantity(Quantity::ANGLE);
+    turn.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     turn
 }
 
@@ -870,7 +870,7 @@ fn an_angle_bound_to_a_full_turn_parameter_is_owned_by_the_revolve() {
 #[test]
 fn an_angle_bound_to_a_parameter_another_names_is_named_by_its_own_parameter() {
     let mut again = parameter("again", "Again", neutral(reference("turn")), Some(TAU));
-    again.kind = ValueKind::Quantity(Quantity::ANGLE);
+    again.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     let ir = bound_to(vec![turn_parameter(360.0), again]);
     let angle = planned_angle(&ir).expect("a Revolve");
     assert_eq!(angle.expression, "Turn", "{angle:?}");

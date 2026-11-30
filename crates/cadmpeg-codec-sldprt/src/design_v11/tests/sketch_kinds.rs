@@ -376,7 +376,9 @@ fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
     );
     assert_eq!(
         unbound.kind,
-        cadmpeg_ir::design::units::ValueKind::Quantity(cadmpeg_ir::design::units::Quantity::LENGTH)
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
     );
     let Some(ParameterValue::Number(value)) = &unbound.value else {
         panic!("a length: {unbound:#?}");

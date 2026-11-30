@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::node::Nodes;
 use crate::test_support::records::records;
 use crate::test_support::sheet_metal::Fixture;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
 use cadmpeg_ir::features::profiles::PlanarProfileRef;
+use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::selections::{EdgeSelection, GeneratedEdgeRef};
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::features::{Feature, FeatureContent, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::sketches::SketchId;
 
@@ -73,20 +76,33 @@ fn bend_of(fixture: &Fixture, plate: &Feature) -> Option<Operation> {
     )
 }
 
-/// The history node of the fixture's feature record `ordinal`.
-fn node(ordinal: u32) -> crate::feature::node::Node {
-    let record = crate::test_support::sheet_metal::feature(ordinal, &[]);
-    crate::feature::node::Node::feature(&record.identity, record.id(), 0, None).expect("node")
+/// The node that the arena feature copies.
+fn node(feature: &Feature) -> Node {
+    crate::test_support::records::nodes(std::slice::from_ref(feature)).remove(0)
 }
 
-/// The records of the features, keyed as the projection keys them.
-fn records_of(items: &[HistoryItem<'_>]) -> Operations {
-    records(
-        &items
-            .iter()
-            .map(|item| item.feature.clone())
-            .collect::<Vec<_>>(),
-    )
+fn item(feature: &Feature, record: u32, neutral: bool) -> HistoryItem<'static> {
+    HistoryItem {
+        record,
+        kind: crate::feature::history::HistoryNodeKind::Feature,
+        node: node(feature),
+        label: None,
+        result: None,
+        neutral,
+    }
+}
+
+/// The losses of the plates that `nodes` and `operations` leave native.
+fn plate_notes(
+    refusals: &Refusals,
+    nodes: &[Node],
+    operations: &Operations,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    refusals.losses(Nodes { nodes, operations })
+}
+
+fn nodes(items: &[HistoryItem<'_>]) -> Vec<Node> {
+    items.iter().map(|item| item.node.clone()).collect()
 }
 
 #[test]
@@ -288,26 +304,8 @@ fn a_generated_attachment_requires_a_preceding_projected_result() {
             parameters: BTreeMap::default(),
         },
     ));
-    let mut items = vec![
-        HistoryItem {
-            record: 90,
-            kind: crate::feature::history::HistoryNodeKind::Feature,
-            node: node(90),
-            label: None,
-            feature: producer,
-            result: None,
-            neutral: false,
-        },
-        HistoryItem {
-            record: 100,
-            kind: crate::feature::history::HistoryNodeKind::Feature,
-            node: node(100),
-            label: None,
-            feature: plate,
-            result: None,
-            neutral: true,
-        },
-    ];
+    let features = [producer.clone(), plate.clone()];
+    let mut items = vec![item(&producer, 90, false), item(&plate, 100, true)];
     let inventory = FeatureInventory {
         features: vec![fixture.plate],
         ..FeatureInventory::default()
@@ -316,26 +314,21 @@ fn a_generated_attachment_requires_a_preceding_projected_result() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let mut refusals = Refusals::default();
-    let mut operations = records_of(&items);
+    let mut operations = records(&features);
     assert_eq!(
         reject_unresolved_inputs(&ctx, &mut items, &mut operations, &inventory, &mut refusals)
             .expect("native fallback"),
         1
     );
     assert!(operations.is_empty());
-    let notes = refusals.losses(crate::test_support::records::read(&[items[1]
-        .feature
-        .clone()]));
+    let notes = plate_notes(&refusals, &nodes(&items)[1..], &operations);
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
     assert!(wire.contains("input-producer"));
     assert!(!items[1].neutral);
-    assert_eq!(items[1].feature.ordinal, 1);
-    assert!(matches!(
-        items[1].feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
+    assert_eq!(items[1].node.ordinal, 1);
+    assert!(items[1].node.native(&operations).is_some());
 }
 
 #[test]
@@ -354,15 +347,6 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
             .definition()
             .expect("definition"),
     );
-    let item = |feature: Feature, record| HistoryItem {
-        record,
-        kind: crate::feature::history::HistoryNodeKind::Feature,
-        node: node(record),
-        label: None,
-        feature,
-        result: None,
-        neutral: true,
-    };
     let inventory = FeatureInventory {
         features: vec![fixture.plate, fixture.bend],
         labels: vec![
@@ -374,23 +358,20 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let complete = || vec![item(plate.clone(), 100), item(bend.clone(), 200)];
+    let features = [plate.clone(), bend.clone()];
+    let complete = || vec![item(&plate, 100, true), item(&bend, 200, true)];
     let mut items = complete();
-    let mut operations = records_of(&items);
+    let mut operations = records(&features);
     let mut refusals = Refusals::default();
     assert_eq!(
         reject_incomplete_pairs(&ctx, &mut items, &mut operations, &inventory, &mut refusals)
             .expect("pair"),
         0
     );
-    assert!(refusals
-        .losses(crate::test_support::records::read(
-            &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>(),
-        ))
-        .is_empty());
+    assert!(plate_notes(&refusals, &nodes(&items), &operations).is_empty());
     for missing in [0, 1] {
         let mut items = complete();
-        let mut operations = records_of(&items);
+        let mut operations = records(&features);
         retain_native(&ctx, &mut items[missing], &mut operations, &inventory).expect("native");
         let mut refusals = Refusals::default();
         assert_eq!(
@@ -399,25 +380,22 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
             1
         );
         // Only a plate carries a refusal; a refused bend is counted by its own loss.
-        let notes = refusals.losses(crate::test_support::records::read(
-            &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>(),
-        ));
+        let notes = plate_notes(&refusals, &nodes(&items), &operations);
         assert_eq!(notes.len(), missing);
         if missing == 1 {
             assert!(json::to_string(&notes)
                 .expect("notes")
                 .contains("bend-pair"));
         }
-        assert!(items.iter().all(|item| !item.neutral
-            && matches!(
-                item.feature.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::Native { .. })
-            )));
+        assert!(items
+            .iter()
+            .all(|item| !item.neutral && item.node.native(&operations).is_some()));
         let losses = super::super::native_kind_losses(
             &inventory,
-            crate::test_support::records::read(
-                &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>(),
-            ),
+            Nodes {
+                nodes: &nodes(&items),
+                operations: &operations,
+            },
         );
         assert_eq!(losses.len(), 2);
         let wire = json::to_string(&losses).expect("losses");
@@ -425,22 +403,15 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
         assert!(wire.contains("feature.sheet-metal-bend-controls-native"));
     }
     let mut items = complete();
-    items[1].feature.ordinal = 0;
-    let mut operations = records_of(&items);
+    items[1].node.ordinal = 0;
+    let mut operations = records(&features);
     let mut refusals = Refusals::default();
     assert_eq!(
         reject_incomplete_pairs(&ctx, &mut items, &mut operations, &inventory, &mut refusals)
             .expect("order"),
         2
     );
-    assert_eq!(
-        refusals
-            .losses(crate::test_support::records::read(
-                &items.iter().map(|i| i.feature.clone()).collect::<Vec<_>>()
-            ))
-            .len(),
-        1
-    );
+    assert_eq!(plate_notes(&refusals, &nodes(&items), &operations).len(), 1);
 }
 
 #[test]
@@ -451,8 +422,8 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
     let mut refusals = Refusals::default();
     let mut operations = records(std::slice::from_ref(&plate));
     let projected = operations.get(&fixture.plate.id());
-    refusals.record(projected, &plate, PlateRefusal::InputProducer);
-    refusals.record(projected, &plate, PlateRefusal::BendPair);
+    refusals.record(projected, &node(&plate), PlateRefusal::InputProducer);
+    refusals.record(projected, &node(&plate), PlateRefusal::BendPair);
     let mut other = plate.clone();
     other.native_ref = Some("other".to_owned());
     other.evaluation = FeatureEvaluation::from_definition(FeatureDefinition::Operation(
@@ -461,7 +432,7 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
             parameters: BTreeMap::default(),
         },
     ));
-    refusals.record(operations.get("other"), &other, PlateRefusal::Style);
+    refusals.record(operations.get("other"), &node(&other), PlateRefusal::Style);
     let inventory = FeatureInventory {
         features: vec![fixture.plate.clone()],
         ..FeatureInventory::default()
@@ -469,24 +440,11 @@ fn the_first_refusal_of_a_plate_is_kept_and_other_operations_have_none() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let mut item = HistoryItem {
-        record: 100,
-        kind: crate::feature::history::HistoryNodeKind::Feature,
-        node: node(100),
-        label: None,
-        feature: plate,
-        result: None,
-        neutral: true,
-    };
+    let mut item = item(&plate, 100, true);
     // A projected plate has no note; the same plate retained natively has one.
-    assert!(refusals
-        .losses(crate::test_support::records::read(&[item.feature.clone()]))
-        .is_empty());
+    assert!(plate_notes(&refusals, &[item.node.clone()], &operations).is_empty());
     retain_native(&ctx, &mut item, &mut operations, &inventory).expect("native");
-    let notes = refusals.losses(crate::test_support::records::read(&[
-        item.feature.clone(),
-        other,
-    ]));
+    let notes = plate_notes(&refusals, &[item.node.clone(), node(&other)], &operations);
     assert_eq!(notes.len(), 1);
     let wire = json::to_string(&notes).expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-refused"));
@@ -502,9 +460,13 @@ fn a_native_plate_reports_the_first_direction_refusal() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let feature =
-        crate::feature::native_feature(&ctx, &fixture.plate.identity, None, fixture.plate.id())
-            .expect("native plate");
+    let feature = crate::feature::tests::copies::native_feature(
+        &ctx,
+        &fixture.plate.identity,
+        None,
+        fixture.plate.id(),
+    )
+    .expect("native plate");
     let mut refusals = Refusals::default();
     refusals.insert(fixture.plate.id(), PlateRefusal::FirstDirection);
     let notes = refusals.losses(crate::test_support::records::read(&[feature]));
@@ -540,21 +502,23 @@ fn the_result_slot_follows_the_plate_form() {
             &[],
         );
         let form = operands::PlateForm::of(&fixture.plate).expect("form");
-        let (plate_id, plate) = form_result(&ctx, &fixture.plate, form, false, &index)
+        let plate = form_result(&ctx, &fixture.plate, form, false, &index)
             .expect("plate result")
             .expect("charge");
-        assert_eq!(plate.output_of, plate_id);
+        let id = |source: &PmDcFeature| {
+            crate::feature::history_feature_id(&source.identity).expect("id")
+        };
+        assert_eq!(plate.output_of, id(&fixture.plate));
         assert_eq!(
-            plate.native_ref.as_deref(),
+            Some(plate.native_ref.as_str()),
             Some(source(&fixture, plate_result_property).as_str())
         );
-        let (bend_id, bend) = form_result(&ctx, &fixture.bend, form, true, &index)
+        let bend = form_result(&ctx, &fixture.bend, form, true, &index)
             .expect("bend result")
             .expect("charge");
-        assert_eq!(bend.output_of, bend_id);
-        assert_ne!(bend_id, plate_id);
+        assert_eq!(bend.output_of, id(&fixture.bend));
         assert_eq!(
-            bend.native_ref.as_deref(),
+            Some(bend.native_ref.as_str()),
             Some(source(&fixture, bend_result_property).as_str())
         );
     }
@@ -958,7 +922,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
             parameters: BTreeMap::default(),
         },
     ));
-    let result = FeatureResultTopology::new(
+    let result = crate::feature::tests::copies::results(&[FeatureResultTopology::new(
         cadmpeg_ir::ids::FeatureResultTopologyId::mint("test:model:feature-result#producer")
             .expect("result"),
         producer.id.clone(),
@@ -970,27 +934,15 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         )
         .expect("members"),
         None,
-    );
+    )])
+    .remove(0);
     let items = |neutral: bool| {
         vec![
             HistoryItem {
-                record: 90,
-                kind: crate::feature::history::HistoryNodeKind::Feature,
-                node: node(90),
-                label: None,
-                feature: producer.clone(),
                 result: neutral.then(|| result.clone()),
-                neutral,
+                ..item(&producer, 90, neutral)
             },
-            HistoryItem {
-                record: 100,
-                kind: crate::feature::history::HistoryNodeKind::Feature,
-                node: node(100),
-                label: None,
-                feature: plate.clone(),
-                result: None,
-                neutral: true,
-            },
+            item(&plate, 100, true),
         ]
     };
     let mut inventory = FeatureInventory {
@@ -1012,7 +964,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         reject_unresolved_inputs(
             &ctx,
             &mut accepted,
-            &mut records_of(&items(true)),
+            &mut records(&[producer.clone(), plate.clone()]),
             &inventory,
             &mut refusals
         )
@@ -1026,7 +978,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         reject_unresolved_inputs(
             &ctx,
             &mut rejected,
-            &mut records_of(&items(false)),
+            &mut records(&[producer.clone(), plate.clone()]),
             &inventory,
             &mut refusals
         )
@@ -1034,9 +986,11 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         1
     );
     assert!(!rejected[1].neutral);
-    let wire = json::to_string(&refusals.losses(crate::test_support::records::read(&[
-        rejected[1].feature.clone(),
-    ])))
+    let wire = json::to_string(&plate_notes(
+        &refusals,
+        &nodes(&rejected)[1..],
+        &Operations::new(),
+    ))
     .expect("notes");
     assert!(wire.contains("input-producer"));
     // A generator that names no feature record of the segment leaves it native.
@@ -1049,7 +1003,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         reject_unresolved_inputs(
             &ctx,
             &mut unknown,
-            &mut records_of(&items(true)),
+            &mut records(&[producer.clone(), plate.clone()]),
             &inventory,
             &mut Refusals::default()
         )

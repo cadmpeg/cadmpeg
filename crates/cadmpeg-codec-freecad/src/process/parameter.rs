@@ -244,7 +244,7 @@ impl Stored {
 enum Target<'a> {
     /// A property of a CAM object, or its component.
     Process(&'a ObjectRecord, String),
-    Design(ParameterId, ValueKind),
+    Design(ParameterId, Option<ValueKind>),
 }
 
 struct Resolved<'a> {
@@ -261,13 +261,16 @@ struct Translated {
     lone: Option<ParamRef>,
 }
 
+/// A design parameter and its kind, absent where the parameter states none.
+type DesignValue = (ParameterId, Option<ValueKind>);
+
 /// The values of the document's CAM objects.
 pub(super) struct Parameters<'a> {
     pub(super) graph: Graph<'a>,
     /// The design parameters, by the key of the object that holds them and
     /// the name a path gives them. A name that two parameters share names
     /// neither.
-    design: HashMap<(String, String), Option<(ParameterId, ValueKind)>>,
+    design: HashMap<(String, String), Option<DesignValue>>,
     owners: HashMap<&'a str, Owner>,
     expressions: HashMap<&'a str, BTreeMap<String, &'a str>>,
     /// The values that an expression of a CAM object names.
@@ -543,7 +546,6 @@ impl<'a> Parameters<'a> {
             kind: Some(stored.kind),
             definition,
             value: Some(stored.value),
-            native_ref: None,
         };
         self.minted.insert(id.clone(), parameter);
         Some(id)
@@ -571,7 +573,6 @@ impl<'a> Parameters<'a> {
             kind: Some(ValueKind::Quantity(quantity)),
             definition: ProcessDefinition::Expression(Expression::Neutral(Neutral(tree))),
             value: FiniteReal::new(value).map(ParameterValue::Number),
-            native_ref: None,
         };
         self.minted.insert(id.clone(), parameter);
         Some(id)
@@ -623,7 +624,7 @@ impl<'a> Parameters<'a> {
                     target: RefTarget::Parameter(id.clone()),
                     through: None,
                 }),
-                kind.clone(),
+                kind.clone()?,
                 None,
             ),
         };

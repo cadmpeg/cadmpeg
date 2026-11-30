@@ -129,7 +129,7 @@ impl Patcher<'_> {
     fn unbound_scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
         let ((history, at), name) = self.parameter_record(parameter)?;
         let record = &self.native.feature_histories[history].features[at].id;
-        let value = history_value(&parameter.kind, parameter.value.as_ref()?)?;
+        let value = history_value(parameter.kind.as_ref(), parameter.value.as_ref()?)?;
         let number = scalar_number(&value)?;
         let mut candidates = Vec::new();
         for (lane, records) in self.native.feature_input_lanes.iter().enumerate() {
@@ -210,7 +210,7 @@ impl Patcher<'_> {
         let value = parameter
             .value
             .as_ref()
-            .and_then(|value| history_value(&parameter.kind, value));
+            .and_then(|value| history_value(parameter.kind.as_ref(), value));
         if let Some(value) = value.as_ref().filter(|_| before.value != parameter.value) {
             self.write_value(before, value)?;
         }
@@ -434,14 +434,20 @@ pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     }
 }
 
-/// The decoder's form of `value`, of the kind `kind`.
-pub(super) fn history_value(kind: &ValueKind, value: &ParameterValue) -> Option<HistoryValue> {
+/// The decoder's form of `value`, of the kind `kind`. A number of no stated
+/// kind is a real.
+pub(super) fn history_value(
+    kind: Option<&ValueKind>,
+    value: &ParameterValue,
+) -> Option<HistoryValue> {
     Some(match value {
         ParameterValue::Number(number) => match kind {
-            ValueKind::Quantity(Quantity::LENGTH) => {
+            Some(ValueKind::Quantity(Quantity::LENGTH)) => {
                 HistoryValue::Length(Length::new(number.get())?)
             }
-            ValueKind::Quantity(Quantity::ANGLE) => HistoryValue::Angle(Angle::new(number.get())?),
+            Some(ValueKind::Quantity(Quantity::ANGLE)) => {
+                HistoryValue::Angle(Angle::new(number.get())?)
+            }
             _ => HistoryValue::Real(*number),
         },
         ParameterValue::Integer(integer) => HistoryValue::Integer(*integer),

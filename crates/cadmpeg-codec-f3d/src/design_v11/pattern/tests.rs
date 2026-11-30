@@ -168,7 +168,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
         &mut parameters,
         &places,
     );
-    assert_eq!(parameters[0].kind, ValueKind::Integer);
+    assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
     assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
     document.parameters.clone_from(&parameters);
     document.places = places;
@@ -297,7 +297,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         &mut parameters,
         &places,
     );
-    assert_eq!(parameters[0].kind, ValueKind::Integer);
+    assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
     assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
 }
 

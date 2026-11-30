@@ -232,7 +232,6 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         occurrences: Omitted,
         assembly_joints: Omitted,
         drawings: Omitted,
-        semantic_annotations: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
         history_bodies: Ignored,

@@ -1002,16 +1002,16 @@ fn attach_jpeg_preview_assets(
         else {
             continue;
         };
-        let native_ref: UnknownId =
+        let preview: UnknownId =
             IdScope::container().id(&cadmpeg_ir::identity_component!("jpeg-preview"), ordinal);
         if crate::decode::jpeg::jpeg_dimensions(bytes).is_none() {
             annotations.note(
-                &native_ref,
+                &preview,
                 &stream,
                 source_offset,
                 Some("JPEG_PREVIEW_INVALID"),
             );
-            annotations.exactness(&native_ref, Exactness::ByteExact);
+            annotations.exactness(&preview, Exactness::ByteExact);
             ctx.retain_bytes(
                 cadmpeg_core::decode::u64_from_index(bytes.len()),
                 "retain NX invalid JPEG preview",
@@ -1019,11 +1019,11 @@ fn attach_jpeg_preview_assets(
             push_native_unknown(
                 ctx,
                 unknowns,
-                UnknownRecord::retained(native_ref, source_offset, bytes.to_vec(), Vec::new()),
+                UnknownRecord::retained(preview, source_offset, bytes.to_vec(), Vec::new()),
             )?;
             continue;
         }
-        let id: AssetId = extended_id(native_ref.as_str(), &cadmpeg_ir::identity_key!("asset"))
+        let id: AssetId = extended_id(preview.as_str(), &cadmpeg_ir::identity_key!("asset"))
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("NX JPEG preview id is not an identity"))
             })?;
@@ -1037,9 +1037,6 @@ fn attach_jpeg_preview_assets(
             .map_err(cadmpeg_core::CodecError::from)?;
         annotations
             .derived(&id, "media_type")
-            .map_err(cadmpeg_core::CodecError::from)?;
-        annotations
-            .derived(&id, "native_ref")
             .map_err(cadmpeg_core::CodecError::from)?;
 
         ctx.retain_bytes(
@@ -1060,7 +1057,7 @@ fn attach_jpeg_preview_assets(
                         CodecError::Malformed("asset data must not be empty".into())
                     })?,
                 },
-                Some(native_ref.into_string()),
+                None,
             )
             .map_err(CodecError::Malformed)?,
         );

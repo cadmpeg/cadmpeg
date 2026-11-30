@@ -180,10 +180,7 @@ fn semantic_writer_applies_compressed_line_sketch_edits() {
         ..cadmpeg_core::decode::ResourceLimits::desktop()
     };
     SldprtCodec
-        .plan(EncodeInput {
-            limits,
-            ..EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-        })
+        .plan(EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())).with_limits(limits))
         .unwrap()
         .write_to(&mut written)
         .unwrap();
