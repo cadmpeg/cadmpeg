@@ -1361,7 +1361,7 @@ mod tests {
     #[test]
     fn feature_and_parameter_lengths_are_in_millimeters_at_admission() {
         let mut ir = CadIr::empty();
-        let carriers =
+        let mut carriers =
             crate::decode::source_carriers::SourceUnitCarriers::new(Some(positive(25.4)));
         crate::decode::with_service_context(|ctx| {
             carriers.admit_feature(
@@ -1421,29 +1421,15 @@ mod tests {
             )
         })
         .expect("feature admission");
-        {
-            carriers.admit_parameter(
+        carriers
+            .admit_parameter(
                 &mut ir,
-                cadmpeg_ir::features::parameters::DesignParameter {
-                    product_definition: None,
-                    id: cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#length")
-                        .expect("identity grammar"),
-                    owner: None,
-                    ordinal: 0,
-                    name: "length".into(),
-                    expression: "2".into(),
-                    display: None,
-                    value: Some(ParameterValue::Length(
-                        Length::new(5.0).expect("finite length fixture"),
-                    )),
-                    dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                    properties: BTreeMap::new(),
-                    pmi: None,
-                    native_ref: None,
-                },
+                crate::decode::parameter::test_support::dimension(
+                    1,
+                    crate::feature::definitions::DimensionValue::Resolved(5.0),
+                ),
             )
-        }
-        .expect("parameter admission");
+            .expect("parameter admission");
         let FeatureDefinition::Operation(FeatureOperation::Extrude {
             start: ExtrudeStart::OffsetProfilePlane { offset },
             ..

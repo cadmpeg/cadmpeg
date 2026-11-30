@@ -335,8 +335,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
                 .map_or(0, SolverSubtable::missing_rows)
         })
         .sum::<usize>();
+    let relations = || {
+        source_carriers
+            .sections()
+            .iter()
+            .flat_map(|section| &section.relations)
+    };
     let skamp_constraint_coverage =
-        design_constraint_transfer_coverage(&ir.model.sketch_constraints, ":skamp:", "creo:skamp:");
+        design_constraint_transfer_coverage(relations(), ":skamp:", "creo:skamp:");
     let decoded_feature_relation_count = scan
         .features
         .definitions
@@ -380,16 +386,10 @@ pub(super) fn transfer_and_record_scanned_geometry(
                 .map_or(0, SolverSubtable::missing_rows)
         })
         .sum::<usize>();
-    let relation_constraint_coverage = design_constraint_transfer_coverage(
-        &ir.model.sketch_constraints,
-        ":relation:",
-        "creo:relation:",
-    );
-    let equation_constraint_coverage = design_constraint_transfer_coverage(
-        &ir.model.sketch_constraints,
-        ":equation:",
-        "creo:equation:",
-    );
+    let relation_constraint_coverage =
+        design_constraint_transfer_coverage(relations(), ":relation:", "creo:relation:");
+    let equation_constraint_coverage =
+        design_constraint_transfer_coverage(relations(), ":equation:", "creo:equation:");
     let surface_coverage = surface_transfer_coverage(
         &scan.surfaces.rows,
         &ir.geometry.surfaces,
