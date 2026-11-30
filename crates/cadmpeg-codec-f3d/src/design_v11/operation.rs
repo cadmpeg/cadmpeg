@@ -34,7 +34,7 @@ pub(super) fn family(operation: &LegacyOperation) -> Family {
         LegacyOperation::CapturedComponentPositions { .. } => {
             return Family::Native("captured_component_positions".to_owned())
         }
-        LegacyOperation::AssemblyJoint { .. } => OperationFamily::Joint,
+        LegacyOperation::AssemblyJoint {} => OperationFamily::Joint,
         LegacyOperation::Form(..) => OperationFamily::Form,
         LegacyOperation::CosmeticThread { .. } => OperationFamily::Thread,
         LegacyOperation::ReferenceImage { .. } => {

@@ -10,7 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::design::spreadsheet::Spreadsheet as DesignSpreadsheet;
+use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::nurbs::KnotVector;
@@ -1214,7 +1214,7 @@ fn append_spreadsheet(
     .map_err(CodecError::malformed)?;
     sheets.push(StoredSheet {
         feature: feature_id(object)?,
-        sheet: DesignSpreadsheet::new(
+        sheet: Spreadsheet::new(
             id,
             cell_ids,
             column_widths,

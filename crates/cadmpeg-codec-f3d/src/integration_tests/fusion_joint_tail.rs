@@ -17,15 +17,19 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
     let validation =
         cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let joints = ir["model"]["assembly_joints"]
-        .as_array()
-        .expect("assembly joints");
-    assert_eq!(joints.len(), 1, "{joints:#?}");
-    let connectors = joints[0]["operands"]["value"]["connectors"]
-        .as_array()
-        .expect("joint connectors");
-    assert_eq!(connectors.len(), 2, "{connectors:#?}");
+    let joints = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+            )
+        })
+        .count();
+    assert_eq!(joints, 1);
 
     // The associated references name the scope and its second connector's
     // construction.
@@ -76,7 +80,6 @@ fn geometry_depth_charges_omitted_joints() {
             },
         )
         .unwrap();
-    assert!(result.ir().model.assembly_joints.is_empty());
     assert!(result.ir().design.features.is_empty());
     assert!(result
         .report()

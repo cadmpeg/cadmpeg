@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The copies of the design records in the parameter, spreadsheet, sketch and
-//! feature arenas, for the writers that read them. No decision of the decoder
+//! The copies of the design records in the parameter, sketch and feature
+//! arenas, for the writers that read them. No decision of the decoder
 //! reads them.
 
 use std::collections::BTreeSet;
@@ -11,10 +11,9 @@ use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::features::selections::DistinctMembers;
 use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::sketches::{Sketch, SketchConstraint, SketchEntity};
-use cadmpeg_ir::spreadsheets::Spreadsheet;
 
 use super::feature::ReadFeature;
-use super::stored::{FileParameters, StoredParameter, StoredSheet, StoredValue};
+use super::stored::{FileParameters, StoredParameter, StoredValue};
 
 /// What only the copies hold.
 #[derive(Default)]
@@ -34,7 +33,7 @@ pub(super) struct ParameterCopy {
     pub(super) dependencies: Vec<ParameterId>,
 }
 
-/// Writes the parameter, spreadsheet, sketch and feature arenas of `model`.
+/// Writes the parameter, sketch and feature arenas of `model`.
 pub(crate) fn fill(
     copies: Copies,
     stored: &FileParameters,
@@ -47,9 +46,6 @@ pub(crate) fn fill(
             .get(copy.index)
             .ok_or_else(|| CodecError::malformed("parameter copy names no parameter"))?;
         model.parameters.push(parameter(read, copy)?);
-    }
-    for sheet in &stored.sheets {
-        model.spreadsheets.push(spreadsheet(sheet)?);
     }
     model.sketches.extend(copies.sketches);
     model.sketch_entities.extend(copies.entities);
@@ -85,20 +81,6 @@ fn value(value: &StoredValue) -> ParameterValue {
         StoredValue::Integer(value) => ParameterValue::Integer(*value),
         StoredValue::String(value) => ParameterValue::String(value.clone()),
     }
-}
-
-fn spreadsheet(stored: &StoredSheet) -> Result<Spreadsheet, CodecError> {
-    let sheet = &stored.sheet;
-    Spreadsheet::new(
-        sheet.id.clone(),
-        stored.feature.clone(),
-        sheet.cells().to_vec(),
-        sheet.column_widths().to_vec(),
-        sheet.row_heights().to_vec(),
-        sheet.merged_ranges().to_vec(),
-        sheet.native_ref.clone(),
-    )
-    .map_err(CodecError::malformed)
 }
 
 /// Drops the outputs of the feature copies that are no body of the current
