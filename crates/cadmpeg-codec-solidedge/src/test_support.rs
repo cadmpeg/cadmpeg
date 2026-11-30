@@ -1228,7 +1228,7 @@ pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
     role_partition_with_identifier(definition, role, None)
 }
 
-/// [`role_partition`] whose attribute also holds a REAL_VALUES node of the
+/// [`role_partition`] whose attribute also holds a `REAL_VALUES` node of the
 /// body identifier and the entry ordinal, when `identifier` is set.
 pub(crate) fn role_partition_with_identifier(
     definition: &str,
