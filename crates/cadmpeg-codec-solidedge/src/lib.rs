@@ -24,6 +24,7 @@ mod layout;
 mod lofts;
 mod loss;
 mod partition;
+mod parts_lite;
 mod patterns;
 mod proxy;
 mod psm;
