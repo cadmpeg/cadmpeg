@@ -147,7 +147,6 @@ impl Patcher<'_> {
             Some(&self.image.scan),
         )?;
         self.native = native;
-        self.source = source;
         Ok(())
     }
 
@@ -191,7 +190,6 @@ impl Patcher<'_> {
         let mut native = self.native.clone();
         patch_spatial_sketch(&source, sketch, &mut native)?;
         self.native = native;
-        self.source = source;
         Ok(())
     }
 }

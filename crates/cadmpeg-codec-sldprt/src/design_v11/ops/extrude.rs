@@ -24,7 +24,7 @@ use super::swept::Profiles;
 use super::Reader;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
-use crate::history::extrude_direction::{points, Curve, Reach, Swept};
+use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{FaceCondition, SecondDirection, Termination};
@@ -39,6 +39,10 @@ pub(super) struct Losses {
     draft_sense: Vec<FeatureId>,
     offset_sense: Vec<FeatureId>,
     through_next: Vec<FeatureId>,
+    /// The extrudes whose solid contradicts the reversal their record states.
+    contradicted: Vec<String>,
+    /// The extrudes whose reversal rests on their record alone.
+    reversal_assumed: Vec<String>,
 }
 
 impl Losses {
@@ -76,6 +80,22 @@ impl Losses {
                 listed(self.assumed.iter().map(|(feature, parameter)| {
                     format!("{} ({})", feature.as_str(), parameter.as_str())
                 })),
+            )));
+        }
+        notes.extend(self.contradicted.iter().map(|extrude| {
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Extrusion {extrude} travels along the profile normal, as its solid shows, \
+                 against the reversal flag its record states."
+            ))
+        }));
+        if !self.reversal_assumed.is_empty() {
+            notes.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
+                "{} extrusion(s) travel against the profile normal on the reversal flag their \
+                 records state alone, as the solid neither holds nor contradicts that travel: \
+                 {}. Assumed: the flag gives the side of a one-direction extrusion that adds \
+                 material.",
+                self.reversal_assumed.len(),
+                listed(self.reversal_assumed.iter().cloned()),
             )));
         }
         notes.extend(profile_differs(
@@ -172,7 +192,8 @@ impl Reader<'_> {
     /// `reversed`, as the solid settles it for the extrude `swept`.
     fn direction(&mut self, reversed: bool, swept: Option<&Swept>) -> Option<ExtrudeDirection> {
         let solid = &self.context.solid;
-        let contradicted = swept.is_some_and(|swept| solid.contradicts(swept));
+        let verdict = swept.and_then(|swept| solid.verdict(swept));
+        let contradicted = verdict == Some(false);
         if contradicted && !reversed {
             self.unread("the direction of an extrude that its solid contradicts");
             return None;
@@ -180,6 +201,13 @@ impl Reader<'_> {
         let confirmed = swept.is_some_and(|swept| solid.confirms(swept));
         if contradicted || confirmed {
             self.inferred("definition.operation.value.direction");
+        }
+        if reversed && verdict.is_none() && !confirmed {
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.reversal_assumed.push(extrude);
+        } else if reversed && contradicted {
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.contradicted.push(extrude);
         }
         Some(ExtrudeDirection::ProfileNormal {
             reversed: ((reversed && !contradicted) || confirmed)

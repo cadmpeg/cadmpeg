@@ -2329,8 +2329,11 @@ fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&s
             if targets_lost {
                 dimension.first_side = None;
             }
-            if let Some(crate::pmi::MeasuredIn::View(view)) = &dimension.measured {
-                if lost.contains(view.as_str()) {
+            if let Some(
+                crate::pmi::MeasuredIn::View(drawing) | crate::pmi::MeasuredIn::Sheet(drawing),
+            ) = &dimension.measured
+            {
+                if lost.contains(drawing.as_str()) {
                     dimension.measured = None;
                     changed = true;
                 }

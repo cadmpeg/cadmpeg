@@ -13,9 +13,10 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::parameters::Entries;
+use super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
 use crate::loss::SldprtLossCode;
-use crate::records::FeatureHistory;
+use crate::records::{FeatureContent, FeatureHistory};
 
 pub(super) fn project(
     features: &mut [Feature],
@@ -35,6 +36,7 @@ pub(super) fn project(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect::<BTreeMap<_, _>>();
+    let mut retained = Vec::new();
     for feature in features {
         let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
         else {
@@ -92,6 +94,23 @@ pub(super) fn project(
                 )));
             }
         }
+        if classify(record).is_none()
+            && record.input_class.as_deref() != Some(super::operation::BASE_BODY_CLASS)
+            && (!native_options.is_empty()
+                || record
+                    .content
+                    .iter()
+                    .any(|content| !matches!(content, FeatureContent::Text(_))))
+        {
+            retained.push(named(&feature.id, feature.name.as_deref()));
+        }
+    }
+    if !retained.is_empty() {
+        losses.push(SldprtLossCode::FeatureNativeKindRetained.note(format!(
+            "{} features keep their native kind, as the decoder has no operation for it: {}",
+            retained.len(),
+            listed(retained.into_iter())
+        )));
     }
 }
 

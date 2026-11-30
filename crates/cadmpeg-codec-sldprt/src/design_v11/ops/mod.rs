@@ -33,6 +33,9 @@ pub(super) struct Out {
     /// The circular patterns whose angle is read as the angle between
     /// neighbours.
     pattern_pitches: Vec<FeatureId>,
+    /// The sweeps of a generated circle that join the bodies, though no
+    /// record states that they merge.
+    sweep_merges: Vec<FeatureId>,
     /// The kind of each parameter that an operand binds.
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
     /// The operands that a feature's record states and the operation does
@@ -53,6 +56,15 @@ impl Out {
                 "{} circular patterns read an angle that is no full turn as the angle between \
                  neighbours: {}",
                 self.pattern_pitches.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_merges.is_empty() {
+            let features = self.sweep_merges.iter();
+            notes.push(SldprtLossCode::FeatureSweepMergeAssumed.note(format!(
+                "{} sweeps of a generated circle join the bodies, though no record states that \
+                 they merge: {}",
+                self.sweep_merges.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }

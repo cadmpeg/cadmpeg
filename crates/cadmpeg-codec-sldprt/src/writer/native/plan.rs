@@ -473,7 +473,6 @@ fn extrudable<'s, 'a>(
     if step.unordered {
         return Err("the design does not state its place".into());
     }
-    let sketch = whole_sketch(ir, extrude, sketches)?;
     if !matches!(extrude.output.body, Some(BodyForm::Solid))
         || !matches!(extrude.output.boolean, Some(Boolean::NewBody))
     {
@@ -492,6 +491,8 @@ fn extrudable<'s, 'a>(
                 .into(),
         );
     }
+    blind(extrude)?;
+    let sketch = whole_sketch(ir, extrude, sketches)?;
     let scope = root_scope(ir).ok_or("the document holds no design scope")?;
     if let Some(other) = steps.iter().find(|other| {
         !std::ptr::eq(*other, step)
