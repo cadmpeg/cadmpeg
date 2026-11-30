@@ -3,10 +3,11 @@
 
 use cadmpeg_test_support::EditableDecodeResult;
 
-use super::fixtures::hatch_parameters;
+use super::fixtures::{assert_hatch_basepoint, retained_hatch};
 use super::{assert_valid, decode};
 use crate::chunks::{ArchiveVersion, TCODE_CRC};
 use crate::test_support::test_archive as support;
+use crate::test_support::{integer_option, native_option};
 use crate::wire::Uuid;
 
 const HATCH_OBJECT_TYPE: i64 = 0x0001_0000;
@@ -95,9 +96,12 @@ fn current_v5_hatch_extra_reaches_the_hatch_basepoint() {
         std::slice::from_ref(&record),
     ));
 
-    let parameters = hatch_parameters(&result);
-    assert_eq!(parameters["basepoint"], "2.5,3.5");
-    assert_eq!(parameters["pattern_index"], "7");
+    let hatch = retained_hatch(&result);
+    assert_hatch_basepoint(hatch, Some([2.5, 3.5]));
+    assert_eq!(
+        native_option(hatch, "pattern_index"),
+        Some(&integer_option(7))
+    );
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_object_record(&result, &record);
     assert_valid(&result);
@@ -113,8 +117,7 @@ fn future_v5_hatch_extra_retains_typed_hatch_and_complete_object_record() {
         std::slice::from_ref(&record),
     ));
 
-    let parameters = hatch_parameters(&result);
-    assert_eq!(parameters["basepoint"], "0,0");
+    assert_hatch_basepoint(retained_hatch(&result), None);
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("hatch userdata extension failed")
@@ -134,8 +137,7 @@ fn malformed_v5_hatch_extra_retains_typed_hatch_and_complete_object_record() {
         std::slice::from_ref(&record),
     ));
 
-    let parameters = hatch_parameters(&result);
-    assert_eq!(parameters["basepoint"], "0,0");
+    assert_hatch_basepoint(retained_hatch(&result), None);
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("hatch userdata extension failed")

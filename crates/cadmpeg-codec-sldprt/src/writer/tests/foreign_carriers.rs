@@ -126,7 +126,6 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: pole_loop.clone(),
@@ -135,7 +134,6 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
             vertex,
             pcurves: Vec::new(),
         },
-        native_ref: None,
     });
     let mut loops = face.loops.stated().cloned().collect::<Vec<_>>();
     loops.push(pole_loop);
@@ -438,7 +436,6 @@ fn a_face_binding_whose_colour_differs_from_the_face_colour_is_named_and_the_bod
         base_color: Color::new(0.0, 0.0, 1.0, 1.0),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     };
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "other:model:appearance-binding#blue".try_into().unwrap(),

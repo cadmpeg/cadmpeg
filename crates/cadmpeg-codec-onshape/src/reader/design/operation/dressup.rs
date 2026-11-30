@@ -14,13 +14,13 @@ use cadmpeg_ir::design::options::{
     Hand, NativeOption, NativeOptions, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::features as v10;
 use cadmpeg_ir::scalar::{InteriorAngle, Length, PositiveLength};
 
 use super::picks::{self, Mapping};
 use super::{bound, signed, Context};
 use crate::reader::design::Source;
-use crate::reader::{features, Mapping as SourceMapping};
+use crate::reader::features;
+use crate::reader::refusal::{Cause, Reading, Refusal};
 use serde_json::Value;
 
 /// The assumption a chamfer with two setbacks states: the first lies on
@@ -42,11 +42,7 @@ fn controls() -> BlendControls {
     }
 }
 
-pub(super) fn fillet(
-    model: &v10::Feature,
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     if source.tag("filletType").is_some_and(|kind| kind != "EDGE")
         || source.tag("crossSection") != Some("CIRCULAR")
     {
@@ -91,17 +87,20 @@ pub(super) fn fillet(
     if source.peek_flag("smoothCorners") == Ok(false) {
         source.usage.account(&["smoothCornerExceptions"]);
     }
-    let input = context.input(model);
+    let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
-    let seeds = picks::edge_picks(&ids, input)?;
+    let seeds = picks::edge_picks(&ids, input.as_deref())?;
     if seeds.is_empty() {
-        return Err("entities names no edges".into());
+        return Err(Refusal::new(
+            Cause::Parameter("entities".into()),
+            "entities names no edges",
+        ));
     }
     let length = |key, role| {
         signed(
             source,
             key,
-            context.owned(model, &[role]),
+            context.owned(source, role),
             || source.quantity_value(key, PositiveLength::new),
             false,
         )
@@ -162,15 +161,14 @@ pub(super) fn fillet(
 }
 
 pub(super) fn chamfer(
-    model: &v10::Feature,
     source: &Source<'_>,
     context: &Context<'_, '_>,
-) -> SourceMapping<(FeatureOperation, bool)> {
+) -> Reading<(FeatureOperation, bool)> {
     let length = |key, role| {
         signed(
             source,
             key,
-            context.owned(model, &[role]),
+            context.owned(source, role),
             || source.quantity_value(key, PositiveLength::new),
             false,
         )
@@ -198,7 +196,7 @@ pub(super) fn chamfer(
             ChamferSize::DistanceAngle {
                 distance: Some(length("width", "Distance")?),
                 angle: Some(bound(
-                    context.owned(model, &["Angle"]),
+                    context.owned(source, "Angle"),
                     source.quantity("angle", InteriorAngle::new)?,
                 )),
             }
@@ -218,14 +216,17 @@ pub(super) fn chamfer(
             } else {
                 "keeps a native measure with no neutral equivalent"
             };
-            source.usage.partial("chamferMethod", reason);
+            source.usage.remark("chamferMethod", reason);
             ChamferMeasure::Native(text(other)?)
         }
     };
-    let input = context.input(model);
+    let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
     if ids.is_empty() {
-        return Err("entities names no edges".into());
+        return Err(Refusal::new(
+            Cause::Parameter("entities".into()),
+            "entities names no edges",
+        ));
     }
     let tangent = source.flag("tangentPropagation")?;
     let flip = sided && source.flag("oppositeDirection")?;
@@ -239,7 +240,7 @@ pub(super) fn chamfer(
         .copied()
         .filter(|id| tangent || !overridden.contains(id))
         .collect();
-    let overrides = picks::edge_picks(&overridden, input)?;
+    let overrides = picks::edge_picks(&overridden, input.as_deref())?;
     let set = |edges, flip| ChamferSet {
         edges,
         size: Some(size.clone()),
@@ -249,7 +250,7 @@ pub(super) fn chamfer(
     };
     let mut sets = Vec::new();
     if !base.is_empty() {
-        let base = picks::edge_picks(&base, input)?;
+        let base = picks::edge_picks(&base, input.as_deref())?;
         let edges = if tangent || features::parameter(source.record, "tangentPropagation").is_ok() {
             picks::blend(
                 base,
@@ -273,7 +274,10 @@ pub(super) fn chamfer(
         option(
             &mut native_options,
             "chamfer_seed_order",
-            NativeOption::OrderedSelection(picks::selection(picks::edge_picks(&ids, input)?)?),
+            NativeOption::OrderedSelection(picks::selection(picks::edge_picks(
+                &ids,
+                input.as_deref(),
+            )?)?),
         )?;
     }
     Ok((
@@ -287,17 +291,13 @@ pub(super) fn chamfer(
     ))
 }
 
-pub(super) fn shell(
-    model: &v10::Feature,
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     if !features::shell_record_valid(source.record) {
         return Err("a parameter is outside the shell definition".into());
     }
     let hollow = source.flag("isHollow")?;
     let value = bound(
-        context.owned(model, &["Thickness"]),
+        context.owned(source, "Thickness"),
         source.quantity("thickness", PositiveLength::new)?,
     );
     let side = if source.flag("oppositeDirection")? {
@@ -330,11 +330,7 @@ pub(super) fn shell(
     })))
 }
 
-pub(super) fn hole(
-    model: &v10::Feature,
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> SourceMapping<FeatureOperation> {
+pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let source_standard = features::parameter(source.record, "standardTappedOrClearance")
         .ok()
         .and_then(|parameter| parameter.get("value"))
@@ -403,7 +399,7 @@ pub(super) fn hole(
         Some("PLANE") => Some(picks::selected(source, "startBoundEntity")?),
         _ => return Err("startStyle does not name a supported hole start".into()),
     };
-    let owned = |role| context.owned(model, &[role]);
+    let owned = |role| context.owned(source, role);
     let length = |key, role| {
         signed(
             source,
@@ -464,7 +460,7 @@ pub(super) fn hole(
             let bottom = if (tip - std::f64::consts::PI).abs() < features::DRILL_TIP_ANGLE_TOLERANCE
             {
                 if preset.is_none() && owned("TipAngle").is_some() {
-                    source.usage.partial(
+                    source.usage.remark(
                         "tipAngle",
                         "keeps an evaluated flat bottom and omits its angle formula binding",
                     );
@@ -498,9 +494,12 @@ pub(super) fn hole(
         }
         _ => return Err("endStyle is outside the blind and through hole forms".into()),
     };
-    let targets = if features::parameter(source.record, "scope").is_ok() {
+    let targets = if let Ok(scope) = features::parameter(source.record, "scope") {
         let ids = picks::ids(source, "scope")?;
         if ids.is_empty() {
+            if crate::reader::query::has_unresolved_ids(scope) {
+                source.usage.remark("scope", picks::UNREADABLE);
+            }
             Targets::unread(Anchor::Input)
         } else {
             Targets::Selected(picks::named_ids(ids)?)
@@ -512,7 +511,7 @@ pub(super) fn hole(
     let (standard, thread) = match source_standard {
         None => (None, None),
         Some(table) => {
-            let dimensions = standard(source, table, model, context, &mut native_options)?;
+            let dimensions = standard(source, table, context, &mut native_options)?;
             source.usage.account(&["standardTappedOrClearance"]);
             dimensions
         }
@@ -576,16 +575,15 @@ fn option(options: &mut NativeOptions, key: &str, value: NativeOption) -> Mappin
 fn standard(
     source: &Source<'_>,
     table: &Value,
-    model: &v10::Feature,
     context: &Context<'_, '_>,
     options: &mut NativeOptions,
-) -> SourceMapping<(Option<StandardSize>, Option<ThreadSpec>)> {
+) -> Reading<(Option<StandardSize>, Option<ThreadSpec>)> {
     let get = |key| table.get(key).and_then(Value::as_str);
     let flag = |key| {
         table
             .get(key)
             .and_then(Value::as_bool)
-            .ok_or_else(|| format!("the standard table does not state {key}"))
+            .ok_or_else(|| Refusal::from(format!("the standard table does not state {key}")))
     };
     let kind = get("type").ok_or("the hole standard has no type")?;
     let standard = StandardSize {
@@ -617,7 +615,7 @@ fn standard(
             Ok((Some(standard), None))
         }
         "Tapped" => {
-            let owned = |role| context.owned(model, &[role]);
+            let owned = |role| context.owned(source, role);
             let length = |key, role| {
                 signed(
                     source,

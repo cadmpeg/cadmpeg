@@ -9,6 +9,7 @@ use cadmpeg_core::text::NonBlankString;
 
 use super::records::ProcessRecords;
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
+use crate::design::ids::ToolId;
 use crate::design::names::NameKind;
 use crate::design::parameter::ParameterValue;
 use crate::design::selection::{Ordered, Picks, PrincipalEntity, Selection};
@@ -22,7 +23,7 @@ use crate::process::operation::{
 use crate::process::settings::{LineTurn, PlungeKind};
 use crate::process::stock::{Wcs, WcsOrientation, WcsOrigin};
 use crate::process::technology::{StepRule, TabPlacement, Technology};
-use crate::process::tool::ToolClass;
+use crate::process::tool::{Preset, ToolClass};
 use crate::process::toolpath::{Motion, ToolpathContent};
 use crate::process::Choice;
 use crate::process::ProcessDimension;
@@ -42,11 +43,8 @@ pub(super) fn check_operations(records: &ProcessRecords<'_>, findings: &mut Vec<
         check_tool(tool, findings);
     }
     for preset in &process.presets {
-        let tool = records
-            .tools
-            .get(preset.tool.as_str())
-            .map(|tool| &tool.class);
-        check_technology(preset.id.as_str(), &preset.technology, tool, findings);
+        let jet = preset_may_cut_by_jet(records, preset);
+        check_technology(preset.id.as_str(), &preset.technology, jet, findings);
     }
     for toolpath in &process.toolpaths {
         if let ToolpathContent::Motions { motions, .. } = &toolpath.content {
@@ -463,15 +461,31 @@ fn check_operation(
     if let Some(frame) = &operation.tool_frame {
         check_wcs(id, frame, findings);
     }
-    let tool = match &operation.tooling {
-        Some(Tooling::Tool(tool)) => records.tools.get(tool.as_str()),
+    let jet = match &operation.tooling {
+        Some(Tooling::Tool(tool)) => is_jet_cutter(records, tool),
         Some(Tooling::Preset(preset)) => records
             .presets
             .get(preset.as_str())
-            .and_then(|preset| records.tools.get(preset.tool.as_str())),
-        None => None,
+            .is_some_and(|preset| preset_may_cut_by_jet(records, preset)),
+        None => operation.unstated.is_some(),
     };
-    check_technology(id, technology, tool.map(|tool| &tool.class), findings);
+    check_technology(id, technology, jet, findings);
+}
+
+fn is_jet_cutter(records: &ProcessRecords<'_>, tool: &ToolId) -> bool {
+    records
+        .tools
+        .get(tool.as_str())
+        .is_some_and(|tool| matches!(tool.class, ToolClass::JetCutter))
+}
+
+/// Whether the preset's tool is a jet cutter, or is one that the document does
+/// not state.
+fn preset_may_cut_by_jet(records: &ProcessRecords<'_>, preset: &Preset) -> bool {
+    match &preset.tool {
+        Some(tool) => is_jet_cutter(records, tool),
+        None => preset.unstated.is_some(),
+    }
 }
 
 /// A profile curve whose carrier is a line, a parabola, or a hyperbola, or a
@@ -866,13 +880,8 @@ fn check_wcs(holder: &str, wcs: &Wcs, findings: &mut Vec<Finding>) {
 }
 
 /// The literal ranges of a technology; `ConstantEngagement` only in
-/// `stepover_rule`; `jet_cut` only with a jet cutter.
-fn check_technology(
-    holder: &str,
-    technology: &Technology,
-    tool: Option<&ToolClass>,
-    findings: &mut Vec<Finding>,
-) {
+/// `stepover_rule`; `jet_cut` only with a jet cutter (`jet`).
+fn check_technology(holder: &str, technology: &Technology, jet: bool, findings: &mut Vec<Finding>) {
     let negative =
         |d: &ProcessDimension<Length>| matches!(d, Dimension::Literal(v) if v.get() < 0.0);
     let not_positive =
@@ -943,7 +952,7 @@ fn check_technology(
             ),
         );
     }
-    if technology.jet_cut.is_some() && !matches!(tool, Some(ToolClass::JetCutter)) {
+    if technology.jet_cut.is_some() && !jet {
         super::error(
             findings,
             holder,

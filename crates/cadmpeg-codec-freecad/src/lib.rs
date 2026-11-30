@@ -31,6 +31,7 @@ mod mutation;
 mod native;
 mod persistence;
 mod placement;
+mod process;
 mod product;
 mod topology_transfer;
 mod visibility;
@@ -874,6 +875,7 @@ impl CodecBackend for FcstdCodec {
         let mut gui_losses = Vec::new();
         let mut transfer_losses = Vec::new();
         let mut joints_beyond_depth = false;
+        let mut process_beyond_depth = false;
         // One `classify` call feeds the report identity, loss, and notes. A
         // given-up `Document.xml` declares no dialect, so the source is not
         // stated.
@@ -1187,6 +1189,11 @@ impl CodecBackend for FcstdCodec {
             if ctx.depth() < DecodeDepth::Design && !joint_records.is_empty() {
                 joints_beyond_depth = true;
             }
+            if ctx.depth() < DecodeDepth::Design
+                && process::holds_manufacturing(&graph.objects, &graph.properties)
+            {
+                process_beyond_depth = true;
+            }
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::project(
                     ctx,
@@ -1204,6 +1211,13 @@ impl CodecBackend for FcstdCodec {
                         topology: &topology_occurrences,
                     },
                     &stored_sketches,
+                    &mut transfer_losses,
+                )?;
+                process::project(
+                    &mut ir,
+                    &graph.objects,
+                    &graph.properties,
+                    &entry_records,
                     &mut transfer_losses,
                 )?;
             }
@@ -1378,6 +1392,9 @@ impl CodecBackend for FcstdCodec {
         };
         if joints_beyond_depth {
             body.source_holds(cadmpeg_core::decode::ArenaClass::Design);
+        }
+        if process_beyond_depth {
+            body.source_holds(cadmpeg_core::decode::ArenaClass::Process);
         }
         Ok(Decoded {
             ir,

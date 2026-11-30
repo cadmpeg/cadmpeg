@@ -67,7 +67,6 @@ fn external_body_candidate_requires_one_displayed_body_across_every_clause() {
         name: None,
         color: None,
         visible,
-        native_ref: None,
         unstated: None,
     };
     let bodies = [

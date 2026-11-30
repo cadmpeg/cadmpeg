@@ -24,8 +24,9 @@ pub(super) fn check_references(records: &ProcessRecords<'_>, findings: &mut Vec<
     check_units(records, findings);
 }
 
-/// `Tooling`, `Preset.tool`, `ToolPocket.tool`, `Setup.machine`, and
-/// `Program.machine` resolve; no machine has two pockets holding one tool.
+/// `Tooling`, `Preset.tool` where it is stated, `ToolPocket.tool`,
+/// `Setup.machine`, and `Program.machine` resolve; no machine has two pockets
+/// holding one tool.
 fn check_tooling(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &records.ir.process;
     for operation in &process.operations {
@@ -54,14 +55,17 @@ fn check_tooling(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
         }
     }
     for preset in &process.presets {
-        if !records.tools.contains_key(preset.tool.as_str()) {
+        let Some(tool) = &preset.tool else {
+            continue;
+        };
+        if !records.tools.contains_key(tool.as_str()) {
             super::error(
                 findings,
                 preset.id.as_str(),
                 crate::rule!(
                     "process.preset-tool-no-tool",
                     "preset's tool {} is no tool",
-                    preset.tool.as_str()
+                    tool.as_str()
                 ),
             );
         }

@@ -395,7 +395,6 @@ fn unsupported_manager_fields_keep_a_retained_member() {
             Some(AttributeValue::Integer(4)),
             Some(AttributeValue::Integer(132_537_600_000_000_000)),
         ],
-        native_ref: None,
     });
     records.push(crate::SourceRecord {
         id: record_id,
@@ -567,7 +566,6 @@ fn source_unit_code_uses_its_separate_units_route() {
         target: AttributeTarget::Document.into(),
         name: "source_linear_unit_code".into(),
         values: vec![Some(AttributeValue::Integer(1))],
-        native_ref: None,
     });
     let retained = metadata_owners(&ir, &records, &annotations, None, &HashSet::new()).patchable;
     assert_eq!(

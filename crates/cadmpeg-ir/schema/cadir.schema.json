@@ -1842,10 +1842,6 @@
           "items": {
             "$ref": "#/$defs/TextureRef"
           }
-        },
-        "native_ref": {
-          "description": "The native record this appearance was projected from.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -4330,10 +4326,6 @@
         "unstated": {
           "description": "Marks a body a region of which the document does not state (§5.6,\nUnstated children).",
           "$ref": "#/$defs/Unstated"
-        },
-        "native_ref": {
-          "description": "The source record this body projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -4807,6 +4799,10 @@
           },
           "minItems": 3,
           "maxItems": 3
+        },
+        "corner": {
+          "description": "The low corner, in setup space, of the box before the offsets. Without\none, the box is at the model's bounds.",
+          "$ref": "#/$defs/FinitePoint3"
         }
       },
       "additionalProperties": false,
@@ -6774,10 +6770,6 @@
         "use_curve": {
           "description": "Optional coedge-local 3D carrier used instead of the shared edge curve.",
           "$ref": "#/$defs/CoedgeUseCurve"
-        },
-        "native_ref": {
-          "description": "The source record this coedge projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -9183,10 +9175,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this curve projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -15734,10 +15722,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this edge projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -17369,10 +17353,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this face projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -20567,7 +20547,7 @@
         },
         "suppressed": {
           "description": "Whether the step is suppressed.",
-          "type": "boolean"
+          "$ref": "#/$defs/Dimension_Boolean_ParamRef"
         },
         "native_ref": {
           "description": "The source's own reference to its record.",
@@ -29566,10 +29546,6 @@
         "boundary": {
           "description": "Vertex-only or coedge-ring boundary.",
           "$ref": "#/$defs/LoopBoundary"
-        },
-        "native_ref": {
-          "description": "The source record this loop projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -36455,10 +36431,6 @@
         "metadata": {
           "description": "Source parameterization metadata.",
           "$ref": "#/$defs/PcurveMetadata"
-        },
-        "native_ref": {
-          "description": "The source record this pcurve projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -41673,11 +41645,6 @@
           "description": "Source object carrying this free point, when known.",
           "default": null,
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this point projects.",
-          "type": "string",
-          "default": null
         }
       },
       "additionalProperties": false,
@@ -42836,7 +42803,7 @@
           "$ref": "#/$defs/PresetId"
         },
         "tool": {
-          "description": "The tool the preset uses.",
+          "description": "The tool the preset uses. A preset that names no tool has none.",
           "$ref": "#/$defs/ToolId"
         },
         "name": {
@@ -42863,7 +42830,6 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "tool",
         "nc",
         "technology"
       ]
@@ -43887,10 +43853,6 @@
         "definition": {
           "description": "Neutral construction definition, which states its own cache contract.",
           "$ref": "#/$defs/ProceduralCurveDefinition"
-        },
-        "native_ref": {
-          "description": "The source record this construction projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -44683,10 +44645,6 @@
         "record_bounds": {
           "description": "Four optional U/V parameter bounds following the record's subtype\nscope. For a procedural extrusion or revolution, the first pair is\nthe neutral surface-carrier interval; its definition retains the\nsource directrix interval separately. `None` when the record stores no\nbound fields.",
           "$ref": "#/$defs/RecordBounds"
-        },
-        "native_ref": {
-          "description": "The source record this construction projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -48327,10 +48285,6 @@
         "unstated": {
           "description": "Marks a region a shell of which the document does not state (§5.6,\nUnstated children).",
           "$ref": "#/$defs/RegionUnstated"
-        },
-        "native_ref": {
-          "description": "The source record this region projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -53571,10 +53525,6 @@
         "unstated": {
           "description": "Marks a shell a face, wire edge, free vertex, or cage of which the\ndocument does not state (§5.6, Unstated children).",
           "$ref": "#/$defs/Unstated"
-        },
-        "native_ref": {
-          "description": "The source record this shell projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -55483,10 +55433,6 @@
               }
             ]
           }
-        },
-        "native_ref": {
-          "description": "The native record this attribute was projected from.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -59459,7 +59405,7 @@
       "description": "The rule that states a setup's stock.",
       "oneOf": [
         {
-          "description": "A box around the model bounds, grown by six offsets.",
+          "description": "A box of the size of the model's bounds, at those bounds or at a\nstated corner, grown by six offsets.",
           "type": "object",
           "properties": {
             "kind": {
@@ -59536,7 +59482,21 @@
               "const": "solid"
             },
             "value": {
-              "$ref": "#/$defs/UnorderedSelection"
+              "type": "object",
+              "properties": {
+                "selection": {
+                  "description": "The design body or occurrences.",
+                  "$ref": "#/$defs/UnorderedSelection"
+                },
+                "placement": {
+                  "description": "The map from the selected body's local frame into setup space, in\nplace of the body's own transform. Without one, the body is read\nin the definition's frame.",
+                  "$ref": "#/$defs/Transform"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "selection"
+              ]
             }
           },
           "required": [
@@ -60260,10 +60220,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this surface projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -60613,10 +60569,6 @@
         "source_object": {
           "description": "Native source-object identity and effective display metadata.",
           "$ref": "#/$defs/SourceObjectAssociation"
-        },
-        "native_ref": {
-          "description": "The source record this surface projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -62828,10 +62780,6 @@
           "items": {
             "$ref": "#/$defs/TessellationChannel"
           }
-        },
-        "native_ref": {
-          "description": "The source's record of the mesh.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
@@ -67607,10 +67555,6 @@
         "tolerance": {
           "description": "The entity's tolerance in millimetres, overriding `tolerances.linear`.",
           "$ref": "#/$defs/PositiveLength"
-        },
-        "native_ref": {
-          "description": "The source record this vertex projects.",
-          "type": "string"
         }
       },
       "additionalProperties": false,

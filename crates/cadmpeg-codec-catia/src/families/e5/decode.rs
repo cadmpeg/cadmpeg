@@ -191,7 +191,6 @@ pub(in crate::families) fn try_decode_e5(
                 id: vertex_id,
                 point: point_id,
                 tolerance: None,
-                native_ref: None,
             });
         }
         for (index, circle) in circles.iter().enumerate() {
@@ -205,7 +204,6 @@ parameter_range: None,
                 id,
                 geometry: circle.geometry.clone(),
                 source_object: None,
-                native_ref: None,
             });
         }
         for (index, surface) in surfaces.iter().enumerate() {
@@ -225,7 +223,6 @@ parameter_range: None,
                 id,
                 geometry: surface.geometry.clone(),
                 source_object: None,
-                native_ref: None,
             });
         }
         for (index, jet) in rolling_ball_jets.iter().enumerate() {
@@ -255,7 +252,6 @@ parameter_range: None,
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             admitted!(annotate(&mut annotations, &procedural_id, "e5_0d_03", u64_from_index(jet.pos), "rolling_ball_jet_definition", Exactness::ByteExact));
             admitted!(annotations.derived(&procedural_id, "definition").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
@@ -1087,7 +1083,6 @@ fn attach_e5_free_vertices(
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     admission.charge()?;
@@ -1969,7 +1964,6 @@ fn emit_e5_curves_and_edges(
             id,
             geometry: (geometry).clone(),
             source_object: None,
-            native_ref: None,
         });
     }
     for (&record_id, context) in intersections {
@@ -2079,7 +2073,6 @@ fn emit_e5_curves_and_edges(
                 vertex_for_ref[&edge.end_vertex].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     Ok(())
@@ -2122,7 +2115,6 @@ fn emit_e5_pcurves(
                 ),
                 None,
             ),
-            native_ref: None,
         });
     }
     Ok(())
@@ -2163,7 +2155,6 @@ fn emit_e5_bodies(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         for (component, component_faces) in plan.components.iter().enumerate() {
@@ -2326,7 +2317,6 @@ fn emit_e5_faces_loops_coedges(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
 
         for loop_plan in &face_plan.loops {
@@ -2379,7 +2369,6 @@ fn emit_e5_faces_loops_coedges(
                 id: loop_id.clone(),
                 face: face_id.clone(),
                 boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             for member in members {
                 let index = member.orientation.serialized_index;
@@ -2442,7 +2431,6 @@ fn emit_e5_faces_loops_coedges(
                     },
                     pcurves,
                     use_curve: None,
-                    native_ref: None,
                 });
             }
         }
@@ -4350,7 +4338,6 @@ mod route_tests {
                 point: PointId::mint("catia:test:point#point-10".to_string())
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: VertexId::mint("catia:test:vertex#vertex-11".to_string())
@@ -4358,7 +4345,6 @@ mod route_tests {
                 point: PointId::mint("catia:test:point#point-11".to_string())
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.points.push(Point::new(
@@ -4372,7 +4358,6 @@ mod route_tests {
             point: PointId::mint("catia:test:point#point-12".to_string())
                 .expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         });
         let surface = crate::families::e5::records::E5Surface {
             pos: 0,
@@ -4785,7 +4770,6 @@ mod route_tests {
                     .expect("valid test plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let mut unused = Vec::new();
             super::prune_e5_unused_surfaces(
