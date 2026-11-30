@@ -434,7 +434,6 @@ pub(crate) fn project(
             rules: &sheet_metal_rules,
             templates: &templates,
             parameters: &parameters,
-            model_features: &ir.model.features,
             histories,
             entries: &entries,
             entities: &sketches.entities,

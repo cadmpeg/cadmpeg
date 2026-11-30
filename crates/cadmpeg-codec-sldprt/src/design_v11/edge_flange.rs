@@ -146,8 +146,6 @@ pub(super) struct Inputs<'a> {
     /// The design parameters, whose values and kinds the dimensions of a
     /// flange state.
     pub(super) parameters: &'a [DesignParameter],
-    /// The decoder's feature of each timeline feature.
-    pub(super) model_features: &'a [cadmpeg_ir::features::Feature],
     pub(super) histories: &'a [crate::records::FeatureHistory],
     pub(super) entries: &'a Entries<'a>,
     /// The entities of the sketches the design states.
@@ -486,12 +484,8 @@ fn build(
         None => picked.rule.bend.radius.clone(),
     }
     .ok_or("the flange's bend radius has no parameter")?;
-    let model_feature = inputs
-        .model_features
-        .iter()
-        .find(|candidate| candidate.native_ref.as_deref() == feature.native_ref.as_deref())
-        .ok_or("the flange has no model feature")?;
-    let (input, edge_pick) = input_topology(&model_feature.id, picked.start, picked.end)
+    let owner = &feature.id;
+    let (input, edge_pick) = input_topology(owner, picked.start, picked.end)
         .ok_or("the picked edge has no valid input topology")?;
     let edges = selection(vec![edge_pick])?;
     Ok(Built {
