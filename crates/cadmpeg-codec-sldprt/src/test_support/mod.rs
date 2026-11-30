@@ -308,7 +308,7 @@ pub(crate) fn write_in_native_envelope(
     let ctx = cadmpeg_core::decode::DecodeContext::new(
         &arena,
         &policy,
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
     );
     write_records(&ir, &fidelity, &records, &ctx, writer)
 }

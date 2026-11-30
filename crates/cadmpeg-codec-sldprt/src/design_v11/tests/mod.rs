@@ -1862,7 +1862,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
     );
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut losses = Vec::new();
     let states = super::states::configuration_states(
         &ctx,
