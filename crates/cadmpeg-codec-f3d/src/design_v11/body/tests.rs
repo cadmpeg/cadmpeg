@@ -178,12 +178,11 @@ pub(in crate::design_v11) fn referring(
 }
 
 /// The records of a document whose first scope is the one under test.
-#[derive(Default)]
 pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) records: Records,
     pub(in crate::design_v11) parameters: Vec<DesignParameter>,
     pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
-    states: Vec<FeatureInputTopology>,
+    pub(in crate::design_v11) ir: cadmpeg_ir::CadIr,
     definitions: Vec<ProductDefinition>,
     occurrences: Vec<Occurrence>,
 }
@@ -201,7 +200,11 @@ impl Document {
                 design_parameter_scopes: scopes.into(),
                 ..Records::default()
             },
-            ..Self::default()
+            parameters: Vec::new(),
+            places: HashMap::new(),
+            ir: cadmpeg_ir::CadIr::empty(),
+            definitions: Vec::new(),
+            occurrences: Vec::new(),
         }
     }
 
@@ -309,8 +312,6 @@ impl Document {
     /// The operation of the first scope, with every scope a feature of the
     /// design.
     pub(in crate::design_v11) fn stated(&self) -> Stated {
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.model.feature_input_topologies.clone_from(&self.states);
         let ids = self
             .records
             .design_parameter_scopes
@@ -332,7 +333,7 @@ impl Document {
             definitions: &definitions,
             places: &places,
         };
-        let read = Read::new(&self.records, &ir, &sketches, &ids, &scope);
+        let read = Read::new(&self.records, &self.ir, &sketches, &ids, &scope);
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -968,7 +969,11 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         assert_eq!(joined.output.body, Some(BodyForm::Solid));
         assert!(matches!(joined.output.boolean, Some(Boolean::Apply { .. })));
 
-        document.states.push(state(&document.id(), 1, Vec::new()));
+        document
+            .ir
+            .model
+            .feature_input_topologies
+            .push(state(&document.id(), 1, Vec::new()));
         let first = sweep(document.stated());
         assert_eq!(first.output.boolean, Some(Boolean::NewBody));
     }
@@ -1045,11 +1050,9 @@ fn pipe_whose_records_are_all_read_is_complete() {
         })
         .decode(&ctx)
         .unwrap();
-        let stated = Document {
-            records: native.into(),
-            ..Document::default()
-        }
-        .stated();
+        let mut document = Document::new([]);
+        document.records = native.into();
+        let stated = document.stated();
         assert!(!stated.marked);
         assert!(stated.losses.is_empty());
         let FeatureOperation::Sweep(sweep) = stated.operation else {
@@ -1133,7 +1136,7 @@ fn a_pick_carries_the_geometry_of_the_edge_that_its_record_resolves_to() {
         .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X10)])
         .entities([entity(101, 900, Some(7))]);
     let prefix = crate::ids::feature_input_prefix(&feature, 4);
-    document.states.push(state(
+    document.ir.model.feature_input_topologies.push(state(
         &feature,
         4,
         vec![HistoricalEdgeGeometry {

@@ -39,8 +39,9 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
-use super::{bodies, pattern, selections, sheet_metal, surfaces, swept};
+use super::{bodies, pattern, selections, sheet_metal, stored, surfaces, swept};
 use crate::loss::F3dLossCode;
+use crate::records::feature::derived_base::is_derived_base;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -351,6 +352,11 @@ fn operation(
         DesignScopePayload::ComponentInsert(_)
         | DesignScopePayload::CopyPaste(_)
         | DesignScopePayload::DerivedInstance(_) => super::place::place(source),
+        DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
+        DesignScopePayload::BaseMeshFeature => stored::meshes(source),
+        DesignScopePayload::Form => stored::form(source),
+        DesignScopePayload::Canvas => super::image::canvas(source),
+        DesignScopePayload::Decal => super::image::decal(source),
         DesignScopePayload::Combine(_) => combine(source),
         DesignScopePayload::Split(stored) => {
             let extend = stored.extend_tool.map(|extend| extend.value);
@@ -451,6 +457,7 @@ fn operation(
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
+        _ if is_derived_base(scope) => stored::derived_base(source),
         _ => None,
     })
 }

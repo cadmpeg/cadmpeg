@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
@@ -19,9 +20,10 @@ use cadmpeg_ir::document::Model;
 use cadmpeg_ir::features::evaluation::FeatureInputTopology;
 use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{FeatureInputTopologyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, FeatureInputTopologyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::sketches::{SketchId, SpatialSketchId};
+use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
@@ -31,9 +33,13 @@ use super::records::Records;
 use super::{selections, sketch};
 use crate::design::decode::meta::{sole_origin, OriginEntity};
 use crate::ids::native_stream;
+use crate::records::canvas::DesignCanvasImage;
+use crate::records::decal::DesignDecalImage;
+use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::mesh::DesignMeshBody;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -84,6 +90,12 @@ pub(super) struct Read<'a> {
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
     states: HashMap<&'a FeatureInputTopologyId, &'a FeatureInputTopology>,
     bodies: &'a [Body],
+    cages: &'a [SubdSurface],
+    bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
+    meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
+    canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
+    decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
+    derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
 }
 
 /// The definitions that a design scope belongs to.
@@ -184,6 +196,33 @@ impl<'a> Read<'a> {
                     .or_default()
                     .push((scope, stored));
             }
+        }
+        let mut bindings = HashMap::new();
+        for binding in &records.design_body_bindings {
+            if let Some(stream) = native_stream(binding.id()) {
+                bindings
+                    .entry((stream, binding.entity_suffix))
+                    .and_modify(|held| {
+                        if *held != binding.body.as_ref() {
+                            *held = None;
+                        }
+                    })
+                    .or_insert(binding.body.as_ref());
+            }
+        }
+        let mut meshes = HashMap::<_, Vec<_>>::new();
+        for feature in &records.design_mesh_features {
+            let Some(stream) = native_stream(&feature.id) else {
+                continue;
+            };
+            for body in feature.bodies() {
+                if let Some(scope) = body.scope_record_index {
+                    meshes.entry((stream, scope)).or_default().push(body);
+                }
+            }
+        }
+        for bodies in meshes.values_mut() {
+            bodies.sort_by_key(|body| body.scope_body_ordinal);
         }
         Self {
             model,
@@ -324,7 +363,130 @@ impl<'a> Read<'a> {
                 .map(|state| (&state.id, state))
                 .collect(),
             bodies: &ir.geometry.bodies,
+            cages: &ir.geometry.subds,
+            bindings,
+            meshes,
+            canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
+                Some(((native_stream(&image.id)?, image.scope_record_index), image))
+            })),
+            decals: unique(records.design_decal_images.iter().filter_map(|image| {
+                Some((
+                    (native_stream(&image.id)?, image.scope_record_index()),
+                    image,
+                ))
+            })),
+            derived_bases: derived_base_groups(&records.design_parameter_scopes),
         }
+    }
+
+    /// The current bodies that the entities `suffixes` of the stream of
+    /// `scope` bind.
+    pub(super) fn bound_bodies(
+        &self,
+        scope: &'a DesignParameterScope,
+        suffixes: impl IntoIterator<Item = u64>,
+    ) -> Option<Vec<BodyId>> {
+        let stream = native_stream(&scope.id)?;
+        let bodies = suffixes
+            .into_iter()
+            .map(|suffix| (*self.bindings.get(&(stream, suffix))?).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        self.current(bodies)
+    }
+
+    /// The current bodies that `feature` produces.
+    pub(super) fn outputs(&self, feature: &FeatureId) -> Option<Vec<BodyId>> {
+        let feature = self
+            .model
+            .features
+            .iter()
+            .find(|held| held.id == *feature)?;
+        self.current(feature.evaluation.outputs().clone())
+    }
+
+    /// `bodies`, where each is a body of the current geometry and none is
+    /// named twice.
+    fn current(&self, bodies: Vec<BodyId>) -> Option<Vec<BodyId>> {
+        let held = self
+            .bodies
+            .iter()
+            .map(|body| &body.id)
+            .collect::<BTreeSet<_>>();
+        let distinct = bodies.iter().collect::<BTreeSet<_>>();
+        (distinct.len() == bodies.len() && distinct.is_subset(&held)).then_some(bodies)
+    }
+
+    /// The control cages `ids`.
+    pub(super) fn cages(&self, ids: &[SubdId]) -> Option<Vec<SubdSurface>> {
+        ids.iter()
+            .map(|id| self.cages.iter().find(|cage| cage.id == *id).cloned())
+            .collect()
+    }
+
+    /// The mesh bodies that the mesh import `scope` adds, in its order.
+    pub(super) fn meshes(&self, scope: &'a DesignParameterScope) -> &[&'a DesignMeshBody] {
+        native_stream(&scope.id)
+            .and_then(|stream| self.meshes.get(&(stream, scope.record_index)))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The image record of the canvas `scope`.
+    pub(super) fn canvas(&self, scope: &'a DesignParameterScope) -> Option<&'a DesignCanvasImage> {
+        *self
+            .canvases
+            .get(&(native_stream(&scope.id)?, scope.record_index))?
+    }
+
+    /// The image record of the decal `scope`.
+    pub(super) fn decal(&self, scope: &'a DesignParameterScope) -> Option<&'a DesignDecalImage> {
+        *self
+            .decals
+            .get(&(native_stream(&scope.id)?, scope.record_index))?
+    }
+
+    /// The image `name` of the document that holds the image record `record`,
+    /// else the external image that stands for it.
+    pub(super) fn image(&self, record: &str, name: &str) -> Option<&'a Asset> {
+        let document = super::timeline::document_prefix(native_stream(record)?);
+        let mut embedded = self.model.assets.iter().filter(|asset| {
+            asset
+                .native_ref
+                .as_deref()
+                .and_then(|native| native.rsplit_once(':'))
+                .is_some_and(|(stream, key)| {
+                    key.starts_with("image#")
+                        && super::timeline::document_prefix(stream) == document
+                })
+                && asset
+                    .name
+                    .as_ref()
+                    .is_some_and(|held| held.as_str() == name)
+        });
+        match (embedded.next(), embedded.next()) {
+            (Some(image), None) => Some(image),
+            _ => self
+                .model
+                .assets
+                .iter()
+                .find(|asset| asset.native_ref.as_deref() == Some(record)),
+        }
+    }
+
+    /// The derived base scopes that `scope` leads as one feature: none of the
+    /// others is a feature of its own.
+    pub(super) fn derived_bases(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&[&'a DesignParameterScope]> {
+        let key = (native_stream(&scope.id)?, derived_base_owner(scope)?);
+        let group = self.derived_bases.get(&key)?;
+        let (first, rest) = group.split_first()?;
+        (first.id == scope.id
+            && !rest.iter().any(|other| {
+                self.features
+                    .contains(&crate::ids::neutral_feature_id(other))
+            }))
+        .then_some(group)
     }
 
     /// The form of every body that `feature` produces.

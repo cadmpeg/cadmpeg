@@ -894,6 +894,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         geometry.subds,
         &mut losses,
     )?;
+    crate::design::feature_project::form_cages::bind_cages(
+        &mut design.design_parameter_scopes,
+        &model.features,
+    );
     let canvas_assets = crate::design::decode::canvas::project_canvas_images(
         ctx,
         scan,

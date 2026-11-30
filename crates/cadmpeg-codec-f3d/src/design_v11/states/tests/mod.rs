@@ -1157,7 +1157,7 @@ fn a_joint_origin_a_grounding_and_a_rigid_group_change_no_state() {
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
-    for kind in ["JointOrigin", "Ground", "MotionLink"] {
+    for kind in ["JointOrigin", "Ground", "MotionLink", "Canvas", "Decal"] {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);

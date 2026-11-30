@@ -30,6 +30,27 @@ use cadmpeg_ir::ids::{NativeId, SubdId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 
+/// State the cages of each form of `scopes` whose every cage is read.
+pub(crate) fn bind_cages(scopes: &mut [DesignParameterScope], features: &[Feature]) {
+    for feature in features {
+        let FeatureDefinition::Operation(FeatureOperation::Form(construction)) =
+            feature.evaluation.definition()
+        else {
+            continue;
+        };
+        let FormMembership::Complete { members, .. } = construction.membership() else {
+            continue;
+        };
+        let cages = construction.committed_cages().cloned().collect::<Vec<_>>();
+        let scope = scopes
+            .iter_mut()
+            .find(|scope| Some(scope.id.as_str()) == feature.native_ref.as_deref());
+        if let Some(scope) = scope.filter(|_| cages.len() == members.len()) {
+            scope.form_cages = cages;
+        }
+    }
+}
+
 pub(super) fn unresolved(
     scope: &DesignParameterScope,
     parameters: &[(u32, &crate::records::parameters::DesignParameter)],

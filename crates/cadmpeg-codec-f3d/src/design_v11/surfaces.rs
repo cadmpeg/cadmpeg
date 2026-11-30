@@ -433,6 +433,11 @@ pub(super) fn copied_bodies(
             )
         })
         .collect();
+    extract(picks, source)
+}
+
+/// A copy of the bodies `picks`.
+pub(super) fn extract(picks: Vec<Picked>, source: &mut Source<'_>) -> FeatureOperation {
     FeatureOperation::Extract(Box::new(Extract {
         source: source.selection(picks, "the copied bodies"),
         reversed: None,

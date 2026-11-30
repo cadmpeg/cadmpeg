@@ -39,6 +39,7 @@ mod datum;
 mod draft;
 mod emboss;
 mod hole;
+mod image;
 pub(crate) mod joint;
 mod loft;
 mod native_values;
@@ -56,6 +57,7 @@ mod selections;
 mod sheet_metal;
 mod sketch;
 mod states;
+mod stored;
 mod surfaces;
 mod sweep;
 mod swept;
@@ -155,12 +157,6 @@ pub(crate) fn project(
             ))
         })
         .collect();
-    let current = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .collect::<BTreeSet<_>>();
     let documents = timeline::project(
         ctx,
         &ir.model.features,
@@ -170,7 +166,6 @@ pub(crate) fn project(
             records: scope_records,
             tail_flags: &tail_flags,
         },
-        &current,
         losses,
     )?;
     let tails: states::Tails<'_> = scope_records

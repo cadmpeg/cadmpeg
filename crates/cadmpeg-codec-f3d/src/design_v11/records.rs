@@ -7,11 +7,14 @@ use cadmpeg_ir::native::NativeNamespace;
 
 use crate::native::F3dNative;
 use crate::records::bodies::DesignBodyBinding;
+use crate::records::canvas::DesignCanvasImage;
+use crate::records::decal::DesignDecalImage;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::joint_motion::DesignJointMotion;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
+use crate::records::mesh::DesignMeshFeature;
 use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -91,6 +94,9 @@ declare_records! {
     design_sheet_metal_settings: DesignSheetMetalSettings, |record| record.id();
     design_body_bindings: DesignBodyBinding, |record| record.id();
     design_joint_motions: DesignJointMotion, |record| &record.id;
+    design_canvas_images: DesignCanvasImage, |record| &record.id;
+    design_decal_images: DesignDecalImage, |record| &record.id;
+    design_mesh_features: DesignMeshFeature, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;
 }

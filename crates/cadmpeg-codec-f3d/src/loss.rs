@@ -328,8 +328,6 @@ pub(crate) enum F3dLossCode {
     /// Decal timeline objects retain native image and mapping records.
     DecalNativeRetained,
     DecalMappingAssumed,
-    /// A Decal with a decoded placement record keeps its frame in the native record.
-    DecalPlacementNative,
     /// A Decal placement record is read in a trailing-reference layout other than the one-byte separator and four-byte gap.
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
@@ -1739,7 +1737,6 @@ impl F3dLossCode {
             Self::ReferenceImageFlagAssumed => "appearance.reference-image-flag-assumed",
             Self::DecalNativeRetained => "appearance.decal-native",
             Self::DecalMappingAssumed => "appearance.decal-mapping-assumed",
-            Self::DecalPlacementNative => "appearance.decal-placement-native",
             Self::DecalPlacementLayoutAssumed => "appearance.decal-placement-layout-assumed",
             Self::DecalPlacementNormalAssumed => "appearance.decal-placement-normal-assumed",
             Self::DecalTargetUnresolved => "appearance.decal-target-unresolved",
@@ -3002,7 +2999,6 @@ impl F3dLossCode {
             | Self::FlaggedBaseFeatureBodySelected
             | Self::ReferenceImageNativeRetained
             | Self::DecalNativeRetained
-            | Self::DecalPlacementNative
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
             | Self::DecalTargetUnresolved
@@ -4415,7 +4411,6 @@ impl F3dLossCode {
             | Self::ReferenceImageFlagAssumed
             | Self::DecalNativeRetained
             | Self::DecalMappingAssumed
-            | Self::DecalPlacementNative
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
             | Self::DecalTargetUnresolved
@@ -4734,7 +4729,6 @@ mod tests {
                 "appearance.reference-image-flag-assumed",
                 "appearance.decal-native",
                 "appearance.decal-mapping-assumed",
-                "appearance.decal-placement-native",
                 "appearance.decal-placement-layout-assumed",
                 "appearance.decal-placement-normal-assumed",
                 "appearance.decal-target-unresolved",

@@ -93,6 +93,9 @@ impl Serialize for DesignParameterScope {
             self.occurrence_transfer_intent.as_ref()
         );
         emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
+        if !self.form_cages.is_empty() {
+            emit!("form_cages", &self.form_cages);
+        }
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());

@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::super::body::tests::{group, picks, scope, scope_at, Document, Stated, SCOPE, STREAM};
+use super::*;
+use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::assets::{Asset, AssetData, AssetId};
+
+const ASSET: &str = "f3d:model:asset#image";
+
+/// The header of a PNG image of 200 by 100 pixels.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\xc8\0\0\0\x64";
+
+/// A JPEG image of 200 by 100 pixels, with an application segment and a table
+/// before its frame header.
+const JPEG: &[u8] = b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x08\x08\0\x64\0\xc8";
+
+/// `document` with the embedded image `name`, whose bytes are `data`.
+fn with_image(mut document: Document, name: &str, data: &[u8]) -> Document {
+    document.ir.model.assets = vec![Asset::try_new(
+        AssetId::mint(ASSET).unwrap(),
+        Some(name.to_owned()),
+        None,
+        AssetContent::Embedded {
+            data: AssetData::new(data.to_vec()).unwrap(),
+        },
+        Some(format!("f3d:Design/Images.BlobParts/{name}:image#0")),
+    )
+    .unwrap()];
+    document
+}
+
+fn near(value: f64, expected: f64) -> bool {
+    (value - expected).abs() < 1e-12
+}
+
+#[test]
+fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
+    let stated = |name: &str| {
+        let mut wire = crate::test_support::canvas::canvas_wire_fixture();
+        wire["id"] = cadmpeg_core::json!(format!("{STREAM}:canvas#0"));
+        let mut document = Document::new([scope_at(DesignFeatureKind::Canvas, 103)]);
+        document
+            .records
+            .design_canvas_images
+            .push(json::from_value(wire).unwrap());
+        with_image(document, name, b"image").stated()
+    };
+    let option = |stated: &Stated, name: &str| {
+        let FeatureOperation::Native {
+            kind,
+            native_options,
+            ..
+        } = &stated.operation
+        else {
+            panic!("expected a native operation")
+        };
+        assert_eq!(kind.as_str(), "f3d:Canvas");
+        native_options
+            .get(&CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name).unwrap())
+            .cloned()
+    };
+    let read = stated("image.png");
+    assert!(read.complete());
+    assert_eq!(
+        option(&read, "asset"),
+        Some(NativeOption::Text(Dimension::Literal(
+            NonBlankString::new(ASSET).unwrap()
+        )))
+    );
+    // The origin corner lies at (-2, -1) cm of the plane at (1, 2, 3) cm,
+    // whose axes are x and z.
+    for (name, expected) in [
+        ("origin_x", -10.0),
+        ("origin_y", 20.0),
+        ("origin_z", 20.0),
+        ("bound_1_u", 50.0),
+        ("bound_1_v", 50.0),
+    ] {
+        assert_eq!(
+            option(&read, name),
+            Some(NativeOption::Length(Dimension::Literal(
+                Length::new(expected).unwrap()
+            ))),
+            "{name}"
+        );
+    }
+    for (name, value) in [("visible", true), ("mirror_u", false), ("mirror_v", false)] {
+        assert_eq!(
+            option(&read, name),
+            Some(NativeOption::Bool(Dimension::Literal(value))),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        option(&read, "opacity"),
+        Some(NativeOption::Real(Dimension::Literal(
+            Fraction::new(0.75).unwrap().into()
+        )))
+    );
+    let unnamed = stated("other.png");
+    assert!(unnamed.marked && unnamed.lost("the image"));
+    assert_eq!(option(&unnamed, "asset"), None);
+}
+
+/// A decal on face 11 whose vectors are 2 cm along x and 1 cm along y about
+/// (1, 2, 3) cm, with these flag bytes and this normal along z.
+fn decal(flags: [u8; 3], normal: f64, data: &[u8]) -> Stated {
+    let image = json::from_value(cadmpeg_core::json!({
+        "id": format!("{STREAM}:decal#0"), "scope_record_index": SCOPE,
+        "scope_layout": "compact", "asset_reference_offset": 222,
+        "scope_code": 96, "scope_code_offset": 232, "target_group_record_index": 24,
+        "target_group_reference_offset": 234, "asset_class_tag": "258",
+        "asset_record_index": 17, "asset_byte_offset": 100, "asset_frame_length": 30,
+        "asset_entity_suffix": 50, "asset_entity_reference_offset": 120,
+        "name_class_tag": "279", "name_record_index": 18, "name_byte_offset": 130,
+        "name_frame_length": 41, "asset_name": "mark.png", "asset_name_offset": 155,
+        "placement": {
+            "byte_offset": 0, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
+            "u_axis": [2.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0],
+            "flag_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(flags),
+            "reference_separator": 1, "normal_gap": 4, "normal": [0.0, 0.0, normal],
+            "origin": [1.0, 2.0, 3.0], "image_name": "mark", "triangle_index_count": 3
+        }
+    }))
+    .unwrap();
+    let mut document = Document::new([scope(DesignFeatureKind::Decal)]).groups([group(
+        0,
+        24,
+        &[11],
+        DesignOperandRole::BODIES_A,
+    )]);
+    document.records.design_decal_images.push(image);
+    with_image(document, "mark.png", data).stated()
+}
+
+fn placement(stated: &Stated) -> &DecalPlacement {
+    let FeatureOperation::Decal(decal) = &stated.operation else {
+        panic!("expected a decal")
+    };
+    decal.placement.as_ref().expect("a placement")
+}
+
+#[test]
+fn a_decal_states_its_image_its_faces_and_its_size() {
+    let root_two = std::f64::consts::SQRT_2;
+    for data in [PNG, JPEG] {
+        let stated = decal([1, 0, 0], 1.0, data);
+        assert!(stated.complete());
+        let FeatureOperation::Decal(stored) = &stated.operation else {
+            panic!("expected a decal")
+        };
+        assert_eq!(stored.image.as_str(), ASSET);
+        assert_eq!(picks(&stored.faces).len(), 1);
+        let extent = |value: &Option<Dimension<PositiveLength>>| match value {
+            Some(Dimension::Literal(value)) => value.get(),
+            _ => panic!("expected a literal"),
+        };
+        let placement = placement(&stated);
+        // The larger side of the image is 200 pixels.
+        assert!(near(extent(&placement.width), root_two * 20.0));
+        assert!(near(extent(&placement.height), root_two * 10.0 * 0.5));
+    }
+}
+
+#[test]
+fn the_flags_and_the_normal_of_a_decal_state_its_frame_and_its_mirror() {
+    for (flags, normal, x, z, mirrored) in [
+        ([1, 0, 0], 1.0, 1.0, 1.0, false),
+        ([1, 1, 0], 1.0, 1.0, 1.0, true),
+        ([1, 0, 1], 1.0, -1.0, 1.0, true),
+        ([1, 1, 1], 1.0, -1.0, 1.0, false),
+        ([1, 0, 0], -1.0, -1.0, -1.0, true),
+    ] {
+        let stated = decal(flags, normal, PNG);
+        assert!(stated.complete());
+        let placement = placement(&stated);
+        assert_eq!(placement.mirrored, Some(mirrored));
+        let frame = placement.frame.resolved.as_ref().unwrap();
+        assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 30.0));
+        assert_eq!(*frame.x_axis.as_raw(), Vector3::new(x, 0.0, 0.0));
+        assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, z));
+        assert_eq!(
+            *frame.y_axis.as_raw(),
+            frame.z_axis.as_raw().cross(*frame.x_axis.as_raw())
+        );
+    }
+}
+
+#[test]
+fn a_decal_whose_image_size_is_not_read_states_its_frame_and_is_marked() {
+    for data in [&b"image"[..], &PNG[..18], &JPEG[..12]] {
+        let stated = decal([1, 0, 0], 1.0, data);
+        assert!(stated.marked && stated.lost("the size of the image"));
+        let placement = placement(&stated);
+        assert!(placement.width.is_none() && placement.height.is_none());
+        assert!(placement.frame.resolved.is_some());
+    }
+}
+
+#[test]
+fn a_decal_with_a_flag_of_another_value_states_no_mirror() {
+    let stated = decal([1, 2, 0], 1.0, PNG);
+    assert!(stated.marked && stated.lost("a reversed axis of the image"));
+    assert_eq!(placement(&stated).mirrored, None);
+}
