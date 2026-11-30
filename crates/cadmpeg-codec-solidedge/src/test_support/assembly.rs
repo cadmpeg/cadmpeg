@@ -147,7 +147,7 @@ pub(crate) fn assembly_document_with_structure(
     sites: &[SiteSpec<'_>],
     structure: Option<Vec<u8>>,
 ) -> Vec<u8> {
-    document_of(assembly_streams(
+    document_of(&assembly_streams(
         listed,
         occurrences,
         sites,
@@ -175,10 +175,10 @@ pub(crate) fn assembly_document_with_table(
     sites: &[SiteSpec<'_>],
     table: Option<Vec<u8>>,
 ) -> Vec<u8> {
-    document_of(assembly_streams(listed, occurrences, sites, None, table))
+    document_of(&assembly_streams(listed, occurrences, sites, None, table))
 }
 
-fn document_of(files: Vec<(String, Vec<u8>)>) -> Vec<u8> {
+fn document_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let borrowed: Vec<(&str, Vec<u8>)> = files
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.clone()))
