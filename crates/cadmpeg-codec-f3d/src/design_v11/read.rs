@@ -219,7 +219,7 @@ impl<'a> Read<'a> {
             let Some(stream) = native_stream(&feature.id) else {
                 continue;
             };
-            for body in feature.bodies() {
+            for body in feature.scope_bodies() {
                 if let Some(scope) = body.scope_record_index {
                     meshes.entry((stream, scope)).or_default().push(body);
                 }
