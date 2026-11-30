@@ -38,6 +38,7 @@ pub(crate) mod joint;
 mod native_values;
 mod operation;
 pub(crate) mod parameters;
+mod patch;
 pub(crate) mod pattern;
 mod pattern_layouts;
 mod read;

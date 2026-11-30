@@ -1001,6 +1001,17 @@ fn edge_flange_scope_without_a_width_parameter_keeps_its_native_form() {
     .is_none());
 }
 
+fn patch_conditions(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+) -> Vec<cadmpeg_ir::features::surface_inputs::FilledSurfaceBoundaryCondition> {
+    crate::design::feature_project::surface_patch::boundary_conditions(
+        scope
+            .surface_patch_boundaries()
+            .iter()
+            .map(crate::design::patch::Condition::from),
+    )
+}
+
 #[test]
 fn surface_patch_continuity_needs_every_boundary_to_agree() {
     use crate::records::feature::{
@@ -1033,21 +1044,15 @@ fn surface_patch_continuity_needs_every_boundary_to_agree() {
         scope
     };
     let uniform_continuity = |scope: &DesignParameterScope| {
-        cadmpeg_ir::features::selections::NonEmptyMembers::try_from(
-            crate::test_support::with_decode_context(|_decode_ctx| {
-                crate::design::feature_project::surface_patch::surface_patch_boundary_conditions(
-                    scope,
-                )
-            }),
-        )
-        .ok()
-        .map(
-            |conditions| cadmpeg_ir::features::surface_inputs::FilledSurfaceContinuity {
-                conditions,
-            },
-        )
-        .and_then(|continuity| continuity.uniform())
-        .map(cadmpeg_ir::features::surface_inputs::FilledSurfaceBoundaryCondition::continuity)
+        cadmpeg_ir::features::selections::NonEmptyMembers::try_from(patch_conditions(scope))
+            .ok()
+            .map(
+                |conditions| cadmpeg_ir::features::surface_inputs::FilledSurfaceContinuity {
+                    conditions,
+                },
+            )
+            .and_then(|continuity| continuity.uniform())
+            .map(cadmpeg_ir::features::surface_inputs::FilledSurfaceBoundaryCondition::continuity)
     };
 
     for (code, expected) in [
@@ -1069,9 +1074,7 @@ fn surface_patch_continuity_needs_every_boundary_to_agree() {
         boundary(DesignPatchContinuity::Connected),
     ]);
     assert_eq!(
-        crate::test_support::with_decode_context(|_decode_ctx| {
-            crate::design::feature_project::surface_patch::surface_patch_boundary_conditions(&mixed)
-        }),
+        patch_conditions(&mixed),
         vec![
             cadmpeg_ir::features::surface_inputs::FilledSurfaceBoundaryCondition::Tangent {
                 weight: cadmpeg_ir::scalar::PositiveReal::new(0.5),
@@ -1087,12 +1090,12 @@ fn surface_patch_continuity_needs_every_boundary_to_agree() {
         ))]))
         .is_none()
     );
-    assert!(crate::test_support::with_decode_context(|_decode_ctx| {
-        crate::design::feature_project::surface_patch::surface_patch_boundary_conditions(
-            &scope_with(vec![boundary(DesignPatchContinuity::Unknown(9))]),
-        )
-    })
-    .is_empty());
+    assert!(
+        patch_conditions(&scope_with(vec![boundary(DesignPatchContinuity::Unknown(
+            9
+        ))]))
+        .is_empty()
+    );
 }
 
 #[test]
@@ -1129,9 +1132,7 @@ fn surface_patch_weights_preserve_source_encoding_and_boundary_order() {
             .collect();
     }
     let source = json::to_value(&scope).unwrap();
-    let conditions = crate::test_support::with_decode_context(|_ctx| {
-        crate::design::feature_project::surface_patch::surface_patch_boundary_conditions(&scope)
-    });
+    let conditions = patch_conditions(&scope);
     assert_eq!(
         conditions,
         vec![
@@ -1181,12 +1182,7 @@ fn surface_patch_abstains_on_unsupported_active_weights() {
                     model_reference: 0,
                 }];
             }
-            assert!(crate::test_support::with_decode_context(|_ctx| {
-                crate::design::feature_project::surface_patch::surface_patch_boundary_conditions(
-                    &scope,
-                )
-            })
-            .is_empty());
+            assert!(patch_conditions(&scope).is_empty());
             assert_eq!(
                 scope.surface_patch_boundaries()[0].scale.get().to_bits(),
                 scale.to_bits()

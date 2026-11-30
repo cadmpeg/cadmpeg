@@ -300,6 +300,7 @@ fn operation(
         DesignScopePayload::JointOrigin(stored) => {
             super::datum::joint_origin(stored.as_ref(), source, losses)
         }
+        DesignScopePayload::SurfacePatch(_) => Some(super::patch::patch(ctx, source)?),
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),

@@ -1797,7 +1797,7 @@ The boundary-settings indexed header is `u32le 3`, three ASCII class-tag bytes, 
 
 In a version-7 `SurfacePatch` type (`BF77AE1A-E8F6-43AB-A325-A2C984AF1C6B`), the byte at primary-scope offset `P + 31` reverses the whole created surface normal: `0` is forward and `1` is reversed. The following `u32le` at `P + 32` is `4`. This normal reversal is independent of the per-boundary side ordinal.
 
-A `SurfacePatch` creates a new surface body. Its neutral `FilledSurface.merge_result` is therefore `false`; the scope has no independent merge-operation field.
+A `SurfacePatch` creates a new surface body. Its neutral `FilledSurface.merge_result` is therefore `false`; the scope has no independent merge-operation field. The design layer states it as a `Patch` whose output is a new sheet. Each settings-bearing boundary group is one boundary segment with its condition, a single group is one segment in position, and sketch boundaries are the profile. The interior groups are its passing elements. The side ordinals and the seed flags of the segments are the native options `f3d:patch_flip` and `f3d:patch_seed_selection`, in boundary order, and the byte at `P + 31` is `f3d:patch_reverse_normal`.
 
 The tool-body reference of a fixed-path settings-bearing `SurfacePatch` scope is the unclaimed endpoint reference. Its record's payload contains the scope's own entity id. In the single-group path form, the tool body is the last ordered reference. In the sketch-profile form, the tool body is the first or last ordered reference. In the interior-group form, the selection prefix names the tool body.
 
